@@ -176,7 +176,8 @@ public final class ConfirmationScreenFactory {
             incarnation,
             generation,
             promptIndex,
-            responseLifetime);
+            // With the timeout disabled the prompt never expires, so neither may its buttons.
+            timeoutSeconds > 0 ? responseLifetime : NonceResponseRegistry.NO_EXPIRY);
 
     List<ConfirmationView> fallbackChain =
         switch (mode) {

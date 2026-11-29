@@ -2,8 +2,10 @@ package dev.cyr1en.promptpaper.screen.confirmation;
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -31,6 +33,9 @@ public final class NonceResponseRegistry {
    * with the approval prefix {@code a_} and be routed to the approval coordinator.
    */
   public static final String NONCE_PREFIX = "c_";
+
+  /** TTL for a binding that only ends with its prompt, used when the prompt timeout is disabled. */
+  public static final Duration NO_EXPIRY = ChronoUnit.FOREVER.getDuration();
 
   private final SecureRandom secureRandom;
   private final Clock clock;
@@ -90,7 +95,12 @@ public final class NonceResponseRegistry {
       Duration ttl,
       Consumer<ConfirmationDecision> callback) {
     Objects.requireNonNull(ttl, "ttl must not be null");
-    var expiresAt = clock.instant().plus(ttl);
+    Instant expiresAt;
+    try {
+      expiresAt = clock.instant().plus(ttl);
+    } catch (DateTimeException | ArithmeticException e) {
+      expiresAt = Instant.MAX;
+    }
     return register(playerUuid, incarnation, generation, promptIndex, expiresAt, callback);
   }
 
