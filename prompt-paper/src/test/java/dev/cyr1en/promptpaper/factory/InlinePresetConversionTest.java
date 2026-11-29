@@ -114,6 +114,27 @@ class InlinePresetConversionTest {
   }
 
   @Test
+  void bareTitleFlagUsesPromptTextNotGrammarSource() {
+    for (var key : java.util.List.of("c", "approve")) {
+      var confirmation =
+          assertInstanceOf(
+              ConfirmationPrompt.class,
+              convert("<" + key + ":Disband town? | Yes | No -mode:gui -t>"));
+      assertEquals("Disband town?", confirmation.titleDisplay().main(), key);
+    }
+    for (var key : java.util.List.of("i", "pick")) {
+      var item =
+          assertInstanceOf(ItemPrompt.class, convert("<" + key + ":Pick an item -source:hand -t>"));
+      assertEquals("Pick an item", item.titleDisplay().main(), key);
+    }
+    var dialog =
+        assertInstanceOf(DialogPrompt.class, convert("<d:title:Form && d:text:Name -t>"));
+    assertEquals("Form", dialog.titleDisplay().main());
+    var chat = assertInstanceOf(ChatPrompt.class, convert("<Your age? -t>"));
+    assertEquals("Your age?", chat.titleDisplay().main());
+  }
+
+  @Test
   void dialogPreservesLayoutAndAllInputConstraints() {
     var dialog =
         assertInstanceOf(

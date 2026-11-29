@@ -4,6 +4,7 @@ import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -23,6 +24,7 @@ import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationScreenFactory;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
+import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
@@ -309,7 +311,7 @@ public class PromptFactory {
       // the expanded fields are materialized exactly once.
       var expandedTag = presentationExpander.expandInlineDialog(player, tag, trustedOrigin);
       var dialogScreen = new DialogPromptScreen(plugin, player, expandedTag, promptConfig, context);
-      return wrapWithTagTitle(player, expandedTag, dialogScreen);
+      return wrapWithTagTitle(player, expandedTag, dialogScreen, promptConfig);
     }
     var def = InlineTagMapper.toPromptDefinition(tag, mappings);
     return createInline(player, def, context, trustedOrigin);
@@ -388,11 +390,25 @@ public class PromptFactory {
    * a non-null {@code title} config. Used for the dialog path in {@link #createFromTag} which
    * bypasses {@link #create}.
    */
-  private InputScreen wrapWithTagTitle(Player player, PromptTag tag, InputScreen screen) {
+  private InputScreen wrapWithTagTitle(
+      Player player, PromptTag tag, InputScreen screen, PromptConfig promptConfig) {
     var raw = tag.title();
     if (raw == null) return screen;
-    var resolved = resolveTitleMain(raw, tag.displayText());
+    var resolved = resolveTitleMain(raw, dialogTitleFor(tag, promptConfig));
     return new TitleWrapperScreen(screen, resolved, player, plugin.getScheduler(), plugin);
+  }
+
+  /**
+   * The title-wrapper fallback for an inline dialog. A compound tag has no display text of its own,
+   * so it falls back to the title the dialog shows: its {@code d:title} row, or the configured
+   * default title.
+   */
+  static String dialogTitleFor(PromptTag tag, PromptConfig promptConfig) {
+    if (!tag.isCompound()) return tag.displayText();
+    for (var row : tag.subTags()) {
+      if (DialogInputKind.parse(row.filter()) == DialogInputKind.TITLE) return row.displayText();
+    }
+    return promptConfig != null ? promptConfig.dialogConfig().title() : "";
   }
 
   /**

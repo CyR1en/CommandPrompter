@@ -700,6 +700,20 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
+  void compoundDialogBareTitleFallsBackToDialogTitle() {
+    var parser = new dev.cyr1en.promptcore.parser.CommandLineParser();
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var withTitle = parser.parse("/x <d:title:Form && d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Form", PromptFactory.dialogTitleFor(withTitle, promptConfig));
+    var withoutTitle = parser.parse("/x <d:text:Name && d:text:Age -t>").promptTags().getFirst();
+    assertEquals(
+        promptConfig.dialogConfig().title(),
+        PromptFactory.dialogTitleFor(withoutTitle, promptConfig));
+    var single = parser.parse("/x <d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Name", PromptFactory.dialogTitleFor(single, promptConfig));
+  }
+
+  @Test
   void createFromTagWithoutTitleFlagDoesNotWrap() {
     var tag = new PromptTag("<a:Why?>", "a", null, "Why?");
     var screen = factory.createFromTag(createPlayer(), tag);
