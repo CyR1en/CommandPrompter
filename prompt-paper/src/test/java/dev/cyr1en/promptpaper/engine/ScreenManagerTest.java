@@ -330,9 +330,8 @@ class ScreenManagerTest extends MockBukkitTest {
   /**
    * A compound tag that contains a title sub-row together with other input kinds is a legitimate
    * dialog configuration. The TITLE guard must not fire for compound tags, so the session proceeds
-   * normally (here it would try to open a Dialog screen; since MockBukkit lacks the Paper Dialog
-   * API it falls back to chat, which is still an active screen — enough to prove the guard was not
-   * triggered).
+   * normally (the test maps the {@code d} key to CHAT, so a chat screen opens, which is enough to
+   * prove the guard was not triggered).
    */
   @Test
   void compoundTagWithTitleFilterIsAllowedThrough() {
@@ -352,17 +351,13 @@ class ScreenManagerTest extends MockBukkitTest {
     screenManager = new ScreenManager(plugin, engine, factory, scheduler);
 
     var player = createPlayer();
-    // Compound: first sub-tag has filter=title, second has filter=text
-    try {
-      screenManager.startSession(player, "/cmd <d:title:Header && d:text:Enter value>");
-      // The guard must NOT have fired — session is still alive (screen is open)
-      assertTrue(
-          screenManager.hasActiveScreen(player),
-          "Compound TITLE tag should not be blocked by the non-compound guard");
-    } catch (NoClassDefFoundError e) {
-      // MockBukkit does not provide Paper's dialog registry classes.
-      assertNotNull(e.getMessage());
-    }
+    // Compound: first sub-tag has filter=title, second has filter=text. The "d" key is mapped to
+    // CHAT above, so no Paper dialog classes are needed.
+    screenManager.startSession(player, "/cmd <d:title:Header && d:text:Enter value>");
+    // The guard must NOT have fired — session is still alive (screen is open)
+    assertTrue(
+        screenManager.hasActiveScreen(player),
+        "Compound TITLE tag should not be blocked by the non-compound guard");
   }
 
   @Test
