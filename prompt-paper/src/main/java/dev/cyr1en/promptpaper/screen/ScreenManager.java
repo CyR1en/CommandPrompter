@@ -262,9 +262,15 @@ public class ScreenManager {
     activeScreens.put(uuid, screen);
     activeScreenAttempts.put(uuid, attemptToken);
     if (customHandle != null) {
-      providerToActivePlayers
-          .computeIfAbsent(customHandle.providerId(), k -> ConcurrentHashMap.newKeySet())
-          .add(uuid);
+      // Add and remove under the map's per-key lock, so a concurrent unlink cannot drop the set
+      // this player is being added to.
+      providerToActivePlayers.compute(
+          customHandle.providerId(),
+          (id, players) -> {
+            var set = players != null ? players : ConcurrentHashMap.<UUID>newKeySet();
+            set.add(uuid);
+            return set;
+          });
       if (!customHandle.isActive()) {
         unlinkActiveScreen(uuid);
         return false;
@@ -280,13 +286,12 @@ public class ScreenManager {
     var removedHandle = activeScreenHandles.remove(uuid);
     if (removedHandle != null) {
       if (removedHandle.providerId() != null) {
-        var players = providerToActivePlayers.get(removedHandle.providerId());
-        if (players != null) {
-          players.remove(uuid);
-          if (players.isEmpty()) {
-            providerToActivePlayers.remove(removedHandle.providerId(), players);
-          }
-        }
+        providerToActivePlayers.computeIfPresent(
+            removedHandle.providerId(),
+            (id, players) -> {
+              players.remove(uuid);
+              return players.isEmpty() ? null : players;
+            });
       }
       if (removedScreen == null) {
         removedScreen = removedHandle.screen();
