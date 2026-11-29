@@ -1564,7 +1564,9 @@ public class ScreenManager {
     if (screen instanceof AbstractWrapperPromptScreen wrapper) {
       screen = wrapper.wrapped;
     }
-    return screen instanceof ChatPromptScreen chatScreen ? chatScreen : null;
+    // A chat screen that is not open yet (a title wrapper still showing its title) does not take
+    // chat, so the player's messages reach chat normally until the prompt appears.
+    return screen instanceof ChatPromptScreen chatScreen && chatScreen.isOpen() ? chatScreen : null;
   }
 
   /** Cancels the active screen, timeout, and session for the player. */

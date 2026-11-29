@@ -64,4 +64,45 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
     assertEquals(List.of("myValue"), engine.getSession(player).orElseThrow().answers());
     assertTrue(manager.hasActiveScreen(player));
   }
+
+  @org.junit.jupiter.api.Test
+  void chatDuringATitleDelayIsNotTakenAsTheAnswer() {
+    when(promptConfig.getScreenMappings()).thenReturn(Map.of("", ScreenType.CHAT));
+    var player = createPlayer();
+    var engine = new PromptEngine(plugin, scheduler);
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            null,
+            scheduler,
+            (p, tag, context) ->
+                new TitleWrapperScreen(
+                    new ChatPromptScreen(
+                        plugin,
+                        p,
+                        new dev.cyr1en.promptpaper.preset.ChatPrompt(
+                            "chat",
+                            "inline-test",
+                            "Name?",
+                            new dev.cyr1en.promptpaper.preset.CancelBehavior(false, "", false, ""),
+                            true)),
+                    new TitleConfig("Welcome", "", 20),
+                    p,
+                    scheduler,
+                    plugin));
+
+    manager.startSession(player, "/cmd <first> <second>");
+    server.getScheduler().performTicks(2);
+
+    // The title is still showing: chat must reach chat normally, not be swallowed.
+    assertFalse(manager.hasChatScreen(player));
+    manager.handleChatInput(player, "hello everyone");
+    assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());
+
+    server.getScheduler().performTicks(20);
+    assertTrue(manager.hasChatScreen(player));
+    manager.handleChatInput(player, "Steve");
+    assertEquals(List.of("Steve"), engine.getSession(player).orElseThrow().answers());
+  }
 }
