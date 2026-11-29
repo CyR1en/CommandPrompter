@@ -58,6 +58,40 @@ class ApprovalWaitingPlayersTest extends ApprovalFlowTestBase {
   }
 
   @Test
+  @DisplayName("A reserved approver is told who reserved them, not that they have a prompt")
+  void reservedApproverIsToldWhoReservedThem() {
+    startTwoGateCommand();
+
+    var result = engine.interceptResult(bob, PROMPT_COMMAND);
+
+    assertEquals(InterceptResult.RejectedActiveSession.INSTANCE, result);
+    assertEquals(List.of("prompt.error.approval_reserved [initiator=Alice]"), messages(bob));
+  }
+
+  @Test
+  @DisplayName("The waiting initiator is told their command waits and how to withdraw it")
+  void waitingInitiatorIsToldToCancel() {
+    startTwoGateCommand();
+
+    var result = engine.interceptResult(alice, PROMPT_COMMAND);
+
+    assertEquals(InterceptResult.RejectedActiveSession.INSTANCE, result);
+    assertEquals(List.of("prompt.error.approval_waiting"), messages(alice));
+  }
+
+  @Test
+  @DisplayName("A real prompt session still gets the generic active-session message")
+  void promptSessionKeepsGenericMessage() {
+    PlayerMock dave = createPlayer("Dave");
+    assertTrue(engine.interceptResult(dave, PROMPT_COMMAND) instanceof InterceptResult.Started);
+    messages(dave);
+
+    engine.interceptResult(dave, PROMPT_COMMAND);
+
+    assertEquals(List.of("prompt.error.session_active"), messages(dave));
+  }
+
+  @Test
   @DisplayName("Cancel withdraws the initiator's waiting command and releases every reservation")
   void cancelWithdrawsWaitingCommand() {
     startTwoGateCommand();

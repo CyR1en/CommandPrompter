@@ -428,8 +428,13 @@ public class PromptEngine {
                   + player.getName()
                   + " already has an active session or execution, aborting new session");
       if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        // A waiting initiator or a reserved approver is told so; a prompt session stays generic.
+        var i18n = plugin.getConfigLoader().getI18n();
         player.sendMessage(
-            plugin.getConfigLoader().getI18n().get("prompt.error.session_active", player));
+            hasActiveSession(player)
+                ? i18n.get("prompt.error.session_active", player)
+                : dev.cyr1en.promptpaper.approval.ApprovalNotices.busyMessage(plugin, player)
+                    .orElseGet(() -> i18n.get("prompt.error.session_active", player)));
       }
       return recordLastResult(player, InterceptResult.RejectedActiveSession.INSTANCE);
     }
