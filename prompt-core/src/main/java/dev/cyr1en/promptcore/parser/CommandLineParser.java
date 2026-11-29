@@ -58,6 +58,10 @@ public class CommandLineParser {
   private static final Pattern TIMEOUT_FLAG = Pattern.compile("(?<!\\S)-timeout(?:\\S*)");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern GATE_KEYWORD =
+      Pattern.compile("gate\\s*[:@]", Pattern.CASE_INSENSITIVE);
+  private static final Pattern GATE_EXECUTOR_PREFIX =
+      Pattern.compile("@(?:console|player)\\s+", Pattern.CASE_INSENSITIVE);
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
@@ -246,40 +250,33 @@ public class CommandLineParser {
 
   private boolean isGateTag(String content) {
     if (content == null) return false;
-    if (content.startsWith("!gate:")
-        || content.startsWith("! gate:")
-        || content.startsWith("!gate@")
-        || content.startsWith("! gate@")
-        || content.startsWith("!gate :")
-        || content.startsWith("!gate\t")) {
+    if (content.startsWith("!gate\t")) {
       return true;
     }
-    if (content.startsWith("!!") && isGateKeyword(content.substring(2))) {
-      return true;
-    }
-    if (content.startsWith("!") && isDelayedOrTargetedGate(content)) {
-      return true;
-    }
-    return false;
+    return content.startsWith("!") && looksLikeGate(content);
   }
 
-  private static boolean isGateKeyword(String rest) {
-    var trimmed = rest.trim();
-    return trimmed.startsWith("gate:")
-        || trimmed.startsWith("gate@")
-        || trimmed.startsWith("gate :")
-        || trimmed.equals("gate")
-        || trimmed.startsWith("gate ");
-  }
-
-  private static boolean isDelayedOrTargetedGate(String content) {
-    if (content.matches("^!:\\d+\\s*gate(?:[:@].*|\\s*:.*)")) {
-      return true;
+  /**
+   * Whether a {@code !}-tag is evidently meant as an approval gate: after the {@code !}/{@code !!}
+   * marker, an optional {@code :N} delay and an optional executor prefix, the body starts with
+   * {@code gate:}, {@code gate@} or {@code gate :} in any case and spacing. Such a tag must never
+   * run as an ordinary post-command, so every spelling other than {@code <!gate:@id>} is rejected by
+   * {@link #parseGateTag}. A body such as {@code gate open} stays a post-command.
+   */
+  private static boolean looksLikeGate(String content) {
+    var body = (content.startsWith("!!") ? content.substring(2) : content.substring(1)).strip();
+    if (body.startsWith(":")) {
+      var end = 1;
+      while (end < body.length() && Character.isDigit(body.charAt(end))) {
+        end++;
+      }
+      body = body.substring(end).strip();
     }
-    if (content.matches("^!\\s*@(console|player)\\s+gate(?:[:@].*|\\s*:.*)")) {
-      return true;
+    var executor = GATE_EXECUTOR_PREFIX.matcher(body);
+    if (executor.lookingAt()) {
+      body = body.substring(executor.end());
     }
-    return false;
+    return GATE_KEYWORD.matcher(body).lookingAt();
   }
 
   private PreDispatchGateSpec parseGateTag(
