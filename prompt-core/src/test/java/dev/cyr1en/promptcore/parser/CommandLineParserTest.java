@@ -639,6 +639,18 @@ class CommandLineParserTest {
   }
 
   @Test
+  void nonPositiveTitleDurationIsRejected() {
+    for (var ticks : List.of("0", "-1")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> parser.parse("/kick <a:Reason -t:Main|Sub|" + ticks + ">"),
+          ticks);
+    }
+    assertEquals(
+        1, parser.parse("/kick <a:Reason -t:Main|Sub|1>").promptTags().get(0).title().ticks());
+  }
+
+  @Test
   void repeatedTitleFlagIsRejected() {
     for (var command :
         List.of(

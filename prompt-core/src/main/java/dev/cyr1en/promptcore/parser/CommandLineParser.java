@@ -1096,6 +1096,10 @@ public class CommandLineParser {
       } catch (NumberFormatException e) {
         LOG.fine("Title ticks not a valid integer");
       }
+      // The prompt opens through a delayed task, and the scheduler rejects delays below one tick.
+      if (ticks != null && ticks < 1) {
+        throw new IllegalArgumentException("Title duration must be at least 1 tick: " + ticks);
+      }
     }
     return new TitleConfig(main, sub, ticks);
   }
