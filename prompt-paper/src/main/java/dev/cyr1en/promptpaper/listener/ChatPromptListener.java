@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.listener;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import io.papermc.paper.event.player.AsyncChatEvent;
+import java.util.Locale;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -76,8 +77,13 @@ public class ChatPromptListener implements Listener {
   public EventPriority resolvePriority() {
     var configPriority = plugin.getConfigLoader().getPromptConfig().responseListenerPriority();
     try {
-      return EventPriority.valueOf(configPriority.trim().toUpperCase());
+      return EventPriority.valueOf(configPriority.trim().toUpperCase(Locale.ROOT));
     } catch (Exception e) {
+      var logger = plugin.getPluginLogger();
+      if (logger != null) {
+        logger.warn(
+            "Invalid TextPrompt.Response-Listener-Priority '%s', using LOWEST", configPriority);
+      }
       return EventPriority.LOWEST;
     }
   }

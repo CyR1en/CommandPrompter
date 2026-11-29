@@ -65,6 +65,20 @@ class ChatPromptListenerTest extends MockBukkitTest {
   }
 
   @Test
+  void lowercasePriorityParsesUnderTurkishLocale() {
+    var previous = java.util.Locale.getDefault();
+    try {
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+      when(promptConfig.responseListenerPriority()).thenReturn("highest");
+      assertEquals(EventPriority.HIGHEST, listener.resolvePriority());
+      when(promptConfig.responseListenerPriority()).thenReturn("monitor");
+      assertEquals(EventPriority.MONITOR, listener.resolvePriority());
+    } finally {
+      java.util.Locale.setDefault(previous);
+    }
+  }
+
+  @Test
   void chatAnswerIsForwardedAsTypedWithoutMiniMessageEscaping() {
     when(screenManager.hasChatScreen(any())).thenReturn(true);
     var player = createPlayer();
