@@ -53,8 +53,6 @@ public class CommandLineParser {
   private static final Pattern STR_FLAG = Pattern.compile("(?<!\\S)-str(?!\\S)");
   private static final Pattern ALLOW_ARGS_FLAG =
       Pattern.compile("(?<!\\S)-" + PromptTag.ALLOW_ARGS_FLAG + "(?!\\S)");
-  private static final Pattern TITLE_FLAG =
-      Pattern.compile("(?<!\\S)-t(?:\\b|(?=:))(?::(?:[^\"\\s]+|\"[^\"]*\")*)?");
   // The flag name must end after "timeout" so that custom flags such as -timeout_mode are left
   // alone; malformed uses of the exact name (-timeout, -timeout=10) are still matched and rejected.
   private static final Pattern TIMEOUT_FLAG =
@@ -62,6 +60,7 @@ public class CommandLineParser {
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
   private static final String DISPLAY_ESCAPABLE = "&";
+  private static final String VALUE_ESCAPABLE = "\"|";
   private static final Pattern GATE_KEYWORD =
       Pattern.compile("gate\\s*[:@]", Pattern.CASE_INSENSITIVE);
   private static final Pattern GATE_EXECUTOR_PREFIX =
@@ -69,6 +68,7 @@ public class CommandLineParser {
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
+  private final Pattern titleFlag;
   private final AtomicBoolean trailingKindWarningLogged = new AtomicBoolean();
 
   /** Maximum allowed prompt tags in a single command. */
@@ -133,6 +133,19 @@ public class CommandLineParser {
   public CommandLineParser(ParserConfig config, TagFilter tagFilter) {
     this.config = config;
     this.tagFilter = tagFilter;
+    this.titleFlag = titleFlagPattern(config.escape());
+  }
+
+  /**
+   * The title flag: a bare {@code -t} ending at whitespace or the end of the content, or {@code
+   * -t:} followed by unquoted and quoted parameter text. Inside the value the configured escape and
+   * a backslash before a quote are escapes, so an escaped quote never ends a quoted part.
+   */
+  private static Pattern titleFlagPattern(String escape) {
+    var esc = Pattern.quote(escape);
+    var unquoted = "(?:" + esc + "\\S|\\\\\"|[^\"\\s])++";
+    var quoted = "\"(?:" + esc + ".|\\\\.|[^\"\\\\])*\"";
+    return Pattern.compile("(?<!\\S)-t(?:(?!\\S)|:(?:" + unquoted + "|" + quoted + ")*+)");
   }
 
   /** Returns the {@link ParserConfig} used by this parser. */
@@ -1057,7 +1070,7 @@ public class CommandLineParser {
    * {@code sub} and {@code ticks}; an empty {@code main} is preserved as an empty string.
    */
   TitleConfig extractTitle(String content) {
-    var matches = flagMatches(TITLE_FLAG, content);
+    var matches = flagMatches(titleFlag, content);
     if (matches.isEmpty()) return null;
     var matched = matches.getFirst().group();
     if (matched.equals("-t")) {
@@ -1066,11 +1079,11 @@ public class CommandLineParser {
     var params = matched.substring(3);
     var parts = splitTitleParams(params);
     // main title
-    var main = unquote(parts.get(0));
+    var main = unescapeValue(unquote(parts.get(0)));
     // sub title
     String sub = null;
     if (parts.size() > 1 && !parts.get(1).isEmpty()) {
-      sub = unquote(parts.get(1));
+      sub = unescapeValue(unquote(parts.get(1)));
     }
     // ticks
     Integer ticks = null;
@@ -1090,18 +1103,24 @@ public class CommandLineParser {
    */
   String stripTitleFlag(String content, TitleConfig title) {
     if (title == null) return content;
-    return stripFlags(TITLE_FLAG, content, true);
+    return stripFlags(titleFlag, content, true);
   }
 
   /**
-   * Splits the title parameter string by {@code |}, respecting double-quoted segments so that a
-   * pipe inside quotes is not treated as a delimiter.
+   * Splits the title parameter string by {@code |}, respecting double-quoted segments and escapes
+   * so that a quoted or escaped pipe is not treated as a delimiter.
    */
-  private static List<String> splitTitleParams(String s) {
+  private List<String> splitTitleParams(String s) {
     var parts = new ArrayList<String>();
     var current = new StringBuilder();
     var inQuotes = false;
     for (var i = 0; i < s.length(); i++) {
+      var escapeLength = escapeLength(s, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        current.append(s, i, i + escapeLength);
+        i += escapeLength - 1;
+        continue;
+      }
       var c = s.charAt(i);
       if (c == '"') {
         inQuotes = !inQuotes;
@@ -1232,6 +1251,15 @@ public class CommandLineParser {
    */
   private String unescapeDisplay(String input) {
     return unescape(input, config, false, DISPLAY_ESCAPABLE);
+  }
+
+  /**
+   * Unescapes a flag value: the delimiters and the escape itself, plus an escaped quote or pipe. A
+   * backslash before a quote is an escaped quote whatever the configured escape is.
+   */
+  private String unescapeValue(String input) {
+    var unescaped = unescape(input, config, false, VALUE_ESCAPABLE);
+    return config.escape().equals("\\") ? unescaped : unescaped.replace("\\\"", "\"");
   }
 
   private static String unescape(

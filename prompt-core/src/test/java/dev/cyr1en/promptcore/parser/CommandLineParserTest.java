@@ -620,6 +620,32 @@ class CommandLineParserTest {
   }
 
   @Test
+  void titleFlagKeepsEscapedQuotesInsideQuotedParts() {
+    var tag =
+        parser
+            .parse("/kick <a:Pick shoes -t:\"Size 12\\\" shoes\"|Subtitle|45>")
+            .promptTags()
+            .get(0);
+    assertEquals(new TitleConfig("Size 12\" shoes", "Subtitle", 45), tag.title());
+    assertEquals("Pick shoes", tag.displayText());
+
+    var confirm =
+        parser
+            .parse("/kick <c:Continue? | Yes | No -t:\"Size 12\\\" shoes\"|Subtitle|45>")
+            .promptTags()
+            .get(0);
+    assertEquals("Size 12\" shoes", confirm.title().main());
+    assertEquals("No", ConfirmationGrammar.parse(confirm).cancelLabel());
+  }
+
+  @Test
+  void bareTitleFlagMustEndAtWhitespace() {
+    var tag = parser.parse("/kick <a:Choose a -t-shirt size>").promptTags().get(0);
+    assertNull(tag.title());
+    assertEquals("Choose a -t-shirt size", tag.displayText());
+  }
+
+  @Test
   void titleFlagStrippedFromDisplayText() {
     var result = parser.parse("/kick <a:Why? -t:\"Main\"|Sub|70>");
     var tag = result.promptTags().get(0);
