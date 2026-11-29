@@ -1135,6 +1135,38 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(1, resultCount.get());
   }
 
+  /** An item whose serialized form exceeds the 64 KiB fingerprint limit. */
+  private static ItemStack oversizedItem() {
+    var item = new ItemStack(Material.PAPER);
+    var meta = item.getItemMeta();
+    var lore = new ArrayList<net.kyori.adventure.text.Component>();
+    for (int i = 0; i < 100; i++) lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    meta.lore(lore);
+    item.setItemMeta(meta);
+    return item;
+  }
+
+  @Test
+  @DisplayName("An oversized held item in HAND mode reports an open failure and cleans up")
+  void testOversizedHandItemReportsOpenFailure() {
+    player.getInventory().setItemInMainHand(oversizedItem());
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    var prompt =
+        new ItemPrompt(
+            "item", "hand-big", "Pick hand", ItemSource.HAND, ItemOutputFormat.KEY, null, null, false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.onOpenFailure(failureRef::set);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.item.snapshot.OversizedItemException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
   // =========================================================================
   // Stale Replacement Screen Protection & Open Failure Reporting
   // =========================================================================
