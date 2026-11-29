@@ -388,6 +388,57 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
   }
 
   @Test
+  void cancelledInventoryOpenFallsBackToTheNextView() {
+    var blocker =
+        new org.bukkit.event.Listener() {
+          @org.bukkit.event.EventHandler
+          public void onOpen(org.bukkit.event.inventory.InventoryOpenEvent event) {
+            event.setCancelled(true);
+          }
+        };
+    server.getPluginManager().registerEvents(blocker, plugin);
+    var fallbackOpened = new AtomicInteger();
+    var fallback =
+        new ConfirmationView() {
+          private boolean open;
+
+          @Override
+          public void open(java.util.function.Consumer<ConfirmationOutcome> callback) {
+            open = true;
+            fallbackOpened.incrementAndGet();
+          }
+
+          @Override
+          public void close() {
+            open = false;
+          }
+
+          @Override
+          public boolean isOpen() {
+            return open;
+          }
+
+          @Override
+          public void onOpenFailure(java.util.function.Consumer<Throwable> failureCallback) {}
+        };
+    var screen = new ConfirmationPromptScreen(List.of(view, fallback));
+    var openFailure = new AtomicReference<Throwable>();
+    screen.onOpenFailure(openFailure::set);
+    try {
+      screen.open();
+      server.getScheduler().performOneTick();
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(blocker);
+    }
+
+    assertFalse(view.isOpen());
+    assertFalse(view.isListenerRegistered());
+    assertEquals(1, fallbackOpened.get(), "the next view in the chain must open");
+    assertSame(fallback, screen.activeView().orElseThrow());
+    assertNull(openFailure.get());
+  }
+
+  @Test
   void repeatedCloseIsIdempotent() {
     assertFalse(view.isOpen());
     view.close();

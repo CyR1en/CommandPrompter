@@ -107,12 +107,25 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
           .run(
               plugin,
               task -> {
+                Throwable failure = null;
                 synchronized (this) {
                   if (!open) return;
-                  player.openInventory(inventory);
+                  try {
+                    // Paper returns null when another plugin cancels the open.
+                    var opened = player.openInventory(inventory);
+                    if (opened == null || !inventory.equals(opened.getTopInventory())) {
+                      failure = new IllegalStateException("Inventory opening was cancelled");
+                    }
+                  } catch (Throwable t) {
+                    failure = t;
+                  }
                 }
+                if (failure != null) failDeferredOpen(failure);
               },
-              null);
+              () ->
+                  failDeferredOpen(
+                      new IllegalStateException(
+                          "Entity scheduler retired before the confirmation GUI could be opened")));
 
     } catch (Throwable t) {
       this.open = false;
@@ -125,6 +138,19 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
         throw new RuntimeException(t);
       }
     }
+  }
+
+  /** Reports a failed deferred open so the coordinator can fall back to the next view. */
+  private void failDeferredOpen(Throwable failure) {
+    Consumer<Throwable> failureCb;
+    synchronized (this) {
+      if (!open) return;
+      this.open = false;
+      this.callback = null;
+      unregisterListener();
+      failureCb = this.failureCallback;
+    }
+    if (failureCb != null) failureCb.accept(failure);
   }
 
   @Override
