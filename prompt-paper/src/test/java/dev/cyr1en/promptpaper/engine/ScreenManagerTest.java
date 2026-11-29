@@ -208,6 +208,29 @@ class ScreenManagerTest extends MockBukkitTest {
     assertEquals(sanitize ? List.of("42") : List.of(), session.answers());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"\uFF16\uFF14", "\u0664\u0662", "+5", "1_000", "2147483648"})
+  void integerValidationRejectsWhatCommandParsersCannotRead(String answer) {
+    var player = createPlayer();
+    screenManager.startSession(player, "/give <Amount -int> <Next>");
+
+    screenManager.handleChatInput(player, answer);
+
+    assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());
+    verify(i18n).get(eq("validation.invalid_integer"), same(player));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"64", "-12", "0"})
+  void integerValidationAcceptsAsciiIntegers(String answer) {
+    var player = createPlayer();
+    screenManager.startSession(player, "/give <Amount -int> <Next>");
+
+    screenManager.handleChatInput(player, answer);
+
+    assertEquals(List.of(answer), engine.getSession(player).orElseThrow().answers());
+  }
+
   @Test
   void handleChatInputWithoutChatScreenIsNoop() {
     var player = createPlayer();

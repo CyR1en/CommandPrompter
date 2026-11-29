@@ -108,6 +108,8 @@ public class ScreenManager {
   private volatile ExecutionCoordinator executionCoordinator;
   private static final java.util.regex.Pattern C0_CONTROLS =
       java.util.regex.Pattern.compile("[\\u0000-\\u001F\\u007F]");
+  private static final java.util.regex.Pattern ASCII_INTEGER =
+      java.util.regex.Pattern.compile("-?[0-9]+");
   private static final java.util.regex.Pattern LINE_BREAKS =
       java.util.regex.Pattern.compile("\\r\\n|[\\r\\n]");
 
@@ -1461,6 +1463,9 @@ public class ScreenManager {
     switch (tag.type()) {
       case INTEGER -> {
         try {
+          // parseInt also accepts '+' and non-ASCII digits, which the answer is then dispatched
+          // with and command parsers reject.
+          if (!ASCII_INTEGER.matcher(answer).matches()) throw new NumberFormatException(answer);
           Integer.parseInt(answer);
         } catch (NumberFormatException e) {
           plugin.getPluginLogger().debug("Integer validation failed for " + player.getName());
