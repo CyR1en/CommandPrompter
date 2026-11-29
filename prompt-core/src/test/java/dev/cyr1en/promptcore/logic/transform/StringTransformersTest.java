@@ -66,6 +66,17 @@ class StringTransformersTest {
   }
 
   @Test
+  void capitalizeTransformer_titleCasesTheFirstCodePoint() {
+    CapitalizeTransformer cap = CapitalizeTransformer.INSTANCE;
+
+    assertEquals("Sstraße", cap.transform("ßtraße", MathMode.LEGACY).value());
+    assertEquals("Fish", cap.transform("\uFB01sh", MathMode.LEGACY).value());
+    assertEquals("\u01C5ungla", cap.transform("\u01C6ungla", MathMode.LEGACY).value());
+    assertEquals("\u01C5ungla", cap.transform("\u01C4UNGLA", MathMode.LEGACY).value());
+    assertEquals("Élan", cap.transform("élan", MathMode.LEGACY).value());
+  }
+
+  @Test
   void trimTransformer_stripsWhitespace() {
     TrimTransformer trim = TrimTransformer.INSTANCE;
 
