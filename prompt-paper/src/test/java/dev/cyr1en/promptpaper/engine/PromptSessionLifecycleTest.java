@@ -108,12 +108,16 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
               }
             });
 
+    when(config.promptTimeout()).thenReturn(1);
     screenManager.startSession(player, "/cmd <test> <!!audit cancelled>");
     assertTrue(engine.hasActiveSession(player));
 
-    // Trigger concurrent timeout teardown and manual cancel
+    // Let the timeout fire, then race a manual cancel and a late answer against it.
+    performTicks(25);
+    assertFalse(engine.hasActiveSession(player), "the timeout must have torn the session down");
     screenManager.cancelAll(player, false);
-    screenManager.cancelAll(player, false);
+    screenManager.handleChatInput(player, "late answer");
+    performTicks(5);
 
     assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmDispatches.get(), "Cancel PCM must be dispatched exactly once");
