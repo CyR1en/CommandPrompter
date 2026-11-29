@@ -42,8 +42,7 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
   public void open() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
     var parts = displayText.split("\\{br\\}");
-    var usesDefaultLines =
-        !signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty();
+    var usesDefaultLines = !signPrompt.inline() && !signPrompt.defaultLines().isEmpty();
     // A preset's default lines replace the prompt parts on the sign, so their labels are not shown
     // and the result must not be read as labelled fields.
     this.labelCount =
@@ -232,7 +231,7 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
         return;
       }
       processed = String.join(" ", parts);
-    } else if (!signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty()) {
+    } else if (!signPrompt.inline() && !signPrompt.defaultLines().isEmpty()) {
       processed = joinAnswerLines(lines, 0, lines.length);
     } else {
       if (lines.length < 4) {

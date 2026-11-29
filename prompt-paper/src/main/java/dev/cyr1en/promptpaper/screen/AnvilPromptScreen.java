@@ -134,7 +134,7 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
   Map<String, String> buildConfig(PromptConfig cfg) {
     var config = new HashMap<String, String>();
 
-    boolean isPreset = !anvilPrompt.id().startsWith("inline-");
+    boolean isPreset = !anvilPrompt.inline();
     boolean bedrockPlayer = BedrockUtil.isBedrockPlayer(player);
     boolean patchedAnvil =
         plugin.getHookContainer() != null

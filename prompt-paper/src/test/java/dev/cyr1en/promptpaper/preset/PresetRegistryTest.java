@@ -641,11 +641,12 @@ class PresetRegistryTest extends MockBukkitTest {
     } finally {
       logger.removeHandler(handler);
     }
-    assertEquals(4, warnings.size(), warnings.toString());
+    assertEquals(3, warnings.size(), warnings.toString());
     assertTrue(warnings.stream().anyMatch(w -> w.contains("'staff reason'")));
     assertTrue(warnings.stream().anyMatch(w -> w.contains("' lead'")));
     assertTrue(warnings.stream().anyMatch(w -> w.contains("'post\tid'")));
-    assertTrue(warnings.stream().anyMatch(w -> w.contains("'inline-reason'")));
+    // An id that starts with inline- is an ordinary preset id.
+    assertTrue(warnings.stream().noneMatch(w -> w.contains("'inline-reason'")));
   }
 
   @Test

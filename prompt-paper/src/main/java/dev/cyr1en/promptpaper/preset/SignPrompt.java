@@ -26,8 +26,21 @@ public record SignPrompt(
     @SerializedName("default_lines") List<String> defaultLines,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public SignPrompt(
+      String type,
+      String id,
+      String promptText,
+      List<String> defaultLines,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(type, id, promptText, defaultLines, sanitize, titleDisplay, behavior, false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public SignPrompt(
       String type,

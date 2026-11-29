@@ -32,8 +32,22 @@ public record DialogPrompt(
     @SerializedName("dialog_type") DialogTypeConfig dialogType,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public DialogPrompt(
+      String type,
+      String id,
+      String title,
+      DialogBaseConfig base,
+      DialogTypeConfig dialogType,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(type, id, title, base, dialogType, sanitize, titleDisplay, behavior, false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public DialogPrompt(
       String type,

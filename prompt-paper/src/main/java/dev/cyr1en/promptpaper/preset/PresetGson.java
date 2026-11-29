@@ -132,6 +132,20 @@ public final class PresetGson {
         .registerTypeAdapter(
             ConditionalPostCommandDefinition.class,
             new ConditionalPostCommandDefinitionDeserializer(effectiveSyntax))
+        // Whether a definition came from an inline tag is never read from or written to JSON.
+        .setExclusionStrategies(
+            new com.google.gson.ExclusionStrategy() {
+              @Override
+              public boolean shouldSkipField(com.google.gson.FieldAttributes field) {
+                return field.getName().equals("inline")
+                    && PromptDefinition.class.isAssignableFrom(field.getDeclaringClass());
+              }
+
+              @Override
+              public boolean shouldSkipClass(Class<?> type) {
+                return false;
+              }
+            })
         .setPrettyPrinting()
         .disableHtmlEscaping()
         .create();

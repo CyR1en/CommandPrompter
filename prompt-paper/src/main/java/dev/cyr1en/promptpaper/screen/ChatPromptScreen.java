@@ -47,7 +47,7 @@ public class ChatPromptScreen implements InputScreen {
     String cancelMsg = promptConfig.textCancelMessage();
     String hoverMsg = promptConfig.textCancelHoverMessage();
 
-    if (chatPrompt.cancel() != null && !chatPrompt.id().startsWith("inline-")) {
+    if (chatPrompt.cancel() != null && !chatPrompt.inline()) {
       sendCancel = chatPrompt.cancel().send();
       isClickable = chatPrompt.cancel().clickable();
       if (chatPrompt.cancel().message() != null && !chatPrompt.cancel().message().isBlank()) {

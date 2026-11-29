@@ -14,7 +14,6 @@ import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
-import dev.cyr1en.promptpaper.factory.InlineTagMapper;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -644,15 +643,6 @@ public class PresetRegistry {
   private void warnUnusableIds(PresetSnapshot prepared) {
     for (var id : prepared.getPromptIds()) {
       warnIfUnreferenceable("prompt", id);
-      if (id.startsWith(InlineTagMapper.INLINE_ID_PREFIX)) {
-        warn(
-            "Prompt preset id '"
-                + id
-                + "' starts with the reserved prefix '"
-                + InlineTagMapper.INLINE_ID_PREFIX
-                + "'; it is treated as an inline prompt and its presentation settings are"
-                + " ignored. Rename it.");
-      }
     }
     for (var id : prepared.getPostCommandIds()) {
       warnIfUnreferenceable("post-command", id);

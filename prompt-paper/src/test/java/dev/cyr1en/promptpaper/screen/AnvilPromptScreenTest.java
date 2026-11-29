@@ -72,7 +72,7 @@ class AnvilPromptScreenTest extends MockBukkitTest {
         for (String text :
             List.of("", "BLANK", "blank", "Blank", " BLANK", "BLANK ", " ", "&aText")) {
           when(promptConfig.promptMessage()).thenReturn(text);
-          var inline = testScreen("inline-test", "Ignored", sanitize);
+          var inline = testScreen("inline-test", "Ignored", sanitize, true);
           var inlineConfig = inline.buildConfig(promptConfig);
           assertEquals(
               "BLANK".equals(text) ? "" : text.isEmpty() ? "Ignored" : text,
@@ -104,13 +104,17 @@ class AnvilPromptScreenTest extends MockBukkitTest {
   }
 
   private AnvilPromptScreen testScreen(String id, String text, boolean sanitize) {
+    return testScreen(id, text, sanitize, false);
+  }
+
+  private AnvilPromptScreen testScreen(String id, String text, boolean sanitize, boolean inline) {
     var button =
         new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Not initial text", "PAPER", "", 0);
     return new AnvilPromptScreen(
         plugin,
         createPlayer(),
         new dev.cyr1en.promptpaper.preset.AnvilPrompt(
-            "anvil", id, "&aPreset Title", text, button, button, sanitize),
+            "anvil", id, "&aPreset Title", text, button, button, sanitize, null, null, inline),
         emptyProviders);
   }
 
@@ -520,6 +524,19 @@ class AnvilPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void aPresetWhoseIdStartsWithInlineKeepsItsPresentation() {
+    when(promptConfig.enableTitle()).thenReturn(false);
+    when(promptConfig.customTitle()).thenReturn("&cConfig Title");
+    when(promptConfig.promptMessage()).thenReturn("Config Prompt");
+
+    var config = testScreen("inline-looking", "Preset text", true).buildConfig(promptConfig);
+
+    assertEquals("Preset text", config.get("promptMessage"));
+    assertEquals("true", config.get("enableTitle"));
+    assertEquals("&aPreset Title", config.get("customTitle"));
+  }
+
+  @Test
   void buildConfigInlineUsesPromptConfigDefaults() {
     var player = createPlayer();
     when(promptConfig.enableTitle()).thenReturn(false);
@@ -540,6 +557,9 @@ class AnvilPromptScreenTest extends MockBukkitTest {
             "Enter:",
             new dev.cyr1en.promptpaper.preset.AnvilButton(true, "", "PAPER", "", 0),
             new dev.cyr1en.promptpaper.preset.AnvilButton(true, "", "PAPER", "", 0),
+            true,
+            null,
+            null,
             true);
 
     var screen = new AnvilPromptScreen(plugin, player, inlinePreset, emptyProviders);

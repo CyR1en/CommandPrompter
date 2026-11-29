@@ -27,8 +27,33 @@ public record AnvilPrompt(
     @SerializedName("right_button") AnvilButton rightButton,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public AnvilPrompt(
+      String type,
+      String id,
+      String title,
+      String promptText,
+      AnvilButton leftButton,
+      AnvilButton rightButton,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(
+        type,
+        id,
+        title,
+        promptText,
+        leftButton,
+        rightButton,
+        sanitize,
+        titleDisplay,
+        behavior,
+        false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public AnvilPrompt(
       String type,

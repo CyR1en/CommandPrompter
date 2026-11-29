@@ -43,6 +43,23 @@ class InlinePresetConversionTest {
   }
 
   @Test
+  void onlyTheRuntimeConversionIsMarkedInlineAndJsonNeverCarriesTheMark() {
+    var tag = PARSER.parse("<a:Name>").promptTags().getFirst();
+    var runtime = InlineTagMapper.toPromptDefinition(tag, MAPPINGS);
+    var saved =
+        InlineTagMapper.toPromptDefinition(
+            tag, MAPPINGS, "saved", DialogConfig.legacy("T", "C", "Y", "X", "N"));
+
+    assertTrue(runtime.inline());
+    assertFalse(saved.inline());
+    var gson = PresetGson.presetGson();
+    var json = gson.toJsonTree(runtime).getAsJsonObject();
+    assertFalse(json.has("inline"), json.toString());
+    json.addProperty("inline", true);
+    assertFalse(gson.fromJson(json, PromptDefinition.class).inline());
+  }
+
+  @Test
   void everyBuiltInTypeRoundTripsThroughJson() {
     for (var entry :
         Map.of(

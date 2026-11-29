@@ -48,4 +48,12 @@ public sealed interface PromptDefinition
    * opening the underlying prompt. {@code null} when no title wrapper is requested.
    */
   TitleConfig titleDisplay();
+
+  /**
+   * Whether this definition was built from an inline prompt tag rather than defined as a preset.
+   * Only {@code InlineTagMapper} sets it; it is never read from or written to {@code presets.json}.
+   * An inline definition carries no presentation of its own, so screens use the configured defaults
+   * for it.
+   */
+  boolean inline();
 }

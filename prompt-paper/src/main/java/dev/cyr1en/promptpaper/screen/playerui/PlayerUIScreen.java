@@ -373,7 +373,7 @@ public class PlayerUIScreen implements InputScreen {
     var control = new StaticPane(9, 1);
     var placed = new HashMap<Integer, PlacedControl>();
 
-    boolean isPreset = puiPrompt != null && !puiPrompt.id().startsWith("inline-");
+    boolean isPreset = puiPrompt != null && !puiPrompt.inline();
 
     if (isPreset && puiPrompt.previousButton() != null) {
       var btn = puiPrompt.previousButton();
