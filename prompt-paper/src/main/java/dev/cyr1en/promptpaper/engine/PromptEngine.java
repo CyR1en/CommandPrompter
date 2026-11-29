@@ -25,7 +25,6 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
-import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import java.util.ArrayList;
@@ -542,24 +541,13 @@ public class PromptEngine {
                 tag -> {
                   if (!tag.isPreset()) return tag;
                   // Fail-fast above already rejected unknown ids; fall back defensively.
-                  var sanitize =
-                      (snapshot != null && snapshot.getPrompt(tag.displayText()).isPresent())
-                          ? snapshot
-                              .getPrompt(tag.displayText())
-                              .map(PromptDefinition::sanitize)
-                              .orElse(tag.sanitize())
-                          : (registry != null
-                              ? registry
-                                  .getPrompt(tag.displayText())
-                                  .map(PromptDefinition::sanitize)
-                                  .orElse(tag.sanitize())
-                              : tag.sanitize());
                   var definition =
                       snapshot != null
                           ? snapshot.getPrompt(tag.displayText()).orElse(null)
                           : registry != null
                               ? registry.getPrompt(tag.displayText()).orElse(null)
                               : null;
+                  var sanitize = definition != null ? definition.sanitize() : tag.sanitize();
                   var timeout = definition != null ? definition.timeout() : null;
                   return definition != null && definition.behavior() != null
                       ? definition.behavior().apply(tag, sanitize, timeout)
@@ -1089,19 +1077,16 @@ public class PromptEngine {
           .map(PromptTag::displayText)
           .toList();
     }
+    // The session is built from the captured snapshot, so the live registry is consulted only when
+    // there is no snapshot.
     return parsed.promptTags().stream()
         .filter(PromptTag::isPreset)
         .map(PromptTag::displayText)
         .filter(
-            id -> {
-              if (snapshot != null && snapshot.getPrompt(id).isPresent()) {
-                return false;
-              }
-              if (registry != null && registry.getPrompt(id).isPresent()) {
-                return false;
-              }
-              return true;
-            })
+            id ->
+                snapshot != null
+                    ? snapshot.getPrompt(id).isEmpty()
+                    : registry.getPrompt(id).isEmpty())
         .toList();
   }
 

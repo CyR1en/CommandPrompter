@@ -546,4 +546,38 @@ class PromptEngineFailFastTest extends MockBukkitTest {
       assertTrue(summary.length() <= 256, "Summary length must be <= 256: " + summary.length());
     }
   }
+
+  @Test
+  void presetMissingFromTheCapturedSnapshotFailsClosedEvenWhenTheLiveRegistryHasIt() {
+    // The session is built from the captured snapshot, so a preset that only the live registry
+    // knows about (a concurrent edit) must be rejected up front, not fail when the screen opens.
+    var chat =
+        new ChatPrompt("chat", "reason", "Why?", new CancelBehavior(false, "", false, ""), true);
+    when(registry.getSnapshot()).thenReturn(PresetSnapshot.empty());
+    when(registry.getPrompt("reason")).thenReturn(Optional.of(chat));
+    var player = createPlayer();
+
+    var result = engine.interceptResult(player, "/cmd <@reason>");
+
+    assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
+    assertFalse(engine.hasActiveSession(player));
+    verify(i18n).get(eq("command.error.missing_preset"), same(player));
+  }
+
+  @Test
+  void presetPresentInTheCapturedSnapshotUsesTheSnapshotDefinition() {
+    var snapshotChat =
+        new ChatPrompt("chat", "reason", "Why?", new CancelBehavior(false, "", false, ""), false);
+    var liveChat =
+        new ChatPrompt("chat", "reason", "Why?", new CancelBehavior(false, "", false, ""), true);
+    when(registry.getSnapshot())
+        .thenReturn(
+            new PresetSnapshot(Map.of("reason", snapshotChat), Map.of(), Map.of(), Map.of()));
+    when(registry.getPrompt("reason")).thenReturn(Optional.of(liveChat));
+    var player = createPlayer();
+
+    assertTrue(engine.intercept(player, "/cmd <@reason>").isPresent());
+    var tag = engine.getSession(player).orElseThrow().currentPrompt().orElseThrow();
+    assertFalse(tag.sanitize(), "the snapshot definition, not the live registry, is authoritative");
+  }
 }
