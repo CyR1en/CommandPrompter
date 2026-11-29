@@ -144,11 +144,10 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
-  void reservedInlinePrefixIsRejected() throws Exception {
-    var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
-    assertEquals(0, run("add inline-reason <text>"));
-    assertArrayEquals(bytes, Files.readAllBytes(registry.getPromptsFile().toPath()));
-    assertTrue(registry.getPromptIds().isEmpty());
+  void anInlinePrefixedIdIsAnOrdinaryPresetId() throws Exception {
+    assertEquals(1, run("add inline-reason <text>"));
+    registry.reload();
+    assertFalse(registry.getPrompt("inline-reason").orElseThrow().inline());
   }
 
   @Test
