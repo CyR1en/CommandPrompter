@@ -797,7 +797,7 @@ public record PromptConfig(
     if (jsExpr != null && !jsExpr.isBlank()) return true;
     var regex = findIVRegexCheckInConfig(alias);
     if (regex != null && !regex.isBlank()) return true;
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
+    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
     return isPlayer;
   }
 
@@ -835,7 +835,7 @@ public record PromptConfig(
     if (regex != null && !regex.isBlank())
       list.add(new RegexValidator(alias, Pattern.compile(regex), getIVErrMessage(alias), player));
 
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
+    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
     if (isPlayer)
       list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player, plugin));
 

@@ -137,6 +137,38 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void onlinePlayerFlagAcceptsEveryYamlSpellingOfTrue() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n"
+            + "  Target:\n    Alias: target\n    Online-Player: yes\n"
+            + "  Staff:\n    Alias: staff\n    Online-Player: on\n    Regex: '^[A-Za-z_]+$'\n"
+            + "  Plain:\n    Alias: plain\n    Online-Player: no\n    Regex: '^x$'\n"
+            + "  Quoted:\n    Alias: quoted\n    Online-Player: \"true\"\n",
+        StandardCharsets.UTF_8);
+    loader.reload();
+    var config = loader.getPromptConfig();
+
+    // A validator whose only check is the flag must still resolve.
+    assertTrue(config.hasValidator("target"));
+    assertTrue(
+        config.getInputValidator("target", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
+    // With a regex next to it, both checks apply.
+    assertTrue(
+        config.getInputValidator("staff", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.CompoundedValidator);
+    assertTrue(
+        config.getInputValidator("plain", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.RegexValidator);
+    assertTrue(
+        config.getInputValidator("quoted", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
+  }
+
+  @Test
   void duplicateValidatorAliasIsRejectedNamingBothSections() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);

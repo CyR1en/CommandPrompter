@@ -25,6 +25,26 @@ public interface AliasedSection {
     return "";
   }
 
+  /**
+   * Returns the boolean {@code query} flag from the one subsection of {@code section} whose {@code
+   * key} equals {@code keyVal}. It reads the typed value, so every YAML spelling of true ({@code
+   * true}, {@code yes}, {@code on}) counts; a text value counts only when it reads {@code true}. A
+   * missing flag or subsection is {@code false}.
+   */
+  default boolean getInputValidationFlag(String section, String key, String keyVal, String query) {
+    var raw = rawConfig();
+    for (var k : raw.getKeys(section)) {
+      String subPath = YamlDocument.path(section, k);
+      if (!raw.getKeys(subPath).contains(key)) continue;
+      if (keyVal.equals(raw.getString(subPath + "." + key))) {
+        var flagPath = subPath + "." + query;
+        if (raw.get(flagPath) instanceof Boolean flag) return flag;
+        return Boolean.parseBoolean(raw.getString(flagPath));
+      }
+    }
+    return false;
+  }
+
   default String asserted(
       YamlDocument doc, String basePath, String key, String keyVal, String query) {
     Set<String> keys = doc.getKeys(basePath);
