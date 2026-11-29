@@ -77,7 +77,8 @@
       "id": "log_reason",
       "command": "discord broadcast {player} punished {input:1} for: {input:2}",
       "execution_policy": "on_complete",
-      "execute_as": "console"
+      "execute_as": "console",
+      "allow_args": true
     },
     {
       "id": "refund_fee",

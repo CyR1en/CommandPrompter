@@ -19,6 +19,7 @@ import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
+import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
@@ -1114,7 +1115,7 @@ public class ScreenManager {
       return;
     }
 
-    var cleanAnswer = validateAnswer(player, result.answer(), tag);
+    var cleanAnswer = validateAnswer(player, result.answer(), tag, nextAnswerIndex(player));
     if (cleanAnswer == null) {
       plugin.getPluginLogger().debug("Validation failed for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
@@ -1510,8 +1511,9 @@ public class ScreenManager {
       return;
     }
     var answers = new ArrayList<String>(expected);
+    int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
-      var answer = validateAnswer(player, rawAnswer, tag);
+      var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
       if (answer == null) {
         reshowAfterRejectedAnswer(player, tag);
         return;
@@ -1601,8 +1603,17 @@ public class ScreenManager {
     return dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding.decode(payload, expected);
   }
 
-  /** Returns the normalized answer when valid, or null when rejected. */
-  private String validateAnswer(Player player, String rawAnswer, PromptTag tag) {
+  /** The index the session's next answer gets, as {@code {N}} in a template refers to it. */
+  private int nextAnswerIndex(Player player) {
+    return engine.getSession(player).map(session -> session.answers().size()).orElse(0);
+  }
+
+  /**
+   * Returns the normalized answer when valid, or null when rejected.
+   *
+   * @param answerIndex the index this answer gets in the session's answers
+   */
+  private String validateAnswer(Player player, String rawAnswer, PromptTag tag, int answerIndex) {
     // A command has no line breaks: a multiline dialog row's breaks separate words, so they become
     // spaces before the remaining control characters are stripped.
     var singleLine = LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" ");
@@ -1629,11 +1640,12 @@ public class ScreenManager {
               "validation.answer_too_long", player, Placeholder.of("max", String.valueOf(maxLen))));
       return null;
     }
-    if (isUnsafeDelegatedAnswer(player, cleanAnswer, tag)) {
+    if (isUnsafeConsoleAnswer(player, cleanAnswer, tag, answerIndex)) {
       plugin
           .getPluginLogger()
           .debug(
-              "Delegated answer rejected (empty, whitespace or selector) for " + player.getName());
+              "Console-bound answer rejected (empty, whitespace or selector) for "
+                  + player.getName());
       player.sendMessage(i18n.get("validation.delegated_single_argument", player));
       return null;
     }
@@ -1688,27 +1700,37 @@ public class ScreenManager {
   }
 
   /**
-   * In sessions started by {@code /consoledelegate} or {@code /playerdelegate} the answer is
-   * dispatched with console or temporarily elevated permissions, so by default it must stay one
-   * literal argument: not empty (no argument, which shifts the later ones), no whitespace (extra
-   * arguments) and no leading {@code @} (entity selectors).
+   * Whether the answer must be one literal argument and is not ({@link ConsoleAnswerRule}). That
+   * holds for every answer in a session started by {@code /consoledelegate} or {@code
+   * /playerdelegate}, whose answers are dispatched with console or temporarily elevated
+   * permissions, unless the tag carries {@code -allowargs}; and, whoever typed the command, for
+   * every answer a preset action that runs as console references, unless that action sets {@code
+   * allow_args}. {@code -allowargs} on the tag does not lift the second.
    */
-  private boolean isUnsafeDelegatedAnswer(Player player, String answer, PromptTag tag) {
-    if (!dispatchModes.containsKey(player.getUniqueId())) return false;
-    if (tag.allowsArgs()) return false;
-    var submitted = tag.sanitize() ? PromptSession.sanitize(answer) : answer;
-    // Check both forms so stripping decorations cannot expose a selector.
-    return submitted.isEmpty()
-        || isMultiArgumentOrSelector(answer)
-        || isMultiArgumentOrSelector(PromptSession.sanitize(answer));
+  private boolean isUnsafeConsoleAnswer(
+      Player player, String answer, PromptTag tag, int answerIndex) {
+    boolean delegated = dispatchModes.containsKey(player.getUniqueId()) && !tag.allowsArgs();
+    if (!delegated && !consoleGuardedAnswerIndices(player).contains(answerIndex)) return false;
+    return ConsoleAnswerRule.isUnsafe(answer, tag.sanitize());
   }
 
-  private static boolean isMultiArgumentOrSelector(String answer) {
-    return answer.startsWith("@") || answer.chars().anyMatch(ScreenManager::isArgumentSeparator);
-  }
-
-  private static boolean isArgumentSeparator(int ch) {
-    return Character.isWhitespace(ch) || Character.isSpaceChar(ch);
+  /** The answer indices that console preset actions of the player's session reference. */
+  private Set<Integer> consoleGuardedAnswerIndices(Player player) {
+    var artifacts = engine.getInceptionArtifacts(player.getUniqueId()).orElse(null);
+    if (artifacts == null) return Set.of();
+    var templateSyntax =
+        plugin != null
+                && plugin.getConfigLoader() != null
+                && plugin.getConfigLoader().getConfig() != null
+            ? plugin.getConfigLoader().getConfig().templateSyntax()
+            : dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT;
+    return ConsoleAnswerRule.guardedAnswerIndices(
+        artifacts.presetSnapshot(),
+        artifacts.originalPostCommands(),
+        artifacts.planDefinition() != null
+            ? artifacts.planDefinition().preDispatchGates()
+            : List.of(),
+        templateSyntax);
   }
 
   public boolean hasActiveScreen(Player player) {

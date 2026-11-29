@@ -261,6 +261,26 @@ class PresetSchemaTest {
   }
 
   @Test
+  void everyConsoleCapableActionDeclaresABooleanAllowArgsDefaultingToFalse() throws Exception {
+    for (String content : List.of(readResourceSchema(), readRootSchema())) {
+      JsonObject defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+      var actions =
+          List.of(
+              defs.getAsJsonObject("postCommand"),
+              defs.getAsJsonObject("trustedPresetAction"),
+              defs.getAsJsonObject("approvalGate")
+                  .getAsJsonObject("properties")
+                  .getAsJsonObject("on_deny"));
+      for (JsonObject action : actions) {
+        JsonObject allowArgs = action.getAsJsonObject("properties").getAsJsonObject("allow_args");
+        assertNotNull(allowArgs, action.toString());
+        assertEquals("boolean", allowArgs.get("type").getAsString());
+        assertFalse(allowArgs.get("default").getAsBoolean());
+      }
+    }
+  }
+
+  @Test
   void legacyPostCommandDelayBoundsInSchema() throws Exception {
     String content = readResourceSchema();
     JsonObject root = JsonParser.parseString(content).getAsJsonObject();

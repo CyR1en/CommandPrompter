@@ -23,6 +23,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionRequest;
 import dev.cyr1en.promptpaper.execution.dispatch.PermissionAttachmentContext;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
+import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
@@ -763,12 +764,23 @@ public class ExecutionCoordinator {
     ActionTemplateResult renderResult;
     try {
       PapiReferenceResolver papiResolver = papiResolverFactory.apply(player);
-      renderResult =
+      var onDenyTemplate =
           ActionTemplateCompiler.compile(
-                  onDenyAction.command().source(),
-                  currentTemplateSyntax(),
-                  ActionTrustLevel.TRUSTED_PRESET)
-              .render(
+              onDenyAction.command().source(),
+              currentTemplateSyntax(),
+              ActionTrustLevel.TRUSTED_PRESET);
+      var unsafeAnswer =
+          onDenyAction.executeAs() == ExecuteAs.CONSOLE && !onDenyAction.allowArgs()
+              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.answers())
+              : java.util.OptionalInt.empty();
+      renderResult =
+          unsafeAnswer.isPresent()
+              ? ActionTemplateResult.failure(
+                  ActionTemplateErrorCode.UNSAFE_CONSOLE_ARGUMENT,
+                  "answer "
+                      + unsafeAnswer.getAsInt()
+                      + " is not a single argument; the console action was not dispatched")
+              : onDenyTemplate.render(
                   ActionTemplateBindings.of(
                       completion.answers(),
                       player.getName(),

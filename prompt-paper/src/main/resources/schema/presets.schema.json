@@ -252,7 +252,8 @@
         },
         "execution_policy": { "type": "string", "enum": ["on_complete", "on_cancel"], "description": "Execution policy determining when this post-command runs." },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
-        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." }
+        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
       }
     },
     "trustedPresetAction": {
@@ -268,7 +269,8 @@
           "examples": ["eco give {player} 50", "msg {player} Standard transfer recorded."]
         },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
-        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." }
+        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
       }
     },
     "approvalGate": {
@@ -316,7 +318,8 @@
               "examples": ["msg {player} {0} declined your request."]
             },
             "execute_as": { "type": "string", "enum": ["console", "player"] },
-            "delay_ticks": { "type": "integer", "enum": [0], "default": 0 }
+            "delay_ticks": { "type": "integer", "enum": [0], "default": 0 },
+            "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
           }
         }
       }

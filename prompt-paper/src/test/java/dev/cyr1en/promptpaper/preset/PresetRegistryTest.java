@@ -159,6 +159,58 @@ class PresetRegistryTest extends MockBukkitTest {
   }
 
   @Test
+  void postCommandAllowArgsMustBeABoolean() throws IOException {
+    Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    var original = registry.getSnapshot();
+
+    for (String value : List.of("\"true\"", "1", "null", "\"yes\"", "[true]")) {
+      Files.writeString(
+          promptsFile.toPath(),
+          """
+          {"post_commands":[{"id":"post","command":"say {0}",
+          "execution_policy":"on_complete","execute_as":"console","allow_args":%s}]}
+          """
+              .formatted(value),
+          StandardCharsets.UTF_8);
+      var error = assertThrows(PresetRegistry.PresetLoadException.class, registry::reload, value);
+      assertTrue(error.getMessage().contains("post_commands[0]"), error.getMessage());
+      assertSame(original, registry.getSnapshot());
+    }
+  }
+
+  @Test
+  void postCommandAllowArgsDefaultsToFalse() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {"post_commands":[
+          {"id":"plain","command":"say {0}","execution_policy":"on_complete","execute_as":"console"},
+          {"id":"free","command":"say {0}","execution_policy":"on_complete","execute_as":"console",
+           "allow_args":true}]}
+        """,
+        StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+
+    assertFalse(registry.getPostCommand("plain").orElseThrow().allowArgs());
+    assertTrue(registry.getPostCommand("free").orElseThrow().allowArgs());
+  }
+
+  @Test
+  void bundledLogReasonPresetAllowsArguments() throws IOException {
+    try (var in = PresetRegistry.class.getResourceAsStream("/" + PresetRegistry.FILE_NAME)) {
+      Files.write(promptsFile.toPath(), in.readAllBytes());
+    }
+    var registry = newRegistry(null);
+    registry.reload();
+
+    assertTrue(registry.getPostCommand("log_reason").orElseThrow().allowArgs());
+    assertFalse(registry.getPostCommand("refund_fee").orElseThrow().allowArgs());
+  }
+
+  @Test
   void invalidPostCommandTemplateIsRejectedAtLoad() throws IOException {
     Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
     var registry = newRegistry(null);

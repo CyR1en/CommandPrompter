@@ -34,6 +34,13 @@ public final class PresetGson {
     }
   }
 
+  static boolean readBoolean(JsonElement value, String field) {
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+      throw new IllegalArgumentException(field + " must be true or false, got: " + value);
+    }
+    return value.getAsBoolean();
+  }
+
   /**
    * Build a {@link Gson} instance configured with deserializers for all preset definitions using
    * default template syntax.

@@ -528,6 +528,10 @@ public class PresetRegistry {
           if (delay != null && !delay.isJsonNull()) {
             PresetGson.readInteger(delay, "Post-command delay_ticks");
           }
+          if (element.getAsJsonObject().has("allow_args")) {
+            PresetGson.readBoolean(
+                element.getAsJsonObject().get("allow_args"), "Post-command allow_args");
+          }
         }
         definition = gson.fromJson(element, type);
         if (definition == null) {

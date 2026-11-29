@@ -102,6 +102,31 @@ class TrustedPresetActionTest {
   }
 
   @Test
+  void jsonDeserializeReadsAllowArgs() {
+    var free =
+        gson.fromJson(
+            "{\"command\": \"say {0}\", \"execute_as\": \"console\", \"allow_args\": true}",
+            TrustedPresetAction.class);
+    var plain =
+        gson.fromJson(
+            "{\"command\": \"say {0}\", \"execute_as\": \"console\"}", TrustedPresetAction.class);
+
+    assertTrue(free.allowArgs());
+    assertFalse(plain.allowArgs());
+    assertFalse(gson.fromJson("\"console:say {0}\"", TrustedPresetAction.class).allowArgs());
+    assertTrue(gson.toJsonTree(free).getAsJsonObject().get("allow_args").getAsBoolean());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"\"true\"", "1", "null", "{}"})
+  void jsonDeserializeRejectsANonBooleanAllowArgs(String value) {
+    var json =
+        "{\"command\": \"say {0}\", \"execute_as\": \"console\", \"allow_args\": " + value + "}";
+
+    assertThrows(RuntimeException.class, () -> gson.fromJson(json, TrustedPresetAction.class));
+  }
+
+  @Test
   void jsonDeserializeDefaultsDelayToZero() {
     String json =
         """

@@ -271,6 +271,27 @@ class ApprovalGateDefinitionTest {
         "msg {player} Admin rejected your request", gate.onDenyAction().command().source());
     assertEquals(ExecuteAs.CONSOLE, gate.onDenyAction().executeAs());
     assertEquals(0, gate.onDenyAction().delayTicks());
+    assertFalse(gate.onDenyAction().allowArgs());
+  }
+
+  @Test
+  void jsonDeserializeReadsOnDenyAllowArgs() {
+    String json =
+        """
+        {
+          "id": "kick_gate",
+          "target": "{0}",
+          "message": "Kick {0}?",
+          "on_deny": {"command": "say {0} kept", "execute_as": "console", "allow_args": true}
+        }
+        """;
+    assertTrue(gson.fromJson(json, ApprovalGateDefinition.class).onDenyAction().allowArgs());
+    assertThrows(
+        RuntimeException.class,
+        () ->
+            gson.fromJson(
+                json.replace("\"allow_args\": true", "\"allow_args\": \"true\""),
+                ApprovalGateDefinition.class));
   }
 
   @Test

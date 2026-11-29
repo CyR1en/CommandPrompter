@@ -16,13 +16,16 @@ import java.util.Objects;
  * @param executionPolicy when the command should fire
  * @param executeAs the execution context (console or player)
  * @param delayTicks optional delay (in server ticks) before dispatch; defaults to {@code 0}
+ * @param allowArgs whether an answer this command inserts may be several arguments or a selector
+ *     when it runs as console; defaults to {@code false}
  */
 public record PostCommand(
     String id,
     String command,
     @SerializedName("execution_policy") ExecutionPolicy executionPolicy,
     @SerializedName("execute_as") ExecuteAs executeAs,
-    @SerializedName("delay_ticks") int delayTicks) {
+    @SerializedName("delay_ticks") int delayTicks,
+    @SerializedName("allow_args") boolean allowArgs) {
 
   public static final int MAX_DELAY_TICKS = 72000;
 
@@ -35,5 +38,14 @@ public record PostCommand(
       throw new IllegalArgumentException(
           "delay_ticks must be between 0 and " + MAX_DELAY_TICKS + ", got: " + delayTicks);
     }
+  }
+
+  public PostCommand(
+      String id,
+      String command,
+      ExecutionPolicy executionPolicy,
+      ExecuteAs executeAs,
+      int delayTicks) {
+    this(id, command, executionPolicy, executeAs, delayTicks, false);
   }
 }
