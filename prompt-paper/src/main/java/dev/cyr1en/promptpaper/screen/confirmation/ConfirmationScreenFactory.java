@@ -8,6 +8,7 @@ import dev.cyr1en.promptpaper.factory.MaterialMapper;
 import dev.cyr1en.promptpaper.preset.ConfirmationPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptui.ComponentUtil;
+import dev.cyr1en.promptui.util.BedrockUtil;
 import java.util.List;
 import org.bukkit.entity.Player;
 
@@ -15,6 +16,31 @@ import org.bukkit.entity.Player;
 public final class ConfirmationScreenFactory {
 
   private ConfirmationScreenFactory() {}
+
+  /**
+   * The ordered views a confirmation tries, falling back to the next when one cannot open.
+   *
+   * <ul>
+   *   <li>{@code DIALOG} → dialog, GUI, chat
+   *   <li>{@code GUI} → GUI, chat
+   *   <li>{@code CHAT} → chat; for a Bedrock player GUI, then chat, because Bedrock clients cannot
+   *       click the chat view's buttons
+   * </ul>
+   *
+   * @param bedrock whether the player is a Bedrock player (through Geyser or Floodgate)
+   */
+  static List<ConfirmationView> fallbackChain(
+      ConfirmationMode mode,
+      boolean bedrock,
+      ConfirmationView dialogView,
+      ConfirmationView guiView,
+      ConfirmationView chatView) {
+    return switch (mode) {
+      case DIALOG -> List.of(dialogView, guiView, chatView);
+      case GUI -> List.of(guiView, chatView);
+      case CHAT -> bedrock ? List.of(guiView, chatView) : List.of(chatView);
+    };
+  }
 
   public static ConfirmationPromptScreen create(
       CommandPrompter plugin,
@@ -179,12 +205,8 @@ public final class ConfirmationScreenFactory {
             // With the timeout disabled the prompt never expires, so neither may its buttons.
             timeoutSeconds > 0 ? responseLifetime : NonceResponseRegistry.NO_EXPIRY);
 
-    List<ConfirmationView> fallbackChain =
-        switch (mode) {
-          case DIALOG -> List.of(dialogView, guiView, chatView);
-          case GUI -> List.of(guiView, chatView);
-          case CHAT -> List.of(chatView);
-        };
+    var fallbackChain =
+        fallbackChain(mode, BedrockUtil.isBedrockPlayer(player), dialogView, guiView, chatView);
 
     var soundKey =
         confirmation.sound() != null
