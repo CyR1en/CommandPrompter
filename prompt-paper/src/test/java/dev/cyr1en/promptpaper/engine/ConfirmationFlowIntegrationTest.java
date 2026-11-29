@@ -186,6 +186,8 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
   @Test
   void malformedConfigNeverFallbacksAndFailsClosed() {
     var player = createPlayer("MalformedUser");
+    when(i18n.get(eq("prompt.error.malformed_tag"), same(player)))
+        .thenReturn(net.kyori.adventure.text.Component.text("Malformed prompt tag."));
     assertThrows(
         IllegalArgumentException.class,
         () -> {
