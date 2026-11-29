@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.execution.coordinator;
 
+import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
@@ -33,6 +34,7 @@ import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
+import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.List;
 import java.util.Objects;
@@ -304,6 +306,18 @@ public class ExecutionCoordinator {
       return Optional.empty();
     }
 
+    Optional<String> unauthorizedPreset = findUnauthorizedConsolePreset(player, completion);
+    if (unauthorizedPreset.isPresent()) {
+      // Checked before anything runs, so the command is not left half done when the dispatcher
+      // later refuses the console post-command.
+      reportCommandFailure(
+          player,
+          null,
+          player.getUniqueId(),
+          "unauthorized console action in preset post-command '" + unauthorizedPreset.get() + "'");
+      return Optional.empty();
+    }
+
     List<PreDispatchGateSpec> gates =
         completion
             .getCompiledPlan()
@@ -463,6 +477,45 @@ public class ExecutionCoordinator {
     }
 
     return Optional.of(instance);
+  }
+
+  /**
+   * Returns the ID of the first referenced preset post-command that runs as console but that the
+   * dispatcher will refuse for this player, using the same rule as {@link
+   * ActionProvenance#isConsoleAuthorized(Player)}. Both branches of a conditional count.
+   */
+  private static Optional<String> findUnauthorizedConsolePreset(
+      Player player, InputCompletion completion) {
+    PresetSnapshot snapshot = completion.capturedPresetSnapshot();
+    for (PostCommandMeta pcm : completion.postCommands()) {
+      if (pcm == null || !pcm.isPreset()) {
+        continue;
+      }
+      String presetId = pcm.command();
+      boolean runsAsConsole =
+          snapshot
+                  .getPostCommand(presetId)
+                  .map(def -> def.executeAs() == ExecuteAs.CONSOLE)
+                  .orElse(false)
+              || snapshot
+                  .getConditionalPostCommand(presetId)
+                  .map(
+                      def ->
+                          isConsoleAction(def.ifTrueAction())
+                              || isConsoleAction(def.ifFalseAction()))
+                  .orElse(false);
+      if (runsAsConsole
+          && !ActionProvenance.trustedPreset(
+                  presetId, completion.dispatchContext().isConsoleDelegated())
+              .isConsoleAuthorized(player)) {
+        return Optional.of(presetId);
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static boolean isConsoleAction(TrustedPresetAction action) {
+    return action != null && action.executeAs() == ExecuteAs.CONSOLE;
   }
 
   private void evaluateGateSequence(
@@ -649,8 +702,7 @@ public class ExecutionCoordinator {
             player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       }
     } else {
-      runGateCancellationPostActions(
-          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -715,8 +767,7 @@ public class ExecutionCoordinator {
                             ? renderResult.error().message()
                             : "render error"));
       }
-      runGateCancellationPostActions(
-          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       return;
     }
 
@@ -781,8 +832,7 @@ public class ExecutionCoordinator {
                     + "]: "
                     + sanitizeDetail(t.getMessage()));
       }
-      runGateCancellationPostActions(
-          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -842,8 +892,7 @@ public class ExecutionCoordinator {
       }
     }
 
-    runGateCancellationPostActions(
-        player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
   private void runGateCancellationPostActions(

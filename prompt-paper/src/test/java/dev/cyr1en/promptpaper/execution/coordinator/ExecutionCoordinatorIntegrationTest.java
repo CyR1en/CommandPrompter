@@ -1390,6 +1390,63 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
 
   @Test
   @DisplayName(
+      "An unauthorised console preset post-command rejects the command before the primary runs")
+  void unauthorizedConsolePresetPostCommandRejectsBeforePrimary() {
+    var reward =
+        new PostCommand(
+            "reward", "give {player} diamond", ExecutionPolicy.ON_COMPLETE, ExecuteAs.CONSOLE, 0);
+    var snapshot = new PresetSnapshot(Map.of(), Map.of("reward", reward), Map.of(), Map.of(), 1L);
+    var pcm = new PostCommandMeta("reward", new int[0], 0, false, DispatchTarget.PLAYER, true);
+
+    for (boolean delegated : new boolean[] {false, true}) {
+      var player = createPlayer(delegated ? "NonOpDelegatedPay" : "NonOpPay");
+      player.setOp(false);
+      var primaryCommands = new ArrayList<String>();
+      var actions = new ArrayList<String>();
+      var customCoordinator =
+          new ExecutionCoordinator(
+              plugin,
+              engine,
+              registry,
+              (req, cb) -> {
+                primaryCommands.add(req.command());
+                cb.onComplete(DispatchOutcome.success());
+              },
+              (req, cb) -> {
+                actions.add(req.command());
+                cb.onComplete(DispatchOutcome.success());
+              },
+              p -> (task, retired) -> task.run());
+      var sessionResult = new SessionResult("pay 5", List.of(), List.of(), List.of(pcm));
+      var completion =
+          InputCompletion.of(
+              player.getUniqueId(),
+              1L,
+              1L,
+              sessionResult,
+              null,
+              snapshot,
+              delegated ? DispatchContextSnapshot.console() : DispatchContextSnapshot.player(),
+              List.of(pcm));
+
+      var instanceOpt = customCoordinator.coordinate(player, completion, sessionResult);
+
+      assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+      if (delegated) {
+        assertTrue(instanceOpt.isPresent());
+        assertEquals(ExecutionStage.COMPLETED, instanceOpt.get().getStage());
+        assertEquals(List.of("pay 5"), primaryCommands);
+        assertEquals(List.of("give " + player.getName() + " diamond"), actions);
+      } else {
+        assertTrue(instanceOpt.isEmpty());
+        assertTrue(primaryCommands.isEmpty(), "Primary command must not run");
+        assertTrue(actions.isEmpty());
+      }
+    }
+  }
+
+  @Test
+  @DisplayName(
       "Finding 9: Console on-deny action runs for a non-op initiator in a /consoledelegate session")
   void consoleDenialActionRunsForConsoleDelegatedSession() {
     var player = createPlayer("NonOpDelegated");
