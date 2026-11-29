@@ -27,8 +27,23 @@ public final class Pattern {
   /**
    * Creates a pattern from one or more glyph lines. Each line should contain {@code '1'} (enabled)
    * and {@code '0'} (disabled) characters.
+   *
+   * @throws IllegalArgumentException if there are no lines, or the lines are empty or of different
+   *     lengths
    */
   public Pattern(@NotNull String... lines) {
+    if (lines.length == 0) {
+      throw new IllegalArgumentException("A pattern needs at least one line");
+    }
+    int width = lines[0].length();
+    if (width == 0) {
+      throw new IllegalArgumentException("Pattern lines must not be empty");
+    }
+    for (String line : lines) {
+      if (line.length() != width) {
+        throw new IllegalArgumentException("All pattern lines must have the same length");
+      }
+    }
     this.lines = lines.clone();
   }
 
@@ -36,7 +51,7 @@ public final class Pattern {
   @NotNull
   public Mask generateMask(int targetLength, int targetHeight) {
     Mask mask = new Mask(targetLength, targetHeight);
-    int patternWidth = getPatternWidth();
+    int patternWidth = lines[0].length();
     int patternHeight = lines.length;
 
     for (int y = 0; y < targetHeight; y++) {
@@ -59,13 +74,5 @@ public final class Pattern {
   @NotNull
   public Mask generateMaskRepeating(int targetLength, int targetHeight) {
     return generateMask(targetLength, targetHeight);
-  }
-
-  private int getPatternWidth() {
-    int width = 0;
-    for (String line : lines) {
-      width = Math.max(width, line.length());
-    }
-    return width;
   }
 }
