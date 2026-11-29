@@ -1144,18 +1144,21 @@ public class ExecutionCoordinator {
     return false;
   }
 
-  /** Ends the execution before the primary command, as a denied gate does, and tells the player. */
+  /**
+   * Ends the execution before the primary command, as a denied gate does, and tells the player. It
+   * is logged like a failed command: the console that delegated a command hears of it no other way.
+   */
   private void refuseChangedItem(
       Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
     if (plugin != null && plugin.getPluginLogger() != null) {
       plugin
           .getPluginLogger()
-          .debug(
-              "Selected item changed before dispatch [execId="
+          .info(
+              "Command not run [execId="
                   + instance.getExecutionId()
                   + ", initiator="
                   + instance.getInitiatorUuid()
-                  + "]; command not run");
+                  + "]: the item in a picked inventory slot changed");
     }
     if (plugin != null
         && plugin.getConfigLoader() != null

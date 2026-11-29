@@ -2,9 +2,11 @@ package dev.cyr1en.promptpaper.engine;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -23,6 +25,7 @@ import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.util.CancellableTask;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -223,6 +226,26 @@ class ItemAnswerRecheckTest extends MockBukkitTest {
     assertEquals(List.of(), primary, "the primary command must not run");
     assertEquals(List.of("say cancelled"), actions);
     verify(i18n).get(eq("prompt.error.item_changed"), same(player));
+  }
+
+  /** The console that delegated a command is told nothing else, so the refusal is in the log. */
+  @Test
+  void aCommandRefusedForAChangedItemIsLoggedAboveDebugLevel() {
+    screenManager.startSession(player, "sell <Item slot> <Price?>");
+    pickHotbarSlot0();
+    player.getInventory().setItem(0, new ItemStack(Material.WOODEN_SWORD));
+    var logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+
+    answerPrice();
+
+    assertEquals(List.of(), primary);
+    verify(logger)
+        .info(
+            argThat(
+                message ->
+                    message.startsWith("Command not run")
+                        && message.contains(player.getUniqueId().toString())));
   }
 
   @Test
