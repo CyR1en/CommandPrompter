@@ -312,13 +312,23 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
     var result = engine.interceptResult(player, "/cmd <" + dangerousKey + ":prompt>");
 
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
-    verify(plugin.getPluginLogger())
-        .warn(
-            argThat(
+    var warnings =
+        org.mockito.Mockito.mockingDetails(pluginLogger).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("warn"))
+            .map(
+                invocation ->
+                    dev.cyr1en.promptpaper.util.FormatUtil.safeFormat(
+                        (String) invocation.getRawArguments()[0],
+                        (Object[]) invocation.getRawArguments()[1]))
+            .toList();
+    assertTrue(
+        warnings.stream()
+            .anyMatch(
                 msg ->
                     msg.contains("badkeyname")
                         && !msg.contains("\u0000")
                         && !msg.contains("\u001F")
-                        && msg.contains("DiagUser")));
+                        && msg.contains("DiagUser")),
+        warnings.toString());
   }
 }

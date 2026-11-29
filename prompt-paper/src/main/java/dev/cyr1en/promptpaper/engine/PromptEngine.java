@@ -362,7 +362,10 @@ public class PromptEngine {
       if (safeMsg.length() > 128) safeMsg = safeMsg.substring(0, 128);
       plugin
           .getPluginLogger()
-          .warn("Structural command parse failed for " + player.getName() + ": " + safeMsg);
+          .warn(
+              "Structural command parse failed for %s: %s",
+              player.getName(),
+              MINI_MESSAGE.escapeTags(safeMsg));
       return recordLastResult(
           player,
           new InterceptResult.RejectedFailClosed("Structural command parse failed: " + safeMsg));
@@ -1190,11 +1193,9 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .err(
-            "Fail-fast: command from "
-                + playerUuid
-                + " references unknown element(s) ["
-                + summary
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown element(s) [%s] — command NOT executed.",
+            playerUuid,
+            summary);
     var i18n = plugin.getConfigLoader().getI18n();
     if (!missingValidators.isEmpty()
         && missingPrompts.isEmpty()
@@ -1253,11 +1254,9 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .warn(
-            "Fail-fast: command from "
-                + safePlayer
-                + " references unknown screen key ["
-                + safeKey
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown screen key [%s] — command NOT executed.",
+            safePlayer,
+            MINI_MESSAGE.escapeTags(safeKey));
     if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
       player.sendMessage(
           plugin.getConfigLoader().getI18n().get("command.error.missing_preset", player));

@@ -452,8 +452,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   @Test
   void failFastMissingLogsSanitizedUuidCategoryAndMissingIdsOnly() {
     var player = createPlayer("AttackerUser");
-    var loggerSpy = org.mockito.Mockito.spy(pluginLogger);
-    when(plugin.getPluginLogger()).thenReturn(loggerSpy);
+    var logger = new RenderingLogger(plugin);
+    when(plugin.getPluginLogger()).thenReturn(logger);
     when(registry.getPrompt(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
 
     String rawCommand = "/secret_cmd <@x\"<br><red>\n\u0000secret\"y> <@missing_preset>";
@@ -462,9 +462,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
     assertFalse(engine.hasActiveSession(player));
 
-    var captor = org.mockito.ArgumentCaptor.forClass(String.class);
-    org.mockito.Mockito.verify(loggerSpy).err(captor.capture());
-    String loggedMsg = captor.getValue();
+    assertEquals(1, logger.lines.size());
+    String loggedMsg = logger.lines.get(0);
 
     assertTrue(loggedMsg.contains(player.getUniqueId().toString()), "Must contain player UUID");
     assertTrue(loggedMsg.contains("prompts="), "Must contain prompts category");
@@ -520,8 +519,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   @Test
   void failFastMissing_capsSummaryLengthAndIndividualIds() {
     var player = createPlayer("LongIdUser");
-    var loggerSpy = org.mockito.Mockito.spy(pluginLogger);
-    when(plugin.getPluginLogger()).thenReturn(loggerSpy);
+    var logger = new RenderingLogger(plugin);
+    when(plugin.getPluginLogger()).thenReturn(logger);
     when(registry.getPrompt(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
 
     String longId = "a".repeat(100);
@@ -533,9 +532,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     var result = engine.interceptResult(player, sb.toString());
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
 
-    var captor = org.mockito.ArgumentCaptor.forClass(String.class);
-    org.mockito.Mockito.verify(loggerSpy).err(captor.capture());
-    String loggedMsg = captor.getValue();
+    assertEquals(1, logger.lines.size());
+    String loggedMsg = logger.lines.get(0);
 
     // Verify summary is bounded
     int summaryStart = loggedMsg.indexOf('[');
@@ -546,6 +544,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
       assertTrue(summary.length() <= 256, "Summary length must be <= 256: " + summary.length());
     }
   }
+
+  // --- player feedback and console rendering of rejected commands ---
 
   @Test
   void presetMissingFromTheCapturedSnapshotFailsClosedEvenWhenTheLiveRegistryHasIt() {
@@ -579,5 +579,53 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertTrue(engine.intercept(player, "/cmd <@reason>").isPresent());
     var tag = engine.getSession(player).orElseThrow().currentPrompt().orElseThrow();
     assertFalse(tag.sanitize(), "the snapshot definition, not the live registry, is authoritative");
+  }
+
+  @Test
+  void failFastLogLinesKeepPercentSequencesInPlayerTextLiteral() {
+    var logger = new RenderingLogger(plugin);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(registry.getPrompt(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
+    var player = createPlayer("PercentUser");
+
+    engine.interceptResult(player, "/say <@pre_%n>");
+    engine.interceptResult(player, "/say <FAKE%n:hi>");
+    engine.interceptResult(player, "/say <a:x -iv:foo%n>");
+    engine.interceptResult(player, "/say <!gate:@%5s_x>");
+
+    assertEquals(4, logger.lines.size(), logger.lines.toString());
+    for (var line : logger.lines) {
+      assertFalse(line.contains("\n"), "player text must not split a log line: " + line);
+    }
+    assertTrue(logger.lines.get(0).contains("pre_%n"), logger.lines.get(0));
+    assertTrue(logger.lines.get(1).contains("[fake%n]"), logger.lines.get(1));
+    assertTrue(logger.lines.get(2).contains("foo%n"), logger.lines.get(2));
+    assertTrue(logger.lines.get(3).contains("%5s_x"), logger.lines.get(3));
+  }
+
+  /**
+   * Records warnings and errors as PluginLogger formats them, i.e. the exact text it then hands to
+   * MiniMessage.
+   */
+  private static final class RenderingLogger extends dev.cyr1en.promptpaper.util.PluginLogger {
+    private final List<String> lines = new java.util.ArrayList<>();
+
+    private RenderingLogger(dev.cyr1en.promptpaper.CommandPrompter plugin) {
+      super(plugin);
+    }
+
+    @Override
+    public void warn(String msg, Object... args) {
+      lines.add(render(msg, args));
+    }
+
+    @Override
+    public void err(String msg, Object... args) {
+      lines.add(render(msg, args));
+    }
+
+    private static String render(String msg, Object... args) {
+      return dev.cyr1en.promptpaper.util.FormatUtil.safeFormat(msg, args);
+    }
   }
 }
