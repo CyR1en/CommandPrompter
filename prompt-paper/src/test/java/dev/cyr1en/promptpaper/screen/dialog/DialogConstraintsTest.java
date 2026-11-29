@@ -333,6 +333,25 @@ class DialogConstraintsTest {
   }
 
   @Test
+  void textWidthIsCappedAtPaperLimit() {
+    assertEquals(1024, DialogConstraints.from("text[width=2000]", defaults).width());
+    assertEquals(1024, DialogConstraints.from("text[64,1,1500]", defaults).width());
+    assertEquals(1, DialogConstraints.from("text[width=0]", defaults).width());
+    var cfg =
+        new DialogConfig(
+            "T",
+            new DialogConfig.ConfirmButton("OK", ""),
+            new DialogConfig.CancelButton("Cancel", ""),
+            new DialogConfig.TextDefaults(32, false, 1, 1500),
+            DialogConfig.ChoiceDefaults.DEFAULTS,
+            DialogConfig.NumberDefaults.DEFAULTS,
+            DialogConfig.TabDefaults.DEFAULTS);
+    // The configured default reaches plain <d:Name> rows and the tab-completion fallback input.
+    assertEquals(1024, DialogConstraints.from(null, cfg).width());
+    assertEquals(1024, DialogConstraints.from("text", cfg).width());
+  }
+
+  @Test
   void unknownKindFallsBackToText() {
     var c = DialogConstraints.from("bogus", defaults);
     assertEquals(DialogInputKind.TEXT, c.kind());

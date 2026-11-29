@@ -23,6 +23,9 @@ public record DialogConstraints(
     float step,
     float initial,
     /* tab-only */ Integer maxButtons) {
+  /** Widest text input Paper's {@code TextDialogInput} builder accepts. */
+  public static final int MAX_TEXT_WIDTH = 1024;
+
   List<String> choiceIds() {
     var ids = options.stream().map(String::trim).filter(id -> !id.isEmpty()).toList();
     return ids.isEmpty() ? List.of("") : ids;
@@ -135,7 +138,7 @@ public record DialogConstraints(
             }
           } else if (p.startsWith("width=")) {
             try {
-              width = clampInt(Integer.parseInt(p.substring(6)), 1, 8192);
+              width = Integer.parseInt(p.substring(6));
             } catch (NumberFormatException ignored) {
             }
           }
@@ -157,12 +160,14 @@ public record DialogConstraints(
         }
         if (parts.length >= 3) {
           try {
-            width = clampInt(Integer.parseInt(parts[2].trim()), 1, 8192);
+            width = Integer.parseInt(parts[2].trim());
           } catch (NumberFormatException ignored) {
           }
         }
       }
     }
+    // Paper's text input rejects widths outside [1, 1024]; the configured default is not capped.
+    width = clampInt(width, 1, MAX_TEXT_WIDTH);
     return new DialogConstraints(
         DialogInputKind.TEXT,
         bracket,
