@@ -200,6 +200,18 @@ class JSExprValidatorTest extends MockBukkitTest {
   }
 
   @Test
+  void blankAnswerFailsANumericRangeCheck() {
+    var v =
+        new JSExprValidator(
+            "pct", "%prompt_input% >= 0 && %prompt_input% <= 100", "fail", null, plugin);
+
+    assertFalse(v.validate(""));
+    assertFalse(v.validate("   "));
+    assertTrue(v.validate("50"));
+    assertFalse(v.validate("abc"));
+  }
+
+  @Test
   void nonBooleanExpressionFails() {
     var v = new JSExprValidator("test", "'just a string'", "fail", null, plugin);
     assertFalse(v.validate("x"));

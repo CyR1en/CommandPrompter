@@ -75,7 +75,9 @@ public class JSExprValidator implements InputValidator, CompoundableValidator {
    */
   @Override
   public synchronized boolean validate(String input) {
-    if (engine == null || input == null) return false;
+    // A blank answer would coerce to 0 in a numeric comparison; reject it as
+    // CompoundedValidator does.
+    if (engine == null || input == null || input.isBlank()) return false;
 
     var values = new HashMap<String, String>();
     values.put(inputBinding, input);
