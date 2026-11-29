@@ -543,6 +543,60 @@ class PresetRegistryTest extends MockBukkitTest {
   }
 
   @Test
+  void unusableIdsLoadWithAWarning() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {
+          "prompts": [
+            {"type": "chat", "id": "staff reason", "prompt_text": "a",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": " lead", "prompt_text": "b",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": "inline-reason", "prompt_text": "c",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": "fine", "prompt_text": "d",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }}
+          ],
+          "post_commands": [
+            {"id": "post\tid", "command": "say hi", "execution_policy": "on_complete",
+             "execute_as": "console"}
+          ]
+        }
+        """,
+        StandardCharsets.UTF_8);
+    var logger = java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
+    List<String> warnings = new ArrayList<>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      var registry = newRegistry(null);
+      registry.reload();
+      assertEquals(4, registry.promptCount());
+      assertEquals(1, registry.postCommandCount());
+    } finally {
+      logger.removeHandler(handler);
+    }
+    assertEquals(4, warnings.size(), warnings.toString());
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("'staff reason'")));
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("' lead'")));
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("'post\tid'")));
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("'inline-reason'")));
+  }
+
+  @Test
   void missingIdIsRejected() throws IOException {
     Files.writeString(
         promptsFile.toPath(),

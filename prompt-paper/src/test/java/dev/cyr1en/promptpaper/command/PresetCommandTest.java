@@ -114,6 +114,14 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void reservedInlinePrefixIsRejected() throws Exception {
+    var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
+    assertEquals(0, run("add inline-reason <text>"));
+    assertArrayEquals(bytes, Files.readAllBytes(registry.getPromptsFile().toPath()));
+    assertTrue(registry.getPromptIds().isEmpty());
+  }
+
+  @Test
   void duplicateAndMissingArgumentsAreRejected() throws Exception {
     assertEquals(1, run("add existing <text>"));
     assertEquals(0, run("add existing <replacement>"));

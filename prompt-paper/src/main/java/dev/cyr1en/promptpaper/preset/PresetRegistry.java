@@ -10,6 +10,7 @@ import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.factory.InlineTagMapper;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -53,6 +54,9 @@ public class PresetRegistry {
 
   /** Maximum allowed definitions per array/kind. */
   public static final int MAX_ENTRIES_PER_KIND = 256;
+
+  private static final java.util.logging.Logger LOGGER =
+      java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
 
   private final JavaPlugin plugin;
   private final java.util.function.Supplier<InputStream> defaultResource;
@@ -158,7 +162,9 @@ public class PresetRegistry {
             null);
       }
 
-      return parseDocument(bytes, syntax);
+      var prepared = parseDocument(bytes, syntax);
+      warnUnusableIds(prepared);
+      return prepared;
     } catch (PresetLoadException e) {
       throw e;
     } catch (IOException | JsonParseException | IllegalArgumentException | NullPointerException e) {
@@ -539,6 +545,43 @@ public class PresetRegistry {
       throw new IllegalArgumentException("command must not be blank");
     }
     ActionTemplateCompiler.compile(postCommand.command(), syntax, ActionTrustLevel.TRUSTED_PRESET);
+  }
+
+  /**
+   * Warns about prompt and post-command ids that load but cannot work as intended. They are not
+   * rejected, so one such entry does not stop the rest of the file from loading.
+   */
+  private void warnUnusableIds(PresetSnapshot prepared) {
+    for (var id : prepared.getPromptIds()) {
+      warnIfUnreferenceable("prompt", id);
+      if (id.startsWith(InlineTagMapper.INLINE_ID_PREFIX)) {
+        warn(
+            "Prompt preset id '"
+                + id
+                + "' starts with the reserved prefix '"
+                + InlineTagMapper.INLINE_ID_PREFIX
+                + "'; it is treated as an inline prompt and its presentation settings are"
+                + " ignored. Rename it.");
+      }
+    }
+    for (var id : prepared.getPostCommandIds()) {
+      warnIfUnreferenceable("post-command", id);
+    }
+  }
+
+  private void warnIfUnreferenceable(String kind, String id) {
+    if (id.codePoints().anyMatch(Character::isWhitespace)) {
+      warn(
+          "The "
+              + kind
+              + " preset id '"
+              + id
+              + "' contains whitespace, so no preset reference can resolve to it. Rename it.");
+    }
+  }
+
+  private void warn(String msg) {
+    (plugin != null ? plugin.getLogger() : LOGGER).warning(msg);
   }
 
   private JsonArray readArray(JsonObject root, String name) {
