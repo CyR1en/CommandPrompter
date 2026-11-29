@@ -159,6 +159,42 @@ class PresetRegistryTest extends MockBukkitTest {
   }
 
   @Test
+  void invalidPostCommandTemplateIsRejectedAtLoad() throws IOException {
+    Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    var original = registry.getSnapshot();
+
+    for (String command : List.of("eco give {player} {0:mth(*2)}", "", "   ", "say {0")) {
+      Files.writeString(
+          promptsFile.toPath(),
+          """
+          {"post_commands":[{"id":"refund_fee","command":"%s",
+          "execution_policy":"on_cancel","execute_as":"console"}]}
+          """
+              .formatted(command),
+          StandardCharsets.UTF_8);
+      var error = assertThrows(PresetRegistry.PresetLoadException.class, registry::reload);
+      assertTrue(error.getMessage().contains("post_commands[0]"), error.getMessage());
+      assertSame(original, registry.getSnapshot());
+    }
+  }
+
+  @Test
+  void postCommandInputPlaceholderStillLoads() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {"post_commands":[{"id":"log","command":"say {input:1} %vault_eco_balance% {input:2:upper}",
+        "execution_policy":"on_complete","execute_as":"console"}]}
+        """,
+        StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    assertTrue(registry.getPostCommand("log").isPresent());
+  }
+
+  @Test
   void loadAllFourCategoriesFromExistingFile() throws IOException {
     Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
 

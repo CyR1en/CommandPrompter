@@ -8,6 +8,8 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -188,11 +190,19 @@ public class PresetRegistry {
 
     var root = document.getAsJsonObject();
     Map<String, String> seenIds = new LinkedHashMap<>();
-    Gson gson = PresetGson.presetGson(syntax != null ? syntax : TemplateSyntax.DEFAULT);
+    TemplateSyntax effectiveSyntax = syntax != null ? syntax : TemplateSyntax.DEFAULT;
+    Gson gson = PresetGson.presetGson(effectiveSyntax);
 
     var newPrompts =
         loadDefinitions(
-            gson, root, "prompts", "prompt", PromptDefinition.class, PromptDefinition::id, seenIds);
+            gson,
+            root,
+            "prompts",
+            "prompt",
+            PromptDefinition.class,
+            PromptDefinition::id,
+            seenIds,
+            effectiveSyntax);
     var newPostCommands =
         loadDefinitions(
             gson,
@@ -201,7 +211,8 @@ public class PresetRegistry {
             "post-command",
             PostCommand.class,
             PostCommand::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
     var newApprovalGates =
         loadDefinitions(
             gson,
@@ -210,7 +221,8 @@ public class PresetRegistry {
             "approval gate",
             ApprovalGateDefinition.class,
             ApprovalGateDefinition::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
     var newConditionalPostCommands =
         loadDefinitions(
             gson,
@@ -219,7 +231,8 @@ public class PresetRegistry {
             "conditional post-command",
             ConditionalPostCommandDefinition.class,
             ConditionalPostCommandDefinition::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
 
     long nextGeneration = this.snapshot.generation() + 1;
     return new PresetSnapshot(
@@ -424,7 +437,8 @@ public class PresetRegistry {
       String kindLabel,
       Class<T> type,
       java.util.function.Function<T, String> idExtractor,
-      Map<String, String> seenIds) {
+      Map<String, String> seenIds,
+      TemplateSyntax syntax) {
     var array = readArray(root, arrayName);
     if (array == null || array.isEmpty()) {
       return Map.of();
@@ -465,6 +479,9 @@ public class PresetRegistry {
         definition = gson.fromJson(element, type);
         if (definition == null) {
           throw new NullPointerException(kindLabel + " definition deserialized to null");
+        }
+        if (definition instanceof PostCommand postCommand) {
+          validatePostCommandTemplate(postCommand, syntax);
         }
       } catch (RuntimeException e) {
         throw malformed(kindLabel, id, location, e);
@@ -511,6 +528,17 @@ public class PresetRegistry {
     }
 
     return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+  }
+
+  /**
+   * Compiles a legacy post-command template the same way dispatch does, so a broken template fails
+   * the load instead of the player's flow.
+   */
+  private static void validatePostCommandTemplate(PostCommand postCommand, TemplateSyntax syntax) {
+    if (postCommand.command().isBlank()) {
+      throw new IllegalArgumentException("command must not be blank");
+    }
+    ActionTemplateCompiler.compile(postCommand.command(), syntax, ActionTrustLevel.TRUSTED_PRESET);
   }
 
   private JsonArray readArray(JsonObject root, String name) {

@@ -246,6 +246,7 @@
         "command": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 1024,
           "description": "Command template to execute. Supports template placeholders (e.g. '{player}', '{0}', '{1:upper}'; delimiters configurable in config.yml under Syntax.Template). Leading slash is optional.",
           "examples": ["say [Audit] Completed by {player}", "eco give {player} 100"]
         },
