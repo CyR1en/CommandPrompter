@@ -472,7 +472,7 @@ public record PromptConfig(
               + confirmationCancelItemSlot
               + ", info="
               + confirmationInfoItemSlot
-              + ")");
+              + "; a slot outside 0-26 is clamped to 0 or 26, with a warning)");
     }
     validateSignMaterial(signMaterial);
     validateConfiguredRegexes(rawConfig);

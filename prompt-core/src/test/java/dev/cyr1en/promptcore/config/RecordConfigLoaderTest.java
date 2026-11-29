@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
+import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,6 +47,21 @@ class RecordConfigLoaderTest {
           String confirmLabel,
       @ConfigNode @NodeName("DialogUI.Cancel-Button.Label") @NodeDefault("<red>Cancel</red>")
           String cancelLabel) {}
+
+  @Configuration
+  @ConfigPath("limits.yml")
+  record LimitsConfig(
+      YamlDocument rawConfig,
+      @ConfigNode
+          @NodeName("Prompt-Timeout")
+          @NodeDefault("300")
+          @IntegerConstraint(min = 0, max = 3600)
+          int promptTimeout,
+      @ConfigNode
+          @NodeName("Slots.Confirm")
+          @NodeDefault("11")
+          @IntegerConstraint(min = 0, max = 26)
+          int confirmSlot) {}
 
   @TempDir Path tempDir;
 
@@ -190,5 +207,48 @@ class RecordConfigLoaderTest {
     Files.writeString(configFile(), "Ignored-Commands: [no, '7', 007]\n", StandardCharsets.UTF_8);
 
     assertEquals(List.of("no", "7", "007"), load().ignoredCommands());
+  }
+
+  @Test
+  void aClampedIntegerIsWarnedOnEveryLoadWithoutRewritingTheFile() throws Exception {
+    Path file = tempDir.resolve("limits.yml");
+    String original = "Prompt-Timeout: 99999 # too long\nSlots:\n  Confirm: -4\n";
+    Files.writeString(file, original, StandardCharsets.UTF_8);
+    var modified = FileTime.fromMillis(1_000_000_000_000L);
+    Files.setLastModifiedTime(file, modified);
+    var warnings = new ArrayList<String>();
+    var loader = new RecordConfigLoader(tempDir.toFile(), warnings::add);
+
+    var config = loader.getConfig(LimitsConfig.class);
+
+    assertEquals(3600, config.promptTimeout());
+    assertEquals(0, config.confirmSlot());
+    assertEquals(
+        List.of(
+            "limits.yml: 'Prompt-Timeout' is 99999, outside the allowed range 0 to 3600; using"
+                + " 3600.",
+            "limits.yml: 'Slots.Confirm' is -4, outside the allowed range 0 to 26; using 0."),
+        warnings);
+    assertEquals(original, Files.readString(file, StandardCharsets.UTF_8));
+    assertEquals(modified, Files.getLastModifiedTime(file));
+
+    loader.reload(LimitsConfig.class);
+    assertEquals(4, warnings.size(), warnings::toString);
+    assertEquals(warnings.subList(0, 2), warnings.subList(2, 4));
+    assertEquals(original, Files.readString(file, StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void inRangeAndDefaultedIntegersAreNotWarned() throws Exception {
+    Files.writeString(
+        tempDir.resolve("limits.yml"), "Prompt-Timeout: 3600\n", StandardCharsets.UTF_8);
+    var warnings = new ArrayList<String>();
+
+    var config =
+        new RecordConfigLoader(tempDir.toFile(), warnings::add).getConfig(LimitsConfig.class);
+
+    assertEquals(3600, config.promptTimeout());
+    assertEquals(11, config.confirmSlot());
+    assertEquals(List.of(), warnings);
   }
 }

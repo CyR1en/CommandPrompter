@@ -54,13 +54,16 @@ public class PaperConfigLoader {
   private volatile ConfigState state;
 
   /**
-   * Creates the loader and immediately loads all config files.
+   * Creates the loader and immediately loads all config files. Values the loader clamps into range
+   * are logged as warnings on every load, at startup and on reload.
    *
    * @param plugin the owning plugin
    */
   public PaperConfigLoader(CommandPrompter plugin) {
     this.plugin = plugin;
-    this.configManager = new RecordConfigLoader(plugin.getDataFolder());
+    this.configManager =
+        new RecordConfigLoader(
+            plugin.getDataFolder(), warning -> plugin.getLogger().warning(warning));
     reload();
   }
 

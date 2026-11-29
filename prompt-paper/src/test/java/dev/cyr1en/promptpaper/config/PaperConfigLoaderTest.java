@@ -15,7 +15,14 @@ import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +30,101 @@ import org.junit.jupiter.api.io.TempDir;
 class PaperConfigLoaderTest extends MockBukkitTest {
 
   @TempDir Path tempDir;
+
+  /** Routes the plugin logger to a list of the warning messages it receives. */
+  private List<String> captureWarnings() {
+    var warnings = new ArrayList<String>();
+    var logger = Logger.getAnonymousLogger();
+    logger.setUseParentHandlers(false);
+    logger.addHandler(
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            if (record.getLevel() == Level.WARNING) warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        });
+    when(plugin.getLogger()).thenReturn(logger);
+    return warnings;
+  }
+
+  private static void replaceInFile(Path file, String from, String to) throws Exception {
+    var text = Files.readString(file);
+    assertTrue(text.contains(from), () -> "missing <" + from + "> in:\n" + text);
+    Files.writeString(file, text.replace(from, to));
+  }
+
+  @Test
+  void outOfRangeIntegersAreClampedAndWarnedOnEveryLoadWithoutRewritingTheFile() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(List.of(), warnings);
+    var file = tempDir.resolve("config.yml");
+    replaceInFile(file, "Prompt-Timeout: 300", "Prompt-Timeout: 99999");
+    replaceInFile(file, "Max-Answer-Length: 256", "Max-Answer-Length: 0");
+    var written = Files.readString(file);
+    var modified = FileTime.fromMillis(1_000_000_000_000L);
+    Files.setLastModifiedTime(file, modified);
+
+    loader.reload();
+
+    assertEquals(3600, loader.getConfig().promptTimeout());
+    assertEquals(1, loader.getConfig().maxAnswerLength());
+    var expected =
+        List.of(
+            "config.yml: 'Prompt-Timeout' is 99999, outside the allowed range 0 to 3600; using"
+                + " 3600.",
+            "config.yml: 'Max-Answer-Length' is 0, outside the allowed range 1 to 1024; using 1.");
+    assertEquals(expected, warnings);
+    assertEquals(written, Files.readString(file));
+    assertEquals(modified, Files.getLastModifiedTime(file));
+
+    warnings.clear();
+    loader.reload();
+    assertEquals(expected, warnings);
+    assertEquals(written, Files.readString(file));
+  }
+
+  @Test
+  void outOfRangeConfirmationSlotIsClampedAndWarned() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    replaceInFile(tempDir.resolve("prompt-config.yml"), "Slot: 11", "Slot: 40");
+
+    loader.reload();
+
+    assertEquals(26, loader.getPromptConfig().confirmationConfirmItemSlot());
+    assertEquals(
+        List.of(
+            "prompt-config.yml: 'ConfirmationUI.GUI.Confirm-Item.Slot' is 40, outside the allowed"
+                + " range 0 to 26; using 26."),
+        warnings);
+  }
+
+  @Test
+  void slotsThatCollideOnlyAfterClampingFailWithWarningsNamingTheWrittenValues() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    replaceInFile(file, "Slot: 11", "Slot: 30");
+    replaceInFile(file, "Slot: 15", "Slot: 35");
+
+    var ex = assertThrows(IllegalArgumentException.class, loader::reload);
+
+    assertTrue(ex.getMessage().contains("must be distinct"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("clamped"), ex.getMessage());
+    assertEquals(2, warnings.size(), warnings::toString);
+    assertTrue(warnings.get(0).contains("'ConfirmationUI.GUI.Confirm-Item.Slot' is 30"));
+    assertTrue(warnings.get(1).contains("'ConfirmationUI.GUI.Cancel-Item.Slot' is 35"));
+  }
 
   @Test
   void geyserAnvilPatchRequiresExplicitOptIn() throws Exception {

@@ -980,7 +980,7 @@ class PromptConfigTest extends MockBukkitTest {
   }
 
   @Test
-  void commandPrompterConfigTimeoutBounds() {
+  void commandPrompterConfigAcceptsTheWholeTimeoutRange() {
     var rawConfig = mock(YamlDocument.class);
 
     // 0 (disabled), 1, and 3600 are valid
@@ -1002,19 +1002,7 @@ class PromptConfigTest extends MockBukkitTest {
             ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(3600, cfg3600.promptTimeout());
 
-    // Negative and > 3600 throw IllegalArgumentException
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig, "[P] ", -1, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false));
-
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig, "[P] ", 3601, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false));
+    // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns
+    // (PaperConfigLoaderTest.outOfRangeIntegersAreClampedAndWarnedOnEveryLoadWithoutRewritingTheFile).
   }
 }
