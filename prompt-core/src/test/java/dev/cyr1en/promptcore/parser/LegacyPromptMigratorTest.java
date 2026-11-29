@@ -17,6 +17,7 @@ class LegacyPromptMigratorTest {
   static Stream<Arguments> conversions() {
     return Stream.of(
         Arguments.of("<-a Enter a name>", "<a:Enter a name>"),
+        Arguments.of("<-a One && two>", "<a:One && two>"),
         Arguments.of("<-s Enter a name>", "<s:Enter a name>"),
         Arguments.of("<-p Select a player>", "<p:Select a player>"),
         Arguments.of("<-p:w Select>", "<p:w:Select>"),
@@ -191,7 +192,6 @@ class LegacyPromptMigratorTest {
   void preventsNewV3SemanticsFromChangingLegacyDisplayOrCommands() {
     for (String source :
         new String[] {
-          "<-a One && two>",
           "<-exa @somecommand>",
           "<-exa say {other}>",
           "<-a \"Age -int \" >",
