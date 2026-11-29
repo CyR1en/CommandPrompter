@@ -69,7 +69,10 @@ import org.bukkit.entity.Player;
       comments = {"The Cancel item to place on the Anvil GUI"}),
   @SectionComment(
       path = "TextPrompt",
-      comments = {"Text Prompt Config"}),
+      comments = {
+        "Text Prompt Config",
+        "Chat prompts are not meant for secrets such as passwords."
+      }),
   @SectionComment(
       path = "SignUI",
       comments = {"Sign UI Settings"}),
