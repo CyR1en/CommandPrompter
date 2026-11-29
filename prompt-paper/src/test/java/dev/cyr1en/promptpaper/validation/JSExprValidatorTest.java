@@ -187,8 +187,7 @@ class JSExprValidatorTest extends MockBukkitTest {
     when(plugin.getHookContainer()).thenReturn(hooks);
     when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
     var validator =
-        new JSExprValidator(
-            "bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
+        new JSExprValidator("bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
 
     when(papi.setPlaceholder(eq(player), anyString()))
         .thenThrow(new NullPointerException("broken expansion"));

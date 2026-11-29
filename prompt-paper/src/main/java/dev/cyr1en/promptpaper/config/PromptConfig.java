@@ -815,7 +815,8 @@ public record PromptConfig(
       list.add(new RegexValidator(alias, Pattern.compile(regex), getIVErrMessage(alias), player));
 
     var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
-    if (isPlayer) list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player, plugin));
+    if (isPlayer)
+      list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player, plugin));
 
     return list.toArray(new InputValidator[0]);
   }

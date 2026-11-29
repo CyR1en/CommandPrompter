@@ -185,8 +185,8 @@ public class PlayerUIScreen implements InputScreen {
   }
 
   /**
-   * Reopens the head list after a search. A failure here happens outside the screen manager's
-   * open, so it is reported through the open-failure callback instead of thrown.
+   * Reopens the head list after a search. A failure here happens outside the screen manager's open,
+   * so it is reported through the open-failure callback instead of thrown.
    */
   private void reopenAfterSearch(long token) {
     try {

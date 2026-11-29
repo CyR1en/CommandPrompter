@@ -13,9 +13,9 @@ import org.kitteh.vanish.event.VanishStatusChangeEvent;
 /**
  * Hook for the VanishNoPacket plugin. Checks invisibility via {@link VanishPlugin#getManager()}.
  *
- * <p>Permissions such as {@code vanish.joinvanished} are not vanish state: a staff member who joined
- * vanished and then unvanished keeps them. VanishNoPacket applies join-vanish in its {@code LOW}
- * join listener, so the manager already reports it when the head cache's join handler runs.
+ * <p>Permissions such as {@code vanish.joinvanished} are not vanish state: a staff member who
+ * joined vanished and then unvanished keeps them. VanishNoPacket applies join-vanish in its {@code
+ * LOW} join listener, so the manager already reports it when the head cache's join handler runs.
  */
 @TargetPlugin(pluginName = "VanishNoPacket")
 public class VanishNoPacketHook extends VanishHook implements Listener {
