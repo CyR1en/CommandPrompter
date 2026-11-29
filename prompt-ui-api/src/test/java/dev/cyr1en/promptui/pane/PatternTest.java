@@ -24,7 +24,6 @@ class PatternTest {
   void rejectsPatternsThatCannotFormAGrid() {
     assertThrows(IllegalArgumentException.class, Pattern::new);
     assertThrows(IllegalArgumentException.class, () -> new Pattern(""));
-    assertThrows(
-        IllegalArgumentException.class, () -> new Pattern("111111111", "1", "111111111"));
+    assertThrows(IllegalArgumentException.class, () -> new Pattern("111111111", "1", "111111111"));
   }
 }
