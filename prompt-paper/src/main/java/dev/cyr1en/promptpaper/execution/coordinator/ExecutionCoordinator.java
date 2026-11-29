@@ -50,6 +50,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
@@ -91,6 +92,7 @@ public class ExecutionCoordinator {
   private final PostActionScheduler postActionScheduler;
   private final Function<Player, PapiReferenceResolver> papiResolverFactory;
   private final Function<Player, PlayerExecutor> playerExecutorFactory;
+  private final Predicate<Player> ownsPlayer;
 
   public ExecutionCoordinator(
       CommandPrompter plugin,
@@ -178,6 +180,35 @@ public class ExecutionCoordinator {
       PostActionScheduler postActionScheduler,
       Function<Player, PapiReferenceResolver> papiResolverFactory,
       Function<Player, PlayerExecutor> playerExecutorFactory) {
+    this(
+        plugin,
+        engine,
+        registry,
+        primaryDispatcher,
+        immediateActionDispatcher,
+        preDispatchGateHandler,
+        postActionScheduler,
+        papiResolverFactory,
+        playerExecutorFactory,
+        null);
+  }
+
+  /**
+   * @param ownsPlayer whether the calling thread may read the given player's inventory; {@code
+   *     null} asks Paper ({@link PlayerExecutor#isCurrentThreadOwningPlayer}). Tests pass their
+   *     own, because MockBukkit cannot answer that question.
+   */
+  public ExecutionCoordinator(
+      CommandPrompter plugin,
+      PromptEngine engine,
+      ExecutionRegistry registry,
+      PrimaryCommandDispatcher primaryDispatcher,
+      ImmediateActionDispatcher immediateActionDispatcher,
+      PreDispatchGateHandler preDispatchGateHandler,
+      PostActionScheduler postActionScheduler,
+      Function<Player, PapiReferenceResolver> papiResolverFactory,
+      Function<Player, PlayerExecutor> playerExecutorFactory,
+      Predicate<Player> ownsPlayer) {
     this.plugin = plugin;
     this.engine = engine;
     this.registry = Objects.requireNonNull(registry, "registry must not be null");
@@ -197,6 +228,7 @@ public class ExecutionCoordinator {
         playerExecutorFactory != null
             ? playerExecutorFactory
             : p -> PlayerExecutor.forPlayer(plugin, p);
+    this.ownsPlayer = ownsPlayer != null ? ownsPlayer : PlayerExecutor::isCurrentThreadOwningPlayer;
   }
 
   /** Returns the underlying execution registry. */
@@ -1030,6 +1062,12 @@ public class ExecutionCoordinator {
     PermissionAttachmentContext attachmentContext =
         mapAttachmentContext(completion.dispatchContext());
 
+    // A player-run command is dispatched in the task that just checked the picked slots. A console
+    // command is dispatched from a later task, and the player can move items in between, so that
+    // task checks the slots once more, immediately before the command. It can only do so on a
+    // thread that owns the player: Folia runs console commands on its global region thread, which
+    // must not read a player's inventory, and there the check above is the last one.
+    AtomicBoolean itemChangedAtDispatch = new AtomicBoolean();
     PrimaryDispatchRequest request =
         new PrimaryDispatchRequest(
             player,
@@ -1038,9 +1076,19 @@ public class ExecutionCoordinator {
             attachmentContext,
             initiatorExecutor,
             null,
-            () ->
-                registry.getByExecutionId(executionId).orElse(null) == instance
-                    && instance.getStage() == ExecutionStage.PRIMARY_DISPATCH);
+            () -> {
+              if (registry.getByExecutionId(executionId).orElse(null) != instance
+                  || instance.getStage() != ExecutionStage.PRIMARY_DISPATCH) {
+                return false;
+              }
+              if (!completion.itemSelections().isEmpty()
+                  && ownsPlayer.test(player)
+                  && selectedItemChanged(player, completion)) {
+                itemChangedAtDispatch.set(true);
+                return false;
+              }
+              return true;
+            });
 
     long expectedIncarnation = completion.incarnation();
 
@@ -1060,6 +1108,7 @@ public class ExecutionCoordinator {
                           expectedIncarnation,
                           command,
                           outcome,
+                          itemChangedAtDispatch.get(),
                           completion,
                           initiatorExecutor);
                     } catch (Throwable t) {
@@ -1286,6 +1335,7 @@ public class ExecutionCoordinator {
       long expectedIncarnation,
       String command,
       DispatchOutcome outcome,
+      boolean itemChangedAtDispatch,
       InputCompletion completion,
       PlayerExecutor initiatorExecutor) {
     Optional<ExecutionPlanInstance> verifiedOpt =
@@ -1318,6 +1368,11 @@ public class ExecutionCoordinator {
                     + "] in unexpected stage: "
                     + instance.getStage());
       }
+      return;
+    }
+
+    if (itemChangedAtDispatch) {
+      refuseChangedItem(player, instance, initiatorExecutor);
       return;
     }
 
