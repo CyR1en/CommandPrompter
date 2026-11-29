@@ -696,7 +696,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                   initiatorUuid,
                   instance.getIncarnation(),
                   targetUuid,
-                  Duration.ofSeconds(gate.timeout()));
+                  capabilityBackstopTtl(gate.timeout()));
           if (capOpt.isEmpty()) {
             cleanupExecution(executionId, plan);
             callback.onResult(
@@ -1102,6 +1102,15 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
     capabilityRegistry.invalidateExecution(executionId);
     leaseRegistry.releaseAllForExecution(executionId);
+  }
+
+  /**
+   * The gate times out on the initiator's tick scheduler, and that timeout (or any other terminal
+   * path) invalidates the capability. The wall-clock TTL is only a backstop, sized so that it
+   * cannot run out before the tick timeout unless the server drops below one tick per second.
+   */
+  static Duration capabilityBackstopTtl(int timeoutSeconds) {
+    return Duration.ofSeconds(timeoutSeconds * 20L);
   }
 
   private CancellableTask defaultScheduleTimeout(
