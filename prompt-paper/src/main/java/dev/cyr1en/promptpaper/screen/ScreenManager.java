@@ -1268,7 +1268,13 @@ public class ScreenManager {
         if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
           try {
             player.sendMessage(
-                plugin.getConfigLoader().getI18n().get("prompt.error.command_failed", player));
+                plugin
+                    .getConfigLoader()
+                    .getI18n()
+                    .get(
+                        "prompt.error.command_failed",
+                        player,
+                        Placeholder.of("message", "the prompt session state was lost")));
           } catch (Throwable ignored) {
           }
         }

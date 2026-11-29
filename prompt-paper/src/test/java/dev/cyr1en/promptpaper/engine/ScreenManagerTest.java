@@ -258,6 +258,23 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
+  void completionWithoutInceptionArtifactsFillsTheCommandFailedPlaceholder() {
+    var player = createPlayer();
+    screenManager.startSession(player, "/cmd <test>");
+    var session = engine.getSession(player).orElseThrow();
+    assertTrue(engine.takeInceptionArtifacts(player.getUniqueId(), session.incarnation()).isPresent());
+
+    screenManager.handleChatInput(player, "value");
+
+    verify(i18n)
+        .get(
+            eq("prompt.error.command_failed"),
+            same(player),
+            org.mockito.ArgumentMatchers.<dev.cyr1en.promptcore.i18n.Placeholder>argThat(
+                placeholder -> placeholder != null && placeholder.key().equals("message")));
+  }
+
+  @Test
   void handleChatInputWithoutChatScreenIsNoop() {
     var player = createPlayer();
     screenManager.handleChatInput(player, "value");
