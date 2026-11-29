@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.HookContainer;
 import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
 import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
@@ -45,10 +46,12 @@ public class HeadCache implements Listener {
 
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
-  private final int maxCacheSize;
   private final NamespacedKey ownerKey;
   // Compound operations hold the map's own lock (synchronized (cache)).
   private final Map<UUID, CachedHead> cache;
+  // The config the cached heads were built with; guarded by the cache lock. A reload publishes a
+  // new PromptConfig, and heads built with the old name format or model data are dropped.
+  private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
 
   /**
@@ -77,14 +80,14 @@ public class HeadCache implements Listener {
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
     this.scheduler = scheduler;
-    this.maxCacheSize = plugin.getConfigLoader().getPromptConfig().cacheSize();
+    this.cachedWith = plugin.getConfigLoader().getPromptConfig();
     this.ownerKey = new NamespacedKey(plugin, "head_owner");
     this.cache =
         Collections.synchronizedMap(
             new LinkedHashMap<UUID, CachedHead>(16, 0.75f, true) {
               @Override
               protected boolean removeEldestEntry(Map.Entry<UUID, CachedHead> eldest) {
-                int max = maxCacheSize;
+                int max = cachedWith.cacheSize();
                 return max > 0 && size() > max;
               }
             });
@@ -223,6 +226,7 @@ public class HeadCache implements Listener {
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
@@ -231,6 +235,14 @@ public class HeadCache implements Listener {
       // Not cached: the player is not online, so there is nothing to show and no entry to clean up.
       return head != null ? Optional.of(head.item()) : Optional.empty();
     }
+  }
+
+  /** Clears the cache when a reload has published a new config. Call with the cache lock held. */
+  private void dropHeadsFromOldConfig() {
+    var current = plugin.getConfigLoader().getPromptConfig();
+    if (current == cachedWith) return;
+    cachedWith = current;
+    cache.clear();
   }
 
   /**
@@ -317,6 +329,7 @@ public class HeadCache implements Listener {
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       entries = cache.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
     }
     return entries.stream()

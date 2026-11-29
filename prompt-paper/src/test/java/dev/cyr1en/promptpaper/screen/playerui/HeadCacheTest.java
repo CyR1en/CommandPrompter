@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -141,6 +142,27 @@ class HeadCacheTest extends MockBukkitTest {
 
     assertEquals(
         3, headCache.size(), "a non-positive Cache-Size must disable eviction (unbounded cache)");
+  }
+
+  /** A reload publishes a new PromptConfig; heads built with the old one must not be reused. */
+  @Test
+  void reloadedConfigRebuildsHeadsAndAppliesNewCacheSize() {
+    var bob = createPlayer("Bob");
+    var plain = PlainTextComponentSerializer.plainText();
+    var before = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("Bob", plain.serialize(before.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Online" + i));
+    assertEquals(5, headCache.size());
+
+    var reloaded = mock(PromptConfig.class);
+    when(reloaded.skullNameFormat()).thenReturn("&a[Pick] %s");
+    when(reloaded.cacheSize()).thenReturn(2);
+    when(configLoader.getPromptConfig()).thenReturn(reloaded);
+
+    var after = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("[Pick] Bob", plain.serialize(after.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Later" + i));
+    assertEquals(2, headCache.size(), "the reloaded Cache-Size must bound the cache");
   }
 
   @Test
