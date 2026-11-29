@@ -331,14 +331,25 @@ public class PlayerUIScreen implements InputScreen {
     return slot;
   }
 
+  /** A control button already placed in a slot, and whether a preset set it explicitly. */
+  private record PlacedControl(String name, boolean explicit) {}
+
   /**
-   * Adds a control button. A pane slot holds one item, so a later button replaces an earlier one in
-   * the same slot; that is logged so a preset or config with clashing slots is visible.
+   * Adds a control button. A pane slot holds one item, so when two buttons share a slot one of them
+   * is dropped, and that is logged so a preset or config with clashing slots is visible. A button
+   * set explicitly in a preset wins over one from the config defaults (including search); among
+   * buttons of the same origin the later one wins.
    */
   private void addControl(
-      StaticPane control, Map<Integer, String> placed, GuiItem item, int slot, String name) {
-    var replaced = placed.put(slot, name);
-    if (replaced != null) {
+      StaticPane control,
+      Map<Integer, PlacedControl> placed,
+      GuiItem item,
+      int slot,
+      String name,
+      boolean explicit) {
+    var existing = placed.get(slot);
+    if (existing != null) {
+      boolean keepExisting = existing.explicit() && !explicit;
       plugin
           .getPluginLogger()
           .warn(
@@ -346,16 +357,21 @@ public class PlayerUIScreen implements InputScreen {
                   + name
                   + " uses slot "
                   + slot
-                  + " and replaces "
-                  + replaced
+                  + (keepExisting ? " already taken by " : " and replaces ")
+                  + existing.name()
+                  + (keepExisting ? ", so it is not shown" : "")
                   + "; give the control buttons different slots");
+      if (keepExisting) {
+        return;
+      }
     }
+    placed.put(slot, new PlacedControl(name, explicit));
     control.addItem(item, slot, 0);
   }
 
   private StaticPane buildControlPane(PromptConfig cfg) {
     var control = new StaticPane(9, 1);
-    var placed = new HashMap<Integer, String>();
+    var placed = new HashMap<Integer, PlacedControl>();
 
     boolean isPreset = puiPrompt != null && !puiPrompt.id().startsWith("inline-");
 
@@ -376,7 +392,8 @@ public class PlayerUIScreen implements InputScreen {
                   gui.update();
                 }),
             slot,
-            "previous_button");
+            "previous_button",
+            true);
       }
     } else {
       int slot = validateSlot(cfg.previousColumn() - 1, "previous_column");
@@ -393,7 +410,8 @@ public class PlayerUIScreen implements InputScreen {
                 gui.update();
               }),
           slot,
-          "previous_column");
+          "previous_column",
+          false);
     }
 
     if (isPreset && puiPrompt.nextButton() != null) {
@@ -413,7 +431,8 @@ public class PlayerUIScreen implements InputScreen {
                   gui.update();
                 }),
             slot,
-            "next_button");
+            "next_button",
+            true);
       }
     } else {
       int slot = validateSlot(cfg.nextColumn() - 1, "next_column");
@@ -430,7 +449,8 @@ public class PlayerUIScreen implements InputScreen {
                 gui.update();
               }),
           slot,
-          "next_column");
+          "next_column",
+          false);
     }
 
     if (isPreset && puiPrompt.cancelButton() != null) {
@@ -452,7 +472,8 @@ public class PlayerUIScreen implements InputScreen {
                   }
                 }),
             slot,
-            "cancel_button");
+            "cancel_button",
+            true);
       }
     } else {
       int slot = validateSlot(cfg.cancelColumn() - 1, "cancel_column");
@@ -471,7 +492,8 @@ public class PlayerUIScreen implements InputScreen {
                 }
               }),
           slot,
-          "cancel_column");
+          "cancel_column",
+          false);
     }
 
     int searchSlot = validateSlot(cfg.searchColumn() - 1, "search_column");
@@ -485,7 +507,8 @@ public class PlayerUIScreen implements InputScreen {
             null,
             event -> startSearch()),
         searchSlot,
-        "search_column");
+        "search_column",
+        false);
 
     return control;
   }
