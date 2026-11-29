@@ -254,13 +254,8 @@ public final class ItemGrammar {
         continue;
       }
 
-      if (trimmed.startsWith("-")) {
-        // Check if it's a negative number in prompt text
-        if (isNegativeNumber(trimmed)) {
-          remaining.append(token);
-          continue;
-        }
-
+      // Only "-" followed by a letter is a flag; lone dashes, "-->" and negative numbers are text.
+      if (isFlagToken(trimmed)) {
         if (trimmed.startsWith("-source")) {
           processSourceFlag(trimmed, state);
         } else if (trimmed.startsWith("-out")) {
@@ -285,10 +280,10 @@ public final class ItemGrammar {
     return remaining.toString();
   }
 
-  private static boolean isNegativeNumber(String token) {
-    if (token.length() <= 1) return false;
-    char firstAfterDash = token.charAt(1);
-    return Character.isDigit(firstAfterDash);
+  private static boolean isFlagToken(String token) {
+    if (token.length() < 2 || token.charAt(0) != '-') return false;
+    char first = token.charAt(1);
+    return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
   }
 
   private static void processSourceFlag(String token, ParserState state) {
