@@ -822,13 +822,28 @@ class CommandLineParserTest {
   @Test
   void pcmTargetIgnoresQuotedAndEscapedText() {
     var command = "tell someone \"hello \\\" @console there\" \\@console";
+    var unescaped = "tell someone \"hello \" @console there\" @console";
     var literal = parser.parse("/say <> <! " + command + ">").postCmds().getFirst();
-    assertEquals(command, literal.command());
+    assertEquals(unescaped, literal.command());
     assertEquals(DispatchTarget.PASSTHROUGH, literal.dispatchTarget());
 
     var targeted = parser.parse("/say <> <! " + command + " @player>").postCmds().getFirst();
-    assertEquals(command, targeted.command());
+    assertEquals(unescaped, targeted.command());
     assertEquals(DispatchTarget.PLAYER, targeted.dispatchTarget());
+  }
+
+  @Test
+  void pcmEscapesAreDecodedSoThePlanCompiles() {
+    var parsed =
+        parser.parse(
+            "/kick <Who?> <! broadcast \\<green\\>{0} was kicked> <! say \"a \\\" b\" {0}>"
+                + " <! say \\\\o/ \\{0\\} {0}>");
+    var commands = parsed.postCmds().stream().map(PostCommandMeta::command).toList();
+    assertEquals(
+        List.of("broadcast <green>{0} was kicked", "say \"a \" b\" {0}", "say \\\\o/ \\{0\\} {0}"),
+        commands);
+    assertDoesNotThrow(
+        () -> dev.cyr1en.promptcore.plan.ExecutionPlanAdapter.fromParsedCommand(parsed));
   }
 
   @Test

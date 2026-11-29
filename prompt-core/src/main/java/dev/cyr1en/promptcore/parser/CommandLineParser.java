@@ -559,7 +559,7 @@ public class CommandLineParser {
     }
 
     // Clean up command text
-    var command = content.trim();
+    var command = unescapePostCommand(content.trim());
 
     LOG.fine("PCM: delay=" + delay + " onCancel=" + onCancel + " target=" + target);
 
@@ -571,6 +571,51 @@ public class CommandLineParser {
             onCancel,
             target,
             false));
+  }
+
+  /**
+   * Undoes the parser's own escapes in an inline post-command body: an escaped delimiter, quote or
+   * {@code @} (which keeps {@code @console}/{@code @player} literal) becomes the plain character.
+   * An escaped escape is left as both characters, so the template compiler's own escapes (an
+   * escaped backslash, brace or percent sign) reach it unchanged and are decoded exactly once
+   * there.
+   */
+  private String unescapePostCommand(String input) {
+    var escape = config.escape();
+    var opening = config.opening();
+    var closing = config.closing();
+    var result = new StringBuilder(input.length());
+    int i = 0;
+    while (i < input.length()) {
+      if (input.startsWith(escape, i)) {
+        int next = i + escape.length();
+        if (input.startsWith(escape, next)) {
+          result.append(escape).append(escape);
+          i = next + escape.length();
+          continue;
+        } else if (input.startsWith(opening, next)) {
+          result.append(opening);
+          i = next + opening.length();
+          continue;
+        } else if (input.startsWith(closing, next)) {
+          result.append(closing);
+          i = next + closing.length();
+          continue;
+        } else if (next < input.length()
+            && (input.charAt(next) == '"' || input.charAt(next) == '@')) {
+          result.append(input.charAt(next));
+          i = next + 1;
+          continue;
+        }
+      } else if (backslashEscapeLength(input, i, false) > 0) {
+        result.append('"');
+        i += 2;
+        continue;
+      }
+      result.append(input.charAt(i));
+      i++;
+    }
+    return result.toString();
   }
 
   private void parsePromptTag(String rawContent, String fullTag, List<PromptTag> promptTags) {
