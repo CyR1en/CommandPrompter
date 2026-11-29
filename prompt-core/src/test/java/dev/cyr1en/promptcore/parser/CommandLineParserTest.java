@@ -822,7 +822,8 @@ class CommandLineParserTest {
   @Test
   void pcmTargetIgnoresQuotedAndEscapedText() {
     var command = "tell someone \"hello \\\" @console there\" \\@console";
-    var unescaped = "tell someone \"hello \" @console there\" @console";
+    // The escaped quote stays escaped for the template compiler; only the parser's own \@ goes.
+    var unescaped = "tell someone \"hello \\\" @console there\" @console";
     var literal = parser.parse("/say <> <! " + command + ">").postCmds().getFirst();
     assertEquals(unescaped, literal.command());
     assertEquals(DispatchTarget.PASSTHROUGH, literal.dispatchTarget());
@@ -840,10 +841,38 @@ class CommandLineParserTest {
                 + " <! say \\\\o/ \\{0\\} {0}>");
     var commands = parsed.postCmds().stream().map(PostCommandMeta::command).toList();
     assertEquals(
-        List.of("broadcast <green>{0} was kicked", "say \"a \" b\" {0}", "say \\\\o/ \\{0\\} {0}"),
+        List.of(
+            "broadcast <green>{0} was kicked", "say \"a \\\" b\" {0}", "say \\\\o/ \\{0\\} {0}"),
         commands);
     assertDoesNotThrow(
         () -> dev.cyr1en.promptcore.plan.ExecutionPlanAdapter.fromParsedCommand(parsed));
+  }
+
+  @Test
+  void pcmEscapedQuotesReachTheTemplateCompilerIntact() {
+    // Inside a placeholder an escaped quote is part of a quoted argument; in literal text it is a
+    // plain quote. Only the template compiler can tell the two apart, so the parser keeps both.
+    var parsed =
+        parser.parse(
+            "/say <a:Name> <!say {0:default=\"Say \\\"hello\\\"\"}> <! tell {0} \\\"quoted\\\">");
+    var commands = parsed.postCmds().stream().map(PostCommandMeta::command).toList();
+    assertEquals(
+        List.of("say {0:default=\"Say \\\"hello\\\"\"}", "tell {0} \\\"quoted\\\""), commands);
+
+    var plan = dev.cyr1en.promptcore.plan.ExecutionPlanAdapter.fromParsedCommand(parsed);
+    var withDefault =
+        assertInstanceOf(
+            dev.cyr1en.promptcore.plan.PostActionSpec.ImmediateCommand.class,
+            plan.postActions().get(0));
+    assertEquals(
+        "say Say \"hello\"", withDefault.commandTemplate().render(new String[] {""}).getOrThrow());
+    var literal =
+        assertInstanceOf(
+            dev.cyr1en.promptcore.plan.PostActionSpec.ImmediateCommand.class,
+            plan.postActions().get(1));
+    assertEquals(
+        "tell Steve \"quoted\"",
+        literal.commandTemplate().render(new String[] {"Steve"}).getOrThrow());
   }
 
   @Test

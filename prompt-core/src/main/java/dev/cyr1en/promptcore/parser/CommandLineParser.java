@@ -574,11 +574,13 @@ public class CommandLineParser {
   }
 
   /**
-   * Undoes the parser's own escapes in an inline post-command body: an escaped delimiter, quote or
+   * Undoes the parser's own escapes in an inline post-command body: an escaped delimiter or
    * {@code @} (which keeps {@code @console}/{@code @player} literal) becomes the plain character.
-   * An escaped escape is left as both characters, so the template compiler's own escapes (an
-   * escaped backslash, brace or percent sign) reach it unchanged and are decoded exactly once
-   * there.
+   * An escaped escape and an escaped quote are left as both characters, so the template compiler's
+   * own escapes (an escaped backslash, brace, percent sign or quote) reach it unchanged and are
+   * decoded exactly once there. The quote has to stay escaped because inside a placeholder it
+   * belongs to a quoted argument, as in {@code {0:default="Say \"hi\""}}; in literal text the
+   * compiler turns it into a plain quote.
    */
   private String unescapePostCommand(String input) {
     var escape = config.escape();
@@ -601,9 +603,12 @@ public class CommandLineParser {
           result.append(closing);
           i = next + closing.length();
           continue;
-        } else if (next < input.length()
-            && (input.charAt(next) == '"' || input.charAt(next) == '@')) {
-          result.append(input.charAt(next));
+        } else if (next < input.length() && input.charAt(next) == '@') {
+          result.append('@');
+          i = next + 1;
+          continue;
+        } else if (next < input.length() && input.charAt(next) == '"') {
+          result.append(escape).append('"');
           i = next + 1;
           continue;
         }

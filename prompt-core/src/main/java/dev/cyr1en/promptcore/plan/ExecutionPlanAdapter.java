@@ -125,7 +125,7 @@ public final class ExecutionPlanAdapter {
   }
 
   private static CompiledTemplate compilePostAction(String command, TemplateSyntax syntax) {
-    // Match Paper's ActionTemplateCompiler for legacy inputs and escaped percent signs.
+    // Match Paper's ActionTemplateCompiler for legacy inputs and escaped percent signs and quotes.
     var separator = syntax.transformSeparator();
     var inputPattern =
         Pattern.compile(
@@ -161,7 +161,7 @@ public final class ExecutionPlanAdapter {
           var key = String.valueOf(index - 1);
           return transformer == null || transformer.isBlank() ? key : key + separator + transformer;
         },
-        Set.of("%"));
+        Set.of("%", "\""));
   }
 
   /**
