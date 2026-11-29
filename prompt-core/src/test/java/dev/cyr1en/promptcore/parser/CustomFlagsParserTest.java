@@ -187,6 +187,23 @@ class CustomFlagsParserTest {
   }
 
   @Test
+  @DisplayName("Custom flags whose name starts with 'timeout' are not timeout flags")
+  void timeoutPrefixedCustomFlagIsNotATimeout() {
+    var tag = parser.parse("/give <ecoitem:Pick a weapon -timeout_mode:soft>").promptTags().get(0);
+    assertNull(tag.timeout());
+    assertEquals("Pick a weapon", tag.displayText());
+    assertEquals(Map.of("timeout_mode", "soft"), tag.flags());
+
+    var both =
+        parser
+            .parse("/give <ecoitem:Pick a weapon -timeout:30 -timeout_mode:soft>")
+            .promptTags()
+            .get(0);
+    assertEquals(30, both.timeout());
+    assertEquals(Map.of("timeout_mode", "soft"), both.flags());
+  }
+
+  @Test
   @DisplayName("Built-in keys do not extract arbitrary custom flags")
   void builtInKeysDoNotExtractCustomFlags() {
     var aResult = parser.parse("/cmd <a:Enter name -timeout:10 -ds>");

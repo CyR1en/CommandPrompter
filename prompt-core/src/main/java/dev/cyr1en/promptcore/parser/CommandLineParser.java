@@ -55,7 +55,10 @@ public class CommandLineParser {
       Pattern.compile("(?<!\\S)-" + PromptTag.ALLOW_ARGS_FLAG + "(?!\\S)");
   private static final Pattern TITLE_FLAG =
       Pattern.compile("(?<!\\S)-t(?:\\b|(?=:))(?::(?:[^\"\\s]+|\"[^\"]*\")*)?");
-  private static final Pattern TIMEOUT_FLAG = Pattern.compile("(?<!\\S)-timeout(?:\\S*)");
+  // The flag name must end after "timeout" so that custom flags such as -timeout_mode are left
+  // alone; malformed uses of the exact name (-timeout, -timeout=10) are still matched and rejected.
+  private static final Pattern TIMEOUT_FLAG =
+      Pattern.compile("(?<!\\S)-timeout(?![A-Za-z0-9_])\\S*");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
   private static final String DISPLAY_ESCAPABLE = "&";
