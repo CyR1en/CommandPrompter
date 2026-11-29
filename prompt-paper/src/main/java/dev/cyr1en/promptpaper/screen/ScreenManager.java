@@ -478,8 +478,7 @@ public class ScreenManager {
         .getPluginLogger()
         .warn(
             "Delegated prompt for %s was not started; nothing was dispatched: %s",
-            target.getName(),
-            net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().escapeTags(reason));
+            target.getName(), reason);
   }
 
   private void dispatchDirect(

@@ -229,7 +229,8 @@ public class ExecutionCoordinator {
 
   /**
    * Sanitizes detail messages by stripping C0 control characters, capping length, and escaping
-   * MiniMessage tags so it remains literal text when logged or sent to players.
+   * MiniMessage tags so it remains literal text in a message sent to a player. Log text is already
+   * literal; it uses {@link DispatchSanitizer#sanitizeDetail} instead.
    *
    * @param raw the raw detail message
    * @return sanitized, bounded, escaped message
@@ -705,7 +706,7 @@ public class ExecutionCoordinator {
                       + ", initiator="
                       + initiatorUuid
                       + "]: "
-                      + sanitizeDetail(t.getMessage()));
+                      + DispatchSanitizer.sanitizeDetail(t.getMessage()));
         }
         runGateCancellationPostActions(
             player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
@@ -790,7 +791,7 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(
+                    + DispatchSanitizer.sanitizeDetail(
                         renderResult.error() != null
                             ? renderResult.error().message()
                             : "render error"));
@@ -859,7 +860,7 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
       runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
@@ -916,7 +917,7 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(
+                    + DispatchSanitizer.sanitizeDetail(
                         actionOutcome.error() != null ? actionOutcome.error().detail() : "failed"));
       }
     }
@@ -1072,12 +1073,13 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
       onFailure.accept(
           DispatchError.of(
               DispatchErrorKind.EXCEPTION_THROWN,
-              "Exception resolving PapiReferenceResolver: " + sanitizeDetail(t.getMessage()),
+              "Exception resolving PapiReferenceResolver: "
+                  + DispatchSanitizer.sanitizeDetail(t.getMessage()),
               t));
       return;
     }
@@ -1139,12 +1141,13 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
       onFailure.accept(
           DispatchError.of(
               DispatchErrorKind.EXCEPTION_THROWN,
-              "Exception launching PostActionRunner: " + sanitizeDetail(t.getMessage()),
+              "Exception launching PostActionRunner: "
+                  + DispatchSanitizer.sanitizeDetail(t.getMessage()),
               t));
     }
   }
@@ -1174,7 +1177,7 @@ public class ExecutionCoordinator {
                   + ", initiator="
                   + initiatorUuid
                   + "]: "
-                  + sanitizeDetail(detail));
+                  + DispatchSanitizer.sanitizeDetail(detail));
     }
     instance.tryTransitionTo(ExecutionStage.ERROR);
     registry.removeIfExact(initiatorUuid, executionId);
@@ -1347,6 +1350,9 @@ public class ExecutionCoordinator {
 
   private void reportCommandFailure(
       Player player, ExecutionId executionId, UUID initiatorUuid, String detail) {
+    // The log takes the detail as literal text; the player's message is MiniMessage, so only
+    // there are its tags escaped.
+    String logDetail = DispatchSanitizer.sanitizeDetail(detail);
     String safeDetail = sanitizeDetail(detail);
     String execIdStr = executionId != null ? executionId.toString() : "unknown";
     String uuidStr =
@@ -1363,7 +1369,7 @@ public class ExecutionCoordinator {
                   + ", initiator="
                   + uuidStr
                   + "]: "
-                  + safeDetail);
+                  + logDetail);
     }
     if (player != null
         && plugin != null

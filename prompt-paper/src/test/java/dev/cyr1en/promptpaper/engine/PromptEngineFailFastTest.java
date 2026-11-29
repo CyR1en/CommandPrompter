@@ -471,10 +471,10 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertTrue(loggedMsg.contains(player.getUniqueId().toString()), "Must contain player UUID");
     assertTrue(loggedMsg.contains("prompts="), "Must contain prompts category");
     assertTrue(loggedMsg.contains("missing_preset"), "Must contain missing prompt ID");
-    assertTrue(loggedMsg.contains("\\<br>\\<red>"), "Must escape MiniMessage tags in preset ID");
-    assertFalse(
-        loggedMsg.matches(".*(?<!\\\\)<(br|red|newline|green)>.*"),
-        "Must not contain unescaped MiniMessage tags");
+    // PluginLogger inserts arguments as unparsed text, so the id is logged as written; escaping it
+    // as well would show the backslashes in the console.
+    assertTrue(loggedMsg.contains("<br><red>"), "Must log the preset ID as written");
+    assertFalse(loggedMsg.contains("\\<"), "Must not escape tags in log-only text");
     assertFalse(loggedMsg.contains("\n"), "Must not contain line break");
     assertFalse(loggedMsg.contains("\r"), "Must not contain carriage return");
     assertFalse(loggedMsg.contains("\u0000"), "Must not contain NUL control char");

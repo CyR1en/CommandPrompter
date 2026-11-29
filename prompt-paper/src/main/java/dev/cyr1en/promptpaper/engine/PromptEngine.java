@@ -39,7 +39,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
 
 /**
@@ -104,7 +103,6 @@ public class PromptEngine {
   private volatile ExecutionCoordinator executionCoordinator;
   private final Map<UUID, InterceptResult> lastInterceptResults;
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
-  private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
   private static final int MAX_SUMMARY_LENGTH = 256;
   private static final int MAX_ID_LENGTH = 64;
 
@@ -362,9 +360,7 @@ public class PromptEngine {
       if (safeMsg.length() > 128) safeMsg = safeMsg.substring(0, 128);
       plugin
           .getPluginLogger()
-          .warn(
-              "Structural command parse failed for %s: %s",
-              player.getName(), MINI_MESSAGE.escapeTags(safeMsg));
+          .warn("Structural command parse failed for %s: %s", player.getName(), safeMsg);
       if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
         player.sendMessage(
             plugin.getConfigLoader().getI18n().get("prompt.error.malformed_tag", player));
@@ -1215,7 +1211,8 @@ public class PromptEngine {
     if (clean.length() > MAX_ID_LENGTH) {
       clean = clean.substring(0, MAX_ID_LENGTH);
     }
-    return MINI_MESSAGE.escapeTags(clean);
+    // Only logged, and log text is literal: escaping tags would show the backslashes.
+    return clean;
   }
 
   private static List<String> sanitizeLogIdentifiers(List<String> ids) {
@@ -1257,7 +1254,7 @@ public class PromptEngine {
         .getPluginLogger()
         .warn(
             "Fail-fast: command from %s references unknown screen key [%s] — command NOT executed.",
-            safePlayer, MINI_MESSAGE.escapeTags(safeKey));
+            safePlayer, safeKey);
     if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
       player.sendMessage(
           plugin.getConfigLoader().getI18n().get("command.error.missing_preset", player));
