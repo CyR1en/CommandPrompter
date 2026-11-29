@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.approval;
 
+import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
 import dev.cyr1en.promptcore.logic.transform.RenderResult;
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
@@ -1199,6 +1200,86 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
         .getByTarget(responder)
         .filter(capability -> capability.equals(pending.capability()))
         .map(ApprovalCapability::nonce);
+  }
+
+  /**
+   * The initiator of another player's command that has reserved {@code approver} for one of its
+   * approval gates. The reservation is taken for every gate when the first gate is reached, so it
+   * covers approvers whose request has not been shown to them yet.
+   *
+   * @param approver the reserved player
+   * @return the initiator's UUID, or empty if the player is not reserved for someone else
+   */
+  public Optional<UUID> reservingInitiator(UUID approver) {
+    if (approver == null || executionRegistry == null) {
+      return Optional.empty();
+    }
+    return leaseRegistry
+        .getLease(approver)
+        .filter(PlayerInteractionLease::isApproval)
+        .flatMap(lease -> executionRegistry.getByExecutionId(lease.executionId()))
+        .map(ExecutionPlanInstance::getInitiatorUuid)
+        .filter(initiatorUuid -> !initiatorUuid.equals(approver));
+  }
+
+  /**
+   * Withdraws the approval request of an execution whose initiator cancelled it while it waited for
+   * approval ({@code /commandprompter cancel}). Under the monitor this ends the pending request, so
+   * neither an answer nor the timeout can report an outcome for it, and releases every approver the
+   * execution reserved. No gate callback runs; the caller ends the execution. After the monitor is
+   * released, an approver who had already been shown the request is told it was withdrawn.
+   *
+   * @param initiator the initiator withdrawing their command
+   * @param executionId the execution waiting for approval
+   */
+  public void withdraw(Player initiator, ExecutionId executionId) {
+    Objects.requireNonNull(initiator, "initiator must not be null");
+    Objects.requireNonNull(executionId, "executionId must not be null");
+    UUID shownTo = null;
+    synchronized (this) {
+      PendingApproval pending = pendingByExecution.get(executionId);
+      if (pending != null && pending.outcomeReported().compareAndSet(false, true)) {
+        ApprovalCapability capability = pending.capability();
+        logTerminalDecision(
+            capability.initiator(), capability.target(), capability.gateId(), "WITHDRAWN");
+        if (pending.presented().get() && !capability.target().equals(initiator.getUniqueId())) {
+          shownTo = capability.target();
+        }
+      }
+      cleanupExecution(executionId, null);
+    }
+    if (shownTo != null) {
+      notifyWithdrawn(shownTo, initiator.getName());
+    }
+  }
+
+  private void notifyWithdrawn(UUID approverUuid, String initiatorName) {
+    Player approver = Bukkit.getPlayer(approverUuid);
+    if (approver == null
+        || plugin == null
+        || plugin.getConfigLoader() == null
+        || plugin.getConfigLoader().getI18n() == null) {
+      return;
+    }
+    var i18n = plugin.getConfigLoader().getI18n();
+    try {
+      playerExecutorFactory
+          .apply(approver)
+          .execute(
+              () ->
+                  approver.sendMessage(
+                      i18n.get(
+                          "command.approval.withdrawn",
+                          approver,
+                          Placeholder.of("initiator", initiatorName))),
+              () -> {});
+    } catch (Exception e) {
+      if (plugin.getPluginLogger() != null) {
+        plugin
+            .getPluginLogger()
+            .debug("Unable to notify " + approverUuid + " of a withdrawn approval request");
+      }
+    }
   }
 
   /** The line under an approval request that offers the typed commands, or null without i18n. */
