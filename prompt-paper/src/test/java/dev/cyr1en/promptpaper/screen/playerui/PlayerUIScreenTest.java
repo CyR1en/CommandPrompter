@@ -75,6 +75,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   private AtomicReference<ScreenResult> resultRef;
   private org.bukkit.entity.Player player;
   private MockedStatic<Bukkit> bukkit;
+  private org.bukkit.event.Listener openCanceller;
 
   @BeforeEach
   void setUpPlayerUI() {
@@ -134,6 +135,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
   @AfterEach
   void clearPlayerUiTestState() {
+    if (openCanceller != null) org.bukkit.event.HandlerList.unregisterAll(openCanceller);
     Gui.clearRegistry();
     bukkit.close();
   }
@@ -154,6 +156,74 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var screen2 = new PlayerUIScreen(plugin, createPlayer(), tag, null, List.of());
     screen2.onResult(result -> {});
     assertNotNull(screen2);
+  }
+
+  /** Another plugin cancelling the open must fail it, not leave an invisible "open" prompt. */
+  @Test
+  void cancelledOpenFailsInsteadOfStayingInvisiblyOpen() {
+    var cancelledScreen = new PlayerUIScreen(plugin, paperPlayer("Blocked"), tag, null, List.of());
+    cancelInventoryOpens();
+    int quitListeners =
+        org.bukkit.event.player.PlayerQuitEvent.getHandlerList().getRegisteredListeners().length;
+
+    assertThrows(IllegalStateException.class, cancelledScreen::open);
+
+    assertFalse(cancelledScreen.isOpen(), "a cancelled open must not report the screen as open");
+    assertEquals(
+        quitListeners,
+        org.bukkit.event.player.PlayerQuitEvent.getHandlerList().getRegisteredListeners().length,
+        "a cancelled open must not leave its quit listener behind");
+  }
+
+  /** A cancelled reopen after a search happens outside the manager's open: report it. */
+  @Test
+  void cancelledReopenAfterSearchReportsOpenFailure() throws Exception {
+    stubRealCacheWithBuiltins();
+    var anvil = mock(AnvilInputScreen.class);
+    var provider = mock(ScreenProvider.class);
+    when(provider.createAnvil(any(), any(), any())).thenReturn(anvil);
+    var searchScreen =
+        new PlayerUIScreen(plugin, paperPlayer("Searcher"), tag, null, List.of(provider));
+    var failure = new AtomicReference<Throwable>();
+    searchScreen.onOpenFailure(failure::set);
+    searchScreen.open();
+    startSearch(searchScreen);
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Consumer<ScreenResult>> resultCaptor = ArgumentCaptor.forClass(Consumer.class);
+    verify(anvil).onResult(resultCaptor.capture());
+
+    cancelInventoryOpens();
+    resultCaptor.getValue().accept(ScreenResult.answer("x"));
+    performOneTick();
+
+    assertInstanceOf(IllegalStateException.class, failure.get());
+    assertFalse(searchScreen.isOpen());
+  }
+
+  /** A player whose cancelled inventory open returns null, as on Paper (MockBukkit does not). */
+  private Player paperPlayer(String name) {
+    var paperPlayer =
+        new TestPlayerMock(server, name) {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            var view = super.openInventory(inventory);
+            return getOpenInventory().getTopInventory() == inventory ? view : null;
+          }
+        };
+    server.addPlayer(paperPlayer);
+    return paperPlayer;
+  }
+
+  private void cancelInventoryOpens() {
+    openCanceller =
+        new org.bukkit.event.Listener() {
+          @org.bukkit.event.EventHandler
+          public void onOpen(org.bukkit.event.inventory.InventoryOpenEvent event) {
+            event.setCancelled(true);
+          }
+        };
+    server.getPluginManager().registerEvents(openCanceller, plugin);
   }
 
   @Test

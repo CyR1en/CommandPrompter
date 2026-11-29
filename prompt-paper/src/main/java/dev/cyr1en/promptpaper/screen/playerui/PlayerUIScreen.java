@@ -49,6 +49,7 @@ public class PlayerUIScreen implements InputScreen {
   private final dev.cyr1en.promptpaper.preset.PlayerUiPrompt puiPrompt;
   private final List<ScreenProvider> providers;
   private Consumer<ScreenResult> callback;
+  private Consumer<Throwable> openFailureCallback;
   private ChestGui gui;
   private PaginatedPane headPane;
   private String searchQuery;
@@ -172,8 +173,30 @@ public class PlayerUIScreen implements InputScreen {
         });
 
     gui.update();
-    player.openInventory(gui.getInventory());
+    // Paper returns null when another plugin cancels the open: nothing is shown and no close event
+    // follows, so the prompt would stay active but invisible. Fail the open, as Gui.show does.
+    if (player.openInventory(gui.getInventory()) == null) {
+      gui = null;
+      unregisterListeners();
+      throw new IllegalStateException("Inventory opening was cancelled");
+    }
     open = true;
+  }
+
+  /**
+   * Reopens the head list after a search. A failure here happens outside the screen manager's
+   * open, so it is reported through the open-failure callback instead of thrown.
+   */
+  private void reopenAfterSearch(long token) {
+    try {
+      openInternal(token);
+    } catch (RuntimeException | Error failure) {
+      var failureCallback = openFailureCallback;
+      if (lifecycleToken.get() != token) return;
+      invalidateCallbacks();
+      if (failureCallback != null) failureCallback.accept(failure);
+      else discardScreenState(player.getUniqueId());
+    }
   }
 
   /**
@@ -567,7 +590,7 @@ public class PlayerUIScreen implements InputScreen {
                   st -> {
                     if (lifecycleToken.get() != token) return;
                     if (!result.cancelled()) searchQuery = result.answer();
-                    openInternal(token);
+                    reopenAfterSearch(token);
                   },
                   () -> {});
       if (task == null) discardScreenState(player.getUniqueId());
@@ -610,7 +633,7 @@ public class PlayerUIScreen implements InputScreen {
                             HandlerList.unregisterAll(this);
                             searchListener = null;
                             searchQuery = search;
-                            openInternal(token);
+                            reopenAfterSearch(token);
                           },
                           () -> {});
               if (task == null) discardScreenState(playerUuid);
@@ -738,5 +761,10 @@ public class PlayerUIScreen implements InputScreen {
   @Override
   public void onResult(Consumer<ScreenResult> callback) {
     this.callback = callback;
+  }
+
+  @Override
+  public void onOpenFailure(Consumer<Throwable> callback) {
+    this.openFailureCallback = callback;
   }
 }
