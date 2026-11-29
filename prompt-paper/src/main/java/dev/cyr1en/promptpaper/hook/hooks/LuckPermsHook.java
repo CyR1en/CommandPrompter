@@ -96,7 +96,7 @@ public class LuckPermsHook extends BaseHook implements FilterHook {
     }
 
     GroupFilter(String groupName) {
-      super(Pattern.compile("lpg(\\S+);"), "LuckPermsGroup", 1);
+      super(Pattern.compile("lpg([^;\\s]+);"), "LuckPermsGroup", 1);
       this.groupName = groupName;
     }
 

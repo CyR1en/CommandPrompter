@@ -88,7 +88,7 @@ public class WorldGuardHook extends BaseHook implements FilterHook {
     }
 
     RegionMembersFilter(String regionId) {
-      super(Pattern.compile("wgrm(\\S+);"), "WorldGuardRegionMembers", 1);
+      super(Pattern.compile("wgrm([^;\\s]+);"), "WorldGuardRegionMembers", 1);
       this.regionId = regionId;
     }
 
@@ -112,7 +112,7 @@ public class WorldGuardHook extends BaseHook implements FilterHook {
     }
 
     RegionOwnersFilter(String regionId) {
-      super(Pattern.compile("wgro(\\S+);"), "WorldGuardRegionOwners", 1);
+      super(Pattern.compile("wgro([^;\\s]+);"), "WorldGuardRegionOwners", 1);
       this.regionId = regionId;
     }
 
