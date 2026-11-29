@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.BlockCommandSender;
@@ -357,9 +358,14 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     return plugin.getConfigLoader().getI18n().get(key, context, placeholders);
   }
 
-  /** Builds the {@code command.reload.failed} error placeholder for the given detail string. */
-  private static Placeholder reloadError(String detail) {
-    return Placeholder.of("error", detail != null ? detail : "");
+  /**
+   * Builds the {@code command.reload.failed} error placeholder for the given detail string. The
+   * detail often quotes config content, so its tags are escaped before MiniMessage parses the
+   * message.
+   */
+  static Placeholder reloadError(String detail) {
+    return Placeholder.of(
+        "error", MiniMessage.miniMessage().escapeTags(detail != null ? detail : ""));
   }
 
   private Location captureBlockLocation(CommandSender sender) {

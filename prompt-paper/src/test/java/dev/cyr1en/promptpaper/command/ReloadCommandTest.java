@@ -235,6 +235,30 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void reloadFailureDetailIsEscapedBeforeMiniMessageParsesIt() {
+    doThrow(new RuntimeException("Invalid prompt preset id '<red>vip<reset>'"))
+        .when(loader)
+        .prepareReload();
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+
+    var captor = org.mockito.ArgumentCaptor.forClass(Placeholder[].class);
+    verify(reloadI18n).get(eq("command.reload.failed"), isNull(), captor.capture());
+    var error = captor.getValue()[0];
+    assertEquals("error", error.key());
+    assertEquals("Invalid prompt preset id '\\<red>vip\\<reset>'", error.value());
+    var rendered =
+        net.kyori.adventure.text.minimessage.MiniMessage.miniMessage()
+            .deserialize("<red>Failed to reload: " + error.value() + "</red>");
+    assertEquals(
+        "Failed to reload: Invalid prompt preset id '<red>vip<reset>'",
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(rendered));
+  }
+
+  @Test
   void reloadSucceedsEvenWhenRegistryIsNull() {
     // Defensive: a fresh / early reload where the registry has not yet been wired should
     // still succeed for the config side. The reload command must not NPE.
