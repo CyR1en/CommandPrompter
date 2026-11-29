@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptui.ScreenResult;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -164,7 +166,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     server.getScheduler().performOneTick();
 
     var invView = player.getOpenInventory();
-    var closeEvent = new InventoryCloseEvent(invView);
+    var closeEvent = new InventoryCloseEvent(invView, InventoryCloseEvent.Reason.PLAYER);
 
     server.getPluginManager().callEvent(closeEvent);
 
@@ -331,6 +333,58 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     assertEquals(CancelReason.MANUAL, cancelled.reason());
     assertFalse(view.isOpen());
     assertFalse(view.isListenerRegistered());
+  }
+
+  @Test
+  void disconnectCloseBeforeQuitCancelsInsteadOfDeclining() {
+    view.open(
+        outcome -> {
+          outcomeRef.set(outcome);
+          outcomeCount.incrementAndGet();
+        });
+    server.getScheduler().performOneTick();
+
+    // Paper closes the container with DISCONNECT before it fires PlayerQuitEvent.
+    server
+        .getPluginManager()
+        .callEvent(
+            new InventoryCloseEvent(
+                player.getOpenInventory(), InventoryCloseEvent.Reason.DISCONNECT));
+    server.getPluginManager().callEvent(new PlayerQuitEvent(player, (Component) null));
+
+    assertEquals(1, outcomeCount.get());
+    var cancelled = assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcomeRef.get());
+    assertEquals(CancelReason.MANUAL, cancelled.reason());
+    assertFalse(view.isOpen());
+    assertFalse(view.isListenerRegistered());
+  }
+
+  @Test
+  void serverInitiatedCloseIsNeverAnAnswer() {
+    for (var reason : InventoryCloseEvent.Reason.values()) {
+      var outcome = ConfirmationGuiView.closeOutcome(reason);
+      if (reason == InventoryCloseEvent.Reason.PLAYER) {
+        assertInstanceOf(ConfirmationOutcome.Declined.class, outcome);
+      } else {
+        assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcome, reason.name());
+      }
+    }
+  }
+
+  @Test
+  void valueModeDoesNotSubmitDeclineValueWhenTheServerClosesTheGui() {
+    var screen = new ConfirmationPromptScreen(List.of(view), "true", "false", false, null, true);
+    var result = new AtomicReference<ScreenResult>();
+    screen.onResult(result::set);
+    screen.open();
+    server.getScheduler().performOneTick();
+
+    server
+        .getPluginManager()
+        .callEvent(
+            new InventoryCloseEvent(player.getOpenInventory(), InventoryCloseEvent.Reason.DEATH));
+
+    assertTrue(result.get().cancelled(), "a forced close must not answer \"false\"");
   }
 
   @Test

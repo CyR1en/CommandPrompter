@@ -34,7 +34,8 @@ import org.bukkit.plugin.Plugin;
  *
  * <p>Cancels all top and bottom inventory interactions at {@link EventPriority#HIGHEST}. All
  * inventory operations run on the player's entity scheduler. Emits {@link
- * ConfirmationOutcome#Declined} on player ESC/close, and emits nothing on programmatic close.
+ * ConfirmationOutcome#Declined} on player ESC/close, {@link ConfirmationOutcome#Cancelled} when the
+ * server closes the GUI for another reason, and nothing on programmatic close.
  */
 public class ConfirmationGuiView implements ConfirmationView, Listener {
 
@@ -226,8 +227,21 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     }
 
     if (cb != null) {
-      cb.accept(ConfirmationOutcome.declined());
+      cb.accept(closeOutcome(event.getReason()));
     }
+  }
+
+  /**
+   * Only the player closing the GUI is an answer. A close forced by the server (disconnect, death,
+   * another inventory opening, a plugin) ends the prompt without one, so value mode never submits
+   * the decline value on the player's behalf.
+   */
+  static ConfirmationOutcome closeOutcome(InventoryCloseEvent.Reason reason) {
+    return switch (reason) {
+      case PLAYER -> ConfirmationOutcome.declined();
+      case DISCONNECT -> ConfirmationOutcome.cancelled(CancelReason.MANUAL);
+      default -> ConfirmationOutcome.cancelled(CancelReason.GUI_EXIT);
+    };
   }
 
   @EventHandler(priority = EventPriority.MONITOR)
