@@ -592,7 +592,22 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         var mat =
             materialMapper.resolveOrDefault(
                 config.material(), "dialog prompt '" + dialogPrompt.id() + "' body item");
-        yield DialogBody.item(new ItemStack(mat, config.amount())).build();
+        // Paper's item body rejects a stack larger than the item's max stack size.
+        int amount = Math.min(config.amount(), Math.max(1, mat.getMaxStackSize()));
+        if (amount < config.amount()) {
+          plugin
+              .getPluginLogger()
+              .warn(
+                  "Dialog prompt '"
+                      + dialogPrompt.id()
+                      + "' body item amount "
+                      + config.amount()
+                      + " exceeds the max stack size of "
+                      + mat
+                      + "; showing "
+                      + amount);
+        }
+        yield DialogBody.item(new ItemStack(mat, amount)).build();
       }
     };
   }
