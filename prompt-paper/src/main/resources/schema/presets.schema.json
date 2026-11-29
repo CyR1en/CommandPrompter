@@ -373,6 +373,15 @@
         "return": { "type": "string" }
       }
     },
+    "dialogButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "tooltip": { "type": "string" }
+      }
+    },
     "dialogTypeConfig": {
       "type": "object",
       "required": ["type"],
@@ -393,7 +402,7 @@
                 "items": { "$ref": "#/$defs/actionButton" }
               },
               "actions_source": { "type": "string", "const": "tab_completion" },
-              "exit_action": { "$ref": "#/$defs/actionButton" }
+              "exit_action": { "$ref": "#/$defs/dialogButton" }
             },
             "oneOf": [
               { "required": ["actions"] },
@@ -406,8 +415,8 @@
           "then": {
             "required": ["confirm_action"],
             "properties": {
-              "confirm_action": { "$ref": "#/$defs/actionButton" },
-              "cancel_action": { "$ref": "#/$defs/actionButton" }
+              "confirm_action": { "$ref": "#/$defs/dialogButton" },
+              "cancel_action": { "$ref": "#/$defs/dialogButton" }
             }
           }
         }

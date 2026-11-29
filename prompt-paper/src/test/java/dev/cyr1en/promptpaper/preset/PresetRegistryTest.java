@@ -625,6 +625,43 @@ class PresetRegistryTest extends MockBukkitTest {
     assertTrue(warnings.get(0).contains("confirmation dialog"), warnings.toString());
   }
 
+  @Test
+  void returnOnConfirmCancelOrExitButtonLoadsWithAWarning() throws IOException {
+    var warnings =
+        reloadCapturingWarnings(
+            """
+            {
+              "prompts": [
+                {"type": "dialog", "id": "plot-delete", "title": "Delete", "sanitize": true,
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "Delete", "return": "confirm"},
+                                 "cancel_action": {"label": "Keep", "return": "no"}}},
+                {"type": "dialog", "id": "mode", "title": "Mode", "sanitize": true,
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions": [{"label": "Survival", "return": "survival"}],
+                                 "exit_action": {"label": "Back", "return": "back"}}},
+                {"type": "dialog", "id": "plain", "title": "Plain", "sanitize": true,
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "OK"}}}
+              ]
+            }
+            """,
+            3);
+
+    assertEquals(3, warnings.size(), warnings.toString());
+    assertTrue(
+        warnings.stream()
+            .anyMatch(w -> w.contains("'plot-delete'") && w.contains("confirm_action")),
+        warnings.toString());
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains("'plot-delete'") && w.contains("cancel_action")),
+        warnings.toString());
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains("'mode'") && w.contains("exit_action")),
+        warnings.toString());
+    assertTrue(warnings.stream().allMatch(w -> w.contains("'actions'")), warnings.toString());
+  }
+
   /** Reloads the given presets file and returns the warnings it logged. */
   private List<String> reloadCapturingWarnings(String json, int expectedPrompts)
       throws IOException {

@@ -672,7 +672,21 @@ public class PresetRegistry {
                 + " multi_action dialog submits only the clicked button's value. Use a"
                 + " confirmation dialog to collect inputs.");
       }
+      var dialogType = dialog.dialogType();
+      warnIgnoredReturn(id, "confirm_action", dialogType.confirmAction());
+      warnIgnoredReturn(id, "cancel_action", dialogType.cancelAction());
+      warnIgnoredReturn(id, "exit_action", dialogType.exitAction());
     }
+  }
+
+  private void warnIgnoredReturn(String id, String button, ActionButtonConfig config) {
+    if (config == null || config.returnValue() == null) return;
+    warn(
+        "Dialog prompt preset '"
+            + id
+            + "' sets 'return' on its "
+            + button
+            + "; it is ignored because 'return' only applies to the buttons in 'actions'.");
   }
 
   private void warnIfUnreferenceable(String kind, String id) {

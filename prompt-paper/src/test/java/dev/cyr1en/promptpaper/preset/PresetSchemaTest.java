@@ -61,6 +61,35 @@ class PresetSchemaTest {
   }
 
   @Test
+  void onlyActionEntriesAcceptAReturnValueInBothCopies() throws Exception {
+    for (String content : List.of(readRootSchema(), readResourceSchema())) {
+      var defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+      assertTrue(defs.getAsJsonObject("actionButton").getAsJsonObject("properties").has("return"));
+      var dialogButton = defs.getAsJsonObject("dialogButton");
+      assertFalse(dialogButton.getAsJsonObject("properties").has("return"));
+      assertFalse(dialogButton.get("additionalProperties").getAsBoolean());
+
+      var branches = defs.getAsJsonObject("dialogTypeConfig").getAsJsonArray("allOf");
+      var refs = new java.util.HashMap<String, String>();
+      for (var branch : branches) {
+        var properties =
+            branch.getAsJsonObject().getAsJsonObject("then").getAsJsonObject("properties");
+        for (var entry : properties.entrySet()) {
+          var value = entry.getValue().getAsJsonObject();
+          if (value.has("$ref")) refs.put(entry.getKey(), value.get("$ref").getAsString());
+          if (value.has("items")) {
+            refs.put(entry.getKey(), value.getAsJsonObject("items").get("$ref").getAsString());
+          }
+        }
+      }
+      assertEquals("#/$defs/actionButton", refs.get("actions"));
+      assertEquals("#/$defs/dialogButton", refs.get("exit_action"));
+      assertEquals("#/$defs/dialogButton", refs.get("confirm_action"));
+      assertEquals("#/$defs/dialogButton", refs.get("cancel_action"));
+    }
+  }
+
+  @Test
   void anvilPromptTextIsRequiredStringAllowingEmptyInBothCopies() throws Exception {
     for (String content : List.of(readRootSchema(), readResourceSchema())) {
       var defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");

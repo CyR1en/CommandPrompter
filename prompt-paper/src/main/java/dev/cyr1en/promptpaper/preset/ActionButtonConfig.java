@@ -13,8 +13,10 @@ import java.util.Objects;
  *
  * @param label the button label shown to the player; required and non-empty
  * @param tooltip optional hover tooltip text
- * @param returnValue optional value the dialog returns to the flow when this button is activated
- *     (e.g. a command fragment or a placeholder value)
+ * @param returnValue optional value an entry of {@link DialogTypeConfig#actions()} submits as the
+ *     dialog's answer when it is clicked (e.g. a command fragment or a placeholder value). The
+ *     confirm, cancel and exit buttons ignore it: confirm submits the input rows and cancel and
+ *     exit cancel the prompt. Setting it on one of them logs a warning when the preset loads.
  */
 public record ActionButtonConfig(
     String label, String tooltip, @SerializedName("return") String returnValue) {
