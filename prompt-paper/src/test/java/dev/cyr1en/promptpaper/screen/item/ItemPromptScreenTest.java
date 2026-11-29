@@ -1368,6 +1368,8 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(0, resultCount.get());
   }
 
+  @Test
+  @DisplayName("Clicks on matching inventory remain cancelled even after screen is closed")
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
     var prompt =
