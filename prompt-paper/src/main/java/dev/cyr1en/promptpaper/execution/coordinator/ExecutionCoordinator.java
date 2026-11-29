@@ -38,6 +38,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
+import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
@@ -967,6 +968,14 @@ public class ExecutionCoordinator {
 
   private void dispatchPrimaryOrPostActions(
       Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+    dispatchPrimaryOrPostActions(player, instance, initiatorExecutor, false);
+  }
+
+  private void dispatchPrimaryOrPostActions(
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      boolean itemsVerified) {
     InputCompletion completion = instance.getInputCompletion();
     String command = completion.assembledCommand();
     UUID initiatorUuid = completion.initiatorUuid();
@@ -994,6 +1003,26 @@ public class ExecutionCoordinator {
                 initiatorUuid,
                 error != null && error.detail() != null ? error.detail() : "post-action failed");
           });
+      return;
+    }
+
+    if (!itemsVerified && !completion.itemSelections().isEmpty()) {
+      // Between the pick and now the player could move items, so check the picked slots again,
+      // on the player's thread, before the command runs.
+      initiatorExecutor.execute(
+          () -> {
+            try {
+              if (selectedItemChanged(player, completion)) {
+                refuseChangedItem(player, instance, initiatorExecutor);
+              } else {
+                dispatchPrimaryOrPostActions(player, instance, initiatorExecutor, true);
+              }
+            } catch (Throwable t) {
+              handleSynchronousFailure(
+                  player, instance, executionId, initiatorUuid, t, "item re-check error");
+            }
+          },
+          () -> handleInitiatorRetired(instance, executionId, initiatorUuid));
       return;
     }
 
@@ -1052,6 +1081,43 @@ public class ExecutionCoordinator {
       handleSynchronousFailure(
           player, instance, executionId, initiatorUuid, t, "primary dispatcher error");
     }
+  }
+
+  /** Whether a slot picked for a slot-format item answer no longer holds the picked item. */
+  private static boolean selectedItemChanged(Player player, InputCompletion completion) {
+    var inventory = player.getInventory();
+    for (var snapshot : completion.itemSelections().values()) {
+      if (ItemSelectionVerifier.verifyPlayerSlot(inventory, snapshot.playerSlot(), snapshot)
+          .isFailure()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ends the execution before the primary command, as a denied gate does, and tells the player. */
+  private void refuseChangedItem(
+      Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin
+          .getPluginLogger()
+          .debug(
+              "Selected item changed before dispatch [execId="
+                  + instance.getExecutionId()
+                  + ", initiator="
+                  + instance.getInitiatorUuid()
+                  + "]; command not run");
+    }
+    if (plugin != null
+        && plugin.getConfigLoader() != null
+        && plugin.getConfigLoader().getI18n() != null) {
+      try {
+        player.sendMessage(
+            plugin.getConfigLoader().getI18n().get("prompt.error.item_changed", player));
+      } catch (Throwable ignored) {
+      }
+    }
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
   private void runPostActions(

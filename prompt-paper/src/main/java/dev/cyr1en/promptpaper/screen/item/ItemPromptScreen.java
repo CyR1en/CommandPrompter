@@ -79,6 +79,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
   private int catalogPage;
   private int mismatchStrikes;
 
+  /** The verified snapshot of a slot-format pick from the player's own inventory. */
+  private volatile ItemSnapshot selectedSlotSnapshot;
+
   private boolean open;
   private boolean programmaticClose;
   private boolean listenerRegistered;
@@ -502,10 +505,20 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     try {
       String token = ItemAnswerTokens.fromSelection(outputFormat, expectedSnapshot, verifiedItem);
+      if (outputFormat == ItemOutputFormat.SLOT) selectedSlotSnapshot = expectedSnapshot;
       deliverResultAndClose(ScreenResult.answer(token));
     } catch (Throwable t) {
       deliverResultAndClose(ScreenResult.cancel(CancelReason.ERROR));
     }
+  }
+
+  /**
+   * The snapshot the delivered answer was verified against, when the player picked a slot of their
+   * own inventory, hand or armor and the answer is that slot. The command re-checks it before it
+   * runs. {@code null} for every other answer.
+   */
+  public ItemSnapshot selectedSlotSnapshot() {
+    return selectedSlotSnapshot;
   }
 
   private void handleMismatchOrEmptySelection() {

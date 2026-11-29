@@ -24,6 +24,7 @@ import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
+import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
@@ -118,6 +119,11 @@ public class ScreenManager {
   public static final int MAX_CONSECUTIVE_REJECTED_ANSWERS = 20;
 
   private record RejectedAnswers(long incarnation, long generation, int promptIndex, int count) {}
+
+  /** Verified item snapshots of a session's slot-format item answers, by answer index. */
+  private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
+
+  private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
   private volatile ExecutionCoordinator executionCoordinator;
@@ -1115,7 +1121,8 @@ public class ScreenManager {
       return;
     }
 
-    var cleanAnswer = validateAnswer(player, result.answer(), tag, nextAnswerIndex(player));
+    int answerIndex = nextAnswerIndex(player);
+    var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex);
     if (cleanAnswer == null) {
       plugin.getPluginLogger().debug("Validation failed for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
@@ -1126,6 +1133,7 @@ public class ScreenManager {
       return;
     }
 
+    recordItemSelection(player, screen, answerIndex);
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
@@ -1363,20 +1371,22 @@ public class ScreenManager {
           } catch (Throwable ignored) {
           }
         }
+        itemSelections.remove(uuid);
         return;
       }
 
       var artifacts = artifactsOpt.get();
       var completion =
           InputCompletion.of(
-              uuid,
-              artifacts.incarnation(),
-              artifacts.generation(),
-              sessionResult,
-              artifacts.planDefinition(),
-              artifacts.presetSnapshot(),
-              dispatchSnapshot,
-              artifacts.originalPostCommands());
+                  uuid,
+                  artifacts.incarnation(),
+                  artifacts.generation(),
+                  sessionResult,
+                  artifacts.planDefinition(),
+                  artifacts.presetSnapshot(),
+                  dispatchSnapshot,
+                  artifacts.originalPostCommands())
+              .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()));
 
       executionCoordinator.coordinate(player, completion, sessionResult);
     } else {
@@ -1603,6 +1613,36 @@ public class ScreenManager {
     return dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding.decode(payload, expected);
   }
 
+  /**
+   * Keeps the verified snapshot of a slot-format item answer from the player's own inventory, so
+   * the command can check the slot still holds that item right before it runs.
+   */
+  private void recordItemSelection(Player player, InputScreen screen, int answerIndex) {
+    var inner = screen instanceof TitleWrapperScreen wrapper ? wrapper.delegate() : screen;
+    if (!(inner instanceof dev.cyr1en.promptpaper.screen.item.ItemPromptScreen itemScreen)) return;
+    var snapshot = itemScreen.selectedSlotSnapshot();
+    var session = engine.getSession(player).orElse(null);
+    if (snapshot == null || session == null) return;
+    itemSelections.compute(
+        player.getUniqueId(),
+        (uuid, existing) -> {
+          var selections =
+              existing != null && existing.incarnation() == session.incarnation()
+                  ? new java.util.HashMap<>(existing.byAnswerIndex())
+                  : new java.util.HashMap<Integer, ItemSnapshot>();
+          selections.put(answerIndex, snapshot);
+          return new ItemSelections(session.incarnation(), Map.copyOf(selections));
+        });
+  }
+
+  /** The recorded item selections of the session with this incarnation, removing them. */
+  private Map<Integer, ItemSnapshot> takeItemSelections(UUID uuid, long incarnation) {
+    var selections = itemSelections.remove(uuid);
+    return selections != null && selections.incarnation() == incarnation
+        ? selections.byAnswerIndex()
+        : Map.of();
+  }
+
   /** The index the session's next answer gets, as {@code {N}} in a template refers to it. */
   private int nextAnswerIndex(Player player) {
     return engine.getSession(player).map(session -> session.answers().size()).orElse(0);
@@ -1822,6 +1862,7 @@ public class ScreenManager {
 
   private void releaseDerivedResources(UUID uuid) {
     rejectedAnswers.remove(uuid);
+    itemSelections.remove(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
     }
