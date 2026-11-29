@@ -106,6 +106,12 @@ public class PaperConfigLoader {
           .warning(
               "Argument-Regex is deprecated and conflicts with Syntax.Prompt; using Syntax.Prompt.");
     }
+    var parserConfig = newConfig.parserConfig();
+    for (var warning :
+        SyntaxValidator.collisionWarnings(
+            parserConfig.opening(), parserConfig.closing(), parserConfig.escape())) {
+      plugin.getLogger().warning(warning);
+    }
     var newPromptConfig = load(PromptConfig.class, PROMPT_CONFIG_SAMPLES);
     plugin
         .getLogger()

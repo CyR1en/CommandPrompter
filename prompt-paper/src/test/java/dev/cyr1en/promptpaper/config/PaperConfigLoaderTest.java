@@ -193,6 +193,71 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void parenthesisPromptDelimitersLoadWithAWarningOnStartupAndReload() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Syntax:\n  Prompt:\n    Open: \"(\"\n    Close: \")\"\n",
+        StandardCharsets.UTF_8);
+    var warnings = captureWarnings();
+
+    var loader = new PaperConfigLoader(plugin);
+
+    assertEquals("(", loader.getConfig().parserConfig().opening());
+    var expected =
+        List.of(
+            "The prompt delimiters '(' and ')' contain a parenthesis, so math(...) cannot be used"
+                + " in an inline post-command. Put such a post-command in a preset instead.");
+    assertEquals(expected, warnings);
+    warnings.clear();
+    loader.reload();
+    assertEquals(expected, warnings);
+  }
+
+  @Test
+  void parenthesisDelimitersDerivedFromArgumentRegexAreWarnedToo() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"), "Argument-Regex: \"(.*?)\"\n", StandardCharsets.UTF_8);
+    var warnings = captureWarnings();
+
+    var loader = new PaperConfigLoader(plugin);
+
+    assertEquals(")", loader.getConfig().parserConfig().closing());
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains("math(...) cannot be used")),
+        warnings::toString);
+  }
+
+  @Test
+  void slashEscapeLoadsWithAWarning() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Syntax:\n  Template:\n    Escape: \"/\"\n",
+        StandardCharsets.UTF_8);
+    var warnings = captureWarnings();
+
+    var loader = new PaperConfigLoader(plugin);
+
+    assertEquals("/", loader.getConfig().syntaxTemplateEscape());
+    assertEquals(
+        List.of(
+            "Syntax.Template.Escape is '/', so '//' in a command is read as an escaped '/'"
+                + " (https://example.com becomes https:/example.com)."),
+        warnings);
+  }
+
+  @Test
+  void defaultSyntaxLoadsWithoutWarnings() {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    loader.reload();
+    assertEquals(List.of(), warnings);
+  }
+
+  @Test
   void braceArgumentRegexFailsNamingArgumentRegexAndTemplateSyntax() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     Files.writeString(
