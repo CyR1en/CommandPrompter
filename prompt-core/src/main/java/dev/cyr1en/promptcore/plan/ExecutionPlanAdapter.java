@@ -3,10 +3,13 @@ package dev.cyr1en.promptcore.plan;
 import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
+import dev.cyr1en.promptcore.logic.transform.LiteralSegment;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSegment;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.logic.transform.TransformErrorCode;
 import dev.cyr1en.promptcore.logic.transform.TransformException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -18,8 +21,8 @@ import java.util.stream.IntStream;
  * Adapter between legacy {@link ParsedCommand}/{@link PostCommandMeta} and modern {@link
  * ExecutionPlanDefinition}/{@link PostActionSpec}.
  *
- * <p>Boundary adapter compiles raw template strings into {@link CompiledTemplate} instances exactly
- * once.
+ * <p>Boundary adapter compiles raw post-action template strings into {@link CompiledTemplate}
+ * instances exactly once. The primary command is kept as literal text.
  */
 public final class ExecutionPlanAdapter {
 
@@ -55,12 +58,25 @@ public final class ExecutionPlanAdapter {
     Objects.requireNonNull(gates, "gates must not be null");
     Objects.requireNonNull(syntax, "syntax must not be null");
 
-    var primaryCompiled =
-        TemplateCompiler.compileFragments(parsedCommand.primaryTemplateFragments(), syntax);
+    var primaryCompiled = primaryLiteralTemplate(parsedCommand);
     var postActions =
         parsedCommand.postCmds().stream().map(pcm -> toPostActionSpec(pcm, syntax)).toList();
 
     return new ExecutionPlanDefinition(primaryCompiled, gates, postActions);
+  }
+
+  /**
+   * The primary command is dispatched as the assembled command string, so its text is vanilla
+   * command data, not template source. Braces, separators and escapes in it (SNBT, JSON text) must
+   * not be interpreted, and the parser has already decoded its own escapes in the fragments.
+   */
+  private static CompiledTemplate primaryLiteralTemplate(ParsedCommand parsedCommand) {
+    var fragments = parsedCommand.primaryTemplateFragments();
+    var segments = new ArrayList<TemplateSegment>(fragments.size());
+    for (var fragment : fragments) {
+      if (!fragment.isEmpty()) segments.add(new LiteralSegment(fragment));
+    }
+    return new CompiledTemplate(String.join("", fragments), segments);
   }
 
   public static PostActionSpec toPostActionSpec(PostCommandMeta pcm) {

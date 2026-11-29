@@ -37,6 +37,50 @@ class ExecutionPlanAdapterTest {
   }
 
   @Test
+  void primaryCommandWithVanillaDataIsKeptAsLiteralText() {
+    var direct =
+        new ParsedCommand(
+            "data merge entity Steve {Glowing:1b}",
+            List.of(),
+            List.of(),
+            ParserConfig.ANGLE_BRACKETS);
+    var prompted =
+        new CommandLineParser()
+            .parse("/tellraw @a {\"text\":\"<a:Msg>\"} {Glowing:1b} <! say {0}> <!gate:@approval>");
+
+    var directPlan = ExecutionPlanAdapter.fromParsedCommand(direct);
+    var promptedPlan = ExecutionPlanAdapter.fromParsedCommand(prompted);
+
+    assertEquals(
+        "data merge entity Steve {Glowing:1b}",
+        directPlan.primaryCommandTemplate().render(List.of()).getOrThrow());
+    assertEquals(
+        "/tellraw @a {\"text\":\"\"} {Glowing:1b}  ",
+        promptedPlan.primaryCommandTemplate().render(List.of()).getOrThrow());
+    assertTrue(promptedPlan.primaryCommandTemplate().referencedKeys().isEmpty());
+    assertEquals(1, promptedPlan.postActionCount());
+    assertEquals(1, promptedPlan.gateCount());
+  }
+
+  @Test
+  void primaryCommandEscapedBackslashIsNotDecodedTwice() {
+    var parsed = new CommandLineParser().parse("/say C:\\\\logs <a:Msg>");
+
+    var template = ExecutionPlanAdapter.fromParsedCommand(parsed).primaryCommandTemplate();
+
+    assertEquals("/say C:\\logs ", template.render(List.of()).getOrThrow());
+  }
+
+  @Test
+  void postActionTemplateErrorsStillRejectThePlan() {
+    var parsed = new CommandLineParser().parse("/say <a:Msg> <! say {0:nope}>");
+
+    assertThrows(
+        dev.cyr1en.promptcore.logic.transform.TransformException.class,
+        () -> ExecutionPlanAdapter.fromParsedCommand(parsed));
+  }
+
+  @Test
   void postActionNormalizesLegacyInputsAndPreservesPercentTokens() {
     var parsed =
         new CommandLineParser()
