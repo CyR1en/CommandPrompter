@@ -71,6 +71,49 @@ class InlinePresetConversionTest {
   }
 
   @Test
+  void confirmationAliasKeepsTrailingGrammarFlags() {
+    for (var key : java.util.List.of("c", "approve")) {
+      var confirmation =
+          assertInstanceOf(
+              ConfirmationPrompt.class,
+              convert("<" + key + ":Proceed? | Yes | No -value -mode:gui -sound:ui.button.click>"));
+      assertEquals("Proceed?", confirmation.promptText());
+      assertEquals("Yes", confirmation.confirmText());
+      assertEquals("No", confirmation.cancelText());
+      assertTrue(confirmation.valueMode(), key);
+      assertEquals(dev.cyr1en.promptcore.ConfirmationMode.GUI, confirmation.mode(), key);
+      assertEquals("ui.button.click", confirmation.sound(), key);
+      assertNull(confirmation.behavior(), "grammar flags must not leak into custom flags");
+    }
+  }
+
+  @Test
+  void itemAliasKeepsTrailingGrammarFlags() {
+    for (var key : java.util.List.of("i", "pick")) {
+      var item =
+          assertInstanceOf(
+              ItemPrompt.class,
+              convert("<" + key + ":Choose a block -source:catalog -cat:blocks -sound:ui.toast>"));
+      assertEquals("Choose a block", item.promptText());
+      assertEquals(dev.cyr1en.promptcore.ItemSource.CATALOG, item.source(), key);
+      assertEquals("blocks", item.category(), key);
+      assertEquals("ui.toast", item.sound(), key);
+      assertNull(item.behavior(), "grammar flags must not leak into custom flags");
+    }
+  }
+
+  @Test
+  void aliasKeepsUnrelatedCustomFlagsAndRejectsMalformedGrammarFlags() {
+    var confirmation =
+        assertInstanceOf(ConfirmationPrompt.class, convert("<approve:Proceed? -glow -value>"));
+    assertTrue(confirmation.valueMode());
+    assertEquals(Map.of("glow", "true"), confirmation.behavior().flags());
+    assertThrows(IllegalArgumentException.class, () -> convert("<approve:Proceed? -mode:sideways>"));
+    assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -source:\"a b\">"));
+    assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -cat:Not_Valid>"));
+  }
+
+  @Test
   void dialogPreservesLayoutAndAllInputConstraints() {
     var dialog =
         assertInstanceOf(
