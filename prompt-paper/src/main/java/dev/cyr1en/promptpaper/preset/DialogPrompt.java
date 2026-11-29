@@ -54,6 +54,13 @@ public record DialogPrompt(
     if (!"dialog".equals(type)) {
       throw new IllegalArgumentException("DialogPrompt.type must be \"dialog\", got: " + type);
     }
+    // Paper's multi-action builder throws on an empty button list, so reject it at load.
+    if (dialogType.type() == DialogType.MULTI_ACTION
+        && dialogType.actionsSource() == null
+        && dialogType.actions().isEmpty()) {
+      throw new IllegalArgumentException(
+          "DialogPrompt '" + id + "' with dialog_type 'multi_action' needs at least one action");
+    }
   }
 
   /**
