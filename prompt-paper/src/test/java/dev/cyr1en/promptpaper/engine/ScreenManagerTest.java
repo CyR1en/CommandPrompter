@@ -293,6 +293,76 @@ class ScreenManagerTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
   }
 
+  // ========================= cancel keyword: typed answers only =========================
+
+  @Test
+  void pickedPlayerHeadNamedLikeTheCancelKeywordIsSubmitted() {
+    var picker = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen.class);
+    var callback = captureResultCallback(picker);
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> picker);
+    var player = createPlayer();
+
+    manager.startSession(player, "/msg <Who?> <Message>");
+    callback.get().accept(ScreenResult.answer("Cancel"));
+
+    assertEquals(List.of("Cancel"), engine.getSession(player).orElseThrow().answers());
+  }
+
+  @Test
+  void clickedTabButtonNamedLikeTheCancelKeywordIsSubmitted() {
+    useDialogKeyMapping();
+    var dialog = singleAnswerDialog();
+    var callback = captureResultCallback(dialog);
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
+    var player = createPlayer();
+
+    manager.startSession(player, "/trade <d:tab:Action> <Next>");
+    callback.get().accept(ScreenResult.answer("cancel"));
+
+    assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
+  }
+
+  @Test
+  void cancelKeywordTypedIntoADialogTextRowStillCancels() {
+    useDialogKeyMapping();
+    var dialog = singleAnswerDialog();
+    var callback = captureResultCallback(dialog);
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
+    var player = createPlayer();
+
+    manager.startSession(player, "/report <d:text:Reason> <Next>");
+    callback.get().accept(ScreenResult.answer("cancel"));
+
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  private void useDialogKeyMapping() {
+    var promptConfig = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.config.PromptConfig.class);
+    when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "d", ScreenType.CHAT));
+    lenient().when(promptConfig.sendCancelText()).thenReturn(false);
+    lenient().when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+    when(configLoader.getPromptConfig()).thenReturn(promptConfig);
+  }
+
+  private static dev.cyr1en.promptui.DialogScreen singleAnswerDialog() {
+    var dialog = org.mockito.Mockito.mock(dev.cyr1en.promptui.DialogScreen.class);
+    when(dialog.effectiveAnswerCount()).thenReturn(1);
+    return dialog;
+  }
+
+  private static AtomicReference<Consumer<ScreenResult>> captureResultCallback(InputScreen screen) {
+    var callback = new AtomicReference<Consumer<ScreenResult>>();
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              callback.set(invocation.getArgument(0));
+              return null;
+            })
+        .when(screen)
+        .onResult(any());
+    return callback;
+  }
+
   // ========================= Issue #99: player-context i18n =========================
 
   /**

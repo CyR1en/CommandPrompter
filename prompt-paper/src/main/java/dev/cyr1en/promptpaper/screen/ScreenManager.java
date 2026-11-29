@@ -985,35 +985,25 @@ public class ScreenManager {
     var cancelKeyword = plugin.getConfigLoader().getConfig().cancelKeyword();
     boolean isCancelKeyword = false;
     if (result.answer() != null && cancelKeyword != null && !cancelKeyword.isBlank()) {
+      List<String> decoded;
       if (dialogScreen != null) {
         // Dialog payloads are decoded with the screen's effective arity
         // (which may be 0, 1, or N and is not the tag's compound shape).
-        var decoded = decodeAnswers(result.answer(), dialogScreen.effectiveAnswerCount());
-        if (decoded != null) {
-          for (var ans : decoded) {
-            var cleanAns = C0_CONTROLS.matcher(ans).replaceAll("");
-            if (ComponentUtil.stripColor(cleanAns).trim().equalsIgnoreCase(cancelKeyword)) {
-              isCancelKeyword = true;
-              break;
-            }
-          }
-        }
+        decoded = decodeAnswers(result.answer(), dialogScreen.effectiveAnswerCount());
       } else if (tag.isCompound()) {
-        var answerTags = answerBearingTags(tag);
-        var decoded = decodeAnswers(result.answer(), answerTags.size());
-        if (decoded != null) {
-          for (var ans : decoded) {
-            var cleanAns = C0_CONTROLS.matcher(ans).replaceAll("");
-            if (ComponentUtil.stripColor(cleanAns).trim().equalsIgnoreCase(cancelKeyword)) {
-              isCancelKeyword = true;
-              break;
-            }
-          }
-        }
+        decoded = decodeAnswers(result.answer(), answerBearingTags(tag).size());
       } else {
-        var cleanAns = C0_CONTROLS.matcher(result.answer()).replaceAll("");
-        if (ComponentUtil.stripColor(cleanAns).trim().equalsIgnoreCase(cancelKeyword)) {
-          isCancelKeyword = true;
+        decoded = List.of(result.answer());
+      }
+      if (decoded != null) {
+        var typed = typedAnswers(player, tag, screen, dialogScreen != null, decoded.size());
+        for (int i = 0; i < decoded.size(); i++) {
+          if (!typed[i]) continue;
+          var cleanAns = C0_CONTROLS.matcher(decoded.get(i)).replaceAll("");
+          if (ComponentUtil.stripColor(cleanAns).trim().equalsIgnoreCase(cancelKeyword)) {
+            isCancelKeyword = true;
+            break;
+          }
         }
       }
     }
@@ -1059,6 +1049,62 @@ public class ScreenManager {
 
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
+  }
+
+  /**
+   * Which answers of a result the player typed as free text. The cancel keyword applies only to
+   * those: a value the player picked from options the plugin offered (a player head, an item, a
+   * dialog button, a choice or a number) is submitted even when it equals the keyword. Those
+   * screens have their own cancel or exit controls.
+   */
+  private boolean[] typedAnswers(
+      Player player, PromptTag tag, InputScreen screen, boolean dialog, int count) {
+    var typed = new boolean[count];
+    var inner = screen instanceof TitleWrapperScreen wrapper ? wrapper.delegate() : screen;
+    if (inner instanceof PlayerUIScreen
+        || inner instanceof dev.cyr1en.promptpaper.screen.item.ItemPromptScreen) {
+      return typed;
+    }
+    if (!dialog) {
+      java.util.Arrays.fill(typed, true);
+      return typed;
+    }
+    if (tag.isPreset()) {
+      // Preset dialogs: only a confirmation layout reads its input rows; a multi-action layout
+      // submits the clicked button's value.
+      var definition = presetDefinition(player, tag);
+      if (definition instanceof DialogPrompt dialogPrompt
+          && dialogPrompt.dialogType().type() == dev.cyr1en.promptpaper.preset.DialogType.CONFIRMATION
+          && dialogPrompt.base() != null) {
+        var rows = dialogPrompt.base().inputs();
+        for (int i = 0; i < count && i < rows.size(); i++) {
+          typed[i] = rows.get(i).inputType() == dev.cyr1en.promptpaper.preset.InputType.TEXT;
+        }
+      }
+      return typed;
+    }
+    if (!tag.isCompound()) {
+      // A single d:tab row shows completion buttons; only a text row is typed.
+      java.util.Arrays.fill(typed, DialogInputKind.parse(tag.filter()) == DialogInputKind.TEXT);
+      return typed;
+    }
+    // Inside a compound dialog a tab row is rendered as a text input.
+    var rows = answerBearingTags(tag);
+    for (int i = 0; i < count && i < rows.size(); i++) {
+      var kind = DialogInputKind.parse(rows.get(i).filter());
+      typed[i] = kind == DialogInputKind.TEXT || kind == DialogInputKind.TAB;
+    }
+    return typed;
+  }
+
+  private dev.cyr1en.promptpaper.preset.PromptDefinition presetDefinition(
+      Player player, PromptTag tag) {
+    var captured = engine.getInceptionArtifacts(player.getUniqueId());
+    var snapshot =
+        captured.isPresent()
+            ? captured.get().presetSnapshot()
+            : plugin.getPresetRegistry() != null ? plugin.getPresetRegistry().getSnapshot() : null;
+    return snapshot != null ? snapshot.getPrompt(tag.displayText()).orElse(null) : null;
   }
 
   /**
