@@ -7,13 +7,19 @@ public interface AliasedSection {
 
   YamlDocument rawConfig();
 
+  /**
+   * Returns {@code query} from the one subsection of {@code section} whose {@code key} equals
+   * {@code keyVal}, or an empty string. Values are never combined from different subsections.
+   */
   default String getInputValidationValue(String section, String key, String keyVal, String query) {
     var raw = rawConfig();
     Set<String> validations = raw.getKeys(section);
     for (var k : validations) {
       String subPath = section + "." + k;
-      var asserted = asserted(raw, subPath, key, keyVal, query);
-      if (!asserted.isBlank()) return asserted;
+      if (!raw.getKeys(subPath).contains(key)) continue;
+      if (keyVal.equals(raw.getString(subPath + "." + key))) {
+        return asserted(raw, subPath, key, keyVal, query);
+      }
     }
     return "";
   }

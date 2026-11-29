@@ -40,7 +40,10 @@ import java.util.Objects;
       comments = {"Permission Attachment Config"}),
   @SectionComment(
       path = "Permission-Attachment.Permissions",
-      comments = {"Permissions to temporarily attach to the player."})
+      comments = {"Permissions to temporarily attach to the player."}),
+  @SectionComment(
+      path = "Permission-Attachment.Permissions.GAMEMODE",
+      comments = {"Usage - /playerdelegate <player> GAMEMODE <command>"})
 })
 public record CommandPrompterConfig(
     YamlDocument rawConfig,
@@ -178,14 +181,6 @@ public record CommandPrompterConfig(
           "removed immediately after the delegated command returns."
         })
         int permissionAttachmentTicks,
-    @ConfigNode
-        @NodeName("Permission-Attachment.Permissions.GAMEMODE")
-        @NodeDefault(
-            "bukkit.command.gamemode, "
-                + "essentials.gamemode.survival,"
-                + "essentials.gamemode.creative")
-        @NodeComment({"Usage - /playerdelegate <player> GAMEMODE <command>"})
-        List<String> attachmentPermissions,
     @ConfigNode
         @NodeName("Locale")
         @NodeDefault("en_US")

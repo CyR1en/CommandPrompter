@@ -77,6 +77,18 @@ import org.bukkit.entity.Player;
       path = "Input-Validation",
       comments = {"Input Validation"}),
   @SectionComment(
+      path = "Input-Validation.Integer-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Integer-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
+  @SectionComment(
       path = "DialogUI",
       comments = {
         "Dialog UI Settings",
@@ -288,36 +300,6 @@ public record PromptConfig(
         String inputFieldLocation,
     @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") String signMaterial,
 
-    // ============================== Input Validation ==============================
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Alias")
-        @NodeDefault("is")
-        @NodeComment({"The alias of the input validation"})
-        String intSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Regex")
-        @NodeDefault("^\\d+")
-        @NodeComment({"Regex to use for the input validation"})
-        String intSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Err-Message")
-        @NodeDefault("&cPlease enter a valid integer!")
-        String intSampleErrMessage,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Alias")
-        @NodeDefault("ss")
-        @NodeComment({"The alias of the input validation"})
-        String strSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Regex")
-        @NodeDefault("[A-Za-z ]+")
-        @NodeComment({"Regex to use for the input validation"})
-        String strSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Err-Message")
-        @NodeDefault("&cInput must only consist letters of the alphabet!")
-        String strSampleErrMessage,
-
     // ============================== Dialog UI ==============================
     @ConfigNode
         @NodeName("DialogUI.Title")
@@ -492,9 +474,8 @@ public record PromptConfig(
               + ")");
     }
     validateSignMaterial(signMaterial);
-    validateRegex("Input-Validation.Integer-Sample.Regex", intSampleRegex);
-    validateRegex("Input-Validation.Alpha-Sample.Regex", strSampleRegex);
     validateConfiguredRegexes(rawConfig);
+    validateUniqueValidatorAliases(rawConfig);
     validateScreenMappings(rawConfig);
   }
 
@@ -561,6 +542,32 @@ public record PromptConfig(
       String regex = rawConfig.getString(basePath + ".Regex");
       if (regex != null && !regex.isBlank()) {
         validateRegex(basePath + ".Regex", regex);
+      }
+    }
+  }
+
+  /**
+   * Rejects two {@code Input-Validation} sections that share an {@code Alias}, so an alias always
+   * resolves to exactly one section instead of combining checks from several.
+   */
+  private static void validateUniqueValidatorAliases(YamlDocument rawConfig) {
+    Set<String> sections = rawConfig.getKeys("Input-Validation");
+    if (sections == null) return;
+    var owners = new HashMap<String, String>();
+    for (String section : sections) {
+      if (section == null) continue;
+      String alias = rawConfig.getString("Input-Validation." + section + ".Alias");
+      if (alias == null || alias.isEmpty()) continue;
+      String previous = owners.putIfAbsent(alias, section);
+      if (previous != null) {
+        throw new IllegalArgumentException(
+            "Input-Validation sections '"
+                + previous
+                + "' and '"
+                + section
+                + "' both use the alias '"
+                + alias
+                + "'; each alias must be defined once");
       }
     }
   }

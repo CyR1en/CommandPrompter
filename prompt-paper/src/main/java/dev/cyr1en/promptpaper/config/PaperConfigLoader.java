@@ -1,8 +1,14 @@
 package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.config.RecordConfigLoader;
+import dev.cyr1en.promptcore.config.SnakeYamlDocument;
+import dev.cyr1en.promptcore.config.annotations.type.ConfigHeader;
+import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import java.io.File;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -11,6 +17,34 @@ import java.util.Objects;
  * <p>Constructed once at plugin enable; call {@link #reload()} to re-read from disk.
  */
 public class PaperConfigLoader {
+
+  /**
+   * Example permission group written only when {@code config.yml} is first created, so an admin
+   * who removes it does not get it back.
+   */
+  private static final List<Map.Entry<String, Object>> CONFIG_SAMPLES =
+      List.of(
+          Map.entry(
+              "Permission-Attachment.Permissions.GAMEMODE",
+              List.of(
+                  "bukkit.command.gamemode",
+                  "essentials.gamemode.survival",
+                  "essentials.gamemode.creative")));
+
+  /**
+   * Example validators written only when {@code prompt-config.yml} is first created, so an admin
+   * who removes them does not get them back.
+   */
+  private static final List<Map.Entry<String, Object>> PROMPT_CONFIG_SAMPLES =
+      List.of(
+          Map.entry("Input-Validation.Integer-Sample.Alias", "is"),
+          Map.entry("Input-Validation.Integer-Sample.Regex", "^\\d+"),
+          Map.entry("Input-Validation.Integer-Sample.Err-Message", "&cPlease enter a valid integer!"),
+          Map.entry("Input-Validation.Alpha-Sample.Alias", "ss"),
+          Map.entry("Input-Validation.Alpha-Sample.Regex", "[A-Za-z ]+"),
+          Map.entry(
+              "Input-Validation.Alpha-Sample.Err-Message",
+              "&cInput must only consist letters of the alphabet!"));
 
   private final CommandPrompter plugin;
   private final RecordConfigLoader configManager;
@@ -39,7 +73,7 @@ public class PaperConfigLoader {
 
   /** Re-reads and validates all configuration files without changing the active state. */
   public PreparedReload prepareReload() {
-    var newConfig = configManager.getConfig(CommandPrompterConfig.class);
+    var newConfig = load(CommandPrompterConfig.class, CONFIG_SAMPLES);
     plugin
         .getLogger()
         .fine(
@@ -66,7 +100,7 @@ public class PaperConfigLoader {
           .warning(
               "Argument-Regex is deprecated and conflicts with Syntax.Prompt; using Syntax.Prompt.");
     }
-    var newPromptConfig = configManager.getConfig(PromptConfig.class);
+    var newPromptConfig = load(PromptConfig.class, PROMPT_CONFIG_SAMPLES);
     plugin
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());
@@ -79,6 +113,21 @@ public class PaperConfigLoader {
             plugin.getLogger());
     plugin.getLogger().fine("i18n reloaded for locale=" + newConfig.locale());
     return new PreparedReload(newConfig, newPromptConfig, newI18n);
+  }
+
+  /**
+   * Loads a config record, adding the example entries to its file only when this load creates the
+   * file. The examples are not record nodes, so the loader never restores them once removed.
+   */
+  private <T> T load(Class<T> configClass, List<Map.Entry<String, Object>> samples) {
+    var file = new File(plugin.getDataFolder(), configClass.getAnnotation(ConfigPath.class).value());
+    boolean created = !file.exists();
+    var config = configManager.getConfig(configClass);
+    if (!created) return config;
+    var document = new SnakeYamlDocument(file);
+    for (var sample : samples) document.set(sample.getKey(), sample.getValue(), null);
+    document.save(configClass.getAnnotation(ConfigHeader.class).value());
+    return configManager.getConfig(configClass);
   }
 
   /** Publishes a prepared generation after validating custom-screen mapping collisions. */

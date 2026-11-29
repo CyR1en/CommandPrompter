@@ -74,6 +74,64 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void samplesAreSeededOnFirstCreationAndStayDeletedOnceRemoved() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(loader.getPromptConfig().hasValidator("is"));
+    assertTrue(loader.getPromptConfig().hasValidator("ss"));
+    assertEquals(
+        java.util.List.of(
+            "bukkit.command.gamemode",
+            "essentials.gamemode.survival",
+            "essentials.gamemode.creative"),
+        java.util.List.of(loader.getConfig().getPermissionAttachment("GAMEMODE")));
+    assertTrue(
+        Files.readString(tempDir.resolve("config.yml"))
+            .contains("# Usage - /playerdelegate <player> GAMEMODE <command>"));
+
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Permission-Attachment:\n  Permissions: {}\n",
+        StandardCharsets.UTF_8);
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n  Target:\n    Alias: is\n    Online-Player: true\n",
+        StandardCharsets.UTF_8);
+    loader.reload();
+    loader.reload();
+
+    assertEquals(0, loader.getConfig().getPermissionKeys().length);
+    assertFalse(Files.readString(tempDir.resolve("config.yml")).contains("GAMEMODE"));
+    var promptFile = Files.readString(tempDir.resolve("prompt-config.yml"));
+    assertFalse(promptFile.contains("Integer-Sample"), promptFile);
+    assertFalse(promptFile.contains("Alpha-Sample"), promptFile);
+    assertFalse(loader.getPromptConfig().hasValidator("ss"));
+    var validator =
+        loader.getPromptConfig().getInputValidator("is", null, null);
+    assertTrue(
+        validator instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator,
+        String.valueOf(validator));
+  }
+
+  @Test
+  void duplicateValidatorAliasIsRejectedNamingBothSections() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var oldPromptConfig = loader.getPromptConfig();
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n"
+            + "  First:\n    Alias: is\n    Regex: '^\\d+'\n"
+            + "  Second:\n    Alias: is\n    Online-Player: true\n",
+        StandardCharsets.UTF_8);
+
+    var ex = assertThrows(IllegalArgumentException.class, loader::reload);
+    assertTrue(ex.getMessage().contains("'First'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("'Second'"), ex.getMessage());
+    assertSame(oldPromptConfig, loader.getPromptConfig());
+  }
+
+  @Test
   void signMaterialAcceptsTheSpellingsTheSignScreenResolves() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
