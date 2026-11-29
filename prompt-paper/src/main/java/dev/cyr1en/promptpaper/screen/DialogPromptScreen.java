@@ -14,6 +14,7 @@ import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.screen.dialog.ActionButtonAnswers;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
@@ -824,11 +825,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   /**
    * Builds a static action button for the multi-action layout. The button's {@code return} value is
    * the answer the dialog submits when the button is clicked (falling back to the label when no
-   * return value is configured).
+   * return value is configured, as the label's plain text).
    */
   private ActionButton buildStaticActionAnswerButton(ActionButtonConfig config) {
-    var returnValue = config.returnValue() != null ? config.returnValue() : config.label();
-    return buildAnswerButton(config, returnValue);
+    return buildAnswerButton(config, ActionButtonAnswers.answerFor(config));
   }
 
   /**
