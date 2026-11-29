@@ -320,6 +320,20 @@ class SnakeYamlDocumentTest {
     }
   }
 
+  @Test
+  void addingAFloatKeepsTheAdminsComments() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(file, "# admin note\nTop: 1\n", StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    document.set("Number.Step", 1.5f, new String[0]);
+    document.save(new String[] {"Header"});
+
+    String written = Files.readString(file, StandardCharsets.UTF_8);
+    assertTrue(written.startsWith("# admin note\nTop: 1\n"), written);
+    assertEquals(1.5, new SnakeYamlDocument(file.toFile()).getDouble("Number.Step"));
+  }
+
   private java.util.Set<String> fileNames() throws java.io.IOException {
     try (var files = Files.list(tempDir)) {
       return files

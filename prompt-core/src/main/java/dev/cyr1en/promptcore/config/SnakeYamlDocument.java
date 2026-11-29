@@ -3,6 +3,7 @@ package dev.cyr1en.promptcore.config;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
+import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -23,6 +25,8 @@ import java.util.Set;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.comments.CommentLine;
+import org.yaml.snakeyaml.comments.CommentType;
 import org.yaml.snakeyaml.composer.Composer;
 import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.constructor.DuplicateKeyException;
@@ -40,6 +44,7 @@ import org.yaml.snakeyaml.parser.ParserImpl;
 import org.yaml.snakeyaml.reader.StreamReader;
 import org.yaml.snakeyaml.representer.Representer;
 import org.yaml.snakeyaml.resolver.Resolver;
+import org.yaml.snakeyaml.serializer.AnchorGenerator;
 
 public class SnakeYamlDocument implements YamlDocument {
 
@@ -56,10 +61,19 @@ public class SnakeYamlDocument implements YamlDocument {
   private final Yaml yaml;
 
   /**
-   * The file as SnakeYAML composed it, before any value was typed, or null when there is no file
-   * or it could not be composed. It is never constructed, so aliases and merge keys are intact.
+   * The file as SnakeYAML composed it, before any value was typed, or null when there is no file or
+   * it could not be composed. It is never constructed, so aliases and merge keys are intact.
    */
   private final Node source;
+
+  /** Keys in {@link #source} composed as text, with the tag YAML would have given them. */
+  private final Map<Node, Tag> textKeys = new IdentityHashMap<>();
+
+  /** Whether {@link #source} holds the file's comments, so a save can keep them. */
+  private final boolean sourceHasComments;
+
+  /** Whether the file existed when it was read. */
+  private final boolean existed;
 
   /**
    * How many places in {@link #data} hold each map or list. A YAML alias makes several paths hold
@@ -87,9 +101,11 @@ public class SnakeYamlDocument implements YamlDocument {
             dumperOptions,
             loaderOptions);
 
-    if (!file.exists()) {
+    this.existed = file.exists();
+    if (!existed) {
       this.data = new LinkedHashMap<>();
       this.source = null;
+      this.sourceHasComments = false;
       return;
     }
 
@@ -121,7 +137,9 @@ public class SnakeYamlDocument implements YamlDocument {
       throw new ConfigurationException(
           "Failed to read or parse configuration file " + file.getAbsolutePath() + ": " + e, e);
     }
-    this.source = composeSource(text);
+    Node withComments = composeSource(text, true, textKeys);
+    this.sourceHasComments = withComments != null;
+    this.source = withComments != null ? withComments : composeSource(text, false, textKeys);
     countReferences(data, java.util.Collections.newSetFromMap(new IdentityHashMap<>()));
   }
 
@@ -148,28 +166,26 @@ public class SnakeYamlDocument implements YamlDocument {
     LoaderOptions options = loaderOptions(false);
     var constructor = new Constructor(options);
     constructor.setAllowDuplicateKeys(options.isAllowDuplicateKeys());
-    constructor.setComposer(composer(text, options));
+    constructor.setComposer(composer(text, options, null));
     return constructor.getSingleData(Object.class);
   }
 
   /**
-   * Composes the source tree, with comments where SnakeYAML can read them, for reading values by
-   * their spelling. Only a convenience: the data is already loaded, so failure returns null.
+   * Composes the source tree, for reading values by their spelling and for saving the file with its
+   * comments. Only a convenience: the data is already loaded, so failure returns null.
    */
-  private static Node composeSource(String text) {
-    for (boolean comments : new boolean[] {true, false}) {
-      try {
-        return composer(text, loaderOptions(comments)).getSingleNode();
-      } catch (RuntimeException ignored) {
-        // Try again without comments, then go without the source tree.
-      }
+  private static Node composeSource(String text, boolean comments, Map<Node, Tag> textKeys) {
+    textKeys.clear();
+    try {
+      return composer(text, loaderOptions(comments), textKeys).getSingleNode();
+    } catch (RuntimeException e) {
+      return null;
     }
-    return null;
   }
 
-  private static Composer composer(String text, LoaderOptions options) {
+  private static Composer composer(String text, LoaderOptions options, Map<Node, Tag> textKeys) {
     return new TextKeyComposer(
-        new ParserImpl(new StreamReader(new StringReader(text)), options), options);
+        new ParserImpl(new StreamReader(new StringReader(text)), options), options, textKeys);
   }
 
   /**
@@ -177,8 +193,11 @@ public class SnakeYamlDocument implements YamlDocument {
    * type them as booleans or numbers, but a configuration key is always a name.
    */
   private static final class TextKeyComposer extends Composer {
-    TextKeyComposer(ParserImpl parser, LoaderOptions options) {
+    private final Map<Node, Tag> textKeys;
+
+    TextKeyComposer(ParserImpl parser, LoaderOptions options, Map<Node, Tag> textKeys) {
       super(parser, new Resolver(), options);
+      this.textKeys = textKeys;
     }
 
     @Override
@@ -190,6 +209,7 @@ public class SnakeYamlDocument implements YamlDocument {
           && scalar.getImplicit().canOmitTagInPlainScalar()
           && key instanceof ScalarNode
           && TEXT_KEY_TAGS.contains(key.getTag())) {
+        if (textKeys != null) textKeys.put(key, key.getTag());
         key.setTag(Tag.STR);
       }
       return key;
@@ -376,6 +396,8 @@ public class SnakeYamlDocument implements YamlDocument {
     setComments(nodeName, comments);
 
     String[] parts = splitPath(nodeName);
+    // Writing back the value already there, as the loader does to attach comments, is no change.
+    if (value != null && value.equals(peek(parts))) return;
     Map<String, Object> current = data;
     for (int i = 0; i < parts.length - 1; i++) {
       Object next = current.get(parts[i]);
@@ -401,6 +423,15 @@ public class SnakeYamlDocument implements YamlDocument {
     }
     current.put(parts[parts.length - 1], value);
     changedPaths.add(List.of(parts));
+  }
+
+  private Object peek(String[] parts) {
+    Object current = data;
+    for (String part : parts) {
+      if (!(current instanceof Map<?, ?> map)) return null;
+      current = map.get(part);
+    }
+    return current;
   }
 
   /**
@@ -431,8 +462,8 @@ public class SnakeYamlDocument implements YamlDocument {
   }
 
   /**
-   * Returns the source node at a path, or null when the value was changed by {@link #set} or is
-   * not written directly in the file (for example when it only comes from a merge key).
+   * Returns the source node at a path, or null when the value was changed by {@link #set} or is not
+   * written directly in the file (for example when it only comes from a merge key).
    */
   private Node sourceNode(String nodeName) {
     if (source == null) return null;
@@ -468,7 +499,8 @@ public class SnakeYamlDocument implements YamlDocument {
     if (!(node instanceof ScalarNode scalar) || !TYPED_SCALAR_TAGS.contains(scalar.getTag())) {
       return null;
     }
-    boolean matches = Tag.BOOL.equals(scalar.getTag()) ? value instanceof Boolean : value instanceof Number;
+    boolean matches =
+        Tag.BOOL.equals(scalar.getTag()) ? value instanceof Boolean : value instanceof Number;
     return matches ? scalar.getValue() : null;
   }
 
@@ -515,7 +547,19 @@ public class SnakeYamlDocument implements YamlDocument {
     return current.get(parts[parts.length - 1]);
   }
 
+  /**
+   * Writes the document if it changed. The file is rewritten from the admin's own text, comments
+   * included, with only the changed values written in; when that cannot be done safely, it is
+   * generated from the data with the given header and the annotation comments.
+   */
   public void save(String[] header) {
+    // Rewriting a file that needs no change could only lose the admin's comments and formatting.
+    if (existed && changedPaths.isEmpty()) return;
+    String patched = patchedSource();
+    write(patched != null ? patched : generated(header));
+  }
+
+  private String generated(String[] header) {
     String rawDump = yaml.dump(data);
     // Space out top-level sections
     rawDump = rawDump.replaceAll("(?m)^([a-zA-Z0-9_-]+:)", "\n$1");
@@ -569,7 +613,221 @@ public class SnakeYamlDocument implements YamlDocument {
       if (header.length > 0) output.append('\n');
     }
     output.append(rawDump);
+    return output.toString();
+  }
 
+  /**
+   * Returns the source with the changed paths written in, or null when it is unavailable or the
+   * result would not read back as exactly {@link #data}.
+   */
+  private String patchedSource() {
+    if (!(source instanceof MappingNode root) || !sourceHasComments || recursive) return null;
+    try {
+      Node patched = patch(root, List.of(), false, sharedNodes(root), false);
+      DumperOptions options = new DumperOptions();
+      options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+      options.setIndent(2);
+      options.setProcessComments(true);
+      options.setSplitLines(false);
+      options.setAnchorGenerator(new SourceAnchorGenerator());
+      var writer = new StringWriter();
+      new Yaml(new Representer(options), options).serialize(patched, writer);
+      String text = writer.toString();
+      return sameData(data, loadData(text)) ? text : null;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Whether text read back holds the same data. Numbers compare by spelling, since a {@code float}
+   * default is written as {@code 1.5} and reads back as a {@code Double}.
+   */
+  private static boolean sameData(Object expected, Object actual) {
+    if (expected instanceof Map<?, ?> map) {
+      if (!(actual instanceof Map<?, ?> other) || !map.keySet().equals(other.keySet())) {
+        return false;
+      }
+      for (var entry : map.entrySet()) {
+        if (!sameData(entry.getValue(), other.get(entry.getKey()))) return false;
+      }
+      return true;
+    }
+    if (expected instanceof List<?> list) {
+      if (!(actual instanceof List<?> other) || list.size() != other.size()) return false;
+      for (int i = 0; i < list.size(); i++) {
+        if (!sameData(list.get(i), other.get(i))) return false;
+      }
+      return true;
+    }
+    if (expected instanceof Number && actual instanceof Number) {
+      return expected.equals(actual) || expected.toString().equals(actual.toString());
+    }
+    return java.util.Objects.equals(expected, actual);
+  }
+
+  /**
+   * Rebuilds a source mapping with the changed paths below {@code path} written in. Untouched
+   * entries keep their nodes, and so their comments, styles and aliases. New keys are appended with
+   * their annotation comments. A mapping reached through an alias is materialized as a copy at this
+   * path; the copy takes no comments, which stay with the anchor.
+   */
+  private MappingNode patch(
+      MappingNode node, List<String> path, boolean flow, Set<Node> shared, boolean copy) {
+    flow = flow || node.getFlowStyle() == DumperOptions.FlowStyle.FLOW;
+    copy = copy || shared.contains(node);
+    var pending = new LinkedHashSet<String>();
+    for (List<String> changed : changedPaths) {
+      if (changed.size() > path.size() && changed.subList(0, path.size()).equals(path)) {
+        pending.add(changed.get(path.size()));
+      }
+    }
+    var tuples = new ArrayList<NodeTuple>();
+    for (NodeTuple tuple : node.getValue()) {
+      Node key = tuple.getKeyNode();
+      Node value = tuple.getValueNode();
+      String name =
+          key instanceof ScalarNode scalar && Tag.STR.equals(scalar.getTag())
+              ? scalar.getValue()
+              : null;
+      if (name == null || !pending.remove(name)) {
+        tuples.add(new NodeTuple(sourceKey(key, copy), copy ? copyScalar(value) : value));
+        continue;
+      }
+      List<String> childPath = append(path, name);
+      Node replacement;
+      if (!changedPaths.contains(childPath) && value instanceof MappingNode child) {
+        replacement = patch(child, childPath, flow, shared, copy);
+      } else {
+        replacement = represent(childPath, flow);
+        if (!copy && replacement instanceof ScalarNode) {
+          replacement.setInLineComments(value.getInLineComments());
+        }
+      }
+      tuples.add(new NodeTuple(sourceKey(key, copy), replacement));
+    }
+    // Keys missing from the source, or only present through a merge key.
+    for (String name : pending) {
+      List<String> childPath = append(path, name);
+      Node key = yaml.represent(name);
+      if (!flow) key.setBlockComments(generatedComments(childPath));
+      tuples.add(new NodeTuple(key, represent(childPath, flow)));
+    }
+    var patched = new MappingNode(node.getTag(), tuples, node.getFlowStyle());
+    if (!copy) {
+      patched.setBlockComments(node.getBlockComments());
+      patched.setInLineComments(node.getInLineComments());
+      patched.setEndComments(node.getEndComments());
+    }
+    return patched;
+  }
+
+  private Node represent(List<String> path, boolean flow) {
+    Object value = data;
+    for (String part : path) value = ((Map<?, ?>) value).get(part);
+    Node node = yaml.represent(value);
+    if (!flow) addGeneratedComments(node, path);
+    return node;
+  }
+
+  private void addGeneratedComments(Node node, List<String> path) {
+    if (!(node instanceof MappingNode mapping)) return;
+    for (NodeTuple tuple : mapping.getValue()) {
+      if (!(tuple.getKeyNode() instanceof ScalarNode key)) continue;
+      List<String> childPath = append(path, key.getValue());
+      key.setBlockComments(generatedComments(childPath));
+      addGeneratedComments(tuple.getValueNode(), childPath);
+    }
+  }
+
+  /** Annotation comments for a new key, after a blank line if it starts a top-level section. */
+  private List<CommentLine> generatedComments(List<String> path) {
+    var lines = new ArrayList<CommentLine>();
+    if (path.size() == 1) lines.add(new CommentLine(null, null, "", CommentType.BLANK_LINE));
+    String[] comments = commentsMap.get(String.join(".", path));
+    if (comments != null) {
+      for (String comment : comments) {
+        if (comment != null && !comment.isEmpty()) {
+          lines.add(new CommentLine(null, null, " " + comment, CommentType.BLOCK));
+        }
+      }
+    }
+    return lines;
+  }
+
+  private static List<String> append(List<String> path, String name) {
+    var out = new ArrayList<String>(path);
+    out.add(name);
+    return List.copyOf(out);
+  }
+
+  /**
+   * Returns a source key for output. A key composed as text is written with its original tag, so a
+   * plain {@code on} key stays unquoted.
+   */
+  private Node sourceKey(Node key, boolean copy) {
+    if (copy) return copyScalar(key);
+    if (!textKeys.containsKey(key)) return key;
+    Node restored = copyScalar(key);
+    restored.setBlockComments(key.getBlockComments());
+    restored.setInLineComments(key.getInLineComments());
+    restored.setEndComments(key.getEndComments());
+    return restored;
+  }
+
+  /** Copies a scalar without its comments or anchor; other nodes are returned unchanged. */
+  private Node copyScalar(Node node) {
+    if (!(node instanceof ScalarNode scalar)) return node;
+    return new ScalarNode(
+        textKeys.getOrDefault(scalar, scalar.getTag()),
+        scalar.getValue(),
+        scalar.getStartMark(),
+        scalar.getEndMark(),
+        scalar.getScalarStyle());
+  }
+
+  /** Source nodes reached from more than one place, that is, through an alias. */
+  private static Set<Node> sharedNodes(Node root) {
+    var counts = new IdentityHashMap<Node, Integer>();
+    var pending = new java.util.ArrayDeque<Node>();
+    pending.push(root);
+    while (!pending.isEmpty()) {
+      Node node = pending.pop();
+      if (counts.merge(node, 1, Integer::sum) > 1) continue;
+      if (node instanceof MappingNode mapping) {
+        for (NodeTuple tuple : mapping.getValue()) {
+          pending.push(tuple.getKeyNode());
+          pending.push(tuple.getValueNode());
+        }
+      } else if (node instanceof SequenceNode sequence) {
+        sequence.getValue().forEach(pending::push);
+      }
+    }
+    Set<Node> shared = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    counts.forEach(
+        (node, count) -> {
+          if (count > 1) shared.add(node);
+        });
+    return shared;
+  }
+
+  /** Keeps the admin's anchor names, renaming only to keep them unique. */
+  private static final class SourceAnchorGenerator implements AnchorGenerator {
+    private final Set<String> used = new HashSet<>();
+    private int next;
+
+    @Override
+    public String nextAnchor(Node node) {
+      String anchor = node.getAnchor();
+      if (anchor != null && used.add(anchor)) return anchor;
+      do {
+        anchor = String.format(java.util.Locale.ROOT, "id%03d", ++next);
+      } while (!used.add(anchor));
+      return anchor;
+    }
+  }
+
+  private void write(String output) {
     Path temporary = null;
     ConfigurationException saveFailure = null;
     try {
@@ -581,7 +839,7 @@ public class SnakeYamlDocument implements YamlDocument {
       Files.createDirectories(parent);
       temporary = Files.createTempFile(parent, file.getName() + ".", ".tmp");
       try (var writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-        writer.write(output.toString());
+        writer.write(output);
         writer.flush();
       }
       copyPosixAccess(target, temporary);
@@ -637,9 +895,9 @@ public class SnakeYamlDocument implements YamlDocument {
   }
 
   /**
-   * Gives the replacement file the group and permissions of the file it replaces, so an atomic
-   * save does not revoke access an admin set up. Group bits are only copied when the group could
-   * be kept, so no other group gains access. Best effort: unsupported file systems are skipped.
+   * Gives the replacement file the group and permissions of the file it replaces, so an atomic save
+   * does not revoke access an admin set up. Group bits are only copied when the group could be
+   * kept, so no other group gains access. Best effort: unsupported file systems are skipped.
    */
   private static void copyPosixAccess(Path existing, Path replacement) {
     final PosixFileAttributes original;
