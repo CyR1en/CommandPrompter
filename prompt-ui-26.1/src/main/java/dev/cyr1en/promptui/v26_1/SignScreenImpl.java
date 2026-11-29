@@ -12,9 +12,11 @@ import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundOpenSignEditorPacket;
+import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.bukkit.Material;
+import org.bukkit.craftbukkit.block.CraftBlockType;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -117,8 +119,8 @@ public class SignScreenImpl implements SignInputScreen, Listener {
       var nmsPlayer = ((CraftPlayer) player).getHandle();
       pos = resolveSignPosition();
 
-      var signState = resolveSignState();
-      var signEntity = new SignBlockEntity(pos, signState);
+      var signMaterial = resolveSignMaterial();
+      var signEntity = createSignEntity(pos, signMaterial);
       var text = signEntity.getText(true);
       for (int i = 0; i < Math.min(defaultLines.length, 4); i++) {
         text =
@@ -129,7 +131,7 @@ public class SignScreenImpl implements SignInputScreen, Listener {
       var signLocation =
           new org.bukkit.Location(player.getWorld(), pos.getX(), pos.getY(), pos.getZ());
       blockRestoration = new ClientBlockRestoration(plugin, player, signLocation);
-      player.sendBlockChange(signLocation, resolveSignMaterial().createBlockData());
+      player.sendBlockChange(signLocation, signMaterial.createBlockData());
       signEntity.setLevel(nmsPlayer.level());
       try {
         nmsPlayer.connection.send(signEntity.getUpdatePacket());
@@ -182,16 +184,25 @@ public class SignScreenImpl implements SignInputScreen, Listener {
     task.cancel();
   }
 
-  private BlockState resolveSignState() {
-    var nmsBlock =
-        org.bukkit.craftbukkit.block.CraftBlockType.bukkitToMinecraft(resolveSignMaterial());
-    return nmsBlock.defaultBlockState();
+  /**
+   * Builds the fake sign through its block, because hanging signs need a different block-entity
+   * type from standing and wall signs.
+   */
+  static SignBlockEntity createSignEntity(BlockPos pos, Material material) {
+    BlockState state = CraftBlockType.bukkitToMinecraft(material).defaultBlockState();
+    return (SignBlockEntity) ((SignBlock) state.getBlock()).newBlockEntity(pos, state);
   }
 
   private Material resolveSignMaterial() {
-    var materialName = config.getOrDefault("signMaterial", "OAK_SIGN");
+    return resolveSignMaterial(config.getOrDefault("signMaterial", "OAK_SIGN"));
+  }
+
+  /** Resolves a configured sign material, falling back to oak for anything that is not a sign. */
+  static Material resolveSignMaterial(String materialName) {
     var mat = Material.matchMaterial(materialName);
-    return mat != null ? mat : Material.OAK_SIGN;
+    return mat != null && CraftBlockType.bukkitToMinecraft(mat) instanceof SignBlock
+        ? mat
+        : Material.OAK_SIGN;
   }
 
   @Override
