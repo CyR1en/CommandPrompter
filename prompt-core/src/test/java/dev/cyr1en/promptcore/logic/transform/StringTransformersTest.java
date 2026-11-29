@@ -106,6 +106,18 @@ class StringTransformersTest {
   }
 
   @Test
+  void stripColorTransformer_stripsCodesFormedByEarlierRemovals() {
+    StripColorTransformer stripColor = StripColorTransformer.INSTANCE;
+
+    assertEquals("", stripColor.transform("&&aa", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("&<x>a", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("&&#ff0000#ff0000", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("§§cc", MathMode.LEGACY).value());
+    assertEquals(" hidden", stripColor.transform("&&cc&&kk hidden", MathMode.LEGACY).value());
+    assertEquals(" hidden", stripColor.transform("&<b>k hidden", MathMode.LEGACY).value());
+  }
+
+  @Test
   void defaultTransformer_substitutesWhenBlank() {
     DefaultTransformer def = new DefaultTransformer("fallback");
 
