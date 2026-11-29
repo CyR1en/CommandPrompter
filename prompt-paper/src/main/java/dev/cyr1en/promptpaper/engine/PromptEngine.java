@@ -6,7 +6,6 @@ import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.SessionResult;
-import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptcore.plan.ExecutionPlanAdapter;
@@ -287,22 +286,14 @@ public class PromptEngine {
   }
 
   /**
-   * Sends the reload-gate feedback when a new player session is rejected.
-   *
-   * <p>This uses an existing localized reload failure key because the message catalog is owned by
-   * the resource/configuration lane. The raw tagged command is still rejected by the caller.
+   * Sends the reload-gate feedback when a new player session is rejected. The raw tagged command is
+   * still rejected by the caller.
    */
   public boolean rejectIfReloading(Player player) {
     if (!reloadInProgress.get()) return false;
     try {
       player.sendMessage(
-          plugin
-              .getConfigLoader()
-              .getI18n()
-              .get(
-                  "command.reload.failed",
-                  player,
-                  Placeholder.of("error", "a configuration reload is in progress")));
+          plugin.getConfigLoader().getI18n().get("prompt.error.reload_in_progress", player));
     } catch (Exception e) {
       plugin.getPluginLogger().debug("Unable to send reload-gate feedback: " + e.getMessage());
     }
