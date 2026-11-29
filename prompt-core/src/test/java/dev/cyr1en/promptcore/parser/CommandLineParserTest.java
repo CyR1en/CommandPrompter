@@ -879,6 +879,21 @@ class CommandLineParserTest {
   }
 
   @Test
+  void escapedColonKeepsTheLabelPrefixWithoutTheEscape() {
+    var anvil = parser.parse("/say <a:Format\\: Enter HH:mm>").promptTags().getFirst();
+    assertNull(anvil.filter());
+    assertEquals("Format: Enter HH:mm", anvil.displayText());
+
+    var dialog = parser.parse("/say <d:text:Time\\: now>").promptTags().getFirst();
+    assertEquals("text", dialog.filter());
+    assertEquals("Time: now", dialog.displayText());
+
+    var custom = parser.parse("/say <ecoitem:Note\\:pick one>").promptTags().getFirst();
+    assertNull(custom.filter());
+    assertEquals("Note:pick one", custom.displayText());
+  }
+
+  @Test
   void literalAndInPromptTextDoesNotStartACompoundTag() {
     var chat = parser.parse("/warn <Player?> <Reason, e.g. griefing && spam>").promptTags();
     assertFalse(chat.get(1).isCompound());

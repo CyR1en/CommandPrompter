@@ -49,7 +49,7 @@ public class CommandLineParser {
   private static final Pattern ANSWER_REF = Pattern.compile("\\{(\\d+)}");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
-  private static final String DISPLAY_ESCAPABLE = "&";
+  private static final String DISPLAY_ESCAPABLE = "&:";
   private static final String VALUE_ESCAPABLE = "\"|";
   private static final Pattern GATE_KEYWORD =
       Pattern.compile("gate\\s*[:@]", Pattern.CASE_INSENSITIVE);
@@ -1330,7 +1330,7 @@ public class CommandLineParser {
   /**
    * Unescapes prompt display text. Besides the delimiters and the escape itself, the escape also
    * protects the characters the tag grammar would otherwise treat as structure: {@code &} (the
-   * compound row separator {@code &&}).
+   * compound row separator {@code &&}) and {@code :} (the key and filter separator).
    */
   private String unescapeDisplay(String input) {
     return unescape(input, config, false, DISPLAY_ESCAPABLE);
