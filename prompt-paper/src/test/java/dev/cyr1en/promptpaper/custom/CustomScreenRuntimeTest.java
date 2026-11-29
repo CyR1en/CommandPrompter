@@ -318,6 +318,51 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "A provider that answers from open() with a rejected value is cancelled, not recursed")
+  void testSelfAnsweringProviderWithRejectedAnswerIsBounded() {
+    var opens = new java.util.concurrent.atomic.AtomicInteger();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "autoscreen",
+        (p, ctx) ->
+            new dev.cyr1en.promptui.InputScreen() {
+              private java.util.function.Consumer<ScreenResult> callback;
+
+              @Override
+              public void open() {
+                opens.incrementAndGet();
+                // Auto-selects its only option, which the -int prompt rejects.
+                callback.accept(ScreenResult.answer("diamond_sword"));
+              }
+
+              @Override
+              public void close() {}
+
+              @Override
+              public boolean isOpen() {
+                return true;
+              }
+
+              @Override
+              public void onResult(java.util.function.Consumer<ScreenResult> callback) {
+                this.callback = callback;
+              }
+            });
+    var inlineManager =
+        new ScreenManager(
+            plugin, engine, factory, scheduler, null, p -> (task, retired) -> task.run());
+    Player player = createPlayer("AutoUser");
+
+    assertDoesNotThrow(
+        () -> inlineManager.startSession(player, "give <autoscreen:How many? -int>"));
+
+    assertEquals(ScreenManager.MAX_CONSECUTIVE_REJECTED_ANSWERS + 1, opens.get());
+    assertFalse(engine.hasActiveSession(player), "the session must not be left stuck");
+    assertFalse(inlineManager.hasActiveScreen(player));
+  }
+
+  @Test
   @DisplayName("API-09/10: Normal completion and cancellation unlinks the reverse index")
   void testNormalCompletionAndCancelUnlinksReverseIndex() {
     MockCustomInputScreen mockScreen = new MockCustomInputScreen();

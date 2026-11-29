@@ -104,6 +104,19 @@ public class ScreenManager {
   private final Map<UUID, DispatchMode> dispatchModes;
   private final Map<UUID, String> attachmentKeys;
   private final Set<UUID> teardownInProgress;
+
+  /**
+   * Answers rejected in a row for the same prompt. A screen that answers by itself (a custom
+   * provider that picks a default in {@code open()}) would otherwise be re-shown and re-rejected
+   * forever.
+   */
+  private final Map<UUID, RejectedAnswers> rejectedAnswers = new ConcurrentHashMap<>();
+
+  /** Far more rejected answers in a row than a player typing by hand ever produces. */
+  public static final int MAX_CONSECUTIVE_REJECTED_ANSWERS = 20;
+
+  private record RejectedAnswers(long incarnation, long generation, int promptIndex, int count) {}
+
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
   private volatile ExecutionCoordinator executionCoordinator;
   private static final java.util.regex.Pattern C0_CONTROLS =
@@ -1076,7 +1089,7 @@ public class ScreenManager {
     var cleanAnswer = validateAnswer(player, result.answer(), tag);
     if (cleanAnswer == null) {
       plugin.getPluginLogger().debug("Validation failed for " + player.getName());
-      showPrompt(player, tag);
+      reshowAfterRejectedAnswer(player, tag);
       return;
     }
 
@@ -1361,6 +1374,67 @@ public class ScreenManager {
     return screen instanceof DialogScreen dialog ? dialog : null;
   }
 
+  /**
+   * Shows the prompt again after its answer was rejected. It is shown on a later scheduler hop, not
+   * inline, so a screen that answers from {@code open()} cannot recurse; after {@link
+   * #MAX_CONSECUTIVE_REJECTED_ANSWERS} rejections in a row for the same prompt the session is
+   * cancelled with an error.
+   */
+  private void reshowAfterRejectedAnswer(Player player, PromptTag tag) {
+    var uuid = player.getUniqueId();
+    var session = engine.getSession(player).orElse(null);
+    if (session == null || !session.isActive()) return;
+    long incarnation = session.incarnation();
+    long generation = session.generation();
+    int promptIndex = session.currentIndex();
+    var rejected =
+        rejectedAnswers.compute(
+            uuid,
+            (key, previous) ->
+                previous != null
+                        && previous.incarnation() == incarnation
+                        && previous.generation() == generation
+                        && previous.promptIndex() == promptIndex
+                    ? new RejectedAnswers(
+                        incarnation, generation, promptIndex, previous.count() + 1)
+                    : new RejectedAnswers(incarnation, generation, promptIndex, 1));
+    if (rejected.count() > MAX_CONSECUTIVE_REJECTED_ANSWERS) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "Cancelling the prompt for "
+                  + player.getName()
+                  + ": its screen returned "
+                  + MAX_CONSECUTIVE_REJECTED_ANSWERS
+                  + " rejected answers in a row");
+      teardown(player, CancelReason.ERROR, true, true);
+      return;
+    }
+    Runnable reshow =
+        () -> {
+          var current = engine.getSession(player).orElse(null);
+          if (current == null
+              || !current.isActive()
+              || current.incarnation() != incarnation
+              || current.generation() != generation
+              || current.currentIndex() != promptIndex
+              || hasActiveScreen(player)) {
+            return;
+          }
+          showPrompt(player, tag);
+        };
+    try {
+      var task =
+          player.getScheduler().run(plugin, ignored -> reshow.run(), () -> discardState(uuid));
+      if (task == null) discardState(uuid);
+    } catch (Throwable t) {
+      plugin
+          .getPluginLogger()
+          .debug("Unable to schedule the prompt again for " + uuid + ": " + t.getMessage());
+      discardState(uuid);
+    }
+  }
+
   /** Validates all answer-bearing dialog rows before submitting the batch. */
   private void handleBatchResult(
       Player player,
@@ -1372,14 +1446,14 @@ public class ScreenManager {
     var rawAnswers = decodeAnswers(rawPayload, expected);
     if (rawAnswers == null) {
       plugin.getPluginLogger().warn("Malformed dialog payload for " + player.getName());
-      showPrompt(player, tag);
+      reshowAfterRejectedAnswer(player, tag);
       return;
     }
     var answers = new ArrayList<String>(expected);
     for (var rawAnswer : rawAnswers) {
       var answer = validateAnswer(player, rawAnswer, tag);
       if (answer == null) {
-        showPrompt(player, tag);
+        reshowAfterRejectedAnswer(player, tag);
         return;
       }
       answers.add(answer);
@@ -1665,6 +1739,7 @@ public class ScreenManager {
   }
 
   private void releaseDerivedResources(UUID uuid) {
+    rejectedAnswers.remove(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
     }
