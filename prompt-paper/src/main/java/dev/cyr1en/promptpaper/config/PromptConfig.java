@@ -334,8 +334,8 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("DialogUI.Defaults.Text.Width")
         @NodeDefault("200")
-        @IntegerConstraint(min = 1, max = 8192)
-        @NodeComment({"Default width of text inputs in pixels."})
+        @IntegerConstraint(min = 1, max = 1024)
+        @NodeComment({"Default width of text inputs in pixels (1-1024)."})
         int dialogTextWidth,
     @ConfigNode
         @NodeName("DialogUI.Defaults.Choice.Default-Options")

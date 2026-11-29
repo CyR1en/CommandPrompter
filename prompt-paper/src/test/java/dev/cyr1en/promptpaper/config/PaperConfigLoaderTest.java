@@ -109,6 +109,23 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void dialogTextWidthAboveTheDialogLimitIsClampedTo1024AndWarned() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    replaceInFile(tempDir.resolve("prompt-config.yml"), "Width: 200", "Width: 4000");
+
+    loader.reload();
+
+    assertEquals(1024, loader.getPromptConfig().dialogTextWidth());
+    assertEquals(
+        List.of(
+            "prompt-config.yml: 'DialogUI.Defaults.Text.Width' is 4000, outside the allowed range"
+                + " 1 to 1024; using 1024."),
+        warnings);
+  }
+
+  @Test
   void slotsThatCollideOnlyAfterClampingFailWithWarningsNamingTheWrittenValues() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var warnings = captureWarnings();
