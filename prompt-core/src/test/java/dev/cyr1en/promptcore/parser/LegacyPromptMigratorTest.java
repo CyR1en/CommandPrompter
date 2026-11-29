@@ -95,6 +95,45 @@ class LegacyPromptMigratorTest {
   }
 
   @Test
+  void strayOpeningOnAnotherLineDoesNotSwallowLaterTags() {
+    String source = "item:\n  type: '<'\n  commands:\n    - '[player] pay <-p Who?> <-a Amount>'\n";
+    var result = migrator.migrate(source);
+    assertEquals(
+        source.replace("<-p Who?>", "<p:Who?>").replace("<-a Amount>", "<a:Amount>"),
+        result.content());
+    assertEquals(2, result.changes().size());
+    assertTrue(result.changes().stream().allMatch(c -> c.line() == 4));
+    assertTrue(result.diagnostics().isEmpty(), result.diagnostics().toString());
+  }
+
+  @Test
+  void strayOpeningDoesNotRewriteUnrelatedText() {
+    String source =
+        "thanks: Thanks for voting <3\nvanish-hint: use /v -s to vanish silently -> staff only";
+    var result = migrator.migrate(source);
+    assertEquals(source, result.content());
+    assertTrue(result.changes().isEmpty());
+    assertTrue(result.diagnostics().isEmpty(), result.diagnostics().toString());
+  }
+
+  @Test
+  void strayOpeningOnTheSameLineAsALegacyTagNeedsManualReview() {
+    for (String source : new String[] {"pay <3 <-p Who?>", "say x < 5 <-a Amount>"}) {
+      var result = migrator.migrate(source);
+      assertEquals(source, result.content(), source);
+      assertTrue(result.changes().isEmpty(), source);
+      assertEquals("ambiguous", result.diagnostics().getFirst().reason(), source);
+    }
+  }
+
+  @Test
+  void openingClosedOnALaterLineIsMalformedNotPaired() {
+    var result = migrator.migrate("<-a Name\n>");
+    assertEquals("<-a Name\n>", result.content());
+    assertEquals("malformed", result.diagnostics().getFirst().reason());
+  }
+
+  @Test
   void customDelimitersAndEscapedTags() {
     var custom = new LegacyPromptMigrator(new ParserConfig("[[", "]]", "\\"), null);
     var result = custom.migrate("\\[[-a Literal]]\n[[-a Name]]\n[[-exa say p:0]]");

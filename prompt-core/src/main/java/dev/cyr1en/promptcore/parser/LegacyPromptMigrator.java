@@ -89,16 +89,30 @@ public final class LegacyPromptMigrator {
         continue;
       }
       int bodyStart = start + syntax.opening().length();
+      int lineEnd = source.indexOf('\n', bodyStart);
+      if (lineEnd < 0) lineEnd = source.length();
       int end = source.indexOf(syntax.closing(), bodyStart);
-      if (end < 0) {
-        if (FLAG.matcher(source.substring(bodyStart)).find()) {
+      if (end < 0 || end > lineEnd) {
+        // V2 tags never spanned lines: an opening that is not closed on its own line is not a tag
+        // and must not be paired with a closing in another value further down the file.
+        if (FLAG.matcher(source.substring(bodyStart, lineEnd)).find()) {
           diagnostics.add(new Diagnostic(line, "malformed"));
         }
-        break;
+        search = bodyStart;
+        continue;
       }
       String body = source.substring(bodyStart, end);
-      String replacement = convert(body, line, diagnostics);
       int after = end + syntax.closing().length();
+      if (containsUnescapedOpening(source, bodyStart, end)) {
+        // A stray opening (such as "<3" or "x < 5") shares a closing with what follows it, so the
+        // pairing cannot be trusted. Report a legacy marker inside it rather than guess.
+        if (SELECTOR.matcher(body).find() || body.contains(syntax.opening() + "-")) {
+          diagnostics.add(new Diagnostic(line, "ambiguous"));
+        }
+        search = after;
+        continue;
+      }
+      String replacement = convert(body, line, diagnostics);
       if (!body.equals(replacement)) {
         String before = source.substring(start, after);
         String converted = syntax.opening() + replacement + syntax.closing();
@@ -231,6 +245,15 @@ public final class LegacyPromptMigrator {
       return body;
     }
     return converted;
+  }
+
+  private boolean containsUnescapedOpening(String source, int from, int to) {
+    for (int i = source.indexOf(syntax.opening(), from);
+        i >= 0 && i < to;
+        i = source.indexOf(syntax.opening(), i + syntax.opening().length())) {
+      if (!escaped(source, i)) return true;
+    }
+    return false;
   }
 
   private boolean escaped(String source, int index) {
