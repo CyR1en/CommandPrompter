@@ -313,6 +313,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     assertEquals(0, leaseRegistry.size());
     assertEquals(0, coordinator.boundPlansCount());
     verify(presenter, never()).present(any(), any(), anyString());
+    verify(presenter, never()).present(any(), any(), anyString(), any());
   }
 
   // =========================================================================
@@ -1465,6 +1466,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
 
     // Verify presenter was NEVER called to send messages
     verify(mockPresenter, never()).present(any(), any(), anyString());
+    verify(mockPresenter, never()).present(any(), any(), anyString(), any());
     verify(mockPresenter, never())
         .present(any(), any(), any(net.kyori.adventure.text.Component.class));
   }

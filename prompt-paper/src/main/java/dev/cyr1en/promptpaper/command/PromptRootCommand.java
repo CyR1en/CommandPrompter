@@ -27,6 +27,8 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
         List.of(
             new ReloadCommand(plugin),
             new CancelCommand(plugin),
+            ApprovalAnswerCommand.approve(plugin),
+            ApprovalAnswerCommand.deny(plugin),
             new VersionCommand(plugin),
             new MigrateCommand(plugin),
             new PatchCommand(plugin),
@@ -58,6 +60,7 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
                 <gold>CommandPrompterPaper</gold> <gray>-</gray> \
                 <white>Making Commands More Interactive!</white>
                 <gold>/commandprompter cancel</gold> <gray>- Cancel your active prompt</gray>
+                <gold>/commandprompter approve|deny</gold> <gray>- Answer an approval request</gray>
                 <gold>/commandprompter reload</gold> <gray>- Reload configuration</gray>
                 <gold>/commandprompter version</gold> <gray>- Show plugin version</gray>""";
     var message = ComponentUtil.mini(msg);

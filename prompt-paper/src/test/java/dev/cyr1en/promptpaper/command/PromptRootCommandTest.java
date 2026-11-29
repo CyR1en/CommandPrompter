@@ -19,7 +19,9 @@ class PromptRootCommandTest extends MockBukkitTest {
     var root = new PromptRootCommand(plugin);
     var node = root.build();
     assertNotNull(node);
-    assertEquals(6, node.getChildren().size());
+    assertEquals(8, node.getChildren().size());
+    assertNotNull(node.getChild("approve"));
+    assertNotNull(node.getChild("deny"));
     assertNotNull(node.getChild("patch"));
     assertNotNull(node.getChild("preset"));
   }
@@ -52,5 +54,24 @@ class PromptRootCommandTest extends MockBukkitTest {
     var nonAdmin = mock(CommandSender.class);
     when(nonAdmin.hasPermission("promptpaper.cancel")).thenReturn(true);
     assertTrue(cancelCommand.allowed(nonAdmin));
+  }
+
+  @Test
+  void buildAttachesApproveAndDenyWithoutPermission() {
+    var root = new PromptRootCommand(plugin);
+    var node = root.build();
+    var ordinary = mock(CommandSender.class);
+    for (var name : java.util.List.of("approve", "deny")) {
+      var child = node.getChild(name);
+      assertNotNull(child, name);
+      assertTrue(child.canUse(sourceOf(ordinary)), name + " must be usable without permissions");
+    }
+  }
+
+  private static io.papermc.paper.command.brigadier.CommandSourceStack sourceOf(
+      CommandSender sender) {
+    var source = mock(io.papermc.paper.command.brigadier.CommandSourceStack.class);
+    when(source.getSender()).thenReturn(sender);
+    return source;
   }
 }

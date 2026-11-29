@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -129,7 +130,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       AtomicBoolean outcomeReported,
       AtomicReference<CancellableTask> timeoutTaskRef,
       BoundApprovalPlan boundPlan,
-      int gateIndex) {}
+      int gateIndex,
+      AtomicBoolean presented) {}
 
   private final CommandPrompter plugin;
   private final ExecutionRegistry executionRegistry;
@@ -721,7 +723,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                   outcomeReported,
                   timeoutRef,
                   plan,
-                  gateIndex);
+                  gateIndex,
+                  new AtomicBoolean(false));
 
           pendingByExecution.put(executionId, pending);
           pendingByTarget.put(targetUuid, pending);
@@ -775,7 +778,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             return;
           }
 
-          presenter.present(targetPlayer, capability, renderedMsg);
+          pending.presented().set(true);
+          presenter.present(targetPlayer, capability, renderedMsg, typedAnswerHint(targetPlayer));
         },
         () -> {
           cleanupExecution(executionId, plan);
@@ -1172,6 +1176,39 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    */
   public Set<UUID> pendingApprovalTargets() {
     return Set.copyOf(pendingByTarget.keySet());
+  }
+
+  /**
+   * The nonce of the approval request currently shown to {@code responder}, for answering it by
+   * {@code /commandprompter approve} or {@code deny}. Empty when no request has been presented to
+   * them, or when it has expired. The answer still goes through {@link #handleResponse}, which
+   * checks the responder, expiry and replay exactly as for a click on a chat button.
+   *
+   * @param responder the player answering
+   * @return the presented request's nonce, if any
+   */
+  public Optional<String> presentedNonce(UUID responder) {
+    if (responder == null) {
+      return Optional.empty();
+    }
+    PendingApproval pending = pendingByTarget.get(responder);
+    if (pending == null || !pending.presented().get()) {
+      return Optional.empty();
+    }
+    return capabilityRegistry
+        .getByTarget(responder)
+        .filter(capability -> capability.equals(pending.capability()))
+        .map(ApprovalCapability::nonce);
+  }
+
+  /** The line under an approval request that offers the typed commands, or null without i18n. */
+  private Component typedAnswerHint(Player target) {
+    if (plugin == null
+        || plugin.getConfigLoader() == null
+        || plugin.getConfigLoader().getI18n() == null) {
+      return null;
+    }
+    return plugin.getConfigLoader().getI18n().get("command.approval.typed_hint", target);
   }
 
   /** Clears all state and invalidates all capabilities/leases. */
