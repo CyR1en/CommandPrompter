@@ -41,6 +41,30 @@ class NonceResponseRegistryTest {
   }
 
   @Test
+  void generatedNoncesAreNeverClassifiedAsApprovalNonces() {
+    // These bytes encode to "a_ERER...", which used to be routed to the approval coordinator.
+    var colliding =
+        new java.security.SecureRandom() {
+          @Override
+          public void nextBytes(byte[] bytes) {
+            java.util.Arrays.fill(bytes, (byte) 0x11);
+            bytes[0] = 0x6B;
+            bytes[1] = (byte) 0xF0;
+          }
+        };
+    var nonce = new NonceResponseRegistry(colliding, testClock).generateNonce();
+    assertTrue(nonce.startsWith(NonceResponseRegistry.NONCE_PREFIX + "a_"), nonce);
+    assertFalse(
+        dev.cyr1en.promptpaper.approval.ApprovalCapabilityRegistry.isApprovalNonce(nonce), nonce);
+
+    for (int i = 0; i < 20_000; i++) {
+      assertFalse(
+          dev.cyr1en.promptpaper.approval.ApprovalCapabilityRegistry.isApprovalNonce(
+              registry.generateNonce()));
+    }
+  }
+
+  @Test
   void successfulConsumeConfirm() {
     var decisionRef = new AtomicReference<ConfirmationDecision>();
     var binding = registry.register(player1, 1L, 0L, 0, Duration.ofSeconds(30), decisionRef::set);

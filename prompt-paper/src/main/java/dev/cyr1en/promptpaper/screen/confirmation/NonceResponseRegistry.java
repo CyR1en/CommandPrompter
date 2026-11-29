@@ -26,6 +26,12 @@ public final class NonceResponseRegistry {
 
   private static final int NONCE_BYTE_LENGTH = 16; // 128 bits entropy
 
+  /**
+   * Namespace of local confirmation nonces. Without it, about 1 in 4096 random nonces would start
+   * with the approval prefix {@code a_} and be routed to the approval coordinator.
+   */
+  public static final String NONCE_PREFIX = "c_";
+
   private final SecureRandom secureRandom;
   private final Clock clock;
 
@@ -51,12 +57,12 @@ public final class NonceResponseRegistry {
   /**
    * Generates a command-safe random nonce token with 128 bits of entropy.
    *
-   * @return URL-safe Base64 encoded token without padding
+   * @return {@link #NONCE_PREFIX} followed by a URL-safe Base64 encoded token without padding
    */
   public String generateNonce() {
     byte[] bytes = new byte[NONCE_BYTE_LENGTH];
     secureRandom.nextBytes(bytes);
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    return NONCE_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
   /**
