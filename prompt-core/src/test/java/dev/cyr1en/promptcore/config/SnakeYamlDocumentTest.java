@@ -289,6 +289,34 @@ class SnakeYamlDocumentTest {
     assertEquals(-45, document.getInt("exponent"));
   }
 
+  @Test
+  void aValueSetUnderAnAliasStaysAtItsOwnPath() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(
+        file,
+        """
+        Common-Button: &button
+          Tooltip: Builds team confirmation
+        DialogUI:
+          Confirm-Button: *button
+          Cancel-Button: *button
+        """,
+        StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    document.set("DialogUI.Confirm-Button.Label", "Confirm", new String[0]);
+    document.set("DialogUI.Cancel-Button.Label", "Cancel", new String[0]);
+    document.save(null);
+
+    for (var doc : List.of(document, new SnakeYamlDocument(file.toFile()))) {
+      assertEquals("Confirm", doc.getString("DialogUI.Confirm-Button.Label"));
+      assertEquals("Cancel", doc.getString("DialogUI.Cancel-Button.Label"));
+      assertEquals(null, doc.get("Common-Button.Label"));
+      assertEquals("Builds team confirmation", doc.getString("Common-Button.Tooltip"));
+      assertEquals("Builds team confirmation", doc.getString("DialogUI.Cancel-Button.Tooltip"));
+    }
+  }
+
     private java.util.Set<String> fileNames() throws java.io.IOException {
     try (var files = Files.list(tempDir)) {
       return files

@@ -14,6 +14,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -59,6 +60,15 @@ public class SnakeYamlDocument implements YamlDocument {
    * or it could not be composed. It is never constructed, so aliases and merge keys are intact.
    */
   private final Node source;
+
+  /**
+   * How many places in {@link #data} hold each map or list. A YAML alias makes several paths hold
+   * the same Java map, which {@link #set} copies before writing so each path keeps its own value.
+   */
+  private final Map<Object, Integer> references = new IdentityHashMap<>();
+
+  /** Whether {@link #data} contains itself through an alias. */
+  private boolean recursive;
 
   /** Paths changed by {@link #set}; their values no longer come from {@link #source}. */
   private final Set<List<String>> changedPaths = new LinkedHashSet<>();
@@ -112,6 +122,18 @@ public class SnakeYamlDocument implements YamlDocument {
           "Failed to read or parse configuration file " + file.getAbsolutePath() + ": " + e, e);
     }
     this.source = composeSource(text);
+    countReferences(data, java.util.Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  private void countReferences(Object value, Set<Object> ancestors) {
+    if (!(value instanceof Map<?, ?>) && !(value instanceof List<?>)) return;
+    if (ancestors.contains(value)) recursive = true;
+    Integer seen = references.put(value, references.getOrDefault(value, 0) + 1);
+    if (seen != null) return;
+    ancestors.add(value);
+    var children = value instanceof Map<?, ?> map ? map.values() : (List<?>) value;
+    for (Object child : children) countReferences(child, ancestors);
+    ancestors.remove(value);
   }
 
   private static LoaderOptions loaderOptions(boolean processComments) {
@@ -362,9 +384,7 @@ public class SnakeYamlDocument implements YamlDocument {
         current.put(parts[i], child);
         current = child;
       } else if (next instanceof Map<?, ?> map) {
-        @SuppressWarnings("unchecked")
-        Map<String, Object> child = (Map<String, Object>) map;
-        current = child;
+        current = ownMap(current, parts[i], map);
       } else {
         String parentPath = String.join(".", java.util.Arrays.copyOf(parts, i + 1));
         throw new ConfigurationException(
@@ -381,6 +401,26 @@ public class SnakeYamlDocument implements YamlDocument {
     }
     current.put(parts[parts.length - 1], value);
     changedPaths.add(List.of(parts));
+  }
+
+  /**
+   * Returns the child map at {@code key}, first replacing it with a copy if other paths share it
+   * through a YAML alias, so that writing into it changes only this path.
+   */
+  private Map<String, Object> ownMap(Map<String, Object> parent, String key, Map<?, ?> child) {
+    @SuppressWarnings("unchecked")
+    Map<String, Object> map = (Map<String, Object>) child;
+    if (references.getOrDefault(map, 1) <= 1) return map;
+    var copy = new LinkedHashMap<String, Object>(map);
+    references.put(map, references.get(map) - 1);
+    references.put(copy, 1);
+    for (Object value : copy.values()) {
+      if (value instanceof Map<?, ?> || value instanceof List<?>) {
+        references.put(value, references.getOrDefault(value, 1) + 1);
+      }
+    }
+    parent.put(key, copy);
+    return copy;
   }
 
   @Override
