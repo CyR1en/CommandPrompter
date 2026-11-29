@@ -1,9 +1,9 @@
 package dev.cyr1en.promptpaper.execution.coordinator;
 
+import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
-import dev.cyr1en.promptcore.logic.transform.RenderResult;
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
@@ -12,10 +12,12 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionProvenance;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchError;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchErrorKind;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchMode;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchOutcome;
+import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionRequest;
 import dev.cyr1en.promptpaper.execution.dispatch.PermissionAttachmentContext;
@@ -23,6 +25,10 @@ import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateErrorCode;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateResult;
 import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionId;
@@ -33,6 +39,7 @@ import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
+import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.List;
 import java.util.Objects;
@@ -55,7 +62,8 @@ import org.bukkit.entity.Player;
  *   <li>Upon gate approval, transitions to {@link ExecutionStage#PRIMARY_DISPATCH}, claims primary
  *       execution, and dispatches primary command.
  *   <li>Upon gate denial/timeout/disconnect, aborts primary command, dispatches optional immediate
- *       on-deny action, and runs lifecycle CANCEL post-actions.
+ *       on-deny action, and runs lifecycle CANCEL post-actions. A gate error also runs the CANCEL
+ *       post-actions, without the on-deny action, and ends in {@link ExecutionStage#ERROR}.
  *   <li>Runs post-actions sequentially via {@link PostActionRunner} in {@link
  *       ExecutionStage#POST_ACTIONS}, remaining active until runner completion before transitioning
  *       to terminal {@link ExecutionStage#COMPLETED} (or {@link ExecutionStage#ERROR} / {@link
@@ -221,7 +229,8 @@ public class ExecutionCoordinator {
 
   /**
    * Sanitizes detail messages by stripping C0 control characters, capping length, and escaping
-   * MiniMessage tags so it remains literal text when logged or sent to players.
+   * MiniMessage tags so it remains literal text in a message sent to a player. Log text is already
+   * literal; it uses {@link DispatchSanitizer#sanitizeDetail} instead.
    *
    * @param raw the raw detail message
    * @return sanitized, bounded, escaped message
@@ -297,9 +306,25 @@ public class ExecutionCoordinator {
     Objects.requireNonNull(player, "player must not be null");
     Objects.requireNonNull(completion, "completion must not be null");
 
+    if (plugin != null && !plugin.isPluginActive()) {
+      return Optional.empty();
+    }
+    // The session is already consumed here, so tell the player why nothing ran.
     if (plugin != null
-        && (!plugin.isPluginActive()
-            || (plugin.getEngine() != null && plugin.getEngine().isReloadInProgress()))) {
+        && plugin.getEngine() != null
+        && plugin.getEngine().rejectIfReloading(player)) {
+      return Optional.empty();
+    }
+
+    Optional<String> unauthorizedPreset = findUnauthorizedConsolePreset(player, completion);
+    if (unauthorizedPreset.isPresent()) {
+      // Checked before anything runs, so the command is not left half done when the dispatcher
+      // later refuses the console post-command.
+      reportCommandFailure(
+          player,
+          null,
+          player.getUniqueId(),
+          "unauthorized console action in preset post-command '" + unauthorizedPreset.get() + "'");
       return Optional.empty();
     }
 
@@ -464,6 +489,45 @@ public class ExecutionCoordinator {
     return Optional.of(instance);
   }
 
+  /**
+   * Returns the ID of the first referenced preset post-command that runs as console but that the
+   * dispatcher will refuse for this player, using the same rule as {@link
+   * ActionProvenance#isConsoleAuthorized(Player)}. Both branches of a conditional count.
+   */
+  private static Optional<String> findUnauthorizedConsolePreset(
+      Player player, InputCompletion completion) {
+    PresetSnapshot snapshot = completion.capturedPresetSnapshot();
+    for (PostCommandMeta pcm : completion.postCommands()) {
+      if (pcm == null || !pcm.isPreset()) {
+        continue;
+      }
+      String presetId = pcm.command();
+      boolean runsAsConsole =
+          snapshot
+                  .getPostCommand(presetId)
+                  .map(def -> def.executeAs() == ExecuteAs.CONSOLE)
+                  .orElse(false)
+              || snapshot
+                  .getConditionalPostCommand(presetId)
+                  .map(
+                      def ->
+                          isConsoleAction(def.ifTrueAction())
+                              || isConsoleAction(def.ifFalseAction()))
+                  .orElse(false);
+      if (runsAsConsole
+          && !ActionProvenance.trustedPreset(
+                  presetId, completion.dispatchContext().isConsoleDelegated())
+              .isConsoleAuthorized(player)) {
+        return Optional.of(presetId);
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static boolean isConsoleAction(TrustedPresetAction action) {
+    return action != null && action.executeAs() == ExecuteAs.CONSOLE;
+  }
+
   private void evaluateGateSequence(
       Player player,
       ExecutionPlanInstance instance,
@@ -591,13 +655,13 @@ public class ExecutionCoordinator {
 
     switch (result.status()) {
       case ERROR -> {
-        instance.tryTransitionTo(ExecutionStage.ERROR);
-        registry.removeIfExact(initiatorUuid, executionId);
         reportCommandFailure(
             player,
             executionId,
             initiatorUuid,
             result.detail() != null ? result.detail() : "gate evaluation error");
+        // The approver never decided, so no on-deny action; the plan still did not go through.
+        runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.ERROR);
         return;
       }
       case APPROVED -> {
@@ -642,12 +706,13 @@ public class ExecutionCoordinator {
                       + ", initiator="
                       + initiatorUuid
                       + "]: "
-                      + sanitizeDetail(t.getMessage()));
+                      + DispatchSanitizer.sanitizeDetail(t.getMessage()));
         }
-        runGateCancellationPostActions(player, instance, initiatorExecutor);
+        runGateCancellationPostActions(
+            player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       }
     } else {
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -694,8 +759,27 @@ public class ExecutionCoordinator {
     }
 
     InputCompletion completion = instance.getInputCompletion();
-    TemplateBindings bindings = createTemplateBindings(player, completion.answers());
-    RenderResult renderResult = onDenyAction.command().render(bindings, MathMode.STRICT);
+    // Rendered like the other trusted preset actions, so {input}, {input:N} and %papi% resolve.
+    ActionTemplateResult renderResult;
+    try {
+      PapiReferenceResolver papiResolver = papiResolverFactory.apply(player);
+      renderResult =
+          ActionTemplateCompiler.compile(
+                  onDenyAction.command().source(),
+                  currentTemplateSyntax(),
+                  ActionTrustLevel.TRUSTED_PRESET)
+              .render(
+                  ActionTemplateBindings.of(
+                      completion.answers(),
+                      player.getName(),
+                      papiResolver != null ? papiResolver : PapiReferenceResolver.empty()),
+                  MathMode.STRICT);
+    } catch (Throwable t) {
+      renderResult =
+          ActionTemplateResult.failure(
+              ActionTemplateErrorCode.MALFORMED_TEMPLATE,
+              t.getMessage() != null ? t.getMessage() : "render error");
+    }
 
     if (renderResult.isFailure()) {
       if (plugin != null && plugin.getPluginLogger() != null) {
@@ -707,16 +791,17 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(
+                    + DispatchSanitizer.sanitizeDetail(
                         renderResult.error() != null
                             ? renderResult.error().message()
                             : "render error"));
       }
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       return;
     }
 
-    String renderedCommand = renderResult.renderedText();
+    // An on-deny action enters dispatch here, so its authored slash is removed here only.
+    String renderedCommand = DispatchSanitizer.stripLeadingSlash(renderResult.renderedText());
     ExecuteAs executeAs = onDenyAction.executeAs();
     String sourceId = "approval-gate:" + (gateId != null ? gateId : "unknown");
     ActionProvenance provenance =
@@ -775,9 +860,9 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -832,20 +917,23 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(
+                    + DispatchSanitizer.sanitizeDetail(
                         actionOutcome.error() != null ? actionOutcome.error().detail() : "failed"));
       }
     }
 
-    runGateCancellationPostActions(player, instance, initiatorExecutor);
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
   private void runGateCancellationPostActions(
-      Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      ExecutionStage terminalStage) {
     UUID initiatorUuid = instance.getInitiatorUuid();
     ExecutionId executionId = instance.getExecutionId();
     if (!instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
-      instance.tryTransitionTo(ExecutionStage.CANCELLED);
+      instance.tryTransitionTo(terminalStage);
       registry.removeIfExact(initiatorUuid, executionId);
       return;
     }
@@ -856,11 +944,11 @@ public class ExecutionCoordinator {
         initiatorExecutor,
         ExecutionPolicy.ON_CANCEL,
         () -> {
-          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          instance.tryTransitionTo(terminalStage);
           registry.removeIfExact(initiatorUuid, executionId);
         },
         error -> {
-          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          instance.tryTransitionTo(terminalStage);
           registry.removeIfExact(initiatorUuid, executionId);
         });
   }
@@ -985,22 +1073,18 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
       onFailure.accept(
           DispatchError.of(
               DispatchErrorKind.EXCEPTION_THROWN,
-              "Exception resolving PapiReferenceResolver: " + sanitizeDetail(t.getMessage()),
+              "Exception resolving PapiReferenceResolver: "
+                  + DispatchSanitizer.sanitizeDetail(t.getMessage()),
               t));
       return;
     }
 
-    var templateSyntax =
-        plugin != null
-                && plugin.getConfigLoader() != null
-                && plugin.getConfigLoader().getConfig() != null
-            ? plugin.getConfigLoader().getConfig().templateSyntax()
-            : TemplateSyntax.DEFAULT;
+    var templateSyntax = currentTemplateSyntax();
 
     try {
       PostActionRunner.execute(
@@ -1057,14 +1141,23 @@ public class ExecutionCoordinator {
                     + ", initiator="
                     + initiatorUuid
                     + "]: "
-                    + sanitizeDetail(t.getMessage()));
+                    + DispatchSanitizer.sanitizeDetail(t.getMessage()));
       }
       onFailure.accept(
           DispatchError.of(
               DispatchErrorKind.EXCEPTION_THROWN,
-              "Exception launching PostActionRunner: " + sanitizeDetail(t.getMessage()),
+              "Exception launching PostActionRunner: "
+                  + DispatchSanitizer.sanitizeDetail(t.getMessage()),
               t));
     }
+  }
+
+  private TemplateSyntax currentTemplateSyntax() {
+    return plugin != null
+            && plugin.getConfigLoader() != null
+            && plugin.getConfigLoader().getConfig() != null
+        ? plugin.getConfigLoader().getConfig().templateSyntax()
+        : TemplateSyntax.DEFAULT;
   }
 
   private void handleSynchronousFailure(
@@ -1084,7 +1177,7 @@ public class ExecutionCoordinator {
                   + ", initiator="
                   + initiatorUuid
                   + "]: "
-                  + sanitizeDetail(detail));
+                  + DispatchSanitizer.sanitizeDetail(detail));
     }
     instance.tryTransitionTo(ExecutionStage.ERROR);
     registry.removeIfExact(initiatorUuid, executionId);
@@ -1257,6 +1350,9 @@ public class ExecutionCoordinator {
 
   private void reportCommandFailure(
       Player player, ExecutionId executionId, UUID initiatorUuid, String detail) {
+    // The log takes the detail as literal text; the player's message is MiniMessage, so only
+    // there are its tags escaped.
+    String logDetail = DispatchSanitizer.sanitizeDetail(detail);
     String safeDetail = sanitizeDetail(detail);
     String execIdStr = executionId != null ? executionId.toString() : "unknown";
     String uuidStr =
@@ -1273,7 +1369,7 @@ public class ExecutionCoordinator {
                   + ", initiator="
                   + uuidStr
                   + "]: "
-                  + safeDetail);
+                  + logDetail);
     }
     if (player != null
         && plugin != null

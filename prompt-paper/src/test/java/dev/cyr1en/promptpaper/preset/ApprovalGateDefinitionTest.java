@@ -293,6 +293,46 @@ class ApprovalGateDefinitionTest {
     assertNull(gate.onDenyAction());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   ", "\t"})
+  void jsonDeserializeRejectsBlankSelfApprovalPolicy(String policy) {
+    var json = new com.google.gson.JsonObject();
+    json.addProperty("id", "gate_1");
+    json.addProperty("target", "{0}");
+    json.addProperty("message", "msg");
+    json.addProperty("self_approval_policy", policy);
+    var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> gson.fromJson(json, ApprovalGateDefinition.class));
+    assertTrue(error.getMessage().contains("self_approval_policy"), error.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"selfApprovalPolicy", "self_approval", "timeout_seconds"})
+  void jsonDeserializeRejectsUnknownGateField(String key) {
+    String json =
+        """
+        {"id": "gate_1", "target": "{0}", "message": "msg", "%s": "require_confirm"}
+        """
+            .formatted(key);
+    var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> gson.fromJson(json, ApprovalGateDefinition.class));
+    assertTrue(error.getMessage().contains(key), error.getMessage());
+  }
+
+  @Test
+  void jsonDeserializeAcceptsLegacyOnDenyActionKey() {
+    String json =
+        """
+        {"id": "gate_1", "target": "{0}", "message": "msg",
+         "on_deny_action": {"command": "say no", "execute_as": "console"}}
+        """;
+    assertNotNull(gson.fromJson(json, ApprovalGateDefinition.class).onDenyAction());
+  }
+
   @Test
   void jsonDeserializeRejectsInvalidId() {
     String json =

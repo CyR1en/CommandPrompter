@@ -91,11 +91,28 @@ class PlayerDelegateCommandTest extends MockBukkitTest {
   }
 
   @Test
-  void buildReturnsNonNullLiteralNode() {
-    // ArgumentTypes.player() requires the Paper VanillaArgumentProvider
-    // which is only present in a real server, not in MockBukkit. The
-    // build() call is covered by deploy-time smoke tests; here we
-    // exercise the dispatch logic via executeDispatch().
+  @SuppressWarnings("unchecked")
+  void buildTakesAMultiPlayerSelectorTarget() {
+    var playersType =
+        (com.mojang.brigadier.arguments.ArgumentType<
+                io.papermc.paper.command.brigadier.argument.resolvers.selector
+                    .PlayerSelectorArgumentResolver>)
+            mock(com.mojang.brigadier.arguments.ArgumentType.class);
+    try (var types =
+        org.mockito.Mockito.mockStatic(
+            io.papermc.paper.command.brigadier.argument.ArgumentTypes.class)) {
+      types
+          .when(io.papermc.paper.command.brigadier.argument.ArgumentTypes::players)
+          .thenReturn(playersType);
+
+      var node = cmd.build();
+
+      assertEquals("playerdelegate", node.getLiteral());
+      var target = (com.mojang.brigadier.tree.ArgumentCommandNode<?, ?>) node.getChild("target");
+      assertSame(playersType, target.getType());
+      assertNotNull(target.getChild("permissionKey").getChild("command").getCommand());
+      types.verify(io.papermc.paper.command.brigadier.argument.ArgumentTypes::player, never());
+    }
   }
 
   @Test

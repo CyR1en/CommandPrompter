@@ -120,17 +120,23 @@ jobs:
 
           first_expired=$((DEV_BUILD_RETENTION + 1))
 
+          # List before looping: a failed listing must fail the step, not look like an empty one.
+          tags="$(
+            gh api \
+              --paginate \
+              "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | .tag_name | select(test("^dev-build-[0-9]+$"))'
+          )"
+
+          # Keep the newest builds by build number. A release's created_at is its commit's date,
+          # not the time the build ran.
           while IFS= read -r tag; do
             [[ -n "$tag" ]] || continue
             gh release delete "$tag" --cleanup-tag --yes
           done < <(
-            gh api \
-              --paginate \
-              "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '.[] | select(.tag_name | startswith("dev-build-")) | [.created_at, .tag_name] | @tsv' \
-              | sort -r \
-              | tail -n "+$first_expired" \
-              | cut -f2
+            printf '%s\n' "$tags" \
+              | sort -t- -k3,3nr \
+              | tail -n "+$first_expired"
           )
 
       - name: Add build summary

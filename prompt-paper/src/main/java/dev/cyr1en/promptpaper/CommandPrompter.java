@@ -37,6 +37,7 @@ import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
+import dev.cyr1en.promptui.gui.Gui;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.util.Map;
 import org.bstats.bukkit.Metrics;
@@ -132,13 +133,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initPresets() {
     this.presetRegistry = new PresetRegistry(this);
     this.presetRegistry.reload();
-    var presetMsg =
-        "Loaded presets: <green>"
-            + presetRegistry.promptCount()
-            + " prompts</green>, <gold>"
-            + presetRegistry.postCommandCount()
-            + " post commands</gold>";
-    pluginLogger.info(presetMsg);
+    var presetMsg = "Loaded presets: <green>%s prompts</green>, <gold>%s post commands</gold>";
+    pluginLogger.info(presetMsg, presetRegistry.promptCount(), presetRegistry.postCommandCount());
     pluginLogger.debug("Loaded prompt IDs: " + String.join(", ", presetRegistry.getPromptIds()));
     pluginLogger.debug(
         "Loaded post-command IDs: " + String.join(", ", presetRegistry.getPostCommandIds()));
@@ -148,13 +144,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     this.itemCatalogRegistry = new ItemCatalogRegistry(this);
     this.itemCatalogRegistry.reload();
     var snapshot = itemCatalogRegistry.getSnapshot();
-    var catalogMsg =
-        "Loaded item catalogs: <green>"
-            + snapshot.categoryCount()
-            + " categories</green>, <gold>"
-            + snapshot.totalEntryCount()
-            + " items</gold>";
-    pluginLogger.info(catalogMsg);
+    var catalogMsg = "Loaded item catalogs: <green>%s categories</green>, <gold>%s items</gold>";
+    pluginLogger.info(catalogMsg, snapshot.categoryCount(), snapshot.totalEntryCount());
     pluginLogger.debug("Loaded catalog categories: " + String.join(", ", snapshot.categories()));
   }
 
@@ -395,6 +386,13 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
     if (screens != null) {
       screens.teardownBuiltInScreens();
+    }
+    // Backstop for framework GUIs no screen tracks any more: Bukkit unregisters the GUI listener
+    // after this method returns, and an open GUI without it lets players take its items.
+    try {
+      Gui.closeAllGuis();
+    } catch (Throwable t) {
+      if (logger != null) logger.debug("Unable to close GUIs on disable: " + t.getMessage());
     }
     if (geyserStandaloneSupport != null) geyserStandaloneSupport.close();
 

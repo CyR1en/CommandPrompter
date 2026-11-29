@@ -5,16 +5,25 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptcore.i18n.Placeholder;
+import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
+import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.BlockCommandSender;
@@ -75,6 +84,21 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         return;
       }
     }
+    // Read and validate everything before tearing anything down, so a typo in a file rejects the
+    // reload while every session, approval and delayed post-command is still intact.
+    PreparedGeneration prepared;
+    try {
+      prepared = prepareGeneration();
+    } catch (Exception e) {
+      try {
+        sendResult(sender, feedbackLocation, "command.reload.failed", reloadError(e.getMessage()));
+      } finally {
+        releaseReloadGate(gateOwner);
+      }
+      return;
+    }
+    // Collected before the per-player teardown, which already cancels online players' executions.
+    var interrupted = new Interrupted(pendingInitiators(), pendingApprovers());
     ArrayList<Player> players;
     try {
       players = new ArrayList<>(plugin.getServer().getOnlinePlayers());
@@ -88,7 +112,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       return;
     }
     if (plugin.getScreenManager() == null || plugin.getEngine() == null || players.isEmpty()) {
-      scheduleReload(sender, feedbackLocation, gateOwner);
+      scheduleReload(sender, feedbackLocation, gateOwner, prepared, interrupted);
       return;
     }
 
@@ -102,7 +126,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
             if (completed.compareAndSet(false, true)
                 && remaining.decrementAndGet() == 0
                 && reloadScheduled.compareAndSet(false, true)) {
-              scheduleReload(sender, feedbackLocation, gateOwner);
+              scheduleReload(sender, feedbackLocation, gateOwner, prepared, interrupted);
             }
           };
       try {
@@ -136,10 +160,60 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     }
   }
 
+  /**
+   * Every file and the parser, read and validated but not yet visible to the rest of the plugin.
+   */
+  private record PreparedGeneration(
+      PaperConfigLoader loader,
+      PaperConfigLoader.PreparedReload config,
+      PromptEngine engine,
+      CommandLineParser parser,
+      PresetRegistry registry,
+      PresetSnapshot presets,
+      ItemCatalogRegistry catalogRegistry,
+      CatalogSnapshot catalog) {}
+
+  private PreparedGeneration prepareGeneration() {
+    var loader = plugin.getConfigLoader();
+    var registry = plugin.getPresetRegistry();
+    synchronized (registry != null ? registry : loader) {
+      var preparedConfig = loader.prepareReload();
+      var engine = plugin.getEngine();
+      var preparedParser = engine != null ? engine.prepareParser(preparedConfig.config()) : null;
+
+      var preparedPresets =
+          registry != null
+              ? registry.prepareReload(preparedConfig.config().templateSyntax())
+              : null;
+
+      var catalogRegistry = plugin.getItemCatalogRegistry();
+      var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
+
+      loader.validateMappings(preparedConfig);
+      return new PreparedGeneration(
+          loader,
+          preparedConfig,
+          engine,
+          preparedParser,
+          registry,
+          preparedPresets,
+          catalogRegistry,
+          preparedCatalog);
+    }
+  }
+
   private void scheduleReload(
-      CommandSender sender, Location feedbackLocation, PromptEngine gateOwner) {
+      CommandSender sender,
+      Location feedbackLocation,
+      PromptEngine gateOwner,
+      PreparedGeneration prepared,
+      Interrupted interrupted) {
     try {
-      plugin.getScheduler().runSync(() -> reloadAfterTeardown(sender, feedbackLocation, gateOwner));
+      plugin
+          .getScheduler()
+          .runSync(
+              () ->
+                  reloadAfterTeardown(sender, feedbackLocation, gateOwner, prepared, interrupted));
     } catch (Throwable t) {
       plugin.getPluginLogger().err("Unable to schedule configuration reload: " + t.getMessage());
       try {
@@ -151,25 +225,26 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
   }
 
   private void reloadAfterTeardown(
-      CommandSender sender, Location feedbackLocation, PromptEngine gateOwner) {
+      CommandSender sender,
+      Location feedbackLocation,
+      PromptEngine gateOwner,
+      PreparedGeneration prepared,
+      Interrupted interrupted) {
     try {
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
-      var loader = plugin.getConfigLoader();
+      notifyInterrupted(interrupted.initiators(), "command.reload.execution_cancelled");
+      notifyInterrupted(interrupted.approvers(), "command.reload.approval_cancelled");
+      var loader = prepared.loader();
       var previousConfig = loader.getConfig();
-      var registry = plugin.getPresetRegistry();
+      var registry = prepared.registry();
       synchronized (registry != null ? registry : loader) {
-        var preparedConfig = loader.prepareReload();
-        var engine = plugin.getEngine();
-        var preparedParser = engine != null ? engine.prepareParser(preparedConfig.config()) : null;
-
-        var preparedPresets =
-            registry != null
-                ? registry.prepareReload(preparedConfig.config().templateSyntax())
-                : null;
-
-        var catalogRegistry = plugin.getItemCatalogRegistry();
-        var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
+        var preparedConfig = prepared.config();
+        var engine = prepared.engine();
+        var preparedParser = prepared.parser();
+        var preparedPresets = prepared.presets();
+        var catalogRegistry = prepared.catalogRegistry();
+        var preparedCatalog = prepared.catalog();
 
         // Nothing becomes visible until every file and parser has been validated.
         loader.publishReload(
@@ -198,12 +273,10 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
 
         if (registry != null) {
           var presetMsg =
-              "Loaded presets: <green>"
-                  + registry.promptCount()
-                  + " prompts</green>, <gold>"
-                  + registry.postCommandCount()
-                  + " post commands</gold>";
-          plugin.getPluginLogger().info(presetMsg);
+              "Loaded presets: <green>%s prompts</green>, <gold>%s post commands</gold>";
+          plugin
+              .getPluginLogger()
+              .info(presetMsg, registry.promptCount(), registry.postCommandCount());
           plugin
               .getPluginLogger()
               .debug("Loaded prompt IDs: " + String.join(", ", registry.getPromptIds()));
@@ -214,12 +287,10 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         if (catalogRegistry != null) {
           var catSnapshot = catalogRegistry.getSnapshot();
           var catalogMsg =
-              "Loaded item catalogs: <green>"
-                  + catSnapshot.categoryCount()
-                  + " categories</green>, <gold>"
-                  + catSnapshot.totalEntryCount()
-                  + " items</gold>";
-          plugin.getPluginLogger().info(catalogMsg);
+              "Loaded item catalogs: <green>%s categories</green>, <gold>%s items</gold>";
+          plugin
+              .getPluginLogger()
+              .info(catalogMsg, catSnapshot.categoryCount(), catSnapshot.totalEntryCount());
           plugin
               .getPluginLogger()
               .debug("Loaded catalog categories: " + String.join(", ", catSnapshot.categories()));
@@ -297,9 +368,56 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     return plugin.getConfigLoader().getI18n().get(key, context, placeholders);
   }
 
-  /** Builds the {@code command.reload.failed} error placeholder for the given detail string. */
-  private static Placeholder reloadError(String detail) {
-    return Placeholder.of("error", detail != null ? detail : "");
+  /**
+   * Builds the {@code command.reload.failed} error placeholder for the given detail string. The
+   * detail often quotes config content, so its tags are escaped before MiniMessage parses the
+   * message.
+   */
+  static Placeholder reloadError(String detail) {
+    return Placeholder.of(
+        "error", MiniMessage.miniMessage().escapeTags(detail != null ? detail : ""));
+  }
+
+  /** Initiators of executions still in flight: waiting on an approval or a delayed post-command. */
+  private Set<UUID> pendingInitiators() {
+    var initiators = new HashSet<UUID>();
+    try {
+      var registry = plugin.getExecutionRegistry();
+      if (registry == null) return initiators;
+      for (var instance : registry.getAllActive()) initiators.add(instance.getInitiatorUuid());
+    } catch (Exception e) {
+      plugin.getPluginLogger().debug("Unable to list in-flight executions: " + e.getMessage());
+    }
+    return initiators;
+  }
+
+  /** Players who approve a pending request; the reload drops the request without an outcome. */
+  private Set<UUID> pendingApprovers() {
+    try {
+      var approvals = plugin.getApprovalCoordinator();
+      return approvals != null ? approvals.pendingApprovalTargets() : Set.of();
+    } catch (Exception e) {
+      plugin.getPluginLogger().debug("Unable to list pending approvals: " + e.getMessage());
+      return Set.of();
+    }
+  }
+
+  /** Whom the reload interrupted: initiators of in-flight commands and their pending approvers. */
+  private record Interrupted(Set<UUID> initiators, Set<UUID> approvers) {}
+
+  /** Tells each online player that the reload cancelled something they were waiting on. */
+  private void notifyInterrupted(Set<UUID> players, String messageKey) {
+    for (var uuid : players) {
+      try {
+        var player = plugin.getServer().getPlayer(uuid);
+        if (player == null) continue;
+        player
+            .getScheduler()
+            .run(plugin, task -> player.sendMessage(localize(player, messageKey)), () -> {});
+      } catch (Exception e) {
+        plugin.getPluginLogger().debug("Unable to notify " + uuid + ": " + e.getMessage());
+      }
+    }
   }
 
   private Location captureBlockLocation(CommandSender sender) {

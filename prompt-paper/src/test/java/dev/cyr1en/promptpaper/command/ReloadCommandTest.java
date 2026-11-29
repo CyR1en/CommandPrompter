@@ -196,6 +196,109 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void invalidFilesRejectTheReloadBeforeAnySessionOrExecutionIsTornDown() {
+    var player = createPlayer("BusyPlayer");
+    var coordinator = mock(dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator.class);
+    when(plugin.getExecutionCoordinator()).thenReturn(coordinator);
+    var failures =
+        List.<Runnable>of(
+            () -> doThrow(new RuntimeException("bad config")).when(loader).prepareReload(),
+            () ->
+                doThrow(new PresetRegistry.PresetLoadException("bad json", null))
+                    .when(registry)
+                    .prepareReload(any(TemplateSyntax.class)),
+            () ->
+                doThrow(new ItemCatalogException("bad yaml")).when(catalogRegistry).prepareReload(),
+            () ->
+                doThrow(new IllegalStateException("mapping collides"))
+                    .when(loader)
+                    .validateMappings(same(preparedConfig)));
+    for (var failure : failures) {
+      setUp();
+      when(plugin.getExecutionCoordinator()).thenReturn(coordinator);
+      failure.run();
+      var sender = mock(CommandSender.class);
+      when(sender.getName()).thenReturn("TestUser");
+
+      cmd.executeReload(sender);
+      server.getScheduler().performTicks(2);
+
+      verify(screenManager, never())
+          .cancelAll(same(player), any(), org.mockito.ArgumentMatchers.anyBoolean());
+      verify(engine, never()).discardAll();
+      verify(engine, never()).discard(any());
+      verify(coordinator, never()).cancelAll();
+      verify(loader, never()).publishReload(any(), any(Runnable.class));
+      verify(sender, times(1)).sendMessage(any(Component.class));
+      verify(engine, times(1)).endReload();
+    }
+  }
+
+  @Test
+  void reloadFailureDetailIsEscapedBeforeMiniMessageParsesIt() {
+    doThrow(new RuntimeException("Invalid prompt preset id '<red>vip<reset>'"))
+        .when(loader)
+        .prepareReload();
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+
+    var captor = org.mockito.ArgumentCaptor.forClass(Placeholder[].class);
+    verify(reloadI18n).get(eq("command.reload.failed"), isNull(), captor.capture());
+    var error = captor.getValue()[0];
+    assertEquals("error", error.key());
+    assertEquals("Invalid prompt preset id '\\<red>vip\\<reset>'", error.value());
+    var rendered =
+        net.kyori.adventure.text.minimessage.MiniMessage.miniMessage()
+            .deserialize("<red>Failed to reload: " + error.value() + "</red>");
+    assertEquals(
+        "Failed to reload: Invalid prompt preset id '<red>vip<reset>'",
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(rendered));
+  }
+
+  @Test
+  void initiatorsOfCancelledInFlightExecutionsAreTold() {
+    var waiting = createPlayer("WaitingOnApproval");
+    var bystander = createPlayer("Bystander");
+    var instance = mock(dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance.class);
+    when(instance.getInitiatorUuid()).thenReturn(waiting.getUniqueId());
+    var executions = mock(dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(List.of(instance));
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.execution_cancelled"), same(waiting)))
+        .thenReturn(Component.text("Your pending command was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("Your pending command was cancelled.", waiting.nextMessage());
+    assertNull(bystander.nextMessage());
+  }
+
+  @Test
+  void approversOfCancelledPendingApprovalsAreTold() {
+    var approver = createPlayer("Approver");
+    var bystander = createPlayer("Bystander");
+    var approvals = mock(dev.cyr1en.promptpaper.approval.ApprovalCoordinator.class);
+    when(approvals.pendingApprovalTargets()).thenReturn(java.util.Set.of(approver.getUniqueId()));
+    when(plugin.getApprovalCoordinator()).thenReturn(approvals);
+    when(reloadI18n.get(eq("command.reload.approval_cancelled"), same(approver)))
+        .thenReturn(Component.text("The approval request was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("The approval request was cancelled.", approver.nextMessage());
+    assertNull(bystander.nextMessage());
+  }
+
+  @Test
   void reloadSucceedsEvenWhenRegistryIsNull() {
     // Defensive: a fresh / early reload where the registry has not yet been wired should
     // still succeed for the config side. The reload command must not NPE.

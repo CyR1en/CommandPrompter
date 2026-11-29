@@ -35,10 +35,13 @@ import org.bukkit.entity.Player;
  *         <li>Deliver exactly one {@link dev.cyr1en.promptui.ScreenResult} to the callback upon
  *             player submission or cancellation.
  *       </ol>
- *   <li><b>Error Boundary:</b> Any unhandled exception thrown during {@code createScreen}, {@code
- *       open()}, or within provider callbacks is intercepted by CommandPrompter's internal adapter
- *       and safely cancels the prompt session with {@link
- *       dev.cyr1en.promptcore.CancelReason#ERROR}, protecting the server.
+ *   <li><b>Error Boundary:</b> Any unhandled exception thrown from {@code createScreen}, {@code
+ *       open()}, {@code onResult} or {@code onOpenFailure} is intercepted by CommandPrompter's
+ *       internal adapter and safely cancels the prompt session with {@link
+ *       dev.cyr1en.promptcore.CancelReason#ERROR}, protecting the server. Exceptions thrown by the
+ *       provider's own event listeners or scheduled tasks never reach CommandPrompter; providers
+ *       must catch them and report the failure through the open-failure callback or {@link
+ *       dev.cyr1en.promptui.ScreenResult#error()}.
  * </ul>
  *
  * @since 3.3.0

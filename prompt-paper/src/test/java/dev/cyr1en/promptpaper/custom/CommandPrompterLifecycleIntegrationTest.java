@@ -235,7 +235,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "testscreen", (p, ctx) -> stub);
 
       Player player = createPlayer("DisableEventUser");
-      screenManager.startSession(player, "/cmd <testscreen:Select item -rarity:epic>");
+      screenManager.startSession(player, "cmd <testscreen:Select item -rarity:epic>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll(); // executes open
@@ -288,8 +288,8 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       Player playerA = createPlayer("PlayerA");
       Player playerB = createPlayer("PlayerB");
 
-      screenManager.startSession(playerA, "/cmd <screen_a:Prompt A>");
-      screenManager.startSession(playerB, "/cmd <screen_b:Prompt B>");
+      screenManager.startSession(playerA, "cmd <screen_a:Prompt A>");
+      screenManager.startSession(playerB, "cmd <screen_b:Prompt B>");
 
       getExecutor(playerA).runAll();
       getExecutor(playerB).runAll();
@@ -348,7 +348,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
           .register(CommandPrompterAPI.class, apiFacade, plugin, ServicePriority.Normal);
 
       Player player = createPlayer("ShutdownUser");
-      screenManager.startSession(player, "/cmd <shutscreen:Prompt>");
+      screenManager.startSession(player, "cmd <shutscreen:Prompt>");
       getExecutor(player).runAll();
 
       assertTrue(engine.hasActiveSession(player));
@@ -356,6 +356,8 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
 
       stub.markTeardownStarted();
 
+      // Paper clears isEnabled before calling onDisable.
+      when(plugin.isEnabled()).thenReturn(false);
       plugin.onDisable();
       getExecutor(player).runAll();
 
@@ -422,47 +424,67 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
         "Concurrent reload validation and screen registration has one winner and no conflicting state")
     void testConcurrentReloadAndRegistrationTransaction() throws Exception {
       int threadCount = 8;
+      // The publish callback swaps what the registry's mapping supplier reads, as the real
+      // config loader does, so a registration can see a reload that won.
+      var publishedMappings = new AtomicReference<Map<String, ScreenType>>(Map.of());
+      var registry =
+          new CustomScreenRegistry(
+              () -> true,
+              publishedMappings::get,
+              PromptConfig.RESERVED_SCREEN_KEYS,
+              CustomScreenAuditLogger.noop());
       ExecutorService executor = Executors.newFixedThreadPool(threadCount);
       CountDownLatch startLatch = new CountDownLatch(1);
-      CountDownLatch doneLatch = new CountDownLatch(threadCount);
       AtomicInteger reloadSuccessCount = new AtomicInteger(0);
       AtomicInteger registerSuccessCount = new AtomicInteger(0);
 
       Map<String, ScreenType> candidate = Map.of("contested_key", ScreenType.ANVIL);
 
+      var futures = new ArrayList<java.util.concurrent.Future<?>>();
       for (int i = 0; i < threadCount; i++) {
         final int idx = i;
-        executor.submit(
-            () -> {
-              try {
-                startLatch.await();
-                if (idx % 2 == 0) {
-                  customRegistry.validateMappingsAndPublish(
-                      candidate, reloadSuccessCount::incrementAndGet);
-                } else {
-                  Plugin p = mock(Plugin.class);
-                  when(p.getName()).thenReturn("ContenderPlugin_" + idx);
-                  when(p.isEnabled()).thenReturn(true);
-                  customRegistry.registerScreen(p, "contested_key", (pl, ctx) -> null);
-                  registerSuccessCount.incrementAndGet();
-                }
-              } catch (IllegalStateException | IllegalArgumentException ignored) {
-              } catch (Exception e) {
-                fail("Unexpected exception: " + e.getMessage());
-              } finally {
-                doneLatch.countDown();
-              }
-            });
+        futures.add(
+            executor.submit(
+                () -> {
+                  startLatch.await();
+                  try {
+                    if (idx % 2 == 0) {
+                      registry.validateMappingsAndPublish(
+                          candidate,
+                          () -> {
+                            publishedMappings.set(candidate);
+                            reloadSuccessCount.incrementAndGet();
+                          });
+                    } else {
+                      Plugin p = mock(Plugin.class);
+                      when(p.getName()).thenReturn("ContenderPlugin_" + idx);
+                      when(p.isEnabled()).thenReturn(true);
+                      registry.registerScreen(p, "contested_key", (pl, ctx) -> null);
+                      registerSuccessCount.incrementAndGet();
+                    }
+                  } catch (IllegalStateException | IllegalArgumentException expectedLoser) {
+                    // The other side won the contested key.
+                  }
+                  return null;
+                }));
       }
 
       startLatch.countDown();
-      assertTrue(doneLatch.await(5, TimeUnit.SECONDS));
-      executor.shutdown();
-
-      assertTrue(reloadSuccessCount.get() + registerSuccessCount.get() >= 1);
-      if (registerSuccessCount.get() > 0) {
-        assertTrue(customRegistry.isRegistered("contested_key"));
+      try {
+        for (var future : futures) {
+          // Rethrows any unexpected exception or assertion from the worker thread.
+          future.get(5, TimeUnit.SECONDS);
+        }
+      } finally {
+        executor.shutdownNow();
       }
+
+      boolean mappingPublished = publishedMappings.get().containsKey("contested_key");
+      boolean screenRegistered = registry.isRegistered("contested_key");
+      assertNotEquals(
+          mappingPublished, screenRegistered, "Exactly one of reload or registration must win");
+      assertEquals(mappingPublished, reloadSuccessCount.get() > 0);
+      assertEquals(screenRegistered ? 1 : 0, registerSuccessCount.get());
     }
   }
 
@@ -490,7 +512,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
 
       Player player = createPlayer("User01");
       screenManager.startSession(
-          player, "/give diamonds <mygui:Choose Reward -rarity:mythic -glow>");
+          player, "give diamonds <mygui:Choose Reward -rarity:mythic -glow>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -542,7 +564,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
           });
 
       Player player = createPlayer("ErrorUser");
-      screenManager.startSession(player, "/test <errscreen:Prompt>");
+      screenManager.startSession(player, "test <errscreen:Prompt>");
 
       getExecutor(player).runAll();
 
@@ -557,7 +579,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "foreignscreen", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("ForeignThreadUser");
-      screenManager.startSession(player, "/say <foreignscreen:Input>");
+      screenManager.startSession(player, "say <foreignscreen:Input>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -606,7 +628,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "racescreen", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("RaceUser");
-      screenManager.startSession(player, "/say <racescreen:Prompt>");
+      screenManager.startSession(player, "say <racescreen:Prompt>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -629,7 +651,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "raceterminal", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("RaceTerminalUser");
-      screenManager.startSession(player, "/cmd <raceterminal:Prompt>");
+      screenManager.startSession(player, "cmd <raceterminal:Prompt>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -656,7 +678,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       StrictTeardownStub stub = new StrictTeardownStub();
       customRegistry.registerScreen(thirdPartyPlugin, "invscreen", (p, ctx) -> stub);
 
-      screenManager.startSession(spyPlayer, "/cmd <invscreen:Prompt>");
+      screenManager.startSession(spyPlayer, "cmd <invscreen:Prompt>");
       getExecutor(spyPlayer).runAll();
 
       assertTrue(screenManager.hasActiveScreen(spyPlayer));
@@ -689,7 +711,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "prodkey", (p, ctx) -> new MockScreen());
 
       Player player = createPlayer("ProdAuditUser");
-      screenManager.startSession(player, "/cmd <prodkey:Prompt>");
+      screenManager.startSession(player, "cmd <prodkey:Prompt>");
       getExecutor(player).runAll();
 
       // Trigger provider disable via coordinator

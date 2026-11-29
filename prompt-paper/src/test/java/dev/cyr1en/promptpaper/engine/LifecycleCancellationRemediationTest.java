@@ -130,7 +130,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Player quit with active prompt and delayed ON_CANCEL meta performs DISCARD_ONLY with zero execution registration")
   void playerQuitDiscardsActivePromptWithoutOnCancelExecution() {
     var player = createPlayer("QuitUser");
-    screenManager.startSession(player, "/say test <p1> <!!:20lifecyclelog QuitCancelled>");
+    screenManager.startSession(player, "say test <p1> <!!:20lifecyclelog QuitCancelled>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
 
@@ -158,7 +158,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Player quit with in-flight delayed post action cancels execution and leaves zero dangling tasks")
   void playerQuitWithInFlightDelayedExecutionCancelsCleanly() {
     var player = createPlayer("QuitWithDelayUser");
-    screenManager.startSession(player, "/say done <p1> <!:20lifecyclelog DelayedAction>");
+    screenManager.startSession(player, "say done <p1> <!:20lifecyclelog DelayedAction>");
     assertTrue(engine.hasActiveSession(player));
 
     // Complete the prompt to enter delayed POST_ACTIONS stage
@@ -192,11 +192,11 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var player2 = createPlayer("ReloadUser2");
 
     // Player 1: active prompt with delayed ON_CANCEL
-    screenManager.startSession(player1, "/say cmd <p1> <!!:20lifecyclelog OnCancelPcm>");
+    screenManager.startSession(player1, "say cmd <p1> <!!:20lifecyclelog OnCancelPcm>");
     assertTrue(engine.hasActiveSession(player1));
 
     // Player 2: completed prompt with in-flight delayed post action
-    screenManager.startSession(player2, "/say cmd <p2> <!:20lifecyclelog DelayedPcm>");
+    screenManager.startSession(player2, "say cmd <p2> <!:20lifecyclelog DelayedPcm>");
     screenManager.handleChatInput(player2, "ans");
     performTicks(2);
     assertEquals(1, executionRegistry.size());
@@ -204,6 +204,11 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var reloadCmd = new ReloadCommand(plugin);
     var sender = org.mockito.Mockito.mock(CommandSender.class);
     org.mockito.Mockito.when(sender.getName()).thenReturn("Admin");
+    // A valid generation: reload validates the files before it tears anything down.
+    org.mockito.Mockito.when(configLoader.prepareReload())
+        .thenReturn(
+            new dev.cyr1en.promptpaper.config.PaperConfigLoader.PreparedReload(
+                config, promptConfig, i18n));
 
     // Execute reload
     reloadCmd.executeReload(sender);
@@ -226,10 +231,11 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Plugin disable teardown seam cancels all state with DISCARD_ONLY without running delayed cancel actions")
   void pluginDisableTeardownPerformsDiscardOnly() {
     var player = createPlayer("DisableUser");
-    screenManager.startSession(player, "/say cmd <p1> <!!:15lifecyclelog OnDisableCancel>");
+    screenManager.startSession(player, "say cmd <p1> <!!:15lifecyclelog OnDisableCancel>");
     assertTrue(engine.hasActiveSession(player));
 
-    // Invoke plugin disable
+    // Invoke plugin disable; Paper clears isEnabled before calling onDisable
+    org.mockito.Mockito.when(plugin.isEnabled()).thenReturn(false);
     plugin.onDisable();
 
     assertFalse(engine.hasActiveSession(player));
@@ -273,7 +279,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var activeHandle =
         new ActiveScreenHandle(player.getUniqueId(), dummyScreen, 1L, 1L, 0L, 0, customHandle);
 
-    screenManager.startSession(player, "/cmd <p1> <!!:10lifecyclelog CustomOnCancel>");
+    screenManager.startSession(player, "cmd <p1> <!!:10lifecyclelog CustomOnCancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Teardown provider
@@ -293,7 +299,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Manual cancel control with USER_ACTIONS executes delayed on-cancel action owned by execution coordinator")
   void manualCancelExecutesDelayedOnCancelAction() {
     var player = createPlayer("ManualCancelUser");
-    screenManager.startSession(player, "/say cmd <p1> <!!:10lifecyclelog ManualCancelDispatched>");
+    screenManager.startSession(player, "say cmd <p1> <!!:10lifecyclelog ManualCancelDispatched>");
     assertTrue(engine.hasActiveSession(player));
 
     // User triggers manual cancel (e.g. /cmdp cancel)
@@ -313,5 +319,221 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
 
     // Execution completes and returns to baseline
     assertEquals(0, executionRegistry.size());
+  }
+
+  @Test
+  @DisplayName("Teardown closes the prompt screen before zero-delay on-cancel actions run")
+  void teardownClosesScreenBeforeImmediateOnCancelActions() {
+    var events = Collections.synchronizedList(new ArrayList<String>());
+    registerRecordingCommand("menu", events);
+    var manager = managerWith((p, tag, ctx) -> new RecordingScreen(events));
+    var player = createPlayer("MenuUser");
+
+    manager.startSession(player, "say cmd <p1> <!!menu main>");
+    manager.cancelAll(player);
+    performTicks(5);
+
+    // The on-cancel action may open a menu; closing the prompt screen afterwards would dismiss it.
+    assertEquals(List.of("open", "close", "menu main"), events);
+  }
+
+  @Test
+  @DisplayName("A synchronous screen-open failure still runs its delayed on-cancel actions")
+  void synchronousOpenFailureKeepsDelayedOnCancelActions() {
+    var manager = managerWith((p, tag, ctx) -> new ThrowingScreen());
+    var player = createPlayer("OpenFailUser");
+
+    assertDoesNotThrow(
+        () -> manager.startSession(player, "say cmd <p1> <!!:5lifecyclelog OpenFailed>"));
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+
+    performTicks(10);
+    assertEquals(List.of("lifecyclelog OpenFailed"), dispatchedCommands);
+    assertEquals(0, executionRegistry.size());
+  }
+
+  @Test
+  @DisplayName(
+      "A screen-open failure during a typed command cancels the command and keeps on-cancel")
+  void synchronousOpenFailureThroughTheListenerCancelsTheCommandAndKeepsOnCancel() {
+    var manager = managerWith((p, tag, ctx) -> new ThrowingScreen());
+    var player = createPlayer("ListenerOpenFailUser");
+    var event =
+        new org.bukkit.event.player.PlayerCommandPreprocessEvent(
+            player, "/say cmd <p1> <!!:5lifecyclelog OpenFailed>", java.util.Set.of());
+
+    new dev.cyr1en.promptpaper.listener.PlayerCommandListener(plugin, manager, engine)
+        .onPlayerCommand(event);
+
+    assertTrue(event.isCancelled(), "the raw tagged command must not run");
+    performTicks(10);
+    assertEquals(List.of("lifecyclelog OpenFailed"), dispatchedCommands);
+  }
+
+  @Test
+  @DisplayName(
+      "The inventory close Paper sends before PlayerQuitEvent does not run on-cancel actions")
+  void disconnectCloseBeforeQuitDiscardsWithoutOnCancelActions() {
+    var screen = new CallbackScreen();
+    var manager = managerWith((p, tag, ctx) -> screen);
+    org.mockito.Mockito.when(plugin.getScreenManager()).thenReturn(manager);
+    var player = new ConnectionPlayer(server, "Leaver");
+    server.addPlayer(player);
+
+    manager.startSession(player, "say cmd <p1> <!!lifecyclelog OnCancel>");
+    assertTrue(engine.hasActiveSession(player));
+
+    // Paper marks the player disconnected, closes the open inventory (the screen reports a GUI
+    // exit), and only then fires PlayerQuitEvent.
+    player.connected = false;
+    screen.deliver(dev.cyr1en.promptui.ScreenResult.guiExit());
+    plugin.onPlayerQuit(
+        new PlayerQuitEvent(
+            player, Component.text("quit"), PlayerQuitEvent.QuitReason.DISCONNECTED));
+    performTicks(10);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+    assertEquals(List.of(), dispatchedCommands, "no on-cancel action may run for a leaving player");
+    assertEquals(0, executionRegistry.size());
+  }
+
+  @Test
+  @DisplayName("A GUI exit by a connected player still runs the on-cancel actions")
+  void guiExitByConnectedPlayerRunsOnCancelActions() {
+    var screen = new CallbackScreen();
+    var manager = managerWith((p, tag, ctx) -> screen);
+    var player = new ConnectionPlayer(server, "Stayer");
+    server.addPlayer(player);
+
+    manager.startSession(player, "say cmd <p1> <!!lifecyclelog OnCancel>");
+    screen.deliver(dev.cyr1en.promptui.ScreenResult.guiExit());
+    performTicks(10);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertEquals(List.of("lifecyclelog OnCancel"), dispatchedCommands);
+  }
+
+  private ScreenManager managerWith(ScreenManager.ScreenCreator creator) {
+    return new ScreenManager(
+        plugin,
+        engine,
+        factory,
+        scheduler,
+        creator,
+        p -> dev.cyr1en.promptpaper.custom.PlayerExecutor.forPlayer(plugin, p),
+        null,
+        executionCoordinator);
+  }
+
+  private void registerRecordingCommand(String name, List<String> events) {
+    server
+        .getCommandMap()
+        .register(
+            name,
+            "minecraft",
+            new Command(name) {
+              @Override
+              public boolean execute(CommandSender sender, String commandLabel, String[] args) {
+                events.add(commandLabel + " " + String.join(" ", args));
+                return true;
+              }
+            });
+  }
+
+  /** Player whose connection state the test controls; MockBukkit leaves isConnected() out. */
+  private static final class ConnectionPlayer
+      extends dev.cyr1en.promptpaper.testutil.TestPlayerMock {
+    private volatile boolean connected = true;
+
+    private ConnectionPlayer(org.mockbukkit.mockbukkit.ServerMock server, String name) {
+      super(server, name);
+    }
+
+    @Override
+    public boolean isConnected() {
+      return connected;
+    }
+  }
+
+  /** Screen stub that lets the test deliver a result, as an inventory-backed screen does. */
+  private static final class CallbackScreen implements dev.cyr1en.promptui.InputScreen {
+    private java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback;
+    private boolean open;
+
+    private void deliver(dev.cyr1en.promptui.ScreenResult result) {
+      open = false;
+      callback.accept(result);
+    }
+
+    @Override
+    public void open() {
+      open = true;
+    }
+
+    @Override
+    public void close() {
+      open = false;
+    }
+
+    @Override
+    public boolean isOpen() {
+      return open;
+    }
+
+    @Override
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {
+      this.callback = callback;
+    }
+  }
+
+  /** Screen stub whose open() fails synchronously, as an NMS or provider screen can. */
+  private static final class ThrowingScreen implements dev.cyr1en.promptui.InputScreen {
+    @Override
+    public void open() {
+      throw new IllegalStateException("boom");
+    }
+
+    @Override
+    public void close() {}
+
+    @Override
+    public boolean isOpen() {
+      return false;
+    }
+
+    @Override
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
+  }
+
+  /** Screen stub that records open and close, standing in for a screen that closes the UI. */
+  private static final class RecordingScreen implements dev.cyr1en.promptui.InputScreen {
+    private final List<String> events;
+    private boolean open;
+
+    private RecordingScreen(List<String> events) {
+      this.events = events;
+    }
+
+    @Override
+    public void open() {
+      open = true;
+      events.add("open");
+    }
+
+    @Override
+    public void close() {
+      open = false;
+      events.add("close");
+    }
+
+    @Override
+    public boolean isOpen() {
+      return open;
+    }
+
+    @Override
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
   }
 }

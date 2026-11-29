@@ -17,6 +17,7 @@ class LegacyPromptMigratorTest {
   static Stream<Arguments> conversions() {
     return Stream.of(
         Arguments.of("<-a Enter a name>", "<a:Enter a name>"),
+        Arguments.of("<-a One && two>", "<a:One && two>"),
         Arguments.of("<-s Enter a name>", "<s:Enter a name>"),
         Arguments.of("<-p Select a player>", "<p:Select a player>"),
         Arguments.of("<-p:w Select>", "<p:w:Select>"),
@@ -28,7 +29,7 @@ class LegacyPromptMigratorTest {
         Arguments.of("<-exa say p:0 p:12 p:0>", "<! say {0} {12} {0}>"),
         Arguments.of("<-exac say Cancelled>", "<!! say Cancelled>"),
         Arguments.of("<-exa:20 say p:0>", "<!:20 say {0}>"),
-        Arguments.of("<-exac:20|c say p:0>", "<!!:20 say {0} @console>"),
+        Arguments.of("<-exac:20 say p:0>", "<!!:20 say {0}>"),
         Arguments.of("<-exa|p say p:0>", "<! say {0} @player>"),
         Arguments.of("<-exa othercommand -a value>", "<! othercommand -a value>"),
         Arguments.of("<-a Enter \"name\">", "<a:Enter \"name\">"),
@@ -86,12 +87,54 @@ class LegacyPromptMigratorTest {
           "<-exa say {0}>",
           "<-a Unclosed",
           "<-a \"bad > quote\">",
-          "<-a hi\\>there>"
+          "<-a hi\\>there>",
+          // V2 ignored |c for players; V3 refuses inline @console for them.
+          "<-exac:20|c say p:0>",
+          "<-exa|c say hi>"
         }) {
       var result = migrator.migrate(source);
       assertEquals(source, result.content(), source);
       assertFalse(result.diagnostics().isEmpty(), source);
     }
+  }
+
+  @Test
+  void strayOpeningOnAnotherLineDoesNotSwallowLaterTags() {
+    String source = "item:\n  type: '<'\n  commands:\n    - '[player] pay <-p Who?> <-a Amount>'\n";
+    var result = migrator.migrate(source);
+    assertEquals(
+        source.replace("<-p Who?>", "<p:Who?>").replace("<-a Amount>", "<a:Amount>"),
+        result.content());
+    assertEquals(2, result.changes().size());
+    assertTrue(result.changes().stream().allMatch(c -> c.line() == 4));
+    assertTrue(result.diagnostics().isEmpty(), result.diagnostics().toString());
+  }
+
+  @Test
+  void strayOpeningDoesNotRewriteUnrelatedText() {
+    String source =
+        "thanks: Thanks for voting <3\nvanish-hint: use /v -s to vanish silently -> staff only";
+    var result = migrator.migrate(source);
+    assertEquals(source, result.content());
+    assertTrue(result.changes().isEmpty());
+    assertTrue(result.diagnostics().isEmpty(), result.diagnostics().toString());
+  }
+
+  @Test
+  void strayOpeningOnTheSameLineAsALegacyTagNeedsManualReview() {
+    for (String source : new String[] {"pay <3 <-p Who?>", "say x < 5 <-a Amount>"}) {
+      var result = migrator.migrate(source);
+      assertEquals(source, result.content(), source);
+      assertTrue(result.changes().isEmpty(), source);
+      assertEquals("ambiguous", result.diagnostics().getFirst().reason(), source);
+    }
+  }
+
+  @Test
+  void openingClosedOnALaterLineIsMalformedNotPaired() {
+    var result = migrator.migrate("<-a Name\n>");
+    assertEquals("<-a Name\n>", result.content());
+    assertEquals("malformed", result.diagnostics().getFirst().reason());
   }
 
   @Test
@@ -109,6 +152,19 @@ class LegacyPromptMigratorTest {
     var prompt = new CommandLineParser().parse(result.content()).promptTags().getFirst();
     assertEquals("", prompt.filter());
     assertEquals("Name:{br}Age:", prompt.displayText());
+  }
+
+  @Test
+  void bracketedLabelsRemainDisplayTextRatherThanBecomingFilters() {
+    for (String label : new String[] {"[1-64]:Amount", "[yes or no]:", "[Player name]:"}) {
+      for (String selector : new String[] {"-a", "-p"}) {
+        var result = migrator.migrate("<" + selector + " " + label + ">");
+        assertTrue(result.diagnostics().isEmpty(), label + " " + result.diagnostics());
+        var prompt = new CommandLineParser().parse(result.content()).promptTags().getFirst();
+        assertEquals("", prompt.filter(), result.content());
+        assertEquals(label, prompt.displayText(), result.content());
+      }
+    }
   }
 
   @Test
@@ -136,7 +192,6 @@ class LegacyPromptMigratorTest {
   void preventsNewV3SemanticsFromChangingLegacyDisplayOrCommands() {
     for (String source :
         new String[] {
-          "<-a One && two>",
           "<-exa @somecommand>",
           "<-exa say {other}>",
           "<-a \"Age -int \" >",

@@ -143,6 +143,120 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "An approval clicked after the wall-clock timeout but before the tick timeout counts")
+  void approvalUnderLagIsAcceptedUntilTickTimeoutFires() {
+    Player initiator = createPlayer("Alice");
+    Player approver = createPlayer("Bob");
+    Clock capabilityClock = mock(Clock.class);
+    Instant start = Instant.parse("2026-08-18T12:00:00Z");
+    when(capabilityClock.instant()).thenReturn(start);
+    var laggyRegistry = new ApprovalCapabilityRegistry(capabilityClock);
+    var coordinator =
+        new ApprovalCoordinator(
+            plugin,
+            scheduler,
+            registry,
+            screenManager,
+            engine,
+            laggyRegistry,
+            leaseRegistry,
+            new ChatApprovalPresenter(),
+            p -> (task, retired) -> task.run(),
+            // The tick timeout has not fired yet: the server is lagging.
+            (player, delayTicks, onTimeout, onRetired) -> () -> {});
+    var gate =
+        new ApprovalGateDefinition(
+            "lag_gate",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("Approve?"),
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null);
+    var spec = new PreDispatchGateSpec.Approval("lag_gate");
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "primary",
+            new ExecutionPlanDefinition(
+                TemplateCompiler.compile("primary"), List.of(spec), List.of()),
+            new PresetSnapshot(Map.of(), Map.of(), Map.of("lag_gate", gate), Map.of(), 1L),
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+    coordinator.evaluateGate(initiator, instance, spec, 0, results::add);
+    ApprovalCapability cap = laggyRegistry.getByTarget(approver.getUniqueId()).orElseThrow();
+
+    when(capabilityClock.instant()).thenReturn(start.plusSeconds(35));
+    coordinator.handleResponse(approver, cap.nonce(), "confirm");
+
+    assertEquals(1, results.size());
+    assertEquals(PreDispatchGateResult.Status.APPROVED, results.get(0).status());
+  }
+
+  @Test
+  @DisplayName("Gate callbacks run after the coordinator monitor is released")
+  void gateCallbacksRunOutsideCoordinatorMonitor() {
+    Player initiator = createPlayer("Alice");
+    Player approver = createPlayer("Bob");
+    ApprovalGateDefinition gate =
+        new ApprovalGateDefinition(
+            "lock_gate",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("Approve?"),
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null);
+    PresetSnapshot snapshot =
+        new PresetSnapshot(Map.of(), Map.of(), Map.of("lock_gate", gate), Map.of(), 1L);
+    var spec = new PreDispatchGateSpec.Approval("lock_gate");
+    ExecutionPlanDefinition plan =
+        new ExecutionPlanDefinition(TemplateCompiler.compile("give"), List.of(spec), List.of());
+
+    java.util.function.Consumer<java.util.function.Consumer<ApprovalCapability>> runCase =
+        trigger -> {
+          InputCompletion completion =
+              new InputCompletion(
+                  initiator.getUniqueId(),
+                  1L,
+                  1L,
+                  List.of(),
+                  "give",
+                  plan,
+                  snapshot,
+                  DispatchContextSnapshot.player());
+          ExecutionPlanInstance instance =
+              new ExecutionPlanInstance(
+                  ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+          registry.register(instance);
+          List<Boolean> heldLock = new ArrayList<>();
+          approvalCoordinator.evaluateGate(
+              initiator,
+              instance,
+              spec,
+              0,
+              result -> heldLock.add(Thread.holdsLock(approvalCoordinator)));
+          ApprovalCapability cap =
+              capabilityRegistry.getByTarget(approver.getUniqueId()).orElseThrow();
+          trigger.accept(cap);
+          assertEquals(List.of(false), heldLock);
+          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          registry.removeIfExact(initiator.getUniqueId(), instance.getExecutionId());
+        };
+
+    runCase.accept(cap -> responseCommand.executeResponse(approver, cap.nonce(), "confirm"));
+    runCase.accept(cap -> responseCommand.executeResponse(approver, cap.nonce(), "decline"));
+    runCase.accept(cap -> approvalCoordinator.onTargetQuit(approver.getUniqueId()));
+    runCase.accept(cap -> approvalCoordinator.onInitiatorQuit(initiator.getUniqueId()));
+  }
+
+  @Test
   void rejectedTimeoutSchedulingReleasesApprovalAndReportsInitiatorDisconnect() {
     Player initiator = mock(Player.class);
     UUID initiatorId = UUID.randomUUID();

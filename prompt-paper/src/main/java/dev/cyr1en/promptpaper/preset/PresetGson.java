@@ -124,7 +124,7 @@ public final class PresetGson {
             ApprovalGateDefinition.class, new ApprovalGateDefinitionDeserializer(effectiveSyntax))
         .registerTypeAdapter(
             ConditionalPostCommandDefinition.class,
-            new ConditionalPostCommandDefinitionDeserializer())
+            new ConditionalPostCommandDefinitionDeserializer(effectiveSyntax))
         .setPrettyPrinting()
         .disableHtmlEscaping()
         .create();

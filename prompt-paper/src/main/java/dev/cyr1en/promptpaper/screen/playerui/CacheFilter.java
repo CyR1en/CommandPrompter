@@ -84,13 +84,30 @@ public abstract class CacheFilter {
 
     public CacheFilter reConstruct(String s) {
       var m = getRegexKey().matcher(s);
-      return new RadialFilter(m.find() ? Integer.parseInt(m.group(1)) : 0);
+      if (!m.find()) return new RadialFilter(0);
+      try {
+        return new RadialFilter(Integer.parseInt(m.group(1)));
+      } catch (NumberFormatException e) {
+        // Only digits match, so this is a radius beyond int range: no effective limit.
+        return new RadialFilter(Integer.MAX_VALUE);
+      }
     }
 
+    /**
+     * On Folia other players tick on other region threads, so one may change worlds between {@code
+     * getPlayers()} and {@code getLocation()}. Each location is read once and a player now in
+     * another world is left out, instead of {@link org.bukkit.Location#distance} throwing.
+     */
     @Override
     public List<Player> filter(Player p) {
+      var origin = p.getLocation();
       return p.getWorld().getPlayers().stream()
-          .filter(o -> o.getLocation().distance(p.getLocation()) <= radius)
+          .filter(
+              o -> {
+                var location = o.getLocation();
+                return Objects.equals(location.getWorld(), origin.getWorld())
+                    && location.distance(origin) <= radius;
+              })
           .toList();
     }
   }

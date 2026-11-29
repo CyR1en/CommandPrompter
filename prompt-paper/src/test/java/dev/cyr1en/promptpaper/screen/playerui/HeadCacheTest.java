@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -30,6 +31,9 @@ import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -141,6 +145,40 @@ class HeadCacheTest extends MockBukkitTest {
 
     assertEquals(
         3, headCache.size(), "a non-positive Cache-Size must disable eviction (unbounded cache)");
+  }
+
+  /** A reload publishes a new PromptConfig; heads built with the old one must not be reused. */
+  @Test
+  void reloadedConfigRebuildsHeadsAndAppliesNewCacheSize() {
+    var bob = createPlayer("Bob");
+    var plain = PlainTextComponentSerializer.plainText();
+    var before = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("Bob", plain.serialize(before.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Online" + i));
+    assertEquals(5, headCache.size());
+
+    var reloaded = mock(PromptConfig.class);
+    when(reloaded.skullNameFormat()).thenReturn("&a[Pick] %s");
+    when(reloaded.cacheSize()).thenReturn(2);
+    when(configLoader.getPromptConfig()).thenReturn(reloaded);
+
+    var after = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("[Pick] Bob", plain.serialize(after.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Later" + i));
+    assertEquals(2, headCache.size(), "the reloaded Cache-Size must bound the cache");
+  }
+
+  @Test
+  void invalidNameFormatDoesNotBreakHeadCreation() {
+    when(promptCfg.skullNameFormat()).thenReturn("&6%s &7[100%]");
+    var bob = createPlayer("Bob");
+    var head = assertDoesNotThrow(() -> headCache.getHeadFor(bob)).orElseThrow();
+
+    assertEquals(
+        "Bob [100%]",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+    assertEquals("[Bob] 50% off", HeadCache.formatName("[%s] 50% off", "Bob"));
+    assertEquals("x 100%", HeadCache.formatName("%s 100%%", "x"), "valid formats are unchanged");
   }
 
   @Test
@@ -381,6 +419,62 @@ class HeadCacheTest extends MockBukkitTest {
     assertTrue(
         cache.extractFilters("xyz").isEmpty(),
         "an entirely unrecognized key must yield an empty filter list");
+  }
+
+  @Test
+  void absentHookKeyIsNotReadAsBuiltInFiltersAndMatchesNobody() {
+    var cache = registeredHeadCache();
+    var other = server.addPlayer("Other");
+
+    for (var key : List.of("wgrmshop;", "wgroshop;", "lpgstaff;", "wgrmarena5;", "wgr", "tt")) {
+      var filters = cache.extractFilters(key);
+      assertEquals(1, filters.size(), key + " must be one token, not built-in w/s/r filters");
+      assertFalse(
+          filters.get(0) instanceof CacheFilter.WorldFilter
+              || filters.get(0) instanceof CacheFilter.SelfFilter
+              || filters.get(0) instanceof CacheFilter.RadialFilter,
+          key + " must not be reinterpreted as a built-in filter");
+      assertTrue(
+          filters.get(0).filter(other).isEmpty(),
+          key + " cannot be evaluated without its plugin, so it must match nobody");
+    }
+
+    var combined = cache.extractFilters("r10wgrmshop;s");
+    assertEquals(
+        List.of("Radial", "UnavailableHook", "Self"),
+        combined.stream().map(CacheFilter::getConfigKey).toList());
+  }
+
+  @Test
+  void outOfRangeRadiusMeansNoLimitInsteadOfThrowing() {
+    var cache = registeredHeadCache();
+    var viewer = createPlayer("Viewer");
+    var far = createPlayer("Far");
+    far.teleport(viewer.getLocation().add(1_000_000, 0, 0));
+
+    var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
+
+    assertFilterClasses(filters, CacheFilter.RadialFilter.class);
+    assertTrue(filters.get(0).filter(viewer).contains(far));
+  }
+
+  /** On Folia a player listed in the viewer's world may already be in another one. */
+  @Test
+  void radialFilterSkipsPlayerWhoChangedWorldInsteadOfThrowing() {
+    var world = mock(World.class);
+    var nether = mock(World.class);
+    var viewer = mock(Player.class);
+    var near = mock(Player.class);
+    var moved = mock(Player.class);
+    when(viewer.getWorld()).thenReturn(world);
+    when(world.getPlayers()).thenReturn(List.of(viewer, near, moved));
+    when(viewer.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+    when(near.getLocation()).thenReturn(new Location(world, 3, 64, 0));
+    when(moved.getLocation()).thenReturn(new Location(nether, 1, 64, 0));
+
+    var filter = new CacheFilter.RadialFilter(10);
+
+    assertEquals(List.of(viewer, near), assertDoesNotThrow(() -> filter.filter(viewer)));
   }
 
   @Test

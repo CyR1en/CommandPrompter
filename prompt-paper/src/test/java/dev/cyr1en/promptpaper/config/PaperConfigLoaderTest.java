@@ -74,6 +74,152 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void braceArgumentRegexFailsNamingArgumentRegexAndTemplateSyntax() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"), "Argument-Regex: \"{.*?}\"\n", StandardCharsets.UTF_8);
+
+    var ex = assertThrows(IllegalArgumentException.class, () -> new PaperConfigLoader(plugin));
+    assertTrue(ex.getMessage().contains("Argument-Regex '{.*?}'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("Syntax.Template.Open/Close"), ex.getMessage());
+  }
+
+  @Test
+  void braceArgumentRegexLoadsWhenTemplateSyntaxIsMovedOutOfTheWay() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Argument-Regex: \"{.*?}\"\nSyntax:\n  Template:\n    Open: \"[\"\n    Close: \"]\"\n",
+        StandardCharsets.UTF_8);
+
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals("{", loader.getConfig().parserConfig().opening());
+    assertEquals("}", loader.getConfig().parserConfig().closing());
+  }
+
+  @Test
+  void samplesAreSeededOnFirstCreationAndStayDeletedOnceRemoved() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(loader.getPromptConfig().hasValidator("is"));
+    assertTrue(loader.getPromptConfig().hasValidator("ss"));
+    assertEquals(
+        java.util.List.of(
+            "bukkit.command.gamemode",
+            "essentials.gamemode.survival",
+            "essentials.gamemode.creative"),
+        java.util.List.of(loader.getConfig().getPermissionAttachment("GAMEMODE")));
+    assertTrue(
+        Files.readString(tempDir.resolve("config.yml"))
+            .contains("# Usage - /playerdelegate <player> GAMEMODE <command>"));
+
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Permission-Attachment:\n  Permissions: {}\n",
+        StandardCharsets.UTF_8);
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n  Target:\n    Alias: is\n    Online-Player: true\n",
+        StandardCharsets.UTF_8);
+    loader.reload();
+    loader.reload();
+
+    assertEquals(0, loader.getConfig().getPermissionKeys().length);
+    assertFalse(Files.readString(tempDir.resolve("config.yml")).contains("GAMEMODE"));
+    var promptFile = Files.readString(tempDir.resolve("prompt-config.yml"));
+    assertFalse(promptFile.contains("Integer-Sample"), promptFile);
+    assertFalse(promptFile.contains("Alpha-Sample"), promptFile);
+    assertFalse(loader.getPromptConfig().hasValidator("ss"));
+    var validator = loader.getPromptConfig().getInputValidator("is", null, null);
+    assertTrue(
+        validator instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator,
+        String.valueOf(validator));
+  }
+
+  @Test
+  void onlinePlayerFlagAcceptsEveryYamlSpellingOfTrue() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n"
+            + "  Target:\n    Alias: target\n    Online-Player: yes\n"
+            + "  Staff:\n    Alias: staff\n    Online-Player: on\n    Regex: '^[A-Za-z_]+$'\n"
+            + "  Plain:\n    Alias: plain\n    Online-Player: no\n    Regex: '^x$'\n"
+            + "  Quoted:\n    Alias: quoted\n    Online-Player: \"true\"\n",
+        StandardCharsets.UTF_8);
+    loader.reload();
+    var config = loader.getPromptConfig();
+
+    // A validator whose only check is the flag must still resolve.
+    assertTrue(config.hasValidator("target"));
+    assertTrue(
+        config.getInputValidator("target", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
+    // With a regex next to it, both checks apply.
+    assertTrue(
+        config.getInputValidator("staff", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.CompoundedValidator);
+    assertTrue(
+        config.getInputValidator("plain", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.RegexValidator);
+    assertTrue(
+        config.getInputValidator("quoted", null, null)
+            instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
+  }
+
+  @Test
+  void duplicateValidatorAliasIsRejectedNamingBothSections() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var oldPromptConfig = loader.getPromptConfig();
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "Input-Validation:\n"
+            + "  First:\n    Alias: is\n    Regex: '^\\d+'\n"
+            + "  Second:\n    Alias: is\n    Online-Player: true\n",
+        StandardCharsets.UTF_8);
+
+    var ex = assertThrows(IllegalArgumentException.class, loader::reload);
+    assertTrue(ex.getMessage().contains("'First'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("'Second'"), ex.getMessage());
+    assertSame(oldPromptConfig, loader.getPromptConfig());
+  }
+
+  @Test
+  void dialogNumberCommentDoesNotDocumentAnUnreadInitialSetting() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    new PaperConfigLoader(plugin);
+    var file = Files.readString(tempDir.resolve("prompt-config.yml"));
+    assertFalse(file.contains("Initial is optional"), file);
+    assertTrue(file.contains("unless the tag sets an initial"), file);
+  }
+
+  @Test
+  void signMaterialAcceptsTheSpellingsTheSignScreenResolves() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    for (var spelling : new String[] {"oak_sign", "minecraft:spruce_sign", "Birch_Sign"}) {
+      Files.writeString(file, "SignUI:\n  Material: " + spelling + "\n", StandardCharsets.UTF_8);
+      loader.reload();
+      assertEquals(spelling, loader.getPromptConfig().signMaterial());
+    }
+  }
+
+  @Test
+  void signMaterialRejectsNamesThatAreNotSigns() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    for (var name : new String[] {"MISSING_SIGN", "DIAMOND", "LEGACY_SIGN"}) {
+      Files.writeString(file, "SignUI:\n  Material: " + name + "\n", StandardCharsets.UTF_8);
+      var ex = assertThrows(IllegalArgumentException.class, loader::reload, name);
+      assertTrue(ex.getMessage().contains("SignUI.Material"), ex.getMessage());
+    }
+  }
+
+  @Test
   void collidingConfiguredKeyReloadRejectsAndKeepsOldStateUntilUnregistered() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
 

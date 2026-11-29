@@ -204,7 +204,8 @@ public final class AnvilInventoryImpl extends AnvilInventory {
   @Override
   @NotNull
   public String getRenameText() {
-    if (container != null) {
+    // AnvilMenu leaves itemName null until the client sends its first rename packet.
+    if (container != null && container.itemName != null) {
       return container.itemName;
     }
     return "";

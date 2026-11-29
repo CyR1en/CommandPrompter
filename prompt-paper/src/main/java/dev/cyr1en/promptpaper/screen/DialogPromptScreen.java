@@ -14,6 +14,7 @@ import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.screen.dialog.ActionButtonAnswers;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
@@ -83,6 +84,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    * during the open.
    */
   private TabFlowState tabFlowState;
+
+  /**
+   * Whether an inline {@code d:tab} prompt opened as a text field instead of completion buttons.
+   */
+  private boolean inlineTabFallback;
 
   /** Builds a dialog screen from a parsed inline {@link PromptTag}. */
   public DialogPromptScreen(
@@ -231,6 +237,18 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     return effectiveAnswerCount;
   }
 
+  /**
+   * Reports the tab-completion fallbacks, where the player types into a text field although the tag
+   * or preset declares completion buttons. Every other flow is the declared one.
+   */
+  @Override
+  public boolean[] typedAnswers() {
+    if (dialogPrompt != null) {
+      return tabFlowState != null ? tabFlowState.typedAnswers(inputRows) : null;
+    }
+    return kind == DialogInputKind.TAB && inlineTabFallback ? new boolean[] {true} : null;
+  }
+
   /** One answer per answer-bearing inline row; TITLE/BODY layout rows never submit. */
   private int computeInlineAnswerCount() {
     int count = 0;
@@ -302,10 +320,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         .debug("d:tab resolved " + completions.size() + " completions (max=" + maxButtons + ")");
 
     // Fall back to text input if there are no options.
+    inlineTabFallback = completions.isEmpty() || completions.size() > maxButtons;
     Dialog dialog =
-        !completions.isEmpty() && completions.size() <= maxButtons
-            ? buildTabMultiActionDialog(completions)
-            : buildTabFallbackDialog(completions.size());
+        inlineTabFallback
+            ? buildTabFallbackDialog(completions.size())
+            : buildTabMultiActionDialog(completions);
 
     player.showDialog(dialog);
     lifecycle.opened();
@@ -515,11 +534,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
       case NUMBER -> {
         var value = view.getFloat(key);
         if (!constraints.acceptsNumber(value)) yield null;
-        var bounded = Math.clamp(value, constraints.min(), constraints.max());
-        if ((dialogPrompt != null || constraints.step() == 1f) && Math.floor(bounded) == bounded) {
-          yield Long.toString((long) bounded);
-        }
-        yield Float.toString(bounded);
+        yield constraints.formatNumber(Math.clamp(value, constraints.min(), constraints.max()));
       }
       case TAB, TITLE, BODY -> throw new IllegalArgumentException("Expected an input row");
     };
@@ -595,7 +610,22 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         var mat =
             materialMapper.resolveOrDefault(
                 config.material(), "dialog prompt '" + dialogPrompt.id() + "' body item");
-        yield DialogBody.item(new ItemStack(mat, config.amount())).build();
+        // Paper's item body rejects a stack larger than the item's max stack size.
+        int amount = Math.min(config.amount(), Math.max(1, mat.getMaxStackSize()));
+        if (amount < config.amount()) {
+          plugin
+              .getPluginLogger()
+              .warn(
+                  "Dialog prompt '"
+                      + dialogPrompt.id()
+                      + "' body item amount "
+                      + config.amount()
+                      + " exceeds the max stack size of "
+                      + mat
+                      + "; showing "
+                      + amount);
+        }
+        yield DialogBody.item(new ItemStack(mat, amount)).build();
       }
     };
   }
@@ -677,40 +707,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    * NumberRangeDialogInput} builder doesn't reject it.
    */
   private DialogConstraints constraintsForNumberRow(DialogRow row) {
-    var cs = row.constraintsAsStrings();
-    var dNum = dialogConfig.number();
-    float min = dNum.min();
-    float max = dNum.max();
-    float step = dNum.step();
-    float initial = dNum.effectiveInitial();
-    var rangeOverridden = false;
-    var perTagInitialSupplied = false;
-    try {
-      if (cs.size() >= 1 && !cs.get(0).isBlank()) {
-        min = Float.parseFloat(cs.get(0).trim());
-        rangeOverridden = true;
-      }
-      if (cs.size() >= 2 && !cs.get(1).isBlank()) {
-        max = Float.parseFloat(cs.get(1).trim());
-        rangeOverridden = true;
-      }
-      if (cs.size() >= 3 && !cs.get(2).isBlank()) {
-        step = Float.parseFloat(cs.get(2).trim());
-      }
-      if (cs.size() >= 4 && !cs.get(3).isBlank()) {
-        initial = Float.parseFloat(cs.get(3).trim());
-        perTagInitialSupplied = true;
-      }
-    } catch (NumberFormatException ignored) {
-    }
-    if (min >= max) max = min + 1f;
-    if (step <= 0f) step = 1f;
-    if (rangeOverridden && !perTagInitialSupplied) {
-      initial = (min + max) / 2.0f;
-    }
-    initial = Math.max(min, Math.min(max, initial));
-    return new DialogConstraints(
-        DialogInputKind.NUMBER, "", 0, false, 0, 200, List.of(), min, max, step, initial, null);
+    return DialogConstraints.number(row.constraintsAsStrings(), "", dialogConfig);
   }
 
   /**
@@ -861,11 +858,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   /**
    * Builds a static action button for the multi-action layout. The button's {@code return} value is
    * the answer the dialog submits when the button is clicked (falling back to the label when no
-   * return value is configured).
+   * return value is configured, as the label's plain text).
    */
   private ActionButton buildStaticActionAnswerButton(ActionButtonConfig config) {
-    var returnValue = config.returnValue() != null ? config.returnValue() : config.label();
-    return buildAnswerButton(config, returnValue);
+    return buildAnswerButton(config, ActionButtonAnswers.answerFor(config));
   }
 
   /**

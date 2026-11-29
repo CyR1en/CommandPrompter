@@ -117,6 +117,15 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
+  void materialMapperFallsBackToPaperOnBlockOnlyMaterial() {
+    var mapper = new MaterialMapper(plugin.getPluginLogger());
+    for (var name : List.of("CARROTS", "water", "minecraft:wall_torch", "redstone_wire")) {
+      assertEquals(org.bukkit.Material.PAPER, mapper.resolveOrDefault(name, "test ctx"), name);
+    }
+    assertEquals(org.bukkit.Material.CARROT, mapper.resolveOrDefault("carrot", "test ctx"));
+  }
+
+  @Test
   void materialMapperFallsBackToPaperOnNull() {
     var mapper = new MaterialMapper(plugin.getPluginLogger());
     var mat = mapper.resolveOrDefault(null, "test ctx");
@@ -700,6 +709,20 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
+  void compoundDialogBareTitleFallsBackToDialogTitle() {
+    var parser = new dev.cyr1en.promptcore.parser.CommandLineParser();
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var withTitle = parser.parse("/x <d:title:Form && d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Form", PromptFactory.dialogTitleFor(withTitle, promptConfig));
+    var withoutTitle = parser.parse("/x <d:text:Name && d:text:Age -t>").promptTags().getFirst();
+    assertEquals(
+        promptConfig.dialogConfig().title(),
+        PromptFactory.dialogTitleFor(withoutTitle, promptConfig));
+    var single = parser.parse("/x <d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Name", PromptFactory.dialogTitleFor(single, promptConfig));
+  }
+
+  @Test
   void createFromTagWithoutTitleFlagDoesNotWrap() {
     var tag = new PromptTag("<a:Why?>", "a", null, "Why?");
     var screen = factory.createFromTag(createPlayer(), tag);
@@ -944,7 +967,7 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
-  void createConfirmation_globalTimeoutZero_usesDefaultCallbackLifetime() {
+  void createConfirmation_globalTimeoutZero_chatNonceNeverExpires() {
     Mockito.when(config.promptTimeout()).thenReturn(0);
     var preset =
         new ConfirmationPrompt(
@@ -971,7 +994,9 @@ class PromptFactoryTest extends MockBukkitTest {
             .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
             .findFirst()
             .orElseThrow();
-    assertEquals(net.kyori.adventure.text.event.ClickCallback.DEFAULT_LIFETIME, chatView.getTtl());
+    assertEquals(
+        dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry.NO_EXPIRY,
+        chatView.getTtl());
   }
 
   @Test

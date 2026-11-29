@@ -1,40 +1,55 @@
 package dev.cyr1en.promptpaper.command;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.PlayerSelectorArgumentResolver;
+import java.util.Collection;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class CommandRegistrarTest extends MockBukkitTest {
 
   @Test
-  void constructsWithThreeTopLevelCommands() {
-    var registrar = new CommandRegistrar(plugin);
-    // The registrar stores its top-level list privately; we exercise
-    // it indirectly through registerAll() below. The basic construction
-    // contract is that it does not throw with a non-null plugin.
-    assertNotNull(registrar);
-  }
+  @SuppressWarnings("unchecked")
+  void registerAllRegistersEveryTopLevelCommandWithItsDescriptionAndAliases() {
+    var registrar = mock(Commands.class);
+    var playersType = (ArgumentType<PlayerSelectorArgumentResolver>) mock(ArgumentType.class);
+    // The delegate commands take ArgumentTypes.players(), whose provider only exists on a server.
+    try (var types = mockStatic(ArgumentTypes.class)) {
+      types.when(ArgumentTypes::players).thenReturn(playersType);
 
-  @Test
-  void registerAllInvokesRegistrarForEachTopLevel() {
-    // Use a Mockito-free lightweight check: the top-level commands
-    // are constructed with the plugin and expose the expected name
-    // and aliases. The full literal `build()` is exercised for the
-    // root only — the delegate commands use ArgumentTypes.player()
-    // which requires the Paper VanillaArgumentProvider not present
-    // in MockBukkit, and is covered by deploy-time smoke tests.
-    var promptRoot = new PromptRootCommand(plugin);
-    var console = new ConsoleDelegateCommand(plugin);
-    var player = new PlayerDelegateCommand(plugin);
+      new CommandRegistrar(plugin).registerAll(registrar);
+    }
 
-    assertNotNull(promptRoot.build());
-    assertEquals("commandprompter", promptRoot.name());
-    assertEquals(List.of("cmdp"), promptRoot.aliases());
-    assertEquals("consoledelegate", console.name());
-    assertEquals(List.of("cd"), console.aliases());
-    assertEquals("playerdelegate", player.name());
-    assertEquals(List.of("pd"), player.aliases());
+    var nodes = ArgumentCaptor.forClass(LiteralCommandNode.class);
+    var descriptions = ArgumentCaptor.forClass(String.class);
+    var aliases = ArgumentCaptor.forClass(Collection.class);
+    verify(registrar, times(4))
+        .register(nodes.capture(), descriptions.capture(), aliases.capture());
+    assertEquals(
+        List.of("commandprompter", "consoledelegate", "playerdelegate", "commandprompter:response"),
+        nodes.getAllValues().stream()
+            .map(node -> ((LiteralCommandNode<CommandSourceStack>) node).getLiteral())
+            .toList());
+    assertEquals(
+        List.of(
+            "Main CommandPrompter command",
+            "Execute commands as console prompted",
+            "Execute commands as player with permissions",
+            "Internal confirmation prompt response receiver"),
+        descriptions.getAllValues());
+    assertEquals(
+        List.of(List.of("cmdp"), List.of("cd"), List.of("pd"), List.of()), aliases.getAllValues());
   }
 }

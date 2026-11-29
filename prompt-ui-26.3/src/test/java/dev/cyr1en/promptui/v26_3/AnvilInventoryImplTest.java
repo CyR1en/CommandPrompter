@@ -131,6 +131,14 @@ class AnvilInventoryImplTest {
   }
 
   @Test
+  void getRenameText_beforeAnyRenamePacket_returnsEmptyText() {
+    assertEquals("", anvilInventory.getRenameText());
+
+    container.itemName = "typed";
+    assertEquals("typed", anvilInventory.getRenameText());
+  }
+
+  @Test
   void onContainerRemoved_whenCurrentContainer_restoresExperienceAndRetiresFlag() throws Exception {
     serverPlayer.containerMenu = container;
     experienceFakedField.set(anvilInventory, true);

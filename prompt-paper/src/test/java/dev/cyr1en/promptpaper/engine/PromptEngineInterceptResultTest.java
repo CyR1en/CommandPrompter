@@ -19,6 +19,8 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,6 +62,8 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
 
     pluginLogger = spy(pluginLogger);
     when(plugin.getPluginLogger()).thenReturn(pluginLogger);
+    when(i18n.get(eq("prompt.error.malformed_tag"), any(Player.class)))
+        .thenReturn(Component.text("Malformed prompt tag."));
 
     engine = new PromptEngine(plugin, scheduler, resolver);
 
@@ -312,13 +316,23 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
     var result = engine.interceptResult(player, "/cmd <" + dangerousKey + ":prompt>");
 
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
-    verify(plugin.getPluginLogger())
-        .warn(
-            argThat(
+    var warnings =
+        org.mockito.Mockito.mockingDetails(pluginLogger).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("warn"))
+            .map(
+                invocation ->
+                    dev.cyr1en.promptpaper.util.FormatUtil.safeFormat(
+                        (String) invocation.getRawArguments()[0],
+                        (Object[]) invocation.getRawArguments()[1]))
+            .toList();
+    assertTrue(
+        warnings.stream()
+            .anyMatch(
                 msg ->
                     msg.contains("badkeyname")
                         && !msg.contains("\u0000")
                         && !msg.contains("\u001F")
-                        && msg.contains("DiagUser")));
+                        && msg.contains("DiagUser")),
+        warnings.toString());
   }
 }

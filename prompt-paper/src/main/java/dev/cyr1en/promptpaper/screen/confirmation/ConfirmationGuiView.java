@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
 import dev.cyr1en.promptcore.CancelReason;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.Objects;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
@@ -34,7 +35,8 @@ import org.bukkit.plugin.Plugin;
  *
  * <p>Cancels all top and bottom inventory interactions at {@link EventPriority#HIGHEST}. All
  * inventory operations run on the player's entity scheduler. Emits {@link
- * ConfirmationOutcome#Declined} on player ESC/close, and emits nothing on programmatic close.
+ * ConfirmationOutcome#Declined} on player ESC/close, {@link ConfirmationOutcome#Cancelled} when the
+ * server closes the GUI for another reason, and nothing on programmatic close.
  */
 public class ConfirmationGuiView implements ConfirmationView, Listener {
 
@@ -106,12 +108,25 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
           .run(
               plugin,
               task -> {
+                Throwable failure = null;
                 synchronized (this) {
                   if (!open) return;
-                  player.openInventory(inventory);
+                  try {
+                    // Paper returns null when another plugin cancels the open.
+                    var opened = player.openInventory(inventory);
+                    if (opened == null || !inventory.equals(opened.getTopInventory())) {
+                      failure = new IllegalStateException("Inventory opening was cancelled");
+                    }
+                  } catch (Throwable t) {
+                    failure = t;
+                  }
                 }
+                if (failure != null) failDeferredOpen(failure);
               },
-              null);
+              () ->
+                  failDeferredOpen(
+                      new IllegalStateException(
+                          "Entity scheduler retired before the confirmation GUI could be opened")));
 
     } catch (Throwable t) {
       this.open = false;
@@ -124,6 +139,19 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
         throw new RuntimeException(t);
       }
     }
+  }
+
+  /** Reports a failed deferred open so the coordinator can fall back to the next view. */
+  private void failDeferredOpen(Throwable failure) {
+    Consumer<Throwable> failureCb;
+    synchronized (this) {
+      if (!open) return;
+      this.open = false;
+      this.callback = null;
+      unregisterListener();
+      failureCb = this.failureCallback;
+    }
+    if (failureCb != null) failureCb.accept(failure);
   }
 
   @Override
@@ -147,30 +175,36 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     open = false;
     closeScheduled = true;
 
-    var task =
-        player
-            .getScheduler()
-            .runDelayed(
-                plugin,
-                scheduled -> {
-                  Consumer<ConfirmationOutcome> cb;
-                  synchronized (this) {
-                    try {
-                      if (isMatchingInventory(player.getOpenInventory(), null, player)) {
-                        player.closeInventory();
-                      }
-                      cb = callback;
-                    } finally {
-                      clearPendingClose();
-                    }
-                  }
-                  if (cb != null && outcome != null) cb.accept(outcome);
-                },
-                this::clearPendingClose,
-                1L);
+    ScheduledTask task;
+    try {
+      task =
+          player
+              .getScheduler()
+              .runDelayed(plugin, scheduled -> finishNow(outcome), this::clearPendingClose, 1L);
+    } catch (Throwable refused) {
+      // A disabled plugin cannot schedule (plugin disable tears screens down this way). Close now:
+      // once Bukkit unregisters this view's listener nothing guards the inventory any more.
+      finishNow(outcome);
+      return;
+    }
     if (task == null) {
       clearPendingClose();
     }
+  }
+
+  private void finishNow(ConfirmationOutcome outcome) {
+    Consumer<ConfirmationOutcome> cb;
+    synchronized (this) {
+      try {
+        if (isMatchingInventory(player.getOpenInventory(), null, player)) {
+          player.closeInventory();
+        }
+        cb = callback;
+      } finally {
+        clearPendingClose();
+      }
+    }
+    if (cb != null && outcome != null) cb.accept(outcome);
   }
 
   private synchronized void clearPendingClose() {
@@ -226,8 +260,21 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     }
 
     if (cb != null) {
-      cb.accept(ConfirmationOutcome.declined());
+      cb.accept(closeOutcome(event.getReason()));
     }
+  }
+
+  /**
+   * Only the player closing the GUI is an answer. A close forced by the server (disconnect, death,
+   * another inventory opening, a plugin) ends the prompt without one, so value mode never submits
+   * the decline value on the player's behalf.
+   */
+  static ConfirmationOutcome closeOutcome(InventoryCloseEvent.Reason reason) {
+    return switch (reason) {
+      case PLAYER -> ConfirmationOutcome.declined();
+      case DISCONNECT -> ConfirmationOutcome.cancelled(CancelReason.MANUAL);
+      default -> ConfirmationOutcome.cancelled(CancelReason.GUI_EXIT);
+    };
   }
 
   @EventHandler(priority = EventPriority.MONITOR)

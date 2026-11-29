@@ -2,8 +2,10 @@ package dev.cyr1en.promptpaper.screen.confirmation;
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -25,6 +27,15 @@ import java.util.function.Consumer;
 public final class NonceResponseRegistry {
 
   private static final int NONCE_BYTE_LENGTH = 16; // 128 bits entropy
+
+  /**
+   * Namespace of local confirmation nonces. Without it, about 1 in 4096 random nonces would start
+   * with the approval prefix {@code a_} and be routed to the approval coordinator.
+   */
+  public static final String NONCE_PREFIX = "c_";
+
+  /** TTL for a binding that only ends with its prompt, used when the prompt timeout is disabled. */
+  public static final Duration NO_EXPIRY = ChronoUnit.FOREVER.getDuration();
 
   private final SecureRandom secureRandom;
   private final Clock clock;
@@ -51,12 +62,12 @@ public final class NonceResponseRegistry {
   /**
    * Generates a command-safe random nonce token with 128 bits of entropy.
    *
-   * @return URL-safe Base64 encoded token without padding
+   * @return {@link #NONCE_PREFIX} followed by a URL-safe Base64 encoded token without padding
    */
   public String generateNonce() {
     byte[] bytes = new byte[NONCE_BYTE_LENGTH];
     secureRandom.nextBytes(bytes);
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    return NONCE_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
   /**
@@ -84,7 +95,12 @@ public final class NonceResponseRegistry {
       Duration ttl,
       Consumer<ConfirmationDecision> callback) {
     Objects.requireNonNull(ttl, "ttl must not be null");
-    var expiresAt = clock.instant().plus(ttl);
+    Instant expiresAt;
+    try {
+      expiresAt = clock.instant().plus(ttl);
+    } catch (DateTimeException | ArithmeticException e) {
+      expiresAt = Instant.MAX;
+    }
     return register(playerUuid, incarnation, generation, promptIndex, expiresAt, callback);
   }
 

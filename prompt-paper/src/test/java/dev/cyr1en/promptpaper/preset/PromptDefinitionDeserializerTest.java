@@ -73,6 +73,27 @@ class PromptDefinitionDeserializerTest {
   }
 
   @Test
+  void sanitizeMustBeABoolean() {
+    for (String value :
+        List.of("\"yes\"", "\"on\"", "\"1\"", "\"true \"", "\"TRUE\"", "1", "null")) {
+      String json =
+          "{\"type\":\"chat\",\"id\":\"reason\",\"prompt_text\":\"Why?\",\"cancel\":{\"send\":false,\"message\":\"m\",\"clickable\":false,\"hover_message\":\"h\"},\"sanitize\":"
+              + value
+              + "}";
+      var error =
+          assertThrows(
+              IllegalArgumentException.class, () -> gson.fromJson(json, PromptDefinition.class));
+      assertTrue(error.getMessage().contains("sanitize"), value);
+    }
+    String off =
+        "{\"type\":\"chat\",\"id\":\"reason\",\"prompt_text\":\"Why?\",\"cancel\":{\"send\":false,\"message\":\"m\",\"clickable\":false,\"hover_message\":\"h\"},\"sanitize\":false}";
+    assertFalse(gson.fromJson(off, PromptDefinition.class).sanitize());
+    String absent =
+        "{\"type\":\"chat\",\"id\":\"reason\",\"prompt_text\":\"Why?\",\"cancel\":{\"send\":false,\"message\":\"m\",\"clickable\":false,\"hover_message\":\"h\"}}";
+    assertTrue(gson.fromJson(absent, PromptDefinition.class).sanitize());
+  }
+
+  @Test
   void chatPromptDeserialize() {
     String json =
         """

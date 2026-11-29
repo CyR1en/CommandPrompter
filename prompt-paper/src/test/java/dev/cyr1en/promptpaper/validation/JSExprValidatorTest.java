@@ -180,6 +180,37 @@ class JSExprValidatorTest extends MockBukkitTest {
   }
 
   @Test
+  void throwingPlaceholderExpansionRejectsTheAnswerInsteadOfEscaping() {
+    var player = createPlayer();
+    var hooks = mock(HookContainer.class);
+    var papi = mock(PapiHook.class);
+    when(plugin.getHookContainer()).thenReturn(hooks);
+    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
+    var validator =
+        new JSExprValidator("bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
+
+    when(papi.setPlaceholder(eq(player), anyString()))
+        .thenThrow(new NullPointerException("broken expansion"));
+    assertFalse(assertDoesNotThrow(() -> validator.validate("5")));
+
+    when(papi.setPlaceholder(eq(player), anyString()))
+        .thenThrow(new NoSuchMethodError("outdated expansion"));
+    assertFalse(assertDoesNotThrow(() -> validator.validate("5")));
+  }
+
+  @Test
+  void blankAnswerFailsANumericRangeCheck() {
+    var v =
+        new JSExprValidator(
+            "pct", "%prompt_input% >= 0 && %prompt_input% <= 100", "fail", null, plugin);
+
+    assertFalse(v.validate(""));
+    assertFalse(v.validate("   "));
+    assertTrue(v.validate("50"));
+    assertFalse(v.validate("abc"));
+  }
+
+  @Test
   void nonBooleanExpressionFails() {
     var v = new JSExprValidator("test", "'just a string'", "fail", null, plugin);
     assertFalse(v.validate("x"));

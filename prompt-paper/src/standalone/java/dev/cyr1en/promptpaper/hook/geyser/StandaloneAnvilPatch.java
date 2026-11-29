@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.hook.geyser;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Properties;
@@ -58,12 +59,7 @@ public final class StandaloneAnvilPatch {
     if (packBytes.length == 0) {
       pack = null;
     } else {
-      String hash =
-          HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(packBytes));
-      var directory = geyser.configDirectory().resolve("commandprompter");
-      Files.createDirectories(directory);
-      pack = directory.resolve("anvil-icons-" + hash + ".mcpack");
-      if (!Files.exists(pack)) Files.write(pack, packBytes);
+      pack = writePack(geyser.configDirectory().resolve("commandprompter"), packBytes);
     }
     var registrar = EventRegistrar.of(this);
     var bus = geyser.eventBus();
@@ -78,6 +74,31 @@ public final class StandaloneAnvilPatch {
           restorePatches();
           bus.unregisterAll(registrar);
         });
+  }
+
+  /**
+   * Writes the pack under its content-addressed name through a temporary file and an atomic move,
+   * and rewrites an existing file whose content does not match its name, so a write interrupted by
+   * a crash or a full disk is not reused on every later start.
+   */
+  static Path writePack(Path directory, byte[] packBytes) throws Exception {
+    String hash = sha256(packBytes);
+    Files.createDirectories(directory);
+    Path pack = directory.resolve("anvil-icons-" + hash + ".mcpack");
+    if (Files.isRegularFile(pack) && hash.equals(sha256(Files.readAllBytes(pack)))) return pack;
+    Path temporary = Files.createTempFile(directory, "anvil-icons-", ".tmp");
+    try {
+      Files.write(temporary, packBytes);
+      Files.move(
+          temporary, pack, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
+    return pack;
+  }
+
+  private static String sha256(byte[] bytes) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
   }
 
   private byte[] resource(String name) throws IOException {

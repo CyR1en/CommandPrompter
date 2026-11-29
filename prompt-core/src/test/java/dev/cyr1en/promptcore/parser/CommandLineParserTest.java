@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CommandLineParserTest {
 
@@ -552,6 +553,41 @@ class CommandLineParserTest {
   }
 
   @Test
+  void unifiedDialogForm_deprecationWarningInspectsTheLabelNotFlagValues() {
+    var logger = java.util.logging.Logger.getLogger(CommandLineParser.class.getName());
+    var warnings = new java.util.concurrent.atomic.AtomicInteger();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel() == java.util.logging.Level.WARNING
+                && record.getMessage() != null
+                && record.getMessage().contains("trailing-kind")) {
+              warnings.incrementAndGet();
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      new CommandLineParser().parse("/test <d:Question -t:text>");
+      assertEquals(0, warnings.get(), "a title value is not a trailing kind");
+      for (var tag : List.of("<d:Legacy label bool -timeout:30>", "<D:Legacy label bool>")) {
+        warnings.set(0);
+        new CommandLineParser().parse("/test " + tag);
+        assertEquals(1, warnings.get(), tag);
+      }
+    } finally {
+      logger.removeHandler(handler);
+    }
+  }
+
+  @Test
   void titleFlagStandalone() {
     var result = parser.parse("/kick <a:Why? -t>");
     var tag = result.promptTags().get(0);
@@ -616,6 +652,56 @@ class CommandLineParserTest {
     assertEquals("MainOnly", tag.title().main());
     assertNull(tag.title().sub());
     assertNull(tag.title().ticks());
+  }
+
+  @Test
+  void titleFlagKeepsEscapedQuotesInsideQuotedParts() {
+    var tag =
+        parser
+            .parse("/kick <a:Pick shoes -t:\"Size 12\\\" shoes\"|Subtitle|45>")
+            .promptTags()
+            .get(0);
+    assertEquals(new TitleConfig("Size 12\" shoes", "Subtitle", 45), tag.title());
+    assertEquals("Pick shoes", tag.displayText());
+
+    var confirm =
+        parser
+            .parse("/kick <c:Continue? | Yes | No -t:\"Size 12\\\" shoes\"|Subtitle|45>")
+            .promptTags()
+            .get(0);
+    assertEquals("Size 12\" shoes", confirm.title().main());
+    assertEquals("No", ConfirmationGrammar.parse(confirm).cancelLabel());
+  }
+
+  @Test
+  void nonPositiveTitleDurationIsRejected() {
+    for (var ticks : List.of("0", "-1")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> parser.parse("/kick <a:Reason -t:Main|Sub|" + ticks + ">"),
+          ticks);
+    }
+    assertEquals(
+        1, parser.parse("/kick <a:Reason -t:Main|Sub|1>").promptTags().get(0).title().ticks());
+  }
+
+  @Test
+  void repeatedTitleFlagIsRejected() {
+    for (var command :
+        List.of(
+            "/kick <a:Reason -t:First -t:Second>",
+            "/kick <a:Reason -t -t:Second>",
+            "/give <ecoitem:Pick item -t:First -t:Second>",
+            "/ban <d:text:Reason -t:First && d:text:Days -t:Second>")) {
+      assertThrows(IllegalArgumentException.class, () -> parser.parse(command), command);
+    }
+  }
+
+  @Test
+  void bareTitleFlagMustEndAtWhitespace() {
+    var tag = parser.parse("/kick <a:Choose a -t-shirt size>").promptTags().get(0);
+    assertNull(tag.title());
+    assertEquals("Choose a -t-shirt size", tag.displayText());
   }
 
   @Test
@@ -736,13 +822,57 @@ class CommandLineParserTest {
   @Test
   void pcmTargetIgnoresQuotedAndEscapedText() {
     var command = "tell someone \"hello \\\" @console there\" \\@console";
+    // The escaped quote stays escaped for the template compiler; only the parser's own \@ goes.
+    var unescaped = "tell someone \"hello \\\" @console there\" @console";
     var literal = parser.parse("/say <> <! " + command + ">").postCmds().getFirst();
-    assertEquals(command, literal.command());
+    assertEquals(unescaped, literal.command());
     assertEquals(DispatchTarget.PASSTHROUGH, literal.dispatchTarget());
 
     var targeted = parser.parse("/say <> <! " + command + " @player>").postCmds().getFirst();
-    assertEquals(command, targeted.command());
+    assertEquals(unescaped, targeted.command());
     assertEquals(DispatchTarget.PLAYER, targeted.dispatchTarget());
+  }
+
+  @Test
+  void pcmEscapesAreDecodedSoThePlanCompiles() {
+    var parsed =
+        parser.parse(
+            "/kick <Who?> <! broadcast \\<green\\>{0} was kicked> <! say \"a \\\" b\" {0}>"
+                + " <! say \\\\o/ \\{0\\} {0}>");
+    var commands = parsed.postCmds().stream().map(PostCommandMeta::command).toList();
+    assertEquals(
+        List.of(
+            "broadcast <green>{0} was kicked", "say \"a \\\" b\" {0}", "say \\\\o/ \\{0\\} {0}"),
+        commands);
+    assertDoesNotThrow(
+        () -> dev.cyr1en.promptcore.plan.ExecutionPlanAdapter.fromParsedCommand(parsed));
+  }
+
+  @Test
+  void pcmEscapedQuotesReachTheTemplateCompilerIntact() {
+    // Inside a placeholder an escaped quote is part of a quoted argument; in literal text it is a
+    // plain quote. Only the template compiler can tell the two apart, so the parser keeps both.
+    var parsed =
+        parser.parse(
+            "/say <a:Name> <!say {0:default=\"Say \\\"hello\\\"\"}> <! tell {0} \\\"quoted\\\">");
+    var commands = parsed.postCmds().stream().map(PostCommandMeta::command).toList();
+    assertEquals(
+        List.of("say {0:default=\"Say \\\"hello\\\"\"}", "tell {0} \\\"quoted\\\""), commands);
+
+    var plan = dev.cyr1en.promptcore.plan.ExecutionPlanAdapter.fromParsedCommand(parsed);
+    var withDefault =
+        assertInstanceOf(
+            dev.cyr1en.promptcore.plan.PostActionSpec.ImmediateCommand.class,
+            plan.postActions().get(0));
+    assertEquals(
+        "say Say \"hello\"", withDefault.commandTemplate().render(new String[] {""}).getOrThrow());
+    var literal =
+        assertInstanceOf(
+            dev.cyr1en.promptcore.plan.PostActionSpec.ImmediateCommand.class,
+            plan.postActions().get(1));
+    assertEquals(
+        "tell Steve \"quoted\"",
+        literal.commandTemplate().render(new String[] {"Steve"}).getOrThrow());
   }
 
   @Test
@@ -775,6 +905,80 @@ class CommandLineParserTest {
     assertEquals("d", rows.get(2).key());
     assertEquals("num[0,9]", rows.get(2).filter());
     assertEquals("Count", rows.get(2).displayText());
+  }
+
+  @Test
+  void escapedColonKeepsTheLabelPrefixWithoutTheEscape() {
+    var anvil = parser.parse("/say <a:Format\\: Enter HH:mm>").promptTags().getFirst();
+    assertNull(anvil.filter());
+    assertEquals("Format: Enter HH:mm", anvil.displayText());
+
+    var dialog = parser.parse("/say <d:text:Time\\: now>").promptTags().getFirst();
+    assertEquals("text", dialog.filter());
+    assertEquals("Time: now", dialog.displayText());
+
+    var custom = parser.parse("/say <ecoitem:Note\\:pick one>").promptTags().getFirst();
+    assertNull(custom.filter());
+    assertEquals("Note:pick one", custom.displayText());
+  }
+
+  @Test
+  void literalAndInPromptTextDoesNotStartACompoundTag() {
+    var chat = parser.parse("/warn <Player?> <Reason, e.g. griefing && spam>").promptTags();
+    assertFalse(chat.get(1).isCompound());
+    assertEquals("Reason, e.g. griefing && spam", chat.get(1).displayText());
+
+    var anvil = parser.parse("/nick <a:Rock && roll?>").promptTags().getFirst();
+    assertFalse(anvil.isCompound());
+    assertEquals("a", anvil.key());
+    assertEquals("Rock && roll?", anvil.displayText());
+
+    var confirm =
+        parser.parse("/ban Tom <c:Ban Tom && his alts? | Yes | No -value>").promptTags().getFirst();
+    assertFalse(confirm.isCompound());
+    var syntax = ConfirmationGrammar.parse(confirm);
+    assertEquals("Ban Tom && his alts?", syntax.promptText());
+    assertEquals("Yes", syntax.confirmLabel());
+    assertTrue(syntax.valueMode());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/ban Steve <c:Really ban? -value && d:text:Reason>",
+        "/ban Steve <c:Sure? -mode:bogus && d:text:Reason>",
+        "/give Steve <i:Pick -source:catalog -cat:minerals && d:num:Count>",
+        "/say <a:Name && d:text:Age>",
+        "/say <Name && d:text:Age>",
+        "/say <d:text:Reason && c:Sure? | Yes | No>",
+        "/say <d:text:Reason && item:Pick>"
+      })
+  void compoundTagsOutsideDialogRowsAreRejected(String command) {
+    assertThrows(IllegalArgumentException.class, () -> parser.parse(command));
+  }
+
+  @Test
+  void literalAndInsideACompoundRowStaysInThatRow() {
+    var rows =
+        parser
+            .parse("/say <d:text:Rock && roll && d:num[0,9]:Count>")
+            .promptTags()
+            .getFirst()
+            .subTags();
+    assertEquals(2, rows.size());
+    assertEquals("Rock && roll", rows.getFirst().displayText());
+    assertEquals("num[0,9]", rows.get(1).filter());
+  }
+
+  @Test
+  void repeatedValidatorFlagIsRejected() {
+    for (var command :
+        List.of(
+            "/say <a:Reason -iv:required -iv:>",
+            "/say <a:Reason -iv:required -iv:online>",
+            "/say <d:text:Name -iv:required && d:text:Age -iv:online>")) {
+      assertThrows(IllegalArgumentException.class, () -> parser.parse(command), command);
+    }
   }
 
   @Test
@@ -1150,6 +1354,36 @@ class CommandLineParserTest {
   }
 
   @Test
+  void configuredEscapeProtectsCompoundSeparator() {
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("{{", "}}", escape));
+      var tag =
+          customParser.parse("/say {{d:text:A " + escape + "&& d:text:B}}").promptTags().getFirst();
+      assertFalse(tag.isCompound(), escape);
+      assertEquals("text", tag.filter(), escape);
+      assertEquals("A && d:text:B", tag.displayText(), escape);
+    }
+  }
+
+  @Test
+  void backslashQuoteInsideCompoundRowIsTreatedAlikeForEveryEscape() {
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("{{", "}}", escape));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> customParser.parse("/say {{d:text:Folder \"C:\\\" && d:text:Name}}"),
+          escape);
+      var tag =
+          customParser
+              .parse("/say {{d:text:Say \\\"hi\\\" && d:text:Name}}")
+              .promptTags()
+              .getFirst();
+      assertEquals(2, tag.subTags().size(), escape);
+      assertEquals("Name", tag.subTags().get(1).displayText(), escape);
+    }
+  }
+
+  @Test
   void escapedQuotesDoNotCloseQuotedTagContent() {
     var parsed = parser.parse("/cmd <c:\"A \\\" > B\"> <a:Next>");
     assertEquals(2, parsed.promptCount());
@@ -1173,6 +1407,39 @@ class CommandLineParserTest {
     var customParser = new CommandLineParser(new ParserConfig("[[", "]]", "%%"));
     var tag = customParser.parse("/say [[c:Confirm %%]] suffix]]").promptTags().getFirst();
     assertEquals("Confirm ]] suffix", ConfirmationGrammar.parse(tag).promptText());
+  }
+
+  @Test
+  void confirmationFlagsEndAtStructuralPipes() {
+    var before = parser.parse("/cmd <c:Continue? -timeout:45|Yes|No>").promptTags().getFirst();
+    assertEquals(45, before.timeout());
+    assertEquals("Yes", ConfirmationGrammar.parse(before).confirmLabel());
+
+    var after = parser.parse("/cmd <c:Continue?|-timeout:45 Yes|No>").promptTags().getFirst();
+    assertEquals(45, after.timeout());
+    assertEquals("Yes", ConfirmationGrammar.parse(after).confirmLabel());
+
+    var validator = parser.parse("/cmd <c:Continue? -iv:required|Yes|No>").promptTags().getFirst();
+    assertEquals("required", validator.validatorAlias());
+    var syntax = ConfirmationGrammar.parse(validator);
+    assertEquals("Yes", syntax.confirmLabel());
+    assertEquals("No", syntax.cancelLabel());
+
+    var title = parser.parse("/cmd <c:Continue? -t|Yes|No>").promptTags().getFirst();
+    assertEquals("", title.title().main());
+    assertEquals("Yes", ConfirmationGrammar.parse(title).confirmLabel());
+  }
+
+  @Test
+  void escapedOrQuotedPipesDoNotStartConfirmationFlags() {
+    var escaped = parser.parse("/cmd <c:Continue? \\|-ds|Yes|No>").promptTags().getFirst();
+    assertTrue(escaped.sanitize());
+    var quoted = parser.parse("/cmd <c:\"Continue? |-ds\"|Yes|No>").promptTags().getFirst();
+    assertTrue(quoted.sanitize());
+    // Outside confirmation tags a pipe is ordinary text.
+    var anvil = parser.parse("/cmd <a:Pick one|-ds>").promptTags().getFirst();
+    assertTrue(anvil.sanitize());
+    assertEquals("Pick one|-ds", anvil.displayText());
   }
 
   @Test

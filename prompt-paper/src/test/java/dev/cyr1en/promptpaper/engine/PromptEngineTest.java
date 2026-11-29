@@ -1,7 +1,6 @@
 package dev.cyr1en.promptpaper.engine;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
@@ -9,7 +8,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.CancelReason;
-import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -160,9 +158,8 @@ class PromptEngineTest extends MockBukkitTest {
   void reloadGateRejectionUsesPlayerContext() {
     var engine = new PromptEngine(plugin, scheduler);
     var player = createPlayer();
-    when(i18n.get(eq("command.reload.failed"), any(Placeholder[].class)))
-        .thenReturn(Component.text("context-free"));
-    when(i18n.get(eq("command.reload.failed"), same(player), any(Placeholder[].class)))
+    when(i18n.get("prompt.error.reload_in_progress")).thenReturn(Component.text("context-free"));
+    when(i18n.get(eq("prompt.error.reload_in_progress"), same(player)))
         .thenReturn(Component.text("context-aware"));
 
     assertTrue(engine.beginReload());
@@ -172,7 +169,7 @@ class PromptEngineTest extends MockBukkitTest {
         "context-aware",
         player.nextMessage(),
         "the player must see the player-context formatted message");
-    verify(i18n).get(eq("command.reload.failed"), same(player), any(Placeholder[].class));
+    verify(i18n).get(eq("prompt.error.reload_in_progress"), same(player));
     engine.endReload();
   }
 

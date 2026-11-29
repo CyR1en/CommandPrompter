@@ -59,12 +59,59 @@ class ConsoleDelegateCommandTest extends MockBukkitTest {
   }
 
   @Test
-  void buildReturnsNonNullLiteralNode() {
-    // ArgumentTypes.player() requires the Paper VanillaArgumentProvider
-    // which is only present in a real server, not in MockBukkit. We
-    // exercise the dispatch logic via startSession() and skip the full
-    // literal build here. The build() call is covered by deploy-time
-    // smoke tests.
+  @SuppressWarnings("unchecked")
+  void buildTakesAMultiPlayerSelectorTarget() {
+    var playersType =
+        (com.mojang.brigadier.arguments.ArgumentType<
+                io.papermc.paper.command.brigadier.argument.resolvers.selector
+                    .PlayerSelectorArgumentResolver>)
+            mock(com.mojang.brigadier.arguments.ArgumentType.class);
+    try (var types =
+        org.mockito.Mockito.mockStatic(
+            io.papermc.paper.command.brigadier.argument.ArgumentTypes.class)) {
+      types
+          .when(io.papermc.paper.command.brigadier.argument.ArgumentTypes::players)
+          .thenReturn(playersType);
+
+      var node = cmd.build();
+
+      assertEquals("consoledelegate", node.getLiteral());
+      var target = (com.mojang.brigadier.tree.ArgumentCommandNode<?, ?>) node.getChild("target");
+      assertSame(playersType, target.getType());
+      assertNotNull(target.getChild("command").getCommand());
+      types.verify(
+          io.papermc.paper.command.brigadier.argument.ArgumentTypes::player,
+          org.mockito.Mockito.never());
+    }
+  }
+
+  @Test
+  void runStartsASessionForEveryResolvedTarget() throws Exception {
+    PlayerMock first = createPlayer("First");
+    PlayerMock second = createPlayer("Second");
+    var resolver =
+        mock(
+            io.papermc.paper.command.brigadier.argument.resolvers.selector
+                .PlayerSelectorArgumentResolver.class);
+    var source = mock(io.papermc.paper.command.brigadier.CommandSourceStack.class);
+    when(source.getSender()).thenReturn(mock(ConsoleCommandSender.class));
+    when(resolver.resolve(source)).thenReturn(java.util.List.of(first, second));
+    @SuppressWarnings("unchecked")
+    com.mojang.brigadier.context.CommandContext<
+            io.papermc.paper.command.brigadier.CommandSourceStack>
+        context = mock(com.mojang.brigadier.context.CommandContext.class);
+    when(context.getSource()).thenReturn(source);
+    when(context.getArgument(
+            "target",
+            io.papermc.paper.command.brigadier.argument.resolvers.selector
+                .PlayerSelectorArgumentResolver.class))
+        .thenReturn(resolver);
+    when(context.getArgument("command", String.class)).thenReturn("say hi");
+
+    cmd.run(context);
+
+    verify(screenManager).startDelegatedSession(first, "say hi", DispatchMode.CONSOLE, null);
+    verify(screenManager).startDelegatedSession(second, "say hi", DispatchMode.CONSOLE, null);
   }
 
   @Test

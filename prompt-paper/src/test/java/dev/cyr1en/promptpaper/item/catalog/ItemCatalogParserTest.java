@@ -123,9 +123,31 @@ class ItemCatalogParserTest extends MockBukkitTest {
       strings = {"all", "building_blocks", "food.drinks", "combat-gear", "group_123.test-abc"})
   @DisplayName("Valid category names matching ^[a-z0-9_.-]{1,64}$ are accepted")
   void testValidCategoryNames(String category) {
-    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - stone\n";
+    // Category keys must be unique, so "all" is only written once.
+    String extra = category.equals("all") ? "" : "  " + category + ":\n    - stone\n";
+    String yaml = "categories:\n  all:\n    - stone\n" + extra;
     CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "valid_names.yml");
     assertTrue(snapshot.hasCategory(category));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"on", "off", "yes", "no", "true", "010", "123", "1.5", "2024-01-01"})
+  @DisplayName("Category names YAML 1.1 would read as booleans, numbers or dates keep their text")
+  void testScalarLookingCategoryNamesKeepTheirText(String category) {
+    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - bow\n";
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "scalar_names.yml");
+    assertTrue(snapshot.hasCategory(category), () -> "categories: " + snapshot.categories());
+    assertEquals(2, snapshot.categoryCount());
+  }
+
+  @Test
+  @DisplayName("An empty category value is still reported as null")
+  void testEmptyCategoryValueStillNull() {
+    ItemCatalogException ex =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse("categories:\n  all:\n", "null_cat.yml"));
+    assertTrue(ex.getMessage().contains("must not be null"), ex.getMessage());
   }
 
   @ParameterizedTest
@@ -209,6 +231,28 @@ class ItemCatalogParserTest extends MockBukkitTest {
     assertTrue(ex.getMessage().contains("Duplicate entry"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"combat", "all"})
+  @DisplayName("Duplicate category key is rejected instead of keeping the last one")
+  void testDuplicateCategoryRejection(String category) {
+    String yaml =
+        """
+                categories:
+                  all:
+                    - stone
+                  combat:
+                    - bow
+                  %1$s:
+                    - shield
+                """
+            .formatted(category);
+    ItemCatalogException ex =
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "dupcat.yml"));
+    assertTrue(ex.getMessage().contains("Duplicate key"), ex.getMessage());
+    assertTrue(ex.getMessage().contains(category), ex.getMessage());
+    assertTrue(ex.getMessage().contains("dupcat.yml"), ex.getMessage());
+  }
+
   @Test
   @DisplayName("Same item in different categories is permitted")
   void testSameItemAcrossCategories() {
@@ -251,6 +295,20 @@ class ItemCatalogParserTest extends MockBukkitTest {
         assertThrows(
             ItemCatalogException.class, () -> ItemCatalogParser.parse(nonItemYaml, "water.yml"));
     assertTrue(ex.getMessage().contains("not a valid item"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"legacy_stone", "minecraft:legacy_stone", "LEGACY_DIAMOND"})
+  @DisplayName("A legacy material names the entry, category and file")
+  void testLegacyMaterialRejectedWithContext(String material) {
+    String yaml = "categories:\n  all:\n    - stone\n  blocks:\n    - " + material + "\n";
+    ItemCatalogException ex =
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "legacy.yml"));
+    assertTrue(ex.getMessage().contains(material), ex.getMessage());
+    assertTrue(ex.getMessage().contains("index 0"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("'blocks'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("legacy.yml"), ex.getMessage());
+    assertThrows(ItemCatalogException.class, () -> CatalogEntry.resolve(material));
   }
 
   @Test

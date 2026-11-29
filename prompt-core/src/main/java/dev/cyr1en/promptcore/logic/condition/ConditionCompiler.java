@@ -16,6 +16,12 @@ public final class ConditionCompiler {
   public static final int MAX_AST_DEPTH = 10;
   public static final int MAX_AST_NODES = 128;
 
+  /**
+   * Maximum nesting of parentheses and negations while parsing. Redundant grouping adds no AST
+   * depth, so this separately bounds parser recursion before an AST exists.
+   */
+  public static final int MAX_PARSE_NESTING = 64;
+
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
 
   private ConditionCompiler() {}
@@ -97,6 +103,29 @@ public final class ConditionCompiler {
       if (c == ' ') {
         i++;
         continue;
+      }
+
+      // Answer reference with configured template delimiters, e.g. [[N]]
+      if (options.hasCustomAnswerRefDelimiters()) {
+        int end = customAnswerRefEnd(source, i, options);
+        if (end != -1) {
+          String indexStr = source.substring(i + options.answerRefOpen().length(), end).trim();
+          int index;
+          try {
+            index = Integer.parseInt(indexStr);
+          } catch (NumberFormatException e) {
+            throw new ConditionParseException(
+                "Invalid answer index in "
+                    + options.answerRefOpen()
+                    + indexStr
+                    + options.answerRefClose()
+                    + " at position "
+                    + i);
+          }
+          tokens.add(new Token(TokenType.ANSWER_REF, index, i));
+          i = end + options.answerRefClose().length();
+          continue;
+        }
       }
 
       if (c == '(') {
@@ -331,6 +360,23 @@ public final class ConditionCompiler {
     return tokens;
   }
 
+  /**
+   * Returns the index of the closing delimiter when a custom answer reference whose body is only
+   * digits starts at {@code start}, or -1 so ordinary tokenization handles the text instead.
+   */
+  private static int customAnswerRefEnd(String source, int start, ConditionCompileOptions options) {
+    if (!source.startsWith(options.answerRefOpen(), start)) return -1;
+    int bodyStart = start + options.answerRefOpen().length();
+    int end = source.indexOf(options.answerRefClose(), bodyStart);
+    if (end == -1) return -1;
+    String body = source.substring(bodyStart, end).trim();
+    if (body.isEmpty()) return -1;
+    for (int j = 0; j < body.length(); j++) {
+      if (!isDigit(body.charAt(j))) return -1;
+    }
+    return end;
+  }
+
   private static boolean isDigit(char c) {
     return c >= '0' && c <= '9';
   }
@@ -343,6 +389,7 @@ public final class ConditionCompiler {
     private final String source;
     private final List<Token> tokens;
     private int cursor = 0;
+    private int nesting = 0;
 
     Parser(String source, List<Token> tokens) {
       this.source = source;
@@ -382,7 +429,9 @@ public final class ConditionCompiler {
 
     private ConditionNode parseUnary() {
       if (match(TokenType.NOT)) {
+        enterNesting();
         ConditionNode child = parseUnary();
+        nesting--;
         ConditionNode node = new NotNode(child);
         enforceBounds(node);
         return node;
@@ -396,11 +445,23 @@ public final class ConditionCompiler {
         if (match(TokenType.RPAREN)) {
           throw new ConditionParseException("Empty parentheses '()' at position " + pos);
         }
+        enterNesting();
         ConditionNode expr = parseOr();
+        nesting--;
         consume(TokenType.RPAREN, "Expected closing ')' after parenthesized expression");
         return expr;
       }
       return parseComparison();
+    }
+
+    private void enterNesting() {
+      if (++nesting > MAX_PARSE_NESTING) {
+        throw new ConditionDepthException(
+            "Condition expression exceeds maximum nesting of "
+                + MAX_PARSE_NESTING
+                + " at position "
+                + previous().position);
+      }
     }
 
     private ConditionNode parseComparison() {

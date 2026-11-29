@@ -185,6 +185,89 @@ class DialogResultRoutingTest extends MockBukkitTest {
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
+  @Test
+  void multiActionButtonWhoseValueIsTheCancelKeywordIsSubmitted() throws Exception {
+    registerPreset(
+        "trade",
+        new DialogPrompt(
+            "dialog",
+            "trade",
+            "Title",
+            new DialogBaseConfig(List.of(), List.of()),
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                null,
+                List.of(
+                    new ActionButtonConfig("Accept", null, "accept"),
+                    new ActionButtonConfig("Cancel trade", null, "cancel")),
+                null,
+                null,
+                null,
+                null),
+            true));
+    var player = createPlayer();
+    engine.intercept(player, "/trade <@trade> <next>");
+
+    injectActiveScreen(player, new FakeDialogScreen(1));
+    invokeHandleResult(player, ScreenResult.answer("cancel"));
+
+    // The player clicked a button the preset offers; the cancel keyword is for typed text.
+    assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
+  }
+
+  @Test
+  void tabPromptThatFellBackToATextFieldHonoursTheCancelKeyword() throws Exception {
+    var player = createPlayer();
+    engine.intercept(player, "/say <d:tab:Message> <next>");
+
+    // No completions, so the dialog opened as a text field and the player typed the keyword.
+    injectActiveScreen(player, new FakeDialogScreen(1, new boolean[] {true}));
+    invokeHandleResult(player, ScreenResult.answer("cancel"));
+
+    assertFalse(engine.hasActiveSession(player), "a typed cancel keyword must cancel the session");
+    assertFalse(screenManager.hasActiveScreen(player));
+  }
+
+  @Test
+  void tabCompletionButtonWhoseValueIsTheCancelKeywordIsSubmitted() throws Exception {
+    var player = createPlayer();
+    engine.intercept(player, "/say <d:tab:Message> <next>");
+
+    injectActiveScreen(player, new FakeDialogScreen(1));
+    invokeHandleResult(player, ScreenResult.answer("cancel"));
+
+    // The player clicked a completion the dialog offered; the keyword is for typed text.
+    assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
+  }
+
+  @Test
+  void presetTabFallbackHonoursTheCancelKeywordInItsInjectedTextInput() throws Exception {
+    registerPreset(
+        "pick",
+        new DialogPrompt(
+            "dialog",
+            "pick",
+            "Title",
+            new DialogBaseConfig(List.of(), List.of()),
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                null,
+                List.of(),
+                dev.cyr1en.promptpaper.preset.ActionsSource.TAB_COMPLETION,
+                null,
+                null,
+                null),
+            true));
+    var player = createPlayer();
+    engine.intercept(player, "/trade <@pick> <next>");
+
+    // The fallback layout has no configured rows, only the injected text input.
+    injectActiveScreen(player, new FakeDialogScreen(1, new boolean[] {true}));
+    invokeHandleResult(player, ScreenResult.answer("cancel"));
+
+    assertFalse(engine.hasActiveSession(player), "a typed cancel keyword must cancel the session");
+  }
+
   /**
    * A malformed payload (wrong framing for the effective arity) is rejected and the prompt is
    * re-shown. With a Paper-free fake dialog screen factory injected, the replacement screen opens
@@ -339,14 +422,28 @@ class DialogResultRoutingTest extends MockBukkitTest {
   private static final class FakeDialogScreen implements DialogScreen {
 
     private final int effectiveAnswerCount;
+    private final boolean[] typedAnswers;
 
     FakeDialogScreen(int effectiveAnswerCount) {
+      this(effectiveAnswerCount, null);
+    }
+
+    /**
+     * {@code typedAnswers} stands for a flow that fell back to text fields; null is as declared.
+     */
+    FakeDialogScreen(int effectiveAnswerCount, boolean[] typedAnswers) {
       this.effectiveAnswerCount = effectiveAnswerCount;
+      this.typedAnswers = typedAnswers;
     }
 
     @Override
     public int effectiveAnswerCount() {
       return effectiveAnswerCount;
+    }
+
+    @Override
+    public boolean[] typedAnswers() {
+      return typedAnswers;
     }
 
     @Override

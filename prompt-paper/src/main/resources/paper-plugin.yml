@@ -10,15 +10,15 @@ dependencies:
   server:
     Geyser-Spigot:  { load: BEFORE, required: false, join-classpath: true }
     floodgate:      { load: BEFORE, required: false, join-classpath: true }
-    CarbonChat:     { load: AFTER, required: false }
-    SuperVanish:    { load: AFTER, required: false }
-    PremiumVanish:  { load: AFTER, required: false }
-    VanishNoPacket: { load: AFTER, required: false }
-    PlaceholderAPI: { load: AFTER, required: false }
-    LuckPerms:      { load: AFTER, required: false }
-    Towny:          { load: AFTER, required: false }
-    HuskTowns:      { load: AFTER, required: false }
-    WorldGuard:     { load: AFTER, required: false }
+    CarbonChat:     { load: BEFORE, required: false }
+    SuperVanish:    { load: BEFORE, required: false }
+    PremiumVanish:  { load: BEFORE, required: false }
+    VanishNoPacket: { load: BEFORE, required: false }
+    PlaceholderAPI: { load: BEFORE, required: false }
+    LuckPerms:      { load: BEFORE, required: false }
+    Towny:          { load: BEFORE, required: false }
+    HuskTowns:      { load: BEFORE, required: false }
+    WorldGuard:     { load: BEFORE, required: false }
 
 permissions:
   promptpaper.admin:

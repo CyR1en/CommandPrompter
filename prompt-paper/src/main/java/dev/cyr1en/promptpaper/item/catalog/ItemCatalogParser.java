@@ -17,9 +17,14 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.representer.Representer;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 /**
  * Parser and validator for {@code item-catalogs.yml}.
@@ -139,11 +144,22 @@ public final class ItemCatalogParser {
 
     LoaderOptions loaderOptions = new LoaderOptions();
     loaderOptions.setCodePointLimit((int) MAX_FILE_SIZE_BYTES);
-    Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
+    // A repeated category would otherwise silently replace the earlier one.
+    loaderOptions.setAllowDuplicateKeys(false);
+    Yaml yaml =
+        new Yaml(
+            new SafeConstructor(loaderOptions),
+            new Representer(new DumperOptions()),
+            new DumperOptions(),
+            loaderOptions,
+            new TextScalarResolver());
 
     Object loaded;
     try {
       loaded = yaml.load(yamlContent);
+    } catch (DuplicateKeyException e) {
+      throw new ItemCatalogException(
+          "Duplicate key in catalog (" + sourceHint + "): " + e.getMessage(), e);
     } catch (Exception e) {
       throw new ItemCatalogException(
           "Failed to parse YAML syntax in catalog (" + sourceHint + "): " + e.getMessage(), e);
@@ -313,6 +329,7 @@ public final class ItemCatalogParser {
     return resolveMaterial(rawKey, categoryName, index, sourceHint);
   }
 
+  @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
   public static CatalogEntry resolveMaterial(
       String rawKey, String categoryName, int index, String sourceHint) {
     String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
@@ -334,6 +351,18 @@ public final class ItemCatalogParser {
               + "' in "
               + sourceHint);
     }
+    // A LEGACY_* constant has no key; getKey() would throw a bare IllegalArgumentException.
+    if (mat.isLegacy()) {
+      throw new ItemCatalogException(
+          "Legacy material '"
+              + rawKey
+              + "' at index "
+              + index
+              + " in category '"
+              + categoryName
+              + "' is not supported; use its modern name in "
+              + sourceHint);
+    }
     if (!mat.isItem() || mat.isAir()) {
       throw new ItemCatalogException(
           "Material '"
@@ -349,5 +378,20 @@ public final class ItemCatalogParser {
     }
     NamespacedKey key = mat.getKey();
     return new CatalogEntry(mat, key, key.toString());
+  }
+
+  /**
+   * Resolves plain scalars as the text written. The default YAML 1.1 resolver turns category names
+   * such as {@code on}, {@code no} or {@code 010} into {@code true}, {@code false} or {@code 8}
+   * before they are validated. Nulls and merge keys keep their meaning.
+   */
+  private static final class TextScalarResolver extends Resolver {
+    @Override
+    protected void addImplicitResolvers() {
+      addImplicitResolver(Tag.MERGE, MERGE, "<");
+      addImplicitResolver(Tag.NULL, NULL, "~nN\0");
+      addImplicitResolver(Tag.NULL, EMPTY, null);
+      addImplicitResolver(Tag.YAML, YAML, "!&*");
+    }
   }
 }

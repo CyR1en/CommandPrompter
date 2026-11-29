@@ -10,6 +10,7 @@ import com.google.gson.JsonSerializer;
 import dev.cyr1en.promptcore.logic.condition.Condition;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import java.lang.reflect.Type;
 import java.util.Locale;
 
@@ -17,6 +18,17 @@ import java.util.Locale;
 public class ConditionalPostCommandDefinitionDeserializer
     implements JsonDeserializer<ConditionalPostCommandDefinition>,
         JsonSerializer<ConditionalPostCommandDefinition> {
+
+  private final TemplateSyntax syntax;
+
+  public ConditionalPostCommandDefinitionDeserializer() {
+    this(TemplateSyntax.DEFAULT);
+  }
+
+  /** Conditions also accept answer references written with the configured template delimiters. */
+  public ConditionalPostCommandDefinitionDeserializer(TemplateSyntax syntax) {
+    this.syntax = syntax != null ? syntax : TemplateSyntax.DEFAULT;
+  }
 
   @Override
   public ConditionalPostCommandDefinition deserialize(
@@ -44,7 +56,10 @@ public class ConditionalPostCommandDefinitionDeserializer
     }
     String conditionStr = obj.get("condition").getAsString();
     Condition compiledCondition =
-        ConditionCompiler.compile(conditionStr, ConditionCompileOptions.forPreset());
+        ConditionCompiler.compile(
+            conditionStr,
+            ConditionCompileOptions.forPreset()
+                .withAnswerRefDelimiters(syntax.open(), syntax.close()));
 
     if (!obj.has("execution_policy") || obj.get("execution_policy").isJsonNull()) {
       throw new IllegalArgumentException(

@@ -40,7 +40,10 @@ import java.util.Objects;
       comments = {"Permission Attachment Config"}),
   @SectionComment(
       path = "Permission-Attachment.Permissions",
-      comments = {"Permissions to temporarily attach to the player."})
+      comments = {"Permissions to temporarily attach to the player."}),
+  @SectionComment(
+      path = "Permission-Attachment.Permissions.GAMEMODE",
+      comments = {"Usage - /playerdelegate <player> GAMEMODE <command>"})
 })
 public record CommandPrompterConfig(
     YamlDocument rawConfig,
@@ -91,7 +94,7 @@ public record CommandPrompterConfig(
         @NodeName("Show-Complete-Command")
         @NodeDefault("true")
         @NodeComment({
-          "Should CommandPrompter send the completed command to the player before dispatching it?"
+          "Should CommandPrompter send the completed command to the player after it runs?"
         })
         boolean showCompleted,
     @ConfigNode
@@ -107,7 +110,8 @@ public record CommandPrompterConfig(
           "This will determine if a part of a command is a prompt.",
           "",
           "ONLY CHANGE THE FIRST AND LAST. The opening and closing delimiters",
-          "must each be a single character (e.g. (.*?), {.*?}, or [.*?]).",
+          "must each be a single character (e.g. [.*?]) and must not overlap",
+          "Syntax.Template.Open/Close, which default to { and }.",
           "Changes take effect on /commandprompter reload."
         })
         String argumentRegex,
@@ -179,14 +183,6 @@ public record CommandPrompterConfig(
         })
         int permissionAttachmentTicks,
     @ConfigNode
-        @NodeName("Permission-Attachment.Permissions.GAMEMODE")
-        @NodeDefault(
-            "bukkit.command.gamemode, "
-                + "essentials.gamemode.survival,"
-                + "essentials.gamemode.creative")
-        @NodeComment({"Usage - /playerdelegate <player> GAMEMODE <command>"})
-        List<String> attachmentPermissions,
-    @ConfigNode
         @NodeName("Locale")
         @NodeDefault("en_US")
         @NodeComment({
@@ -229,6 +225,7 @@ public record CommandPrompterConfig(
 
     String effectivePromptOpen = syntaxPromptOpen;
     String effectivePromptClose = syntaxPromptClose;
+    boolean derivedFromArgumentRegex = false;
 
     if (argumentRegex != null && !argumentRegex.isBlank() && !argumentRegex.equals("<.*?>")) {
       if ("<".equals(syntaxPromptOpen) && ">".equals(syntaxPromptClose)) {
@@ -236,18 +233,35 @@ public record CommandPrompterConfig(
           var derived = ParserConfig.fromArgumentRegex(argumentRegex);
           effectivePromptOpen = derived.opening();
           effectivePromptClose = derived.closing();
+          derivedFromArgumentRegex = true;
         } catch (IllegalArgumentException ignored) {
         }
       }
     }
 
-    SyntaxValidator.validateCrossSyntax(
-        effectivePromptOpen,
-        effectivePromptClose,
-        syntaxTemplateOpen,
-        syntaxTemplateClose,
-        syntaxTransformSeparator,
-        syntaxTemplateEscape);
+    try {
+      SyntaxValidator.validateCrossSyntax(
+          effectivePromptOpen,
+          effectivePromptClose,
+          syntaxTemplateOpen,
+          syntaxTemplateClose,
+          syntaxTransformSeparator,
+          syntaxTemplateEscape);
+    } catch (IllegalArgumentException e) {
+      if (!derivedFromArgumentRegex) throw e;
+      // The admin never wrote Syntax.Prompt; say where the prompt delimiters came from.
+      throw new IllegalArgumentException(
+          "Argument-Regex '"
+              + argumentRegex
+              + "' sets the prompt delimiters to '"
+              + effectivePromptOpen
+              + "' and '"
+              + effectivePromptClose
+              + "', which conflict with Syntax.Template. Choose other delimiters, or change"
+              + " Syntax.Template.Open/Close. "
+              + e.getMessage(),
+          e);
+    }
   }
 
   /**
@@ -321,7 +335,7 @@ public record CommandPrompterConfig(
     if (configKeys == null || configKeys.isEmpty()) return new String[0];
     var keyExist = configKeys.contains(key);
     return keyExist
-        ? rawConfig.getList("Permission-Attachment.Permissions." + key).stream()
+        ? rawConfig.getList(YamlDocument.path("Permission-Attachment", "Permissions", key)).stream()
             .map(Object::toString)
             .toArray(String[]::new)
         : new String[0];

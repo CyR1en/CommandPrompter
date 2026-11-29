@@ -93,7 +93,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "ecoitem", customFactory);
 
     Player player = createPlayer("CustomUser");
-    screenManager.startSession(player, "/cmd <ecoitem:Pick weapon -glow -rarity:legendary -ds>");
+    screenManager.startSession(player, "cmd <ecoitem:Pick weapon -glow -rarity:legendary -ds>");
 
     FakePlayerExecutor executor = getExecutor(player);
     assertEquals(1, executor.queueSize(), "Adapter open task should be queued on player executor");
@@ -121,7 +121,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "nullscreen", nullFactory);
 
     var player = createPlayer("NullScreenUser");
-    screenManager.startSession(player, "/give diamonds <nullscreen:Choose>");
+    screenManager.startSession(player, "give diamonds <nullscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -142,7 +142,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "throwscreen", throwingFactory);
 
     Player player = createPlayer("ThrowUser");
-    screenManager.startSession(player, "/give diamonds <throwscreen:Choose>");
+    screenManager.startSession(player, "give diamonds <throwscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -161,7 +161,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "brokenscreen", (p, ctx) -> brokenScreen);
 
     Player player = createPlayer("BrokenOpenUser");
-    screenManager.startSession(player, "/cmd <brokenscreen:Choose>");
+    screenManager.startSession(player, "cmd <brokenscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -177,7 +177,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "asyncscreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("AsyncUser");
-    screenManager.startSession(player, "/cmd <asyncscreen:Choose>");
+    screenManager.startSession(player, "cmd <asyncscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll(); // open screen
@@ -212,7 +212,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "stalescreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("StaleUser");
-    screenManager.startSession(player, "/cmd <stalescreen:Choose>");
+    screenManager.startSession(player, "cmd <stalescreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -236,7 +236,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "dupscreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("DupUser");
-    screenManager.startSession(player, "/cmd <dupscreen:Choose>");
+    screenManager.startSession(player, "cmd <dupscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -283,7 +283,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
 
     Player player = createPlayer("ValidationUser");
     // -int enforces integer validation
-    screenManager.startSession(player, "/cmd <valscreen:Enter number -int>");
+    screenManager.startSession(player, "cmd <valscreen:Enter number -int>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -318,6 +318,51 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "A provider that answers from open() with a rejected value is cancelled, not recursed")
+  void testSelfAnsweringProviderWithRejectedAnswerIsBounded() {
+    var opens = new java.util.concurrent.atomic.AtomicInteger();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "autoscreen",
+        (p, ctx) ->
+            new dev.cyr1en.promptui.InputScreen() {
+              private java.util.function.Consumer<ScreenResult> callback;
+
+              @Override
+              public void open() {
+                opens.incrementAndGet();
+                // Auto-selects its only option, which the -int prompt rejects.
+                callback.accept(ScreenResult.answer("diamond_sword"));
+              }
+
+              @Override
+              public void close() {}
+
+              @Override
+              public boolean isOpen() {
+                return true;
+              }
+
+              @Override
+              public void onResult(java.util.function.Consumer<ScreenResult> callback) {
+                this.callback = callback;
+              }
+            });
+    var inlineManager =
+        new ScreenManager(
+            plugin, engine, factory, scheduler, null, p -> (task, retired) -> task.run());
+    Player player = createPlayer("AutoUser");
+
+    assertDoesNotThrow(
+        () -> inlineManager.startSession(player, "give <autoscreen:How many? -int>"));
+
+    assertEquals(ScreenManager.MAX_CONSECUTIVE_REJECTED_ANSWERS + 1, opens.get());
+    assertFalse(engine.hasActiveSession(player), "the session must not be left stuck");
+    assertFalse(inlineManager.hasActiveScreen(player));
+  }
+
+  @Test
   @DisplayName("API-09/10: Normal completion and cancellation unlinks the reverse index")
   void testNormalCompletionAndCancelUnlinksReverseIndex() {
     MockCustomInputScreen mockScreen = new MockCustomInputScreen();
@@ -327,7 +372,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     long providerId = regHandle.providerId();
 
     Player player = createPlayer("ReverseUser");
-    screenManager.startSession(player, "/cmd <reversescreen:Prompt>");
+    screenManager.startSession(player, "cmd <reversescreen:Prompt>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();

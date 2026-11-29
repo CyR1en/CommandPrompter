@@ -34,7 +34,10 @@ public abstract class Gui {
   private static final Set<Gui> ACTIVE_GUIS = ConcurrentHashMap.newKeySet();
 
   /** The singleton event listener, created lazily on first Gui construction. */
-  private static GuiListener listener;
+  private static volatile GuiListener listener;
+
+  /** Guards listener creation; on Folia the first GUIs can be built on several region threads. */
+  private static final Object LISTENER_LOCK = new Object();
 
   protected final JavaPlugin plugin;
   protected Inventory inventory;
@@ -58,7 +61,11 @@ public abstract class Gui {
     this.plugin = plugin;
     this.inventory = inventory;
     if (listener == null) {
-      listener = new GuiListener(plugin);
+      synchronized (LISTENER_LOCK) {
+        if (listener == null) {
+          listener = new GuiListener(plugin);
+        }
+      }
     }
   }
 
@@ -362,6 +369,23 @@ public abstract class Gui {
         GUI_INVENTORIES.entrySet().removeIf(entry -> entry.getValue() == gui);
         ACTIVE_GUIS.remove(gui);
       }
+    }
+  }
+
+  /**
+   * Closes every open GUI and forgets the event listener. The owning plugin calls this from {@code
+   * onDisable}: Bukkit unregisters the listener right after that, and a GUI still open without it
+   * no longer cancels clicks. A GUI built afterwards registers a fresh listener.
+   */
+  @SuppressWarnings("PMD.AssignmentToNonFinalStatic")
+  public static void closeAllGuis() {
+    GuiListener current;
+    synchronized (LISTENER_LOCK) {
+      current = listener;
+      listener = null;
+    }
+    if (current != null) {
+      current.closeAll();
     }
   }
 

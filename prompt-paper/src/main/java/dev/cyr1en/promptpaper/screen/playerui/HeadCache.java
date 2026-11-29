@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.HookContainer;
 import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
 import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
@@ -9,6 +10,7 @@ import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IllegalFormatException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -44,10 +47,12 @@ public class HeadCache implements Listener {
 
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
-  private final int maxCacheSize;
   private final NamespacedKey ownerKey;
   // Compound operations hold the map's own lock (synchronized (cache)).
   private final Map<UUID, CachedHead> cache;
+  // The config the cached heads were built with; guarded by the cache lock. A reload publishes a
+  // new PromptConfig, and heads built with the old name format or model data are dropped.
+  private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
 
   /**
@@ -56,17 +61,34 @@ public class HeadCache implements Listener {
    */
   private record CachedHead(ItemStack item, String textures) {}
 
+  /**
+   * Keys of the filters the optional hooks register (WorldGuard, LuckPerms, Towny, HuskTowns). They
+   * stay reserved when the hook is absent, so such a key is never re-read as built-in filters (the
+   * {@code w} of {@code wgrm...;} as the world filter, an {@code s} in a region name as the self
+   * filter). An unavailable hook key matches nobody rather than everyone.
+   */
+  private static final List<Pattern> HOOK_FILTER_KEYS =
+      List.of(
+          Pattern.compile("wgrm[^;\\s]+;"),
+          Pattern.compile("wgro[^;\\s]+;"),
+          Pattern.compile("wgr"),
+          Pattern.compile("lpg[^;\\s]+;"),
+          Pattern.compile("lpo"),
+          Pattern.compile("tt"),
+          Pattern.compile("tn"),
+          Pattern.compile("ht"));
+
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
     this.scheduler = scheduler;
-    this.maxCacheSize = plugin.getConfigLoader().getPromptConfig().cacheSize();
+    this.cachedWith = plugin.getConfigLoader().getPromptConfig();
     this.ownerKey = new NamespacedKey(plugin, "head_owner");
     this.cache =
         Collections.synchronizedMap(
             new LinkedHashMap<UUID, CachedHead>(16, 0.75f, true) {
               @Override
               protected boolean removeEldestEntry(Map.Entry<UUID, CachedHead> eldest) {
-                int max = maxCacheSize;
+                int max = cachedWith.cacheSize();
                 return max > 0 && size() > max;
               }
             });
@@ -103,6 +125,10 @@ public class HeadCache implements Listener {
    * integration keys (e.g. {@code wgrm...;}). Each matched token is reconstructed via {@link
    * CacheFilter#reConstruct(String)} on the exact matched substring so hooks can extract their
    * parameters.
+   *
+   * <p>A key reserved by an optional hook whose filter is not registered (the hook's plugin is
+   * absent) is consumed as one token and becomes a filter that matches nobody, with a warning, so
+   * the picker is empty instead of restricted by unrelated built-in filters.
    *
    * <p>If no filter matches at a cursor position, the entire unrecognized span is skipped
    * (advancing until a position matches or the input ends), one debug line is logged with the
@@ -151,7 +177,41 @@ public class HeadCache implements Listener {
         best = new TokenMatch(filter, matcher.end());
       }
     }
+    // A registered filter wins over a reserved key of the same length.
+    for (Pattern reserved : HOOK_FILTER_KEYS) {
+      var matcher = reserved.matcher(key);
+      matcher.region(pos, key.length());
+      if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
+        best = new TokenMatch(new UnavailableHookFilter(reserved, plugin), matcher.end());
+      }
+    }
     return best;
+  }
+
+  /** Stands in for a hook filter whose plugin is absent: it matches no player. */
+  private static final class UnavailableHookFilter extends CacheFilter {
+    private final CommandPrompter plugin;
+
+    UnavailableHookFilter(Pattern key, CommandPrompter plugin) {
+      super(key, "UnavailableHook");
+      this.plugin = plugin;
+    }
+
+    @Override
+    public CacheFilter reConstruct(String promptKey) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "PlayerUI filter '"
+                  + promptKey
+                  + "' needs a plugin that is not installed or not hooked; it matches no players");
+      return this;
+    }
+
+    @Override
+    public List<Player> filter(Player relativePlayer) {
+      return List.of();
+    }
   }
 
   /**
@@ -167,6 +227,7 @@ public class HeadCache implements Listener {
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
@@ -175,6 +236,14 @@ public class HeadCache implements Listener {
       // Not cached: the player is not online, so there is nothing to show and no entry to clean up.
       return head != null ? Optional.of(head.item()) : Optional.empty();
     }
+  }
+
+  /** Clears the cache when a reload has published a new config. Call with the cache lock held. */
+  private void dropHeadsFromOldConfig() {
+    var current = plugin.getConfigLoader().getPromptConfig();
+    if (current == cachedWith) return;
+    cachedWith = current;
+    cache.clear();
   }
 
   /**
@@ -219,13 +288,26 @@ public class HeadCache implements Listener {
       var promptConfig = plugin.getConfigLoader().getPromptConfig();
       var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
-      meta.displayName(ComponentUtil.mini("<!italic>" + format.formatted(player.getName())));
+      meta.displayName(ComponentUtil.mini("<!italic>" + formatName(format, player.getName())));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures);
+  }
+
+  /**
+   * Applies a {@code %s} name format such as {@code PlayerUI.Skull-Name-Format}. These are not
+   * validated when the config loads, so a stray {@code %} (as in {@code "&7[100%]"}) must not throw
+   * and break every picker and join: an invalid format only has its {@code %s} replaced.
+   */
+  static String formatName(String format, String name) {
+    try {
+      return format.formatted(name);
+    } catch (IllegalFormatException e) {
+      return format.replace("%s", name);
+    }
   }
 
   /**
@@ -261,6 +343,7 @@ public class HeadCache implements Listener {
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       entries = cache.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
     }
     return entries.stream()

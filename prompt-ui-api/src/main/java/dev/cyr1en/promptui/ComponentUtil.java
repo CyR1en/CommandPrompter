@@ -134,7 +134,8 @@ public final class ComponentUtil {
   /**
    * Rewrites {@code &}-prefixed legacy codes to MiniMessage tags in-place. Handles single codes
    * ({@code &6}), 6-digit hex ({@code &#RRGGBB}), and spelled-out hex ({@code &x&R&G&B...}).
-   * Non-code characters and existing MiniMessage tags pass through.
+   * Non-code characters and existing MiniMessage tags pass through; an {@code &} inside a tag, such
+   * as the query string of a {@code <click:open_url:'...'>} argument, is left alone.
    */
   private static String convertLegacyInline(String input) {
     if (input.indexOf('&') < 0) return input;
@@ -143,6 +144,20 @@ public final class ComponentUtil {
     int n = input.length();
     while (i < n) {
       char c = input.charAt(i);
+      if (c == '\\' && i + 1 < n && (input.charAt(i + 1) == '<' || input.charAt(i + 1) == '\\')) {
+        // An escaped '<' or '\' is literal text, never the start of a tag.
+        out.append(c).append(input.charAt(i + 1));
+        i += 2;
+        continue;
+      }
+      if (c == '<') {
+        int end = tagEnd(input, i);
+        if (end > 0) {
+          out.append(input, i, end + 1);
+          i = end + 1;
+          continue;
+        }
+      }
       if (c != '&' || i + 1 >= n) {
         out.append(c);
         i++;
@@ -168,7 +183,8 @@ public final class ComponentUtil {
           && input.charAt(i + 4) == '&'
           && input.charAt(i + 6) == '&'
           && input.charAt(i + 8) == '&'
-          && input.charAt(i + 10) == '&') {
+          && input.charAt(i + 10) == '&'
+          && input.charAt(i + 12) == '&') {
         String hex =
             String.valueOf(input.charAt(i + 3))
                 + input.charAt(i + 5)
@@ -196,5 +212,27 @@ public final class ComponentUtil {
       i++;
     }
     return out.toString();
+  }
+
+  /**
+   * Returns the index of the {@code >} that closes the tag opened at {@code start}, skipping quoted
+   * arguments and the escapes inside them, or {@code -1} when the {@code <} opens no tag.
+   */
+  private static int tagEnd(String input, int start) {
+    char quote = 0;
+    for (int j = start + 1; j < input.length(); j++) {
+      char c = input.charAt(j);
+      if (quote != 0) {
+        if (c == '\\' && j + 1 < input.length()) j++;
+        else if (c == quote) quote = 0;
+      } else if (c == '\'' || c == '"') {
+        quote = c;
+      } else if (c == '>') {
+        return j;
+      } else if (c == '<') {
+        return -1;
+      }
+    }
+    return -1;
   }
 }

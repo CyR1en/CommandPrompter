@@ -24,8 +24,9 @@ dependencies {
     // Project reference when building as part of the CommandPrompter multi-module project:
     compileOnly(project(":prompt-ui-api"))
 
-    // External repository example (when published to a repository):
-    // compileOnly("dev.cyr1en.commandprompter:prompt-ui-api:<version>")
+    // External repository example (when published to a repository). The build publishes to
+    // maven("https://repo.cyr1en.dev/snapshots") under the group "dev.cyr1en":
+    // compileOnly("dev.cyr1en:prompt-ui-api:<version>")
 }
 ```
 
@@ -43,18 +44,27 @@ dependencies {
     // Project reference when building as part of the CommandPrompter multi-module project:
     compileOnly project(':prompt-ui-api')
 
-    // External repository example (when published to a repository):
-    // compileOnly 'dev.cyr1en.commandprompter:prompt-ui-api:<version>'
+    // External repository example (when published to a repository). The build publishes to
+    // maven 'https://repo.cyr1en.dev/snapshots' under the group 'dev.cyr1en':
+    // compileOnly 'dev.cyr1en:prompt-ui-api:<version>'
 }
 ```
 
 ### Maven (`pom.xml`)
 
 ```xml
+<!-- The repository the build publishes to (when published) -->
+<repositories>
+    <repository>
+        <id>cyr1en-snapshots</id>
+        <url>https://repo.cyr1en.dev/snapshots</url>
+    </repository>
+</repositories>
+
 <dependencies>
     <!-- Example dependency definition for prompt-ui-api -->
     <dependency>
-        <groupId>dev.cyr1en.commandprompter</groupId>
+        <groupId>dev.cyr1en</groupId>
         <artifactId>prompt-ui-api</artifactId>
         <version>${commandprompter.version}</version>
         <scope>provided</scope>
@@ -344,7 +354,7 @@ Provider onDisable()──► CommandPrompter detects PluginDisableEvent
 | **Factory Invocation** | Invoked synchronously on target player's entity scheduler. | Must remain non-blocking; do not execute synchronous network or database I/O. |
 | **Result Threading** | Result callbacks may be invoked from any thread context; CommandPrompter reschedules onto the player's scheduler. | Guard callbacks to deliver at most once per session. |
 | **Token Verification** | Stale callbacks from previous prompt steps or cancelled sessions are discarded. | Unregister listeners when UI closes. |
-| **Error Boundaries** | Exceptions in `createScreen` or `open()` are caught and safely abort the session with `CancelReason.ERROR`. | Handle internal UI initialization errors gracefully when possible. |
+| **Error Boundaries** | Exceptions in `createScreen` or `open()` are caught and safely abort the session with `CancelReason.ERROR`. | Handle internal UI initialization errors gracefully when possible. Catch exceptions in your own event handlers and report them through `onOpenFailure` or `ScreenResult.error()`; CommandPrompter does not see them. |
 | **Provider Teardown** | When provider plugin disables or explicitly unregisters, CommandPrompter detaches all registrations, unlinks active handles, cancels active sessions with `CancelReason.MANUAL`, and makes a best-effort `Player.closeInventory()` attempt for online players whose entity scheduler accepts work. It does NOT guarantee closure of Paper dialogs, signs, protocol UIs, arbitrary non-inventory UI, offline players, or retired schedulers. | **Important:** Providers own non-inventory/critical external cleanup and must NOT rely on `InputScreen.close()` during disable, as CommandPrompter avoids calling third-party plugin methods to prevent classloader errors. |
 
 ### Manual Unregistration
@@ -360,7 +370,8 @@ api.unregisterScreens(this);
 CommandPrompter enforces a strict **fail-closed** policy:
 - **Unregistered Keys**: If a command uses `<unknown:Text>` and no provider is registered for `unknown`, session creation is aborted and an administrative error is logged. The command will **never** silently fall back to chat.
 - **Malformed Flags**: Unbalanced quotes (`-desc:"unclosed`) or duplicate flags (`-rarity:rare -rarity:epic`) cause parse failure and session abort.
-- **Provider Exceptions**: Any uncaught exception thrown in `createScreen()`, `open()`, or during event handling is caught by CommandPrompter's error boundary, safely cancelling the session with `CancelReason.ERROR` without crashing the server.
+- **Provider Exceptions**: An uncaught exception thrown from `createScreen()`, `open()`, `onResult()` or `onOpenFailure()` is caught by CommandPrompter's error boundary, safely cancelling the session with `CancelReason.ERROR` without crashing the server. An exception from `close()` is ignored, and one from `isOpen()` counts as not open.
+- **Provider Event Handlers**: CommandPrompter cannot see exceptions thrown by your own Bukkit listeners or scheduled tasks; Bukkit logs them and the session stays open until the prompt times out or is cancelled. Wrap that code yourself and report the failure by calling the `onOpenFailure` callback, or the result callback with `ScreenResult.error()`.
 
 ---
 

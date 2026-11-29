@@ -150,7 +150,13 @@ public class ItemPromptScreen implements InputScreen, Listener {
     if (mode == ItemScreenMode.HAND) {
       int heldSlot = player.getInventory().getHeldItemSlot();
       this.capturedHandSlot = heldSlot;
-      this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
+      try {
+        // An oversized or unserializable held item fails the open like any other open error.
+        this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
+      } catch (Throwable t) {
+        failOpen(t);
+        return;
+      }
       if (capturedHandSnapshot.isEmpty()) {
         this.open = false;
         this.programmaticClose = true;
@@ -168,19 +174,24 @@ public class ItemPromptScreen implements InputScreen, Listener {
     try {
       openInventorySync();
     } catch (Throwable t) {
-      this.open = false;
-      this.programmaticClose = true;
-      unregisterListener();
-      Consumer<Throwable> failCb = this.openFailureCallback;
-      this.openFailureCallback = null;
-      this.callback = null;
-      if (failCb != null) {
-        failCb.accept(t);
-      } else if (t instanceof RuntimeException re) {
-        throw re;
-      } else {
-        throw new RuntimeException(t);
-      }
+      failOpen(t);
+    }
+  }
+
+  /** Resets the screen after a failed open and reports {@code t} through the failure callback. */
+  private void failOpen(Throwable t) {
+    this.open = false;
+    this.programmaticClose = true;
+    unregisterListener();
+    Consumer<Throwable> failCb = this.openFailureCallback;
+    this.openFailureCallback = null;
+    this.callback = null;
+    if (failCb != null) {
+      failCb.accept(t);
+    } else if (t instanceof RuntimeException re) {
+      throw re;
+    } else {
+      throw new RuntimeException(t);
     }
   }
 
@@ -202,7 +213,11 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     populateInventory();
 
-    player.openInventory(inventory);
+    // Paper returns null when another plugin cancels InventoryOpenEvent or the player cannot view
+    // the inventory. Treat it as an open failure so the prompt does not wait unseen until timeout.
+    if (player.openInventory(inventory) == null) {
+      throw new IllegalStateException("Inventory opening was cancelled");
+    }
   }
 
   private void populateInventory() {
@@ -267,10 +282,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
         inventory.setItem(ItemScreenLayout.CANCEL_SLOT, ItemScreenLayout.cancelItem());
       }
       case HAND -> {
-        int heldSlot = player.getInventory().getHeldItemSlot();
-        this.capturedHandSlot = heldSlot;
-        this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
-
+        // open() captured the held item.
         for (int i = 0; i < ItemScreenLayout.HAND_SIZE; i++) {
           if (i == ItemScreenLayout.HAND_ITEM_SLOT) {
             if (!capturedHandSnapshot.isEmpty()) {

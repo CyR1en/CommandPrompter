@@ -206,13 +206,13 @@ public final class ConfirmationGrammar {
         continue;
       }
 
-      if (trimmed.startsWith("-mode")) {
+      if (isFlagNamed(trimmed, "-mode")) {
         processModeFlag(trimmed, state);
-      } else if (trimmed.startsWith("-value")) {
+      } else if (isFlagNamed(trimmed, "-value")) {
         processValueFlag(trimmed, state);
-      } else if (trimmed.startsWith("-sound")) {
+      } else if (isFlagNamed(trimmed, "-sound")) {
         processSoundFlag(trimmed, state);
-      } else if (trimmed.startsWith("-timeout")) {
+      } else if (isFlagNamed(trimmed, "-timeout")) {
         processTimeoutFlag(trimmed);
       } else if (isOtherStandardFlag(trimmed)) {
         // Strip other standard flags from display text
@@ -222,6 +222,17 @@ public final class ConfirmationGrammar {
     }
 
     return remaining.toString();
+  }
+
+  /**
+   * Whether {@code token} is the flag {@code name}, possibly followed by a value. Words that merely
+   * start with a flag name, such as {@code -moderator} or {@code -values}, are prompt text.
+   */
+  private static boolean isFlagNamed(String token, String name) {
+    if (!token.startsWith(name)) return false;
+    if (token.length() == name.length()) return true;
+    char next = token.charAt(name.length());
+    return !Character.isLetterOrDigit(next) && next != '_';
   }
 
   private static void processModeFlag(String token, ParserState state) {

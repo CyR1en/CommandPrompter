@@ -31,8 +31,16 @@ class ConfigValidationTest extends MockBukkitTest {
 
   @Test
   void allConfiguredValidatorRegexesAreCompiledDuringConstruction() {
-    var data = new PromptConfigTestData();
-    assertThrows(IllegalArgumentException.class, () -> data.copy(Map.of("intSampleRegex", "[")));
+    var rawConfig = org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class);
+    org.mockito.Mockito.when(rawConfig.getKeys("Input-Validation"))
+        .thenReturn(Set.of("Integer-Sample"));
+    org.mockito.Mockito.when(rawConfig.getKeys("Input-Validation.Integer-Sample"))
+        .thenReturn(Set.of("Alias", "Regex"));
+    org.mockito.Mockito.when(rawConfig.getString("Input-Validation.Integer-Sample.Regex"))
+        .thenReturn("[");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PromptConfigTestData().copy(Map.of("rawConfig", rawConfig)));
   }
 
   @Test
@@ -155,12 +163,6 @@ class ConfigValidationTest extends MockBukkitTest {
               "LOWEST",
               "bottom",
               "OAK_SIGN",
-              "is",
-              "^\\d+",
-              "bad int",
-              "ss",
-              "[A-Za-z ]+",
-              "bad string",
               "Prompt",
               "Confirm",
               "Confirm tooltip",

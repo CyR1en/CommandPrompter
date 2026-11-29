@@ -4,9 +4,17 @@ import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 
-/** Minimal Folia entity-scheduler implementation for MockBukkit tests. */
+/**
+ * Minimal Folia entity-scheduler implementation for MockBukkit tests.
+ *
+ * <p>Like Paper's {@code FoliaEntityScheduler}, {@code run}, {@code runDelayed} and {@code
+ * runAtFixedRate} refuse a task from a disabled plugin. Paper clears {@code isEnabled} before it
+ * calls {@code onDisable}, so a test that disables the plugin must stub {@code isEnabled()} to
+ * false first to see what a real server does.
+ */
 public final class MockEntityScheduler implements EntityScheduler {
 
   @Override
@@ -21,6 +29,7 @@ public final class MockEntityScheduler implements EntityScheduler {
 
   @Override
   public ScheduledTask run(Plugin plugin, Consumer<ScheduledTask> task, Runnable retired) {
+    requireEnabled(plugin);
     var scheduled = new MockScheduledTask(plugin);
     scheduled.state = ScheduledTask.ExecutionState.RUNNING;
     task.accept(scheduled);
@@ -31,6 +40,7 @@ public final class MockEntityScheduler implements EntityScheduler {
   @Override
   public ScheduledTask runDelayed(
       Plugin plugin, Consumer<ScheduledTask> task, Runnable retired, long delay) {
+    requireEnabled(plugin);
     var scheduled = new MockScheduledTask(plugin);
     scheduled.taskId =
         Bukkit.getScheduler()
@@ -53,6 +63,7 @@ public final class MockEntityScheduler implements EntityScheduler {
       Runnable retired,
       long initialDelay,
       long period) {
+    requireEnabled(plugin);
     var scheduled = new MockScheduledTask(plugin);
     scheduled.taskId =
         Bukkit.getScheduler()
@@ -68,6 +79,12 @@ public final class MockEntityScheduler implements EntityScheduler {
                 initialDelay,
                 period);
     return scheduled;
+  }
+
+  private static void requireEnabled(Plugin plugin) {
+    if (!plugin.isEnabled()) {
+      throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+    }
   }
 
   private static final class MockScheduledTask implements ScheduledTask {

@@ -2,6 +2,7 @@ package dev.cyr1en.promptcore.logic.transform;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class MathTransformerTest {
@@ -24,6 +25,20 @@ class MathTransformerTest {
     assertEquals("0", result.value());
     assertEquals(1, result.notices().size());
     assertEquals(TransformNotice.DIVISION_BY_ZERO_SUBSTITUTED, result.notices().get(0));
+  }
+
+  @Test
+  void legacyDivisionByZero_continuesWithRemainingOperations() {
+    SingleTransformResult result = MathTransformer.parse("/0 +5").transform("12", MathMode.LEGACY);
+
+    assertTrue(result.isSuccess());
+    assertEquals("5.00", result.value());
+    assertEquals(List.of(TransformNotice.DIVISION_BY_ZERO_SUBSTITUTED), result.notices());
+
+    SingleTransformResult twice =
+        MathTransformer.parse("+1 /0 *3 /0").transform("12", MathMode.LEGACY);
+    assertEquals("0", twice.value());
+    assertEquals(2, twice.notices().size());
   }
 
   @Test

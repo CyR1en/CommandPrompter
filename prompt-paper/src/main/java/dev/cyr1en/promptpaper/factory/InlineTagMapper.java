@@ -30,8 +30,11 @@ import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -45,6 +48,15 @@ public final class InlineTagMapper {
 
   /** Prefix used for transient ids assigned to inline prompts. */
   public static final String INLINE_ID_PREFIX = "inline-";
+
+  /**
+   * Flag-name prefixes the confirmation grammar acts on. Grammar flags match by prefix, so a
+   * misspelled {@code -modes:gui} is rejected exactly as it is on a {@code c:} tag.
+   */
+  private static final List<String> CONFIRMATION_FLAG_PREFIXES = List.of("mode", "value", "sound");
+
+  /** Flag-name prefixes the item grammar acts on. */
+  private static final List<String> ITEM_FLAG_PREFIXES = List.of("source", "out", "cat", "sound");
 
   private InlineTagMapper() {}
 
@@ -102,7 +114,7 @@ public final class InlineTagMapper {
     var behavior = PromptBehavior.fromTag(tag);
     var text = tag.displayText() == null ? "" : tag.displayText();
     var sanitize = tag.sanitize();
-    var title = resolveTitle(tag);
+    var title = resolveTitle(tag, text);
     var screenType = resolveScreenType(tag, mappings);
     if (tag.isCompound()) {
       for (var row : tag.subTags()) resolveScreenType(row, mappings);
@@ -124,9 +136,9 @@ public final class InlineTagMapper {
       case PLAYER ->
           new PlayerUiPrompt(
               "player_ui", id, text, tag.filter(), null, null, null, sanitize, title, behavior);
-      case DIALOG -> toDialogPrompt(tag, id, sanitize, title, dialogDefaults);
-      case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, title);
-      case ITEM -> toItemPrompt(tag, id, sanitize, title);
+      case DIALOG -> toDialogPrompt(tag, id, sanitize, dialogDefaults);
+      case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize);
+      case ITEM -> toItemPrompt(tag, id, sanitize);
     };
   }
 
@@ -146,18 +158,19 @@ public final class InlineTagMapper {
    * Resolves the title-wrapper config for an inline tag.
    *
    * <p>If the tag has no {@code -t} flag, returns {@code null}. If the flag is the standalone
-   * {@code -t} (no parameters), the prompt's display text supplies the main title.
+   * {@code -t} (no parameters), {@code promptText} supplies the main title.
    *
    * @param tag the parsed inline tag
-   * @return a resolved {@link TitleConfig} with a non-empty {@code main}, or {@code null}
+   * @param promptText the text the screen shows as its prompt: the grammar's prompt text for
+   *     confirmation and item tags, never their raw button and flag source
+   * @return a resolved {@link TitleConfig}, or {@code null}
    */
-  private static TitleConfig resolveTitle(PromptTag tag) {
+  private static TitleConfig resolveTitle(PromptTag tag, String promptText) {
     var raw = tag.title();
     if (raw == null) return null;
     if (raw.main().isEmpty()) {
-      // Standalone -t flag: inject the prompt's display text as the main title.
-      var displayText = tag.displayText() == null ? "" : tag.displayText();
-      return new TitleConfig(displayText, raw.sub(), raw.ticks());
+      // Standalone -t flag: inject the prompt's text as the main title.
+      return new TitleConfig(promptText == null ? "" : promptText, raw.sub(), raw.ticks());
     }
     return raw;
   }
@@ -174,7 +187,7 @@ public final class InlineTagMapper {
 
   /** Maps layout rows, input constraints, and tab completion to their JSON fields. */
   private static DialogPrompt toDialogPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig, DialogConfig defaults) {
+      PromptTag tag, String id, boolean sanitize, DialogConfig defaults) {
     var sourceRows = tag.isCompound() ? tag.subTags() : List.of(tag);
     var rows = new ArrayList<DialogRow>();
     var body = new ArrayList<DialogBodyConfig>();
@@ -258,13 +271,16 @@ public final class InlineTagMapper {
         new DialogBaseConfig(body, rows),
         dialogType,
         sanitize,
-        titleConfig,
+        // A compound tag has no display text of its own; its dialog title is the prompt text.
+        resolveTitle(tag, tag.isCompound() ? dialogTitle : tag.displayText()),
         PromptBehavior.fromTag(tag));
   }
 
   private static ConfirmationPrompt toConfirmationPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig) {
-    var syntax = ConfirmationGrammar.parse(tag.grammarSource());
+      PromptTag tag, String id, boolean sanitize) {
+    var grammarFlags = takeGrammarFlags(tag, CONFIRMATION_FLAG_PREFIXES);
+    var syntax = ConfirmationGrammar.parse(withFlags(tag.grammarSource(), grammarFlags));
+    tag = withoutFlags(tag, grammarFlags.keySet());
     return new ConfirmationPrompt(
         "confirmation",
         id,
@@ -276,14 +292,15 @@ public final class InlineTagMapper {
         syntax.valueMode(),
         syntax.soundKey(),
         sanitize,
-        titleConfig,
+        resolveTitle(tag, syntax.promptText()),
         tag.timeout(),
         PromptBehavior.fromTag(tag));
   }
 
-  private static ItemPrompt toItemPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig) {
-    var syntax = ItemGrammar.parse(tag.grammarSource());
+  private static ItemPrompt toItemPrompt(PromptTag tag, String id, boolean sanitize) {
+    var grammarFlags = takeGrammarFlags(tag, ITEM_FLAG_PREFIXES);
+    var syntax = ItemGrammar.parse(withFlags(tag.grammarSource(), grammarFlags));
+    tag = withoutFlags(tag, grammarFlags.keySet());
     return new ItemPrompt(
         "item",
         id,
@@ -293,8 +310,65 @@ public final class InlineTagMapper {
         syntax.category(),
         syntax.soundKey(),
         sanitize,
-        titleConfig,
+        resolveTitle(tag, syntax.promptText()),
         tag.timeout(),
         PromptBehavior.fromTag(tag));
+  }
+
+  /**
+   * Returns the trailing grammar flags the parser extracted as custom flags. The parser only knows
+   * the built-in keys, so on a {@code screen-mappings} alias such as {@code approve: CONFIRMATION}
+   * it moves {@code -value}, {@code -mode:gui} and the like out of {@link
+   * PromptTag#grammarSource()} into {@link PromptTag#flags()}. Built-in keys never carry them
+   * there.
+   */
+  private static Map<String, String> takeGrammarFlags(PromptTag tag, List<String> prefixes) {
+    var taken = new LinkedHashMap<String, String>();
+    for (var flag : tag.flags().entrySet()) {
+      if (prefixes.stream().anyMatch(flag.getKey()::startsWith)) {
+        taken.put(flag.getKey(), flag.getValue());
+      }
+    }
+    return taken;
+  }
+
+  /** Appends {@code flags} to the grammar source as the trailing tokens they were written as. */
+  private static String withFlags(String grammarSource, Map<String, String> flags) {
+    var source = new StringBuilder(grammarSource == null ? "" : grammarSource);
+    var entries = new ArrayList<>(flags.entrySet());
+    // The parser extracts trailing flags right to left; restore the written order.
+    Collections.reverse(entries);
+    for (var flag : entries) {
+      var name = flag.getKey();
+      var value = flag.getValue();
+      if (value.isEmpty() || value.chars().anyMatch(c -> c == '"' || Character.isWhitespace(c))) {
+        throw new IllegalArgumentException("Malformed -" + name + " flag: " + value);
+      }
+      source.append(" -").append(name);
+      // A bare flag is extracted with the value "true"; -value is the only bare grammar flag.
+      if (!(name.equals("value") && value.equals("true"))) source.append(':').append(value);
+    }
+    return source.toString();
+  }
+
+  private static PromptTag withoutFlags(PromptTag tag, Set<String> names) {
+    if (names.isEmpty()) return tag;
+    var flags = new LinkedHashMap<>(tag.flags());
+    flags.keySet().removeAll(names);
+    return new PromptTag(
+        tag.rawTag(),
+        tag.key(),
+        tag.filter(),
+        tag.displayText(),
+        tag.sanitize(),
+        tag.validatorAlias(),
+        tag.type(),
+        tag.subTags(),
+        tag.preset(),
+        tag.title(),
+        tag.timeout(),
+        flags,
+        tag.breakIf(),
+        tag.grammarSource());
   }
 }

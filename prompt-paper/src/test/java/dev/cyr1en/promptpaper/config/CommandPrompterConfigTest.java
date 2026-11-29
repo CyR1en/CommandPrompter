@@ -44,7 +44,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of("bukkit.command.gamemode"),
             "en_US",
             false);
 
@@ -83,7 +82,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -123,7 +121,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -160,7 +157,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -195,7 +191,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -236,7 +231,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -273,7 +267,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
 
@@ -314,7 +307,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -345,7 +337,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -376,7 +367,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -407,7 +397,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -438,7 +427,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -469,7 +457,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
   }
@@ -503,7 +490,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
     assertEquals(1, cfg1.maxAnswerLength());
@@ -532,7 +518,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
     assertEquals(256, cfg256.maxAnswerLength());
@@ -561,7 +546,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
             List.of(),
             true,
             1,
-            List.of(),
             "en_US",
             false);
     assertEquals(1024, cfg1024.maxAnswerLength());
@@ -593,7 +577,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -623,7 +606,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
 
@@ -654,7 +636,6 @@ class CommandPrompterConfigTest extends MockBukkitTest {
                 List.of(),
                 true,
                 1,
-                List.of(),
                 "en_US",
                 false));
   }

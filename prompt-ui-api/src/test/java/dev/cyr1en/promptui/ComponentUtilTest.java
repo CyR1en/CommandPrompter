@@ -127,6 +127,41 @@ class ComponentUtilTest {
   }
 
   @Test
+  void miniLeavesAmpersandsInsideTagArgumentsAlone() {
+    var url = "https://x.io/?a=1&lang=en&ref=7";
+    var c = ComponentUtil.mini("<click:open_url:'" + url + "'>link</click> &6gold");
+    var click = findClickEvent(c);
+    assertNotNull(click, "expected a click event in the component tree");
+    assertEquals(url, clickValue(click));
+    Style style = findStyleWithColor(c);
+    assertNotNull(style, "&6 outside the tag should still be converted");
+    assertEquals(NamedTextColor.GOLD, style.color());
+
+    var cmd = ComponentUtil.mini("<click:run_command:/say a&lb>run</click>");
+    assertEquals("/say a&lb", clickValue(findClickEvent(cmd)));
+  }
+
+  @Test
+  void miniConvertsLegacyCodesAfterAnUnclosedOrEscapedBracket() {
+    var c = ComponentUtil.mini("I <3 you &6gold");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(c).color());
+    var escaped = ComponentUtil.mini("\\<not a tag &6gold>");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(escaped).color());
+  }
+
+  @Test
+  void miniRejectsSpelledOutHexWithoutTheLastAmpersand() {
+    var c = ComponentUtil.mini("&x&1&2&3&4&5Z6Hi");
+    assertTrue(
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(c)
+            .endsWith("Z6Hi"),
+        "a malformed &x sequence must not swallow the Z");
+    var valid = ComponentUtil.mini("&x&1&2&3&4&5&6Hi");
+    assertEquals(0x123456, findStyleWithColor(valid).color().value());
+  }
+
+  @Test
   void miniHandlesNull() {
     assertNull(ComponentUtil.mini(null));
   }
@@ -165,6 +200,19 @@ class ComponentUtilTest {
    * if none. Needed because MiniMessage may emit the color on a child component rather than the
    * root depending on the input shape.
    */
+  private static net.kyori.adventure.text.event.ClickEvent findClickEvent(Component root) {
+    if (root.clickEvent() != null) return root.clickEvent();
+    for (Component child : root.children()) {
+      var found = findClickEvent(child);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private static String clickValue(net.kyori.adventure.text.event.ClickEvent click) {
+    return ((net.kyori.adventure.text.event.ClickEvent.Payload.Text) click.payload()).value();
+  }
+
   private static Style findStyleWithColor(Component root) {
     if (root.style().color() != null) return root.style();
     for (Component child : root.children()) {

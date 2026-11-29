@@ -2,8 +2,14 @@ package dev.cyr1en.promptpaper.preset;
 
 import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
-import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
+import dev.cyr1en.promptcore.logic.transform.LiteralSegment;
+import dev.cyr1en.promptcore.logic.transform.TemplateSegment;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateSegment;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -77,8 +83,21 @@ public record TrustedPresetAction(
       throw new IllegalArgumentException(
           "Action command contains forbidden raw C0 control characters");
     }
-    CompiledTemplate compiled = TemplateCompiler.compile(commandSource, syntax);
-    return new TrustedPresetAction(compiled, executeAs, delayTicks);
+    // Compile exactly as dispatch does, so {input:N} and other action-template forms that run
+    // are also accepted at load; then keep the result as a core template for direct rendering.
+    var action =
+        ActionTemplateCompiler.compile(commandSource, syntax, ActionTrustLevel.TRUSTED_PRESET);
+    List<TemplateSegment> segments = new ArrayList<>();
+    for (ActionTemplateSegment segment : action.segments()) {
+      segments.add(
+          switch (segment) {
+            case ActionTemplateSegment.Literal literal -> new LiteralSegment(literal.text());
+            case ActionTemplateSegment.Reference reference -> reference.reference();
+            case ActionTemplateSegment.Papi papi -> new LiteralSegment("%" + papi.token() + "%");
+          });
+    }
+    return new TrustedPresetAction(
+        new CompiledTemplate(commandSource, segments), executeAs, delayTicks);
   }
 
   public static TrustedPresetAction of(String commandSource, ExecuteAs executeAs) {

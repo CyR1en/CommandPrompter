@@ -89,6 +89,23 @@ class StandaloneJarPatcherTest {
   }
 
   @Test
+  void patchedJarKeepsTheInputsPosixPermissions() throws Exception {
+    var patcher = new StandaloneJarPatcher(data);
+    Files.createDirectories(patcher.directory());
+    Path source = Path.of(System.getProperty("geyserStandaloneJar"));
+    Path original = Files.copy(source, patcher.directory().resolve("Geyser.jar"));
+    var view =
+        Files.getFileAttributeView(original, java.nio.file.attribute.PosixFileAttributeView.class);
+    org.junit.jupiter.api.Assumptions.assumeTrue(view != null, "POSIX permissions unsupported");
+    var permissions = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--");
+    view.setPermissions(permissions);
+
+    Path output = patcher.patch("Geyser.jar", assets());
+
+    assertEquals(permissions, Files.getPosixFilePermissions(output));
+  }
+
+  @Test
   void completionAndExecutionStayInsideCompat() throws Exception {
     var patcher = new StandaloneJarPatcher(data);
     Files.createDirectories(patcher.directory());

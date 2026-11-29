@@ -65,7 +65,9 @@ public class PaperImmediateActionDispatcher implements ImmediateActionDispatcher
       return;
     }
 
-    String commandToExecute = DispatchSanitizer.stripLeadingSlash(rawCommand);
+    // The typed or authored slash was removed where the command entered the plugin. A slash left
+    // here belongs to the label (WorldEdit's //set is the command "/set"), so it is kept.
+    String commandToExecute = rawCommand.strip();
 
     if (request.executeAs() == ExecuteAs.CONSOLE) {
       ActionProvenance provenance = request.provenance();
@@ -84,16 +86,31 @@ public class PaperImmediateActionDispatcher implements ImmediateActionDispatcher
 
       dispatchConsole(initiator, commandToExecute, request.canDispatch(), safeCallback);
     } else {
-      dispatchPlayer(initiator, player, commandToExecute, safeCallback);
+      // An inline post-command was typed by the player on the prompt command line, so it fires the
+      // command event like the primary command does; preset actions were not typed and do not.
+      boolean playerTyped =
+          request.provenance() != null
+              && request.provenance().trustLevel() == ActionTrustLevel.UNTRUSTED_INLINE;
+      dispatchPlayer(initiator, player, commandToExecute, playerTyped, safeCallback);
     }
   }
 
   private void dispatchPlayer(
-      PlayerExecutor initiator, Player player, String command, ActionDispatchCallback callback) {
+      PlayerExecutor initiator,
+      Player player,
+      String command,
+      boolean fireCommandEvent,
+      ActionDispatchCallback callback) {
     initiator.execute(
         () -> {
           try {
-            boolean ok = Bukkit.dispatchCommand(player, command);
+            String finalCommand =
+                fireCommandEvent ? CommandEventBridge.fire(player, command) : command;
+            if (finalCommand == null) {
+              callback.onComplete(DispatchOutcome.cancelledByListener());
+              return;
+            }
+            boolean ok = Bukkit.dispatchCommand(player, finalCommand);
             if (ok) {
               callback.onComplete(DispatchOutcome.success());
             } else {

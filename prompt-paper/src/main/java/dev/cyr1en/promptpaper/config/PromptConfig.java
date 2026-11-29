@@ -5,7 +5,6 @@ import dev.cyr1en.promptcore.ConfirmationMode;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
-import dev.cyr1en.promptcore.config.annotations.field.Match;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
@@ -36,6 +35,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 
 /**
@@ -76,6 +76,18 @@ import org.bukkit.entity.Player;
   @SectionComment(
       path = "Input-Validation",
       comments = {"Input Validation"}),
+  @SectionComment(
+      path = "Input-Validation.Integer-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Integer-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
   @SectionComment(
       path = "DialogUI",
       comments = {
@@ -286,38 +298,7 @@ public record PromptConfig(
           "Valid locations - top, top-aggregate, bottom, bottom-aggregate"
         })
         String inputFieldLocation,
-    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") @Match(regex = "(.*SIGN.*)")
-        String signMaterial,
-
-    // ============================== Input Validation ==============================
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Alias")
-        @NodeDefault("is")
-        @NodeComment({"The alias of the input validation"})
-        String intSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Regex")
-        @NodeDefault("^\\d+")
-        @NodeComment({"Regex to use for the input validation"})
-        String intSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Err-Message")
-        @NodeDefault("&cPlease enter a valid integer!")
-        String intSampleErrMessage,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Alias")
-        @NodeDefault("ss")
-        @NodeComment({"The alias of the input validation"})
-        String strSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Regex")
-        @NodeDefault("[A-Za-z ]+")
-        @NodeComment({"Regex to use for the input validation"})
-        String strSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Err-Message")
-        @NodeDefault("&cInput must only consist letters of the alphabet!")
-        String strSampleErrMessage,
+    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") String signMaterial,
 
     // ============================== Dialog UI ==============================
     @ConfigNode
@@ -369,7 +350,8 @@ public record PromptConfig(
         @NodeDefault("0")
         @NodeComment({
           "defaults for the <d:num...> variant.",
-          "Initial is optional; if omitted, uses (min + max) / 2."
+          "A slider starts at (min + max) / 2 unless the tag sets an initial",
+          "value: <d:num[a,b,s,i]:Display>."
         })
         float dialogNumberMin,
     @ConfigNode @NodeName("DialogUI.Defaults.Number.Max") @NodeDefault("100") float dialogNumberMax,
@@ -492,9 +474,9 @@ public record PromptConfig(
               + confirmationInfoItemSlot
               + ")");
     }
-    validateRegex("Input-Validation.Integer-Sample.Regex", intSampleRegex);
-    validateRegex("Input-Validation.Alpha-Sample.Regex", strSampleRegex);
+    validateSignMaterial(signMaterial);
     validateConfiguredRegexes(rawConfig);
+    validateUniqueValidatorAliases(rawConfig);
     validateScreenMappings(rawConfig);
   }
 
@@ -510,7 +492,7 @@ public record PromptConfig(
         throw new IllegalArgumentException(
             "Cannot override reserved screen mapping key: '" + key + "'");
       }
-      String val = rawConfig.getString("screen-mappings." + key);
+      String val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
       if (val == null || val.isBlank()) {
         throw new IllegalArgumentException(
             "Screen mapping for key '" + key + "' must specify a valid ScreenType");
@@ -521,6 +503,19 @@ public record PromptConfig(
         throw new IllegalArgumentException(
             "Invalid ScreenType '" + val + "' for screen mapping key '" + key + "'", e);
       }
+    }
+  }
+
+  /**
+   * Resolves {@code SignUI.Material} with the same {@link Material#matchMaterial} lookup the sign
+   * screen uses, so any spelling it accepts ({@code oak_sign}, {@code minecraft:oak_sign}) loads,
+   * and a name it cannot resolve to a sign fails the load instead of silently becoming oak.
+   */
+  private static void validateSignMaterial(String signMaterial) {
+    var material = signMaterial == null ? null : Material.matchMaterial(signMaterial);
+    if (material == null || material.isLegacy() || !material.name().endsWith("_SIGN")) {
+      throw new IllegalArgumentException(
+          "SignUI.Material must name a sign material such as OAK_SIGN; got: " + signMaterial);
     }
   }
 
@@ -542,12 +537,38 @@ public record PromptConfig(
     if (aliases == null) return;
     for (String alias : aliases) {
       if (alias == null || alias.isBlank()) continue;
-      String basePath = "Input-Validation." + alias;
+      String basePath = YamlDocument.path("Input-Validation", alias);
       Set<String> fields = rawConfig.getKeys(basePath);
       if (fields == null || !fields.contains("Regex")) continue;
       String regex = rawConfig.getString(basePath + ".Regex");
       if (regex != null && !regex.isBlank()) {
         validateRegex(basePath + ".Regex", regex);
+      }
+    }
+  }
+
+  /**
+   * Rejects two {@code Input-Validation} sections that share an {@code Alias}, so an alias always
+   * resolves to exactly one section instead of combining checks from several.
+   */
+  private static void validateUniqueValidatorAliases(YamlDocument rawConfig) {
+    Set<String> sections = rawConfig.getKeys("Input-Validation");
+    if (sections == null) return;
+    var owners = new HashMap<String, String>();
+    for (String section : sections) {
+      if (section == null) continue;
+      String alias = rawConfig.getString(YamlDocument.path("Input-Validation", section, "Alias"));
+      if (alias == null || alias.isEmpty()) continue;
+      String previous = owners.putIfAbsent(alias, section);
+      if (previous != null) {
+        throw new IllegalArgumentException(
+            "Input-Validation sections '"
+                + previous
+                + "' and '"
+                + section
+                + "' both use the alias '"
+                + alias
+                + "'; each alias must be defined once");
       }
     }
   }
@@ -584,7 +605,7 @@ public record PromptConfig(
         if (key == null) continue;
         var normalized = key.trim().toLowerCase(Locale.ROOT);
         if (RESERVED_SCREEN_KEYS.contains(normalized)) continue;
-        var val = rawConfig.getString("screen-mappings." + key);
+        var val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
         if (val == null || val.isBlank()) continue;
         try {
           var screenType = ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
@@ -753,7 +774,7 @@ public record PromptConfig(
   public String getFilterFormat(String key) {
     var keys = rawConfig.getKeys("PlayerUI.Filter-Format");
     if (keys.isEmpty()) return "%s";
-    String val = rawConfig.getString("PlayerUI.Filter-Format." + key);
+    String val = rawConfig.getString(YamlDocument.path("PlayerUI", "Filter-Format", key));
     return val != null ? val : "%s";
   }
 
@@ -776,7 +797,7 @@ public record PromptConfig(
     if (jsExpr != null && !jsExpr.isBlank()) return true;
     var regex = findIVRegexCheckInConfig(alias);
     if (regex != null && !regex.isBlank()) return true;
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
+    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
     return isPlayer;
   }
 
@@ -814,8 +835,9 @@ public record PromptConfig(
     if (regex != null && !regex.isBlank())
       list.add(new RegexValidator(alias, Pattern.compile(regex), getIVErrMessage(alias), player));
 
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
-    if (isPlayer) list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player));
+    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
+    if (isPlayer)
+      list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player, plugin));
 
     return list.toArray(new InputValidator[0]);
   }

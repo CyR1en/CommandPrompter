@@ -65,6 +65,33 @@ class ChatPromptListenerTest extends MockBukkitTest {
   }
 
   @Test
+  void lowercasePriorityParsesUnderTurkishLocale() {
+    var previous = java.util.Locale.getDefault();
+    try {
+      java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+      when(promptConfig.responseListenerPriority()).thenReturn("highest");
+      assertEquals(EventPriority.HIGHEST, listener.resolvePriority());
+      when(promptConfig.responseListenerPriority()).thenReturn("monitor");
+      assertEquals(EventPriority.MONITOR, listener.resolvePriority());
+    } finally {
+      java.util.Locale.setDefault(previous);
+    }
+  }
+
+  @Test
+  void chatAnswerIsForwardedAsTypedWithoutMiniMessageEscaping() {
+    when(screenManager.hasChatScreen(any())).thenReturn(true);
+    var player = createPlayer();
+    var typed = "I <3 you \\o/ C:\\maps\\spawn <red>x";
+    var event = chatEvent(player, typed);
+
+    listener.onPlayerChat(event);
+
+    assertTrue(event.isCancelled());
+    org.mockito.Mockito.verify(screenManager).handleChatInput(player, typed);
+  }
+
+  @Test
   void chatEventWithNoChatScreenIsNotCancelled() {
     when(screenManager.hasChatScreen(any())).thenReturn(false);
     var player = createPlayer();
@@ -99,14 +126,14 @@ class ChatPromptListenerTest extends MockBukkitTest {
             factory::createFromTag,
             p -> PlayerExecutor.forPlayer(plugin, p, ignored -> false));
     var realListener = new ChatPromptListener(plugin, manager);
-    manager.startSession(player, "/old <value>");
+    manager.startSession(player, "old <value>");
     var event = chatEvent(player, "old-answer");
 
     realListener.onPlayerChat(event);
     assertTrue(event.isCancelled());
     assertEquals(1, queued.size());
     manager.cancelAll(player);
-    manager.startSession(player, "/new <first> <second>");
+    manager.startSession(player, "new <first> <second>");
     while (!queued.isEmpty()) queued.removeFirst().accept(mock(ScheduledTask.class));
 
     assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());

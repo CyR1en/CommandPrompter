@@ -1027,6 +1027,168 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  void onDenyActionRendersInputAndPapiLikeOtherPresetActions() {
+    var player = createPlayer("OnDenyRender");
+    var dispatched = new ArrayList<String>();
+    PreDispatchGateHandler denyingGateHandler =
+        (p, instance, spec, gateIndex, callback) ->
+            callback.onResult(
+                PreDispatchGateResult.denied(
+                    TrustedPresetAction.of(
+                        "msg {player} denied {input} {1} %vault_rank%", ExecuteAs.PLAYER)));
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> cb.onComplete(DispatchOutcome.success()),
+            (req, cb) -> {
+              dispatched.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            denyingGateHandler,
+            null,
+            p ->
+                dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver.fromMap(
+                    Map.of("vault_rank", "vip")),
+            p -> (task, retired) -> task.run());
+    var planDef =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("primary"),
+            List.of(new PreDispatchGateSpec.Approval("gate_1")),
+            List.of());
+    var completion =
+        new InputCompletion(
+            player.getUniqueId(),
+            1L,
+            1L,
+            List.of("Steve", "diamond"),
+            "primary",
+            planDef,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player());
+
+    var instance = customCoordinator.coordinate(player, completion).orElseThrow();
+
+    assertEquals(ExecutionStage.CANCELLED, instance.getStage());
+    assertEquals(List.of("msg OnDenyRender denied Steve diamond vip"), dispatched);
+  }
+
+  @Test
+  void completionDuringReloadIsReportedToThePlayer() {
+    var player = createPlayer("ReloadWindow");
+    var primaryCommands = new ArrayList<String>();
+    org.mockito.Mockito.when(plugin.getEngine()).thenReturn(engine);
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> {
+              primaryCommands.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            (req, cb) -> cb.onComplete(DispatchOutcome.success()),
+            p -> (task, retired) -> task.run());
+    var completion =
+        new InputCompletion(
+            player.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "primary",
+            null,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player());
+
+    org.mockito.Mockito.when(
+            i18n.get(
+                org.mockito.ArgumentMatchers.eq("prompt.error.reload_in_progress"),
+                org.mockito.ArgumentMatchers.any(org.bukkit.entity.Player.class)))
+        .thenReturn(net.kyori.adventure.text.Component.text("Reload in progress."));
+
+    assertTrue(engine.beginReload());
+    try {
+      assertTrue(customCoordinator.coordinate(player, completion).isEmpty());
+    } finally {
+      engine.endReload();
+    }
+
+    assertTrue(primaryCommands.isEmpty());
+    assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+    var message = player.nextComponentMessage();
+    assertNotNull(message, "The player must be told the command did not run");
+    assertEquals(
+        "Reload in progress.",
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(message));
+  }
+
+  @Test
+  void gateErrorRunsCancelPostActionsAndEndsInError() {
+    var player = createPlayer("TestGateErrorCancelPcm");
+    var dispatchedActions = new ArrayList<String>();
+    var primaryCommands = new ArrayList<String>();
+
+    ImmediateActionDispatcher recordingDispatcher =
+        (request, callback) -> {
+          dispatchedActions.add(request.command());
+          callback.onComplete(DispatchOutcome.success());
+        };
+
+    PreDispatchGateHandler erroringGateHandler =
+        (p, instance, spec, gateIndex, callback) ->
+            callback.onResult(PreDispatchGateResult.error("Target approver is offline"));
+
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> {
+              primaryCommands.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            recordingDispatcher,
+            erroringGateHandler,
+            p -> (task, retired) -> task.run());
+
+    var onCancelPcm =
+        new PostCommandMeta(
+            "say cancel-ran", new int[0], 0, true, DispatchTarget.PASSTHROUGH, false);
+    var onCompletePcm =
+        new PostCommandMeta(
+            "say complete-ran", new int[0], 0, false, DispatchTarget.PASSTHROUGH, false);
+    var planDef =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("primary"),
+            List.of(new PreDispatchGateSpec.Approval("gate_1")),
+            List.of());
+    var sessionResult =
+        new SessionResult("primary", List.of(), List.of(), List.of(onCancelPcm, onCompletePcm));
+    var completion =
+        InputCompletion.of(
+            player.getUniqueId(),
+            1L,
+            1L,
+            sessionResult,
+            planDef,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player(),
+            List.of(onCancelPcm, onCompletePcm));
+
+    var instanceOpt = customCoordinator.coordinate(player, completion, sessionResult);
+    assertTrue(instanceOpt.isPresent());
+    var instance = instanceOpt.get();
+
+    assertEquals(ExecutionStage.ERROR, instance.getStage());
+    assertTrue(instance.isCleanedUp());
+    assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+    assertTrue(primaryCommands.isEmpty());
+    assertEquals(List.of("say cancel-ran"), dispatchedActions);
+  }
+
+  @Test
   void duplicateGateResultCannotRestartNextGateOrRunStaleDenialAction() {
     var player = createPlayer("GateReplay");
     var callbacks = new ArrayList<PreDispatchGateCallback>();
@@ -1322,6 +1484,63 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
     assertFalse(
         executionLog.contains("auditlog denied NonOpPlayer"),
         "Console on-deny action must not run for a non-op initiator without permission");
+  }
+
+  @Test
+  @DisplayName(
+      "An unauthorised console preset post-command rejects the command before the primary runs")
+  void unauthorizedConsolePresetPostCommandRejectsBeforePrimary() {
+    var reward =
+        new PostCommand(
+            "reward", "give {player} diamond", ExecutionPolicy.ON_COMPLETE, ExecuteAs.CONSOLE, 0);
+    var snapshot = new PresetSnapshot(Map.of(), Map.of("reward", reward), Map.of(), Map.of(), 1L);
+    var pcm = new PostCommandMeta("reward", new int[0], 0, false, DispatchTarget.PLAYER, true);
+
+    for (boolean delegated : new boolean[] {false, true}) {
+      var player = createPlayer(delegated ? "NonOpDelegatedPay" : "NonOpPay");
+      player.setOp(false);
+      var primaryCommands = new ArrayList<String>();
+      var actions = new ArrayList<String>();
+      var customCoordinator =
+          new ExecutionCoordinator(
+              plugin,
+              engine,
+              registry,
+              (req, cb) -> {
+                primaryCommands.add(req.command());
+                cb.onComplete(DispatchOutcome.success());
+              },
+              (req, cb) -> {
+                actions.add(req.command());
+                cb.onComplete(DispatchOutcome.success());
+              },
+              p -> (task, retired) -> task.run());
+      var sessionResult = new SessionResult("pay 5", List.of(), List.of(), List.of(pcm));
+      var completion =
+          InputCompletion.of(
+              player.getUniqueId(),
+              1L,
+              1L,
+              sessionResult,
+              null,
+              snapshot,
+              delegated ? DispatchContextSnapshot.console() : DispatchContextSnapshot.player(),
+              List.of(pcm));
+
+      var instanceOpt = customCoordinator.coordinate(player, completion, sessionResult);
+
+      assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+      if (delegated) {
+        assertTrue(instanceOpt.isPresent());
+        assertEquals(ExecutionStage.COMPLETED, instanceOpt.get().getStage());
+        assertEquals(List.of("pay 5"), primaryCommands);
+        assertEquals(List.of("give " + player.getName() + " diamond"), actions);
+      } else {
+        assertTrue(instanceOpt.isEmpty());
+        assertTrue(primaryCommands.isEmpty(), "Primary command must not run");
+        assertTrue(actions.isEmpty());
+      }
+    }
   }
 
   @Test

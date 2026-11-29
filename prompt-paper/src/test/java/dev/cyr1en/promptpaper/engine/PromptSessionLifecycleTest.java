@@ -15,10 +15,8 @@ import dev.cyr1en.promptui.ScreenResult;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -78,7 +76,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
               }
             });
 
-    screenManager.startSession(player, "/give AtomicUser <item> <!log {0}>");
+    screenManager.startSession(player, "give AtomicUser <item> <!log {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Invoke chat input twice simulating duplicate racing callbacks
@@ -108,12 +106,16 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
               }
             });
 
-    screenManager.startSession(player, "/cmd <test> <!!audit cancelled>");
+    when(config.promptTimeout()).thenReturn(1);
+    screenManager.startSession(player, "cmd <test> <!!audit cancelled>");
     assertTrue(engine.hasActiveSession(player));
 
-    // Trigger concurrent timeout teardown and manual cancel
+    // Let the timeout fire, then race a manual cancel and a late answer against it.
+    performTicks(25);
+    assertFalse(engine.hasActiveSession(player), "the timeout must have torn the session down");
     screenManager.cancelAll(player, false);
-    screenManager.cancelAll(player, false);
+    screenManager.handleChatInput(player, "late answer");
+    performTicks(5);
 
     assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmDispatches.get(), "Cancel PCM must be dispatched exactly once");
@@ -132,11 +134,15 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertEquals(PromptSession.SessionState.CANCELLED, cancelled.state());
   }
 
+  /**
+   * Teardown closes the screen before it runs the on-cancel actions (so an action may open a new
+   * menu), but it unlinks the screen first: a cancel result that close() fires synchronously, as an
+   * inventory close event would, is discarded as stale instead of cancelling the session twice.
+   */
   @Test
-  void cancelBeforeCloseGuaranteesCloseListenerSeesTerminalState() throws Exception {
+  void resultFiredByTeardownCloseIsDiscardedAndCancelRunsOnce() {
     var player = createPlayer("CloseGuardUser");
     var programmaticCloseInvoked = new AtomicBoolean(false);
-    var sessionStateDuringClose = new AtomicReference<PromptSession.SessionState>();
     var hasActiveScreenDuringClose = new AtomicBoolean(true);
     var cancelPcmCount = new AtomicInteger(0);
 
@@ -167,9 +173,6 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
           public void close() {
             programmaticCloseInvoked.set(true);
             open = false;
-            // Capture state during screen.close()
-            var currentSession = engine.getSession(player);
-            sessionStateDuringClose.set(currentSession.map(PromptSession::state).orElse(null));
             hasActiveScreenDuringClose.set(screenManager.hasActiveScreen(player));
 
             // Simulates an inventory close event firing synchronously during programmatic close
@@ -188,32 +191,27 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
             this.callback = callback;
           }
         };
+    screenManager =
+        new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> customScreen);
 
-    engine.intercept(player, "/cmd <test> <!!oncancel cancelled>");
+    screenManager.startSession(player, "cmd <test> <!!oncancel cancelled>");
     assertTrue(engine.hasActiveSession(player));
-
-    // Inject custom screen
-    var field = ScreenManager.class.getDeclaredField("activeScreens");
-    field.setAccessible(true);
-    ((Map<UUID, InputScreen>) field.get(screenManager)).put(player.getUniqueId(), customScreen);
 
     // Teardown
     screenManager.cancelAll(player, false);
 
     assertTrue(programmaticCloseInvoked.get(), "screen.close() must be invoked");
-    assertNull(
-        sessionStateDuringClose.get(),
-        "Session must already be removed/inactive during screen.close()");
     assertFalse(
         hasActiveScreenDuringClose.get(),
         "activeScreens must already be cleared during screen.close()");
+    assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmCount.get(), "Cancel PCM must execute exactly once");
   }
 
   @Test
   void oldSessionStaleCallbackNeverMatchesNewSessionAba() throws Exception {
     var player = createPlayer("AbaSessionUser");
-    screenManager.startSession(player, "/cmd <first>");
+    screenManager.startSession(player, "cmd <first>");
     var session1 = engine.getSession(player).orElseThrow();
     long inc1 = session1.incarnation();
     long gen1 = session1.generation();
@@ -223,7 +221,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
 
     // Start session 2 for the same player
-    screenManager.startSession(player, "/cmd <second>");
+    screenManager.startSession(player, "cmd <second>");
     var session2 = engine.getSession(player).orElseThrow();
     long inc2 = session2.incarnation();
     long gen2 = session2.generation();
@@ -251,7 +249,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
   void validationRetryScreenAttemptTokenDiscardsOldScreenCallbackAba() throws Exception {
     var player = createPlayer("AbaScreenUser");
     // Tag with INTEGER validation: only valid integers will be accepted
-    screenManager.startSession(player, "/cmd <amount -int>");
+    screenManager.startSession(player, "cmd <amount -int>");
     var session = engine.getSession(player).orElseThrow();
     assertEquals(0L, session.generation());
     long inc = session.incarnation();

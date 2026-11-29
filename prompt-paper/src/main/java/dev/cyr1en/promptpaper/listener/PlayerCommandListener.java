@@ -5,6 +5,7 @@ import dev.cyr1en.promptpaper.engine.InterceptResult;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.dispatch.CommandEventBridge;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import java.util.List;
 import java.util.Locale;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -87,29 +88,45 @@ public class PlayerCommandListener implements Listener {
 
     var config = plugin.getConfigLoader().getConfig();
     var commandLine = message.startsWith("/") ? message.substring(1) : message;
-    if (engine != null && engine.isReloadInProgress() && engine.commandHasTagForm(commandLine)) {
+    // The in-prompt block applies to every command; Ignored-Commands only skips tag interception.
+    if (hasActiveScreen
+        && config.allowedWhileInPrompt().stream().noneMatch(c -> c.equalsIgnoreCase(commandName))) {
+      plugin.getPluginLogger().debug("Player has active screen, cancelling event");
+      event.setCancelled(true);
+    }
+    if (isIgnored(config.ignoredCommands(), commandName)) {
+      plugin.getPluginLogger().debug("Command is in ignored-commands list, not intercepting");
+      return;
+    }
+    // A malformed tag (unclosed quote, confirmation or item tag) makes the tag scan throw. It is a
+    // tag form that fails closed, exactly as the engine's own parse would decide.
+    boolean scanFailed = false;
+    boolean hasTagForm = false;
+    if (engine != null) {
+      try {
+        hasTagForm = engine.commandHasTagForm(commandLine);
+      } catch (IllegalArgumentException e) {
+        hasTagForm = true;
+        scanFailed = true;
+      }
+    }
+    if (hasTagForm && engine.isReloadInProgress()) {
       // Do not let a tagged command fall through while ReloadCommand is still tearing down
       // other players. The engine also supplies localized feedback for the rejected session.
       event.setCancelled(true);
       engine.rejectIfReloading(player);
       return;
     }
-    if (config.ignoredCommands().stream().anyMatch(c -> c.equalsIgnoreCase(commandName))) {
-      plugin.getPluginLogger().debug("Command is in ignored-commands list, not intercepting");
-      return;
-    }
-    if (hasActiveScreen
-        && config.allowedWhileInPrompt().stream().noneMatch(c -> c.equalsIgnoreCase(commandName))) {
-      plugin.getPluginLogger().debug("Player has active screen, cancelling event");
-      event.setCancelled(true);
-    }
 
     // Cancel the event if a session starts or the command references a preset or fail-closed tag.
-    if (engine != null && engine.commandHasTagForm(commandLine)) {
+    if (hasTagForm) {
       var allowedToUse = !config.enablePermission() || player.hasPermission("promptpaper.use");
       if (allowedToUse) {
+        // The outcome comes back from startSession: a screen that fails to start tears the session
+        // down and erases the engine's per-player record before this line runs.
+        InterceptResult lastResult;
         try {
-          screenManager.startSession(player, commandLine);
+          lastResult = screenManager.startSession(player, commandLine);
         } catch (Throwable e) {
           screenManager.discardState(player.getUniqueId());
           plugin
@@ -118,10 +135,11 @@ public class PlayerCommandListener implements Listener {
           event.setCancelled(true);
           return;
         }
-        var lastResultOpt = engine.lastInterceptResult(player);
-        var lastResult = lastResultOpt != null ? lastResultOpt.orElse(null) : null;
+        // A screen that was already open belongs to an earlier command, so only one opened by
+        // this event counts as evidence that this command was intercepted.
         boolean shouldCancel =
-            screenManager.hasActiveScreen(player)
+            scanFailed
+                || (!hasActiveScreen && screenManager.hasActiveScreen(player))
                 || engine.hasPresetReferences(commandLine)
                 || engine.hasStructuralParseError(commandLine)
                 || engine.isReloadInProgress()
@@ -148,5 +166,16 @@ public class PlayerCommandListener implements Listener {
         event.setCancelled(true);
       }
     }
+  }
+
+  /**
+   * Whether {@code commandName} is in {@code Ignored-Commands}, either as typed or without its
+   * {@code namespace:} prefix, so {@code msg} also covers {@code /essentials:msg}.
+   */
+  private static boolean isIgnored(List<String> ignored, String commandName) {
+    int colon = commandName.indexOf(':');
+    var unqualified = colon >= 0 ? commandName.substring(colon + 1) : commandName;
+    return ignored.stream()
+        .anyMatch(c -> c.equalsIgnoreCase(commandName) || c.equalsIgnoreCase(unqualified));
   }
 }

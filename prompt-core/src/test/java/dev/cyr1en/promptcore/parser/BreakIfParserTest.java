@@ -175,6 +175,44 @@ class BreakIfParserTest {
   }
 
   @Test
+  void breakIfDirectlyAfterCompoundSeparatorIsExtracted() {
+    for (var gap : List.of("", " ")) {
+      var tag =
+          parser
+              .parse("/test <d:text:First &&" + gap + "-breakIf:{0} == 1 && d:text:Second>")
+              .promptTags()
+              .getFirst();
+      assertEquals(
+          List.of("First", "Second"),
+          tag.subTags().stream().map(PromptTag::displayText).toList(),
+          "gap='" + gap + "'");
+      assertEquals("{0} == 1", tag.breakIf().source());
+    }
+  }
+
+  @Test
+  void breakIfDirectlyAfterFilterColonKeepsLogicalAnd() {
+    var tag = parser.parse("/test <d:text:-breakIf:{0} == 1 && {0} != 2>").promptTags().getFirst();
+    assertFalse(tag.isCompound());
+    assertEquals("text", tag.filter());
+    assertEquals("{0} == 1 && {0} != 2", tag.breakIf().source());
+    assertTrue(tag.breakIf().evaluate(ConditionBindings.ofAnswers("1")));
+  }
+
+  @Test
+  void escapedConditionQuotesKeepTheirMeaningWithACustomEscape() {
+    var condition = "{0} equals \"kind \\\"a>b\\\"\"";
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("<", ">", escape));
+      var tag =
+          customParser.parse("/test <a:Value -breakIf:" + condition + ">").promptTags().getFirst();
+      assertEquals("Value", tag.displayText(), escape);
+      assertTrue(tag.breakIf().evaluate(ConditionBindings.ofAnswers("kind \"a>b\"")), escape);
+      assertFalse(tag.breakIf().evaluate(ConditionBindings.ofAnswers("kind a")), escape);
+    }
+  }
+
+  @Test
   void parsesEscapedMultiCharacterClosingDelimiter() {
     var customParser = new CommandLineParser(new ParserConfig("[[", ">=", "%%"));
     var tag = customParser.parse("/test [[a:Amount -breakIf:{0} %%>= 5>=").promptTags().getFirst();

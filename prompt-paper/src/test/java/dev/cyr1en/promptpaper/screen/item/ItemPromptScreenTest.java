@@ -1135,6 +1135,105 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(1, resultCount.get());
   }
 
+  /** An item whose serialized form exceeds the 64 KiB fingerprint limit. */
+  private static ItemStack oversizedItem() {
+    var item = new ItemStack(Material.PAPER);
+    var meta = item.getItemMeta();
+    var lore = new ArrayList<net.kyori.adventure.text.Component>();
+    for (int i = 0; i < 100; i++)
+      lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    meta.lore(lore);
+    item.setItemMeta(meta);
+    return item;
+  }
+
+  @Test
+  @DisplayName("An oversized held item in HAND mode reports an open failure and cleans up")
+  void testOversizedHandItemReportsOpenFailure() {
+    player.getInventory().setItemInMainHand(oversizedItem());
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "hand-big",
+            "Pick hand",
+            ItemSource.HAND,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.onOpenFailure(failureRef::set);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.item.snapshot.OversizedItemException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName("An oversized item elsewhere does not stop the ARMOR picker and cannot be selected")
+  void testOversizedStorageItemDoesNotBlockPicker() {
+    // Player slot 20 is GUI slot 11.
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "armor-big",
+            "Pick armor",
+            ItemSource.ARMOR,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertNull(failureRef.get());
+    assertTrue(screen.isOpen());
+    assertNull(
+        player.getOpenInventory().getTopInventory().getItem(11),
+        "an unverifiable item is not shown");
+    screen.onInventoryClick(createTopClickEvent(screen, 49, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertFalse(resultRef.get().cancelled());
+    assertEquals("minecraft:diamond_helmet", resultRef.get().answer());
+  }
+
+  @Test
+  @DisplayName("An oversized slot in INVENTORY mode is rejected like an empty slot")
+  void testOversizedSlotRejectedInInventoryMode() {
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "inv-big",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.open();
+
+    assertTrue(screen.isOpen());
+    screen.onInventoryClick(createTopClickEvent(screen, 11, ClickType.LEFT));
+    assertEquals(1, screen.getMismatchStrikes());
+    assertNull(resultRef.get());
+  }
+
   // =========================================================================
   // Stale Replacement Screen Protection & Open Failure Reporting
   // =========================================================================
@@ -1227,6 +1326,46 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(1, failCount.get());
     assertNotNull(failureRef.get());
     assertEquals("Simulated open failure", failureRef.get().getMessage());
+  }
+
+  @Test
+  @DisplayName("A cancelled InventoryOpenEvent reports an open failure and cleans up")
+  void testCancelledInventoryOpenReportsFailureAndCleansUp() {
+    // Paper returns null from openInventory when InventoryOpenEvent is cancelled; MockBukkit
+    // returns a view regardless, so model Paper's return value directly.
+    var blockedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "BlockedUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return null;
+          }
+        };
+    server.addPlayer(blockedPlayer);
+    var player = blockedPlayer;
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "blocked",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
   }
 
   @Test

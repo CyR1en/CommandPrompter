@@ -73,7 +73,10 @@ public final class ActionTemplateCompiler {
               source,
               syntax,
               (body, sourceOffset) -> normalizePlaceholderBody(body, sourceOffset, syntax),
-              Set.of("%"));
+              // An escaped quote in literal text is a plain quote. Inline post-commands reach
+              // here with their escaped quotes intact, because inside a placeholder the same
+              // escape belongs to a quoted argument.
+              Set.of("%", "\""));
     } catch (TransformException error) {
       throw new ActionTemplateException(
           ActionTemplateError.fromCoreCode(error.code()), error.getMessage(), error);

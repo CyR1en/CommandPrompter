@@ -6,7 +6,6 @@ import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.SessionResult;
-import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptcore.plan.ExecutionPlanAdapter;
@@ -26,7 +25,6 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
-import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import java.util.ArrayList;
@@ -41,7 +39,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
 
 /**
@@ -106,7 +103,6 @@ public class PromptEngine {
   private volatile ExecutionCoordinator executionCoordinator;
   private final Map<UUID, InterceptResult> lastInterceptResults;
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
-  private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
   private static final int MAX_SUMMARY_LENGTH = 256;
   private static final int MAX_ID_LENGTH = 64;
 
@@ -287,22 +283,14 @@ public class PromptEngine {
   }
 
   /**
-   * Sends the reload-gate feedback when a new player session is rejected.
-   *
-   * <p>This uses an existing localized reload failure key because the message catalog is owned by
-   * the resource/configuration lane. The raw tagged command is still rejected by the caller.
+   * Sends the reload-gate feedback when a new player session is rejected. The raw tagged command is
+   * still rejected by the caller.
    */
   public boolean rejectIfReloading(Player player) {
     if (!reloadInProgress.get()) return false;
     try {
       player.sendMessage(
-          plugin
-              .getConfigLoader()
-              .getI18n()
-              .get(
-                  "command.reload.failed",
-                  player,
-                  Placeholder.of("error", "a configuration reload is in progress")));
+          plugin.getConfigLoader().getI18n().get("prompt.error.reload_in_progress", player));
     } catch (Exception e) {
       plugin.getPluginLogger().debug("Unable to send reload-gate feedback: " + e.getMessage());
     }
@@ -372,7 +360,11 @@ public class PromptEngine {
       if (safeMsg.length() > 128) safeMsg = safeMsg.substring(0, 128);
       plugin
           .getPluginLogger()
-          .warn("Structural command parse failed for " + player.getName() + ": " + safeMsg);
+          .warn("Structural command parse failed for %s: %s", player.getName(), safeMsg);
+      if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        player.sendMessage(
+            plugin.getConfigLoader().getI18n().get("prompt.error.malformed_tag", player));
+      }
       return recordLastResult(
           player,
           new InterceptResult.RejectedFailClosed("Structural command parse failed: " + safeMsg));
@@ -551,24 +543,13 @@ public class PromptEngine {
                 tag -> {
                   if (!tag.isPreset()) return tag;
                   // Fail-fast above already rejected unknown ids; fall back defensively.
-                  var sanitize =
-                      (snapshot != null && snapshot.getPrompt(tag.displayText()).isPresent())
-                          ? snapshot
-                              .getPrompt(tag.displayText())
-                              .map(PromptDefinition::sanitize)
-                              .orElse(tag.sanitize())
-                          : (registry != null
-                              ? registry
-                                  .getPrompt(tag.displayText())
-                                  .map(PromptDefinition::sanitize)
-                                  .orElse(tag.sanitize())
-                              : tag.sanitize());
                   var definition =
                       snapshot != null
                           ? snapshot.getPrompt(tag.displayText()).orElse(null)
                           : registry != null
                               ? registry.getPrompt(tag.displayText()).orElse(null)
                               : null;
+                  var sanitize = definition != null ? definition.sanitize() : tag.sanitize();
                   var timeout = definition != null ? definition.timeout() : null;
                   return definition != null && definition.behavior() != null
                       ? definition.behavior().apply(tag, sanitize, timeout)
@@ -1098,19 +1079,16 @@ public class PromptEngine {
           .map(PromptTag::displayText)
           .toList();
     }
+    // The session is built from the captured snapshot, so the live registry is consulted only when
+    // there is no snapshot.
     return parsed.promptTags().stream()
         .filter(PromptTag::isPreset)
         .map(PromptTag::displayText)
         .filter(
-            id -> {
-              if (snapshot != null && snapshot.getPrompt(id).isPresent()) {
-                return false;
-              }
-              if (registry != null && registry.getPrompt(id).isPresent()) {
-                return false;
-              }
-              return true;
-            })
+            id ->
+                snapshot != null
+                    ? snapshot.getPrompt(id).isEmpty()
+                    : registry.getPrompt(id).isEmpty())
         .toList();
   }
 
@@ -1214,11 +1192,8 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .err(
-            "Fail-fast: command from "
-                + playerUuid
-                + " references unknown element(s) ["
-                + summary
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown element(s) [%s] — command NOT executed.",
+            playerUuid, summary);
     var i18n = plugin.getConfigLoader().getI18n();
     if (!missingValidators.isEmpty()
         && missingPrompts.isEmpty()
@@ -1236,7 +1211,8 @@ public class PromptEngine {
     if (clean.length() > MAX_ID_LENGTH) {
       clean = clean.substring(0, MAX_ID_LENGTH);
     }
-    return MINI_MESSAGE.escapeTags(clean);
+    // Only logged, and log text is literal: escaping tags would show the backslashes.
+    return clean;
   }
 
   private static List<String> sanitizeLogIdentifiers(List<String> ids) {
@@ -1277,11 +1253,8 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .warn(
-            "Fail-fast: command from "
-                + safePlayer
-                + " references unknown screen key ["
-                + safeKey
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown screen key [%s] — command NOT executed.",
+            safePlayer, safeKey);
     if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
       player.sendMessage(
           plugin.getConfigLoader().getI18n().get("command.error.missing_preset", player));
