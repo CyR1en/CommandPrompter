@@ -1230,7 +1230,46 @@ class ItemPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("Clicks on matching inventory remain cancelled even after screen is closed")
+  @DisplayName("A cancelled InventoryOpenEvent reports an open failure and cleans up")
+  void testCancelledInventoryOpenReportsFailureAndCleansUp() {
+    // Paper returns null from openInventory when InventoryOpenEvent is cancelled; MockBukkit
+    // returns a view regardless, so model Paper's return value directly.
+    var blockedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "BlockedUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return null;
+          }
+        };
+    server.addPlayer(blockedPlayer);
+    var player = blockedPlayer;
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "blocked",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
     var prompt =

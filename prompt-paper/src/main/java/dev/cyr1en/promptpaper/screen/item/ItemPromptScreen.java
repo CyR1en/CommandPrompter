@@ -202,7 +202,11 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     populateInventory();
 
-    player.openInventory(inventory);
+    // Paper returns null when another plugin cancels InventoryOpenEvent or the player cannot view
+    // the inventory. Treat it as an open failure so the prompt does not wait unseen until timeout.
+    if (player.openInventory(inventory) == null) {
+      throw new IllegalStateException("Inventory opening was cancelled");
+    }
   }
 
   private void populateInventory() {
