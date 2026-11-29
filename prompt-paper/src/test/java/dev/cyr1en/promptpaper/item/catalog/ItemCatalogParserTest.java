@@ -123,7 +123,9 @@ class ItemCatalogParserTest extends MockBukkitTest {
       strings = {"all", "building_blocks", "food.drinks", "combat-gear", "group_123.test-abc"})
   @DisplayName("Valid category names matching ^[a-z0-9_.-]{1,64}$ are accepted")
   void testValidCategoryNames(String category) {
-    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - stone\n";
+    // Category keys must be unique, so "all" is only written once.
+    String extra = category.equals("all") ? "" : "  " + category + ":\n    - stone\n";
+    String yaml = "categories:\n  all:\n    - stone\n" + extra;
     CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "valid_names.yml");
     assertTrue(snapshot.hasCategory(category));
   }
@@ -207,6 +209,29 @@ class ItemCatalogParserTest extends MockBukkitTest {
         assertThrows(
             ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "duplicate.yml"));
     assertTrue(ex.getMessage().contains("Duplicate entry"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"combat", "all"})
+  @DisplayName("Duplicate category key is rejected instead of keeping the last one")
+  void testDuplicateCategoryRejection(String category) {
+    String yaml =
+        """
+                categories:
+                  all:
+                    - stone
+                  combat:
+                    - bow
+                  %1$s:
+                    - shield
+                """
+            .formatted(category);
+    ItemCatalogException ex =
+        assertThrows(
+            ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "dupcat.yml"));
+    assertTrue(ex.getMessage().contains("Duplicate key"), ex.getMessage());
+    assertTrue(ex.getMessage().contains(category), ex.getMessage());
+    assertTrue(ex.getMessage().contains("dupcat.yml"), ex.getMessage());
   }
 
   @Test

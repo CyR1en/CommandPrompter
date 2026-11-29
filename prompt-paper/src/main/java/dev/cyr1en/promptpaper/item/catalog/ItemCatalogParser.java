@@ -19,6 +19,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 /**
@@ -139,11 +140,16 @@ public final class ItemCatalogParser {
 
     LoaderOptions loaderOptions = new LoaderOptions();
     loaderOptions.setCodePointLimit((int) MAX_FILE_SIZE_BYTES);
+    // A repeated category would otherwise silently replace the earlier one.
+    loaderOptions.setAllowDuplicateKeys(false);
     Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
 
     Object loaded;
     try {
       loaded = yaml.load(yamlContent);
+    } catch (DuplicateKeyException e) {
+      throw new ItemCatalogException(
+          "Duplicate key in catalog (" + sourceHint + "): " + e.getMessage(), e);
     } catch (Exception e) {
       throw new ItemCatalogException(
           "Failed to parse YAML syntax in catalog (" + sourceHint + "): " + e.getMessage(), e);
