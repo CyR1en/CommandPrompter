@@ -1167,6 +1167,51 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(0, resultCount.get());
   }
 
+  @Test
+  @DisplayName("An oversized item elsewhere does not stop the ARMOR picker and cannot be selected")
+  void testOversizedStorageItemDoesNotBlockPicker() {
+    // Player slot 20 is GUI slot 11.
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET));
+    var prompt =
+        new ItemPrompt(
+            "item", "armor-big", "Pick armor", ItemSource.ARMOR, ItemOutputFormat.KEY, null, null, false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertNull(failureRef.get());
+    assertTrue(screen.isOpen());
+    assertNull(
+        player.getOpenInventory().getTopInventory().getItem(11),
+        "an unverifiable item is not shown");
+    screen.onInventoryClick(createTopClickEvent(screen, 49, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertFalse(resultRef.get().cancelled());
+    assertEquals("minecraft:diamond_helmet", resultRef.get().answer());
+  }
+
+  @Test
+  @DisplayName("An oversized slot in INVENTORY mode is rejected like an empty slot")
+  void testOversizedSlotRejectedInInventoryMode() {
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    var prompt =
+        new ItemPrompt(
+            "item", "inv-big", "Pick", ItemSource.INVENTORY, ItemOutputFormat.KEY, null, null, false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.open();
+
+    assertTrue(screen.isOpen());
+    screen.onInventoryClick(createTopClickEvent(screen, 11, ClickType.LEFT));
+    assertEquals(1, screen.getMismatchStrikes());
+    assertNull(resultRef.get());
+  }
+
   // =========================================================================
   // Stale Replacement Screen Protection & Open Failure Reporting
   // =========================================================================

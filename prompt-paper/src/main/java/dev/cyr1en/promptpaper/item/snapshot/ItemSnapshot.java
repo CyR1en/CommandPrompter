@@ -81,8 +81,12 @@ public final class ItemSnapshot {
   }
 
   /**
-   * Captures snapshots of all 41 slots in the player inventory and validates the 2 MiB screen
+   * Captures snapshots of the 41 slots in the player inventory and validates the 2 MiB screen
    * aggregate limit.
+   *
+   * <p>A slot whose item cannot be fingerprinted (larger than 64 KiB, or not serializable) is left
+   * out of the map, so it can never be selected; it does not stop the other slots from being
+   * captured.
    */
   public static Map<Integer, ItemSnapshot> captureInventory(PlayerInventory inventory) {
     Objects.requireNonNull(inventory, "inventory cannot be null");
@@ -90,7 +94,12 @@ public final class ItemSnapshot {
     ScreenAggregateAccounting accounting = new ScreenAggregateAccounting();
 
     for (int slot = 0; slot < ItemSlotMapping.TOTAL_PLAYER_SLOTS; slot++) {
-      ItemSnapshot snapshot = capture(inventory, slot);
+      ItemSnapshot snapshot;
+      try {
+        snapshot = capture(inventory, slot);
+      } catch (ItemSerializationException unverifiable) {
+        continue;
+      }
       accounting.add(snapshot.fingerprint());
       snapshots.put(slot, snapshot);
     }

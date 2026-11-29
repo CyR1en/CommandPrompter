@@ -81,6 +81,25 @@ class ItemSnapshotTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("captureInventory leaves out an oversized slot and captures the rest")
+  void testCaptureInventorySkipsOversizedSlot() {
+    var big = new ItemStack(Material.PAPER);
+    var meta = big.getItemMeta();
+    var lore = new java.util.ArrayList<net.kyori.adventure.text.Component>();
+    for (int i = 0; i < 100; i++) lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    meta.lore(lore);
+    big.setItemMeta(meta);
+    assertThrows(OversizedItemException.class, () -> ItemFingerprintEncoder.encode(big));
+    PlayerInventoryAccessor.setItem(inventory, 20, big);
+    PlayerInventoryAccessor.setItem(inventory, 39, new ItemStack(Material.DIAMOND_HELMET, 1));
+
+    Map<Integer, ItemSnapshot> all = ItemSnapshot.captureInventory(inventory);
+    assertEquals(40, all.size());
+    assertFalse(all.containsKey(20));
+    assertEquals(Material.DIAMOND_HELMET, all.get(39).item().getType());
+  }
+
+  @Test
   @DisplayName("Empty snapshot behaves correctly")
   void testEmptySnapshot() {
     ItemSnapshot empty = ItemSnapshot.empty(0);
