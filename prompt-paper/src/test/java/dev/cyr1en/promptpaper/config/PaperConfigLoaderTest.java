@@ -380,6 +380,18 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void responseListenerPriorityCommentSaysItDoesNotApplyUnderCarbonChat() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    new PaperConfigLoader(plugin);
+    var file = Files.readString(tempDir.resolve("prompt-config.yml"));
+    assertFalse(file.contains("Change the priority of the response listener"), file);
+    assertTrue(
+        file.contains("# Priority of the built-in chat listener that reads prompt answers."), file);
+    assertTrue(file.contains("# Not used when CarbonChat is hooked"), file);
+    assertTrue(file.contains("# CarbonChat's earliest priority"), file);
+  }
+
+  @Test
   void signMaterialAcceptsTheSpellingsTheSignScreenResolves() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);

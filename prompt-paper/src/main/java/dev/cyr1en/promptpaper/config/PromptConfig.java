@@ -284,8 +284,10 @@ public record PromptConfig(
         @NodeName("TextPrompt.Response-Listener-Priority")
         @NodeDefault("LOWEST")
         @NodeComment({
-          "Change the priority of the response listener",
-          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR"
+          "Priority of the built-in chat listener that reads prompt answers.",
+          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR",
+          "Not used when CarbonChat is hooked: the answer is then always taken at",
+          "CarbonChat's earliest priority, which keeps it away from other subscribers."
         })
         String responseListenerPriority,
 
