@@ -409,8 +409,7 @@ class PlayerCommandListenerTest extends MockBukkitTest {
     when(engine.commandHasTagForm(anyString())).thenReturn(true);
     var player = createPlayer();
     when(engine.lastInterceptResult(eq(player)))
-        .thenReturn(
-            Optional.of(dev.cyr1en.promptpaper.engine.InterceptResult.NoPrompts.INSTANCE));
+        .thenReturn(Optional.of(dev.cyr1en.promptpaper.engine.InterceptResult.NoPrompts.INSTANCE));
     var event = new PlayerCommandPreprocessEvent(player, "/msg Bob <!hello>");
 
     listener.onPlayerCommand(event);
