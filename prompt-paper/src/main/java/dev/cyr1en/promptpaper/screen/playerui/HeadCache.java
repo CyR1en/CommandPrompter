@@ -10,6 +10,7 @@ import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IllegalFormatException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -287,13 +288,26 @@ public class HeadCache implements Listener {
       var promptConfig = plugin.getConfigLoader().getPromptConfig();
       var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
-      meta.displayName(ComponentUtil.mini("<!italic>" + format.formatted(player.getName())));
+      meta.displayName(ComponentUtil.mini("<!italic>" + formatName(format, player.getName())));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures);
+  }
+
+  /**
+   * Applies a {@code %s} name format such as {@code PlayerUI.Skull-Name-Format}. These are not
+   * validated when the config loads, so a stray {@code %} (as in {@code "&7[100%]"}) must not throw
+   * and break every picker and join: an invalid format only has its {@code %s} replaced.
+   */
+  static String formatName(String format, String name) {
+    try {
+      return format.formatted(name);
+    } catch (IllegalFormatException e) {
+      return format.replace("%s", name);
+    }
   }
 
   /**

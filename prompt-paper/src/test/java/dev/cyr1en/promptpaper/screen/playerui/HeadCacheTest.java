@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -163,6 +164,19 @@ class HeadCacheTest extends MockBukkitTest {
     assertEquals("[Pick] Bob", plain.serialize(after.getItemMeta().displayName()));
     for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Later" + i));
     assertEquals(2, headCache.size(), "the reloaded Cache-Size must bound the cache");
+  }
+
+  @Test
+  void invalidNameFormatDoesNotBreakHeadCreation() {
+    when(promptCfg.skullNameFormat()).thenReturn("&6%s &7[100%]");
+    var bob = createPlayer("Bob");
+    var head = assertDoesNotThrow(() -> headCache.getHeadFor(bob)).orElseThrow();
+
+    assertEquals(
+        "Bob [100%]",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+    assertEquals("[Bob] 50% off", HeadCache.formatName("[%s] 50% off", "Bob"));
+    assertEquals("x 100%", HeadCache.formatName("%s 100%%", "x"), "valid formats are unchanged");
   }
 
   @Test

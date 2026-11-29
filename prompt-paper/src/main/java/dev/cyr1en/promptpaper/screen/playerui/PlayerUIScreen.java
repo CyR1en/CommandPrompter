@@ -307,7 +307,7 @@ public class PlayerUIScreen implements InputScreen {
       var name = headCache.getOwnerName(clone);
       var meta = clone.getItemMeta();
       if (name != null && meta != null) {
-        meta.displayName(ComponentUtil.mini("<!italic>" + format.formatted(name)));
+        meta.displayName(ComponentUtil.mini("<!italic>" + HeadCache.formatName(format, name)));
         clone.setItemMeta(meta);
       }
       formatted.add(clone);
