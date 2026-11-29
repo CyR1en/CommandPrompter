@@ -19,8 +19,12 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
@@ -350,9 +354,22 @@ public class PresetRegistry {
       if (bytes.length > MAX_FILE_SIZE_BYTES)
         throw new IllegalArgumentException("Presets would exceed 1 MiB");
       var prepared = parseDocument(bytes, syntax);
-      var target = promptsFile.toPath().toAbsolutePath();
+      // Write through a symlinked presets.json to the file it shares, keep its permissions, and
+      // force the data to disk before the rename.
+      var target = promptsFile.toPath().toRealPath();
       temporary = Files.createTempFile(target.getParent(), ".presets-", ".json.tmp");
-      Files.write(temporary, bytes);
+      Files.copy(
+          target,
+          temporary,
+          StandardCopyOption.REPLACE_EXISTING,
+          StandardCopyOption.COPY_ATTRIBUTES);
+      try (var channel =
+          FileChannel.open(
+              temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+        var buffer = ByteBuffer.wrap(bytes);
+        while (buffer.hasRemaining()) channel.write(buffer);
+        channel.force(true);
+      }
       // Detect an external edit made while this operation was preparing the document.
       byte[] latest;
       try (var in = Files.newInputStream(target)) {
@@ -362,10 +379,7 @@ public class PresetRegistry {
         throw new IllegalStateException("presets.json changed during the edit; retry the command");
       }
       Files.move(
-          temporary,
-          target,
-          java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+          temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
       publishReload(prepared);
     } catch (IOException | JsonParseException e) {
       throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);

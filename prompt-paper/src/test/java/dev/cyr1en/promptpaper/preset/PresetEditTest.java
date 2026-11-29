@@ -158,6 +158,27 @@ class PresetEditTest {
   }
 
   @Test
+  void editKeepsPermissionsAndWritesThroughSymlink() throws Exception {
+    var shared = Files.createDirectory(directory.resolve("shared")).resolve("presets.json");
+    Files.writeString(shared, "{}");
+    var link = Files.createSymbolicLink(directory.resolve("presets.json"), shared);
+    boolean posix = Files.getFileStore(shared).supportsFileAttributeView("posix");
+    var permissions = java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--");
+    if (posix) Files.setPosixFilePermissions(shared, permissions);
+    var registry = new PresetRegistry(link.toFile(), null);
+    registry.reload();
+
+    registry.editPrompt(PresetRegistry.Edit.ADD, "new", definition("new", "<text>"));
+
+    assertTrue(Files.isSymbolicLink(link));
+    assertTrue(Files.readString(shared).contains("\"new\""));
+    if (posix) assertEquals(permissions, Files.getPosixFilePermissions(shared));
+    try (var siblings = Files.list(shared.getParent())) {
+      assertEquals(java.util.List.of(shared), siblings.toList());
+    }
+  }
+
+  @Test
   void validatesBeforeWritingAndRejectsStaleReloads() throws Exception {
     var registry = registry("{}");
     var prepared = registry.prepareReload();
