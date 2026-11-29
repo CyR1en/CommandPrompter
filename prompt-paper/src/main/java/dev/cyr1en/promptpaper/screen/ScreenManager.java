@@ -323,12 +323,18 @@ public class ScreenManager {
 
   /**
    * Intercepts the command line for prompt tags and begins showing the first prompt to the player.
+   *
+   * @return how the engine classified this command, or null when it recorded nothing. It is read
+   *     before any screen starts: a screen that fails to start tears the session down and erases
+   *     the engine's per-player record, but the command was still claimed and must not run.
    */
-  public void startSession(Player player, String commandLine) {
+  public dev.cyr1en.promptpaper.engine.InterceptResult startSession(
+      Player player, String commandLine) {
     var parsed = engine.intercept(player, commandLine);
+    var result = engine.lastInterceptResult(player).orElse(null);
     if (parsed.isEmpty()) {
       plugin.getPluginLogger().debug("No prompts to show for " + player.getName());
-      return;
+      return result;
     }
     plugin
         .getPluginLogger()
@@ -342,8 +348,8 @@ public class ScreenManager {
     if (!started) {
       engine.discard(player.getUniqueId());
       engine.rejectIfReloading(player);
-      return;
     }
+    return result;
   }
 
   /**

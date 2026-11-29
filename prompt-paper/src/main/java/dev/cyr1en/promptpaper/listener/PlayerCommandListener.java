@@ -122,8 +122,11 @@ public class PlayerCommandListener implements Listener {
     if (hasTagForm) {
       var allowedToUse = !config.enablePermission() || player.hasPermission("promptpaper.use");
       if (allowedToUse) {
+        // The outcome comes back from startSession: a screen that fails to start tears the session
+        // down and erases the engine's per-player record before this line runs.
+        InterceptResult lastResult;
         try {
-          screenManager.startSession(player, commandLine);
+          lastResult = screenManager.startSession(player, commandLine);
         } catch (Throwable e) {
           screenManager.discardState(player.getUniqueId());
           plugin
@@ -132,8 +135,6 @@ public class PlayerCommandListener implements Listener {
           event.setCancelled(true);
           return;
         }
-        var lastResultOpt = engine.lastInterceptResult(player);
-        var lastResult = lastResultOpt != null ? lastResultOpt.orElse(null) : null;
         // A screen that was already open belongs to an earlier command, so only one opened by
         // this event counts as evidence that this command was intercepted.
         boolean shouldCancel =
