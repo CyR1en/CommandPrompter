@@ -525,11 +525,14 @@ public class CommandLineParser {
 
     // Parse preset post-command reference: <!@id>
     if (content.startsWith("@")) {
-      var id = content.substring(1);
-      var space = id.indexOf(' ');
-      if (space >= 0) id = id.substring(0, space);
-      id = id.trim();
+      var id = presetId(content);
       if (!id.isEmpty()) {
+        if (!content.substring(id.length() + 1).isBlank()) {
+          throw new IllegalArgumentException(
+              "Text after the preset id in "
+                  + fullTag
+                  + ": a preset post-command takes no arguments");
+        }
         LOG.fine("Preset PCM: id=" + id + " onCancel=" + onCancel + " delay=" + delay);
         postCmds.add(
             new PostCommandMeta(id, new int[0], delay, onCancel, DispatchTarget.PASSTHROUGH, true));
@@ -623,14 +626,31 @@ public class CommandLineParser {
     return result.toString();
   }
 
+  /**
+   * The preset id of a reference body that starts with {@code @}: the text after the {@code @} up
+   * to the first whitespace. A preset alone defines its prompt or action, so the caller rejects
+   * anything but whitespace after the id.
+   */
+  private static String presetId(String body) {
+    int end = 1;
+    while (end < body.length() && !Character.isWhitespace(body.charAt(end))) {
+      end++;
+    }
+    return body.substring(1, end);
+  }
+
   private void parsePromptTag(String rawContent, String fullTag, List<PromptTag> promptTags) {
     // Parse preset prompt reference: <@id>
     if (rawContent.startsWith("@")) {
-      var id = rawContent.substring(1);
-      var space = id.indexOf(' ');
-      if (space >= 0) id = id.substring(0, space);
-      id = id.trim();
+      var id = presetId(rawContent);
       if (!id.isEmpty()) {
+        if (!rawContent.substring(id.length() + 1).isBlank()) {
+          throw new IllegalArgumentException(
+              "Text after the preset id in "
+                  + fullTag
+                  + ": options belong in the preset's behavior block (for example"
+                  + " \"flags\": {\"allowargs\": \"true\"} or \"timeout\")");
+        }
         LOG.fine("Preset prompt tag: id=" + id);
         promptTags.add(
             new PromptTag(
