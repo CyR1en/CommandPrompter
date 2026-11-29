@@ -717,8 +717,7 @@ public class CommandLineParser {
         } else if (c == ']' || c == ')') {
           if (depth > 0) depth--;
         } else if (depth == 0) {
-          boolean atTokenStart = (i == 0 || Character.isWhitespace(content.charAt(i - 1)));
-          if (atTokenStart && content.regionMatches(true, i, "-breakif:", 0, 9)) {
+          if (isBreakIfStart(content, i) && content.regionMatches(true, i, "-breakif:", 0, 9)) {
             i = findBreakIfExpressionEnd(content, i + 9, config.escape()) - 1;
             continue;
           }
@@ -753,8 +752,7 @@ public class CommandLineParser {
         } else if (c == ']' || c == ')') {
           if (depth > 0) depth--;
         } else if (depth == 0) {
-          boolean atTokenStart = (i == 0 || Character.isWhitespace(s.charAt(i - 1)));
-          if (atTokenStart && s.regionMatches(true, i, "-breakif:", 0, 9)) {
+          if (isBreakIfStart(s, i) && s.regionMatches(true, i, "-breakif:", 0, 9)) {
             i = findBreakIfExpressionEnd(s, i + 9, config.escape()) - 1;
             continue;
           }
@@ -768,6 +766,20 @@ public class CommandLineParser {
     }
     parts.add(s.substring(start));
     return parts;
+  }
+
+  /**
+   * Whether a {@code -breakIf} flag can begin at {@code i}: at the start, after whitespace,
+   * directly after a {@code &&} row separator, or directly after the colon that ends a key or
+   * filter. The compound scanners and {@link #extractBreakIf(String, ParserConfig)} share this test
+   * so that a flag one of them skips is always extracted by the other.
+   */
+  private static boolean isBreakIfStart(String content, int i) {
+    if (i == 0) return true;
+    char previous = content.charAt(i - 1);
+    return Character.isWhitespace(previous)
+        || previous == ':'
+        || (previous == '&' && i >= 2 && content.charAt(i - 2) == '&');
   }
 
   /**
@@ -1287,8 +1299,7 @@ public class CommandLineParser {
         continue;
       }
       if (!inQuotes) {
-        boolean atTokenStart = (i == 0 || Character.isWhitespace(content.charAt(i - 1)));
-        if (atTokenStart && content.regionMatches(true, i, "-breakif", 0, 8)) {
+        if (isBreakIfStart(content, i) && content.regionMatches(true, i, "-breakif", 0, 8)) {
           int candidateStart = i;
           if (i + 8 >= content.length() || content.charAt(i + 8) != ':') {
             int tokenEnd = i + 8;
