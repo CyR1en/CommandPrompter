@@ -1408,6 +1408,35 @@ public class ExecutionCoordinator {
   }
 
   /**
+   * Withdraws the player's own execution while it waits at an approval gate, for {@code
+   * /commandprompter cancel}. It ends the way a cancel during a prompt does: its on-cancel
+   * post-actions run, then it ends as CANCELLED and its cleanup releases every reservation. Run it
+   * on the initiator's thread, where the execution's stage changes happen.
+   *
+   * @param player the initiator
+   * @return true if an execution was waiting for approval and has been withdrawn
+   */
+  public boolean withdrawAwaitingApproval(Player player) {
+    Optional<ExecutionPlanInstance> waiting =
+        registry
+            .getByInitiator(player.getUniqueId())
+            .filter(instance -> instance.getStage() == ExecutionStage.PRE_DISPATCH_GATES);
+    if (waiting.isEmpty()) {
+      return false;
+    }
+    ExecutionPlanInstance instance = waiting.get();
+    PlayerExecutor initiatorExecutor;
+    try {
+      initiatorExecutor = playerExecutorFactory.apply(player);
+    } catch (Throwable t) {
+      registry.cancelAndRemove(instance.getExecutionId());
+      return true;
+    }
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+    return true;
+  }
+
+  /**
    * Cancels and removes the execution corresponding to the given ExecutionId idempotently.
    *
    * @param executionId execution ID
