@@ -999,8 +999,7 @@ class PromptConfigTest extends MockBukkitTest {
     var cfg3600 =
         new CommandPrompterConfig(
             rawConfig, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-            ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US",
-            false);
+            ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(3600, cfg3600.promptTimeout());
 
     // Negative and > 3600 throw IllegalArgumentException
@@ -1009,15 +1008,13 @@ class PromptConfigTest extends MockBukkitTest {
         () ->
             new CommandPrompterConfig(
                 rawConfig, "[P] ", -1, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US",
-                false));
+                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false));
 
     assertThrows(
         IllegalArgumentException.class,
         () ->
             new CommandPrompterConfig(
                 rawConfig, "[P] ", 3601, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US",
-                false));
+                ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false));
   }
 }

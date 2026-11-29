@@ -5,8 +5,14 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptcore.i18n.Placeholder;
+import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
+import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.ArrayList;
@@ -75,6 +81,19 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         return;
       }
     }
+    // Read and validate everything before tearing anything down, so a typo in a file rejects the
+    // reload while every session, approval and delayed post-command is still intact.
+    PreparedGeneration prepared;
+    try {
+      prepared = prepareGeneration();
+    } catch (Exception e) {
+      try {
+        sendResult(sender, feedbackLocation, "command.reload.failed", reloadError(e.getMessage()));
+      } finally {
+        releaseReloadGate(gateOwner);
+      }
+      return;
+    }
     ArrayList<Player> players;
     try {
       players = new ArrayList<>(plugin.getServer().getOnlinePlayers());
@@ -88,7 +107,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       return;
     }
     if (plugin.getScreenManager() == null || plugin.getEngine() == null || players.isEmpty()) {
-      scheduleReload(sender, feedbackLocation, gateOwner);
+      scheduleReload(sender, feedbackLocation, gateOwner, prepared);
       return;
     }
 
@@ -102,7 +121,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
             if (completed.compareAndSet(false, true)
                 && remaining.decrementAndGet() == 0
                 && reloadScheduled.compareAndSet(false, true)) {
-              scheduleReload(sender, feedbackLocation, gateOwner);
+              scheduleReload(sender, feedbackLocation, gateOwner, prepared);
             }
           };
       try {
@@ -136,10 +155,57 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     }
   }
 
+  /**
+   * Every file and the parser, read and validated but not yet visible to the rest of the plugin.
+   */
+  private record PreparedGeneration(
+      PaperConfigLoader loader,
+      PaperConfigLoader.PreparedReload config,
+      PromptEngine engine,
+      CommandLineParser parser,
+      PresetRegistry registry,
+      PresetSnapshot presets,
+      ItemCatalogRegistry catalogRegistry,
+      CatalogSnapshot catalog) {}
+
+  private PreparedGeneration prepareGeneration() {
+    var loader = plugin.getConfigLoader();
+    var registry = plugin.getPresetRegistry();
+    synchronized (registry != null ? registry : loader) {
+      var preparedConfig = loader.prepareReload();
+      var engine = plugin.getEngine();
+      var preparedParser = engine != null ? engine.prepareParser(preparedConfig.config()) : null;
+
+      var preparedPresets =
+          registry != null
+              ? registry.prepareReload(preparedConfig.config().templateSyntax())
+              : null;
+
+      var catalogRegistry = plugin.getItemCatalogRegistry();
+      var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
+
+      loader.validateMappings(preparedConfig);
+      return new PreparedGeneration(
+          loader,
+          preparedConfig,
+          engine,
+          preparedParser,
+          registry,
+          preparedPresets,
+          catalogRegistry,
+          preparedCatalog);
+    }
+  }
+
   private void scheduleReload(
-      CommandSender sender, Location feedbackLocation, PromptEngine gateOwner) {
+      CommandSender sender,
+      Location feedbackLocation,
+      PromptEngine gateOwner,
+      PreparedGeneration prepared) {
     try {
-      plugin.getScheduler().runSync(() -> reloadAfterTeardown(sender, feedbackLocation, gateOwner));
+      plugin
+          .getScheduler()
+          .runSync(() -> reloadAfterTeardown(sender, feedbackLocation, gateOwner, prepared));
     } catch (Throwable t) {
       plugin.getPluginLogger().err("Unable to schedule configuration reload: " + t.getMessage());
       try {
@@ -151,25 +217,23 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
   }
 
   private void reloadAfterTeardown(
-      CommandSender sender, Location feedbackLocation, PromptEngine gateOwner) {
+      CommandSender sender,
+      Location feedbackLocation,
+      PromptEngine gateOwner,
+      PreparedGeneration prepared) {
     try {
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
-      var loader = plugin.getConfigLoader();
+      var loader = prepared.loader();
       var previousConfig = loader.getConfig();
-      var registry = plugin.getPresetRegistry();
+      var registry = prepared.registry();
       synchronized (registry != null ? registry : loader) {
-        var preparedConfig = loader.prepareReload();
-        var engine = plugin.getEngine();
-        var preparedParser = engine != null ? engine.prepareParser(preparedConfig.config()) : null;
-
-        var preparedPresets =
-            registry != null
-                ? registry.prepareReload(preparedConfig.config().templateSyntax())
-                : null;
-
-        var catalogRegistry = plugin.getItemCatalogRegistry();
-        var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
+        var preparedConfig = prepared.config();
+        var engine = prepared.engine();
+        var preparedParser = prepared.parser();
+        var preparedPresets = prepared.presets();
+        var catalogRegistry = prepared.catalogRegistry();
+        var preparedCatalog = prepared.catalog();
 
         // Nothing becomes visible until every file and parser has been validated.
         loader.publishReload(

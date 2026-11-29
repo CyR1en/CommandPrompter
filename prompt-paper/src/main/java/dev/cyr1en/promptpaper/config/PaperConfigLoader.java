@@ -5,6 +5,7 @@ import dev.cyr1en.promptcore.config.SnakeYamlDocument;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigHeader;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import java.io.File;
 import java.util.List;
@@ -19,8 +20,8 @@ import java.util.Objects;
 public class PaperConfigLoader {
 
   /**
-   * Example permission group written only when {@code config.yml} is first created, so an admin
-   * who removes it does not get it back.
+   * Example permission group written only when {@code config.yml} is first created, so an admin who
+   * removes it does not get it back.
    */
   private static final List<Map.Entry<String, Object>> CONFIG_SAMPLES =
       List.of(
@@ -39,7 +40,8 @@ public class PaperConfigLoader {
       List.of(
           Map.entry("Input-Validation.Integer-Sample.Alias", "is"),
           Map.entry("Input-Validation.Integer-Sample.Regex", "^\\d+"),
-          Map.entry("Input-Validation.Integer-Sample.Err-Message", "&cPlease enter a valid integer!"),
+          Map.entry(
+              "Input-Validation.Integer-Sample.Err-Message", "&cPlease enter a valid integer!"),
           Map.entry("Input-Validation.Alpha-Sample.Alias", "ss"),
           Map.entry("Input-Validation.Alpha-Sample.Regex", "[A-Za-z ]+"),
           Map.entry(
@@ -120,7 +122,8 @@ public class PaperConfigLoader {
    * file. The examples are not record nodes, so the loader never restores them once removed.
    */
   private <T> T load(Class<T> configClass, List<Map.Entry<String, Object>> samples) {
-    var file = new File(plugin.getDataFolder(), configClass.getAnnotation(ConfigPath.class).value());
+    var file =
+        new File(plugin.getDataFolder(), configClass.getAnnotation(ConfigPath.class).value());
     boolean created = !file.exists();
     var config = configManager.getConfig(configClass);
     if (!created) return config;
@@ -143,14 +146,7 @@ public class PaperConfigLoader {
     Objects.requireNonNull(prepared, "prepared");
     Objects.requireNonNull(publishRuntimeSnapshots, "publishRuntimeSnapshots");
 
-    var customRegistry =
-        plugin != null
-            ? (plugin.getCustomScreenRegistry() != null
-                ? plugin.getCustomScreenRegistry()
-                : (plugin.getScreenKeyResolver() != null
-                    ? plugin.getScreenKeyResolver().customRegistry()
-                    : null))
-            : null;
+    var customRegistry = customRegistry();
     if (customRegistry != null) {
       customRegistry.validateMappingsAndPublish(
           prepared.promptConfig().getScreenMappings(),
@@ -163,6 +159,30 @@ public class PaperConfigLoader {
       state = new ConfigState(prepared.config(), prepared.promptConfig(), prepared.i18n());
     }
     plugin.getLogger().fine("Configuration reloaded successfully");
+  }
+
+  /**
+   * Checks a prepared generation's screen mappings against the active custom screens without
+   * publishing anything, so a collision can reject a reload before any session is torn down. {@link
+   * #publishReload} repeats the check under the same lock when it publishes.
+   *
+   * @throws IllegalStateException if a configured mapping collides with an active custom screen
+   */
+  public void validateMappings(PreparedReload prepared) {
+    Objects.requireNonNull(prepared, "prepared");
+    var customRegistry = customRegistry();
+    if (customRegistry != null) {
+      customRegistry.validateMappingsAndPublish(
+          prepared.promptConfig().getScreenMappings(), () -> {});
+    }
+  }
+
+  private CustomScreenRegistry customRegistry() {
+    if (plugin == null) return null;
+    if (plugin.getCustomScreenRegistry() != null) return plugin.getCustomScreenRegistry();
+    return plugin.getScreenKeyResolver() != null
+        ? plugin.getScreenKeyResolver().customRegistry()
+        : null;
   }
 
   /** Re-reads, validates, and atomically publishes this loader's configuration state. */

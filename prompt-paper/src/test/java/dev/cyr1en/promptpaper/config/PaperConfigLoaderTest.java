@@ -130,8 +130,7 @@ class PaperConfigLoaderTest extends MockBukkitTest {
     assertFalse(promptFile.contains("Integer-Sample"), promptFile);
     assertFalse(promptFile.contains("Alpha-Sample"), promptFile);
     assertFalse(loader.getPromptConfig().hasValidator("ss"));
-    var validator =
-        loader.getPromptConfig().getInputValidator("is", null, null);
+    var validator = loader.getPromptConfig().getInputValidator("is", null, null);
     assertTrue(
         validator instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator,
         String.valueOf(validator));

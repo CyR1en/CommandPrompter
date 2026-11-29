@@ -196,6 +196,45 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void invalidFilesRejectTheReloadBeforeAnySessionOrExecutionIsTornDown() {
+    var player = createPlayer("BusyPlayer");
+    var coordinator = mock(dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator.class);
+    when(plugin.getExecutionCoordinator()).thenReturn(coordinator);
+    var failures =
+        List.<Runnable>of(
+            () -> doThrow(new RuntimeException("bad config")).when(loader).prepareReload(),
+            () ->
+                doThrow(new PresetRegistry.PresetLoadException("bad json", null))
+                    .when(registry)
+                    .prepareReload(any(TemplateSyntax.class)),
+            () ->
+                doThrow(new ItemCatalogException("bad yaml")).when(catalogRegistry).prepareReload(),
+            () ->
+                doThrow(new IllegalStateException("mapping collides"))
+                    .when(loader)
+                    .validateMappings(same(preparedConfig)));
+    for (var failure : failures) {
+      setUp();
+      when(plugin.getExecutionCoordinator()).thenReturn(coordinator);
+      failure.run();
+      var sender = mock(CommandSender.class);
+      when(sender.getName()).thenReturn("TestUser");
+
+      cmd.executeReload(sender);
+      server.getScheduler().performTicks(2);
+
+      verify(screenManager, never())
+          .cancelAll(same(player), any(), org.mockito.ArgumentMatchers.anyBoolean());
+      verify(engine, never()).discardAll();
+      verify(engine, never()).discard(any());
+      verify(coordinator, never()).cancelAll();
+      verify(loader, never()).publishReload(any(), any(Runnable.class));
+      verify(sender, times(1)).sendMessage(any(Component.class));
+      verify(engine, times(1)).endReload();
+    }
+  }
+
+  @Test
   void reloadSucceedsEvenWhenRegistryIsNull() {
     // Defensive: a fresh / early reload where the registry has not yet been wired should
     // still succeed for the config side. The reload command must not NPE.
