@@ -7,6 +7,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -353,7 +354,7 @@ public class SnakeYamlDocument implements YamlDocument {
     Path temporary = null;
     ConfigurationException saveFailure = null;
     try {
-      Path target = file.toPath().toAbsolutePath();
+      Path target = resolveTarget(file.toPath().toAbsolutePath());
       Path parent = target.getParent();
       if (parent == null) {
         throw new IOException("Configuration file has no parent directory: " + target);
@@ -393,6 +394,25 @@ public class SnakeYamlDocument implements YamlDocument {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Returns the file to replace. A symlinked config is updated at the file it points to, so the
+   * link itself, and the shared file behind it, stay in place.
+   */
+  private Path resolveTarget(Path target) throws IOException {
+    if (!Files.isSymbolicLink(target)) return target;
+    try {
+      return target.toRealPath();
+    } catch (NoSuchFileException e) {
+      throw new ConfigurationException(
+          "Configuration file "
+              + target
+              + " is a symbolic link to a missing file ("
+              + Files.readSymbolicLink(target)
+              + "); refusing to replace the link",
+          e);
     }
   }
 

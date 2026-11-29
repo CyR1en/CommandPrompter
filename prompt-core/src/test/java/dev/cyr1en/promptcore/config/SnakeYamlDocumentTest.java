@@ -171,4 +171,43 @@ class SnakeYamlDocumentTest {
     assertEquals(java.util.Set.of(), document.getKeys("missing"));
     assertEquals(java.util.Set.of(), document.getKeys("empty"));
   }
+
+  @Test
+  void saveUpdatesTheFileBehindASymlinkAndKeepsTheLink() throws Exception {
+    Path managed = Files.writeString(tempDir.resolve("managed.yml"), "Prompt-Timeout: 45\n");
+    Path link = Files.createSymbolicLink(tempDir.resolve("config.yml"), Path.of("managed.yml"));
+    var document = new SnakeYamlDocument(link.toFile());
+
+    document.set("Debug-Mode", false, new String[0]);
+    document.save(null);
+
+    assertTrue(Files.isSymbolicLink(link));
+    assertEquals(Path.of("managed.yml"), Files.readSymbolicLink(link));
+    var reloaded = new SnakeYamlDocument(managed.toFile());
+    assertEquals(45, reloaded.getInt("Prompt-Timeout"));
+    assertFalse(reloaded.getBoolean("Debug-Mode"));
+    assertEquals(java.util.Set.of("config.yml", "managed.yml"), fileNames());
+  }
+
+  @Test
+  void saveThroughABrokenSymlinkIsReportedAndKeepsTheLink() throws Exception {
+    Path link = Files.createSymbolicLink(tempDir.resolve("config.yml"), Path.of("missing.yml"));
+    var document = new SnakeYamlDocument(link.toFile());
+    document.set("Debug-Mode", false, new String[0]);
+
+    var failure = assertThrows(ConfigurationException.class, () -> document.save(null));
+
+    assertTrue(failure.getMessage().contains("missing.yml"), failure.getMessage());
+    assertTrue(Files.isSymbolicLink(link));
+    assertFalse(Files.exists(tempDir.resolve("missing.yml")));
+    assertEquals(java.util.Set.of("config.yml"), fileNames());
+  }
+
+  private java.util.Set<String> fileNames() throws java.io.IOException {
+    try (var files = Files.list(tempDir)) {
+      return files
+          .map(path -> path.getFileName().toString())
+          .collect(java.util.stream.Collectors.toSet());
+    }
+  }
 }
