@@ -1,6 +1,7 @@
 package dev.cyr1en.promptcore.parser;
 
 import dev.cyr1en.promptcore.BuiltInPromptType;
+import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.TagFilter;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
@@ -213,27 +214,20 @@ public final class LegacyPromptMigrator {
       boolean needsEmptyFilter =
           key.indexOf(':') < 0
               && colon >= 0
-              && !text.substring(0, colon).matches("(?s).*[\\s\"-].*");
+              && (!text.substring(0, colon).matches("(?s).*[\\s\"-].*")
+                  || readsAsFilter(key + ":" + text));
       converted = key + (needsEmptyFilter ? "::" : ":") + text;
     }
     try {
-      String validationText = converted.replace("\\\"", "\"");
-      if (isXml())
-        validationText =
-            validationText
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&amp;", "&");
-      var parsed =
-          new CommandLineParser(validationSyntax)
-              .parse(validationSyntax.opening() + validationText + validationSyntax.closing());
+      var parsed = parseConverted(converted);
       if (post ? parsed.postCmds().size() != 1 : parsed.promptTags().size() != 1) {
         throw new IllegalArgumentException("Unexpected tag count");
       }
       if (!post && !parsed.promptTags().getFirst().subTags().isEmpty()) {
         throw new IllegalArgumentException("Legacy display became a compound prompt");
+      }
+      if (!post && key.indexOf(':') < 0 && hasFilter(parsed)) {
+        throw new IllegalArgumentException("Legacy display became a filter");
       }
       if (post) {
         var references = REFERENCE.matcher(body);
@@ -245,6 +239,35 @@ public final class LegacyPromptMigrator {
       return body;
     }
     return converted;
+  }
+
+  private ParsedCommand parseConverted(String converted) {
+    String validationText = converted.replace("\\\"", "\"");
+    if (isXml())
+      validationText =
+          validationText
+              .replace("&quot;", "\"")
+              .replace("&apos;", "'")
+              .replace("&lt;", "<")
+              .replace("&gt;", ">")
+              .replace("&amp;", "&");
+    return new CommandLineParser(validationSyntax)
+        .parse(validationSyntax.opening() + validationText + validationSyntax.closing());
+  }
+
+  /** Whether the current parser would read the text before a colon as a filter. */
+  private boolean readsAsFilter(String converted) {
+    try {
+      return hasFilter(parseConverted(converted));
+    } catch (IllegalArgumentException e) {
+      return false; // validation of the final form reports it
+    }
+  }
+
+  private static boolean hasFilter(ParsedCommand parsed) {
+    if (parsed.promptTags().size() != 1) return false;
+    var filter = parsed.promptTags().getFirst().filter();
+    return filter != null && !filter.isEmpty();
   }
 
   private boolean containsUnescapedOpening(String source, int from, int to) {

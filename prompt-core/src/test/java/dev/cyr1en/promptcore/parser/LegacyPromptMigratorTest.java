@@ -151,6 +151,19 @@ class LegacyPromptMigratorTest {
   }
 
   @Test
+  void bracketedLabelsRemainDisplayTextRatherThanBecomingFilters() {
+    for (String label : new String[] {"[1-64]:Amount", "[yes or no]:", "[Player name]:"}) {
+      for (String selector : new String[] {"-a", "-p"}) {
+        var result = migrator.migrate("<" + selector + " " + label + ">");
+        assertTrue(result.diagnostics().isEmpty(), label + " " + result.diagnostics());
+        var prompt = new CommandLineParser().parse(result.content()).promptTags().getFirst();
+        assertEquals("", prompt.filter(), result.content());
+        assertEquals(label, prompt.displayText(), result.content());
+      }
+    }
+  }
+
+  @Test
   void serializedDelimitersStayEncoded() {
     String source =
         "<command>say &lt;-a Name&gt;</command>\n{\"command\":\"say \\u003c-a Name\\u003e\"}";
