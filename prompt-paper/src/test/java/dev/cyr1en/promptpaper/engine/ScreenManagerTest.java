@@ -336,6 +336,22 @@ class ScreenManagerTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
   }
 
+  @Test
+  void multilineDialogTextKeepsTheWordsOnEitherSideOfALineBreakApart() {
+    useDialogKeyMapping();
+    var dialog = singleAnswerDialog();
+    var callback = captureResultCallback(dialog);
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
+    var player = createPlayer();
+
+    manager.startSession(player, "/report <d:text[256,4]:Reason> <Next>");
+    callback.get().accept(ScreenResult.answer("Griefed my base\nat spawn\r\nyesterday"));
+
+    assertEquals(
+        List.of("Griefed my base at spawn yesterday"),
+        engine.getSession(player).orElseThrow().answers());
+  }
+
   private void useDialogKeyMapping() {
     var promptConfig = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.config.PromptConfig.class);
     when(promptConfig.getScreenMappings())

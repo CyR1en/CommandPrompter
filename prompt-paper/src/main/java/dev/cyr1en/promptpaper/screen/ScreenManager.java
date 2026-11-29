@@ -108,6 +108,8 @@ public class ScreenManager {
   private volatile ExecutionCoordinator executionCoordinator;
   private static final java.util.regex.Pattern C0_CONTROLS =
       java.util.regex.Pattern.compile("[\\u0000-\\u001F\\u007F]");
+  private static final java.util.regex.Pattern LINE_BREAKS =
+      java.util.regex.Pattern.compile("\\r\\n|[\\r\\n]");
 
   public ScreenManager(
       CommandPrompter plugin, PromptEngine engine, PromptFactory factory, Scheduler scheduler) {
@@ -1422,7 +1424,10 @@ public class ScreenManager {
 
   /** Returns the normalized answer when valid, or null when rejected. */
   private String validateAnswer(Player player, String rawAnswer, PromptTag tag) {
-    var cleanAnswer = C0_CONTROLS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll("");
+    // A command has no line breaks: a multiline dialog row's breaks separate words, so they become
+    // spaces before the remaining control characters are stripped.
+    var singleLine = LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" ");
+    var cleanAnswer = C0_CONTROLS.matcher(singleLine).replaceAll("");
     var i18n = plugin.getConfigLoader().getI18n();
     int maxLen =
         plugin != null
