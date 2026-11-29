@@ -1179,6 +1179,9 @@ public class CommandLineParser {
   private String extractValidator(String content) {
     var matches = flagMatches(VALIDATOR_FLAG, content);
     if (matches.isEmpty()) return null;
+    if (matches.size() > 1) {
+      throw new IllegalArgumentException("Duplicate -iv flag in tag");
+    }
     var alias = matches.getFirst().group(1);
     if (alias.isBlank()) {
       throw new IllegalArgumentException("Blank input-validator alias: ''");

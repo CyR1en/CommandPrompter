@@ -877,6 +877,17 @@ class CommandLineParserTest {
   }
 
   @Test
+  void repeatedValidatorFlagIsRejected() {
+    for (var command :
+        List.of(
+            "/say <a:Reason -iv:required -iv:>",
+            "/say <a:Reason -iv:required -iv:online>",
+            "/say <d:text:Name -iv:required && d:text:Age -iv:online>")) {
+      assertThrows(IllegalArgumentException.class, () -> parser.parse(command), command);
+    }
+  }
+
+  @Test
   void flagsDoNotMatchDisplayTextSubstrings() {
     var result = parser.parse("/say <a:cost-int cost-str cost-ds cost-iv:required>");
     var tag = result.promptTags().get(0);
