@@ -56,6 +56,23 @@ class PatchCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void rconGetsTheImmediateReplyAndLaterResultsGoToTheConsoleLog() {
+    var rcon = mock(org.bukkit.command.RemoteConsoleCommandSender.class);
+    when(rcon.hasPermission("promptpaper.patch")).thenReturn(true);
+    when(i18n.get(eq("command.patch.started"), isNull(), any(Placeholder[].class)))
+        .thenReturn(Component.text("started"));
+    when(i18n.get(eq("command.patch.error.not_found"), isNull(), any(Placeholder[].class)))
+        .thenReturn(Component.text("not found"));
+
+    command.execute(rcon, "Missing.jar");
+
+    verify(rcon).sendMessage(Component.text("started"));
+    verify(rcon, times(1)).sendMessage(any(Component.class));
+    var console = (org.mockbukkit.mockbukkit.command.MessageTarget) server.getConsoleSender();
+    assertEquals(Component.text("not found"), console.nextComponentMessage());
+  }
+
+  @Test
   void completionReplacesTheWholeFilenameIncludingSpaces() throws Exception {
     Files.createDirectories(data.resolve("compat"));
     Files.writeString(data.resolve("compat/Geyser Standalone.jar"), "jar");

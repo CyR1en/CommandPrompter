@@ -12,11 +12,13 @@ import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.BlockCommandSender;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.entity.Player;
 
 /** Produces a standalone proxy JAR from a file in the plugin's compat directory. */
@@ -32,7 +34,7 @@ public final class PatchCommand extends PromptCommand {
         .executes(
             context -> {
               var sender = context.getSource().getSender();
-              reply(sender, senderLocation(sender), "usage");
+              replyNow(sender, senderLocation(sender), "usage");
               return 0;
             })
         .then(
@@ -74,7 +76,7 @@ public final class PatchCommand extends PromptCommand {
   int execute(CommandSender sender, String jar) {
     Location location = senderLocation(sender);
     if (!allowed(sender)) {
-      reply(sender, location, "denied");
+      replyNow(sender, location, "denied");
       return 0;
     }
     // Patch targets must end in .jar, so a filename genuinely ending in --force cannot exist.
@@ -85,10 +87,10 @@ public final class PatchCommand extends PromptCommand {
             ? argument.substring(0, argument.length() - "--force".length()).stripTrailing()
             : argument;
     if (target.isEmpty()) {
-      reply(sender, location, "usage");
+      replyNow(sender, location, "usage");
       return 0;
     }
-    reply(sender, location, "started", value("file", target));
+    replyNow(sender, location, "started", value("file", target));
     try {
       plugin
           .getScheduler()
@@ -114,7 +116,7 @@ public final class PatchCommand extends PromptCommand {
               });
     } catch (Exception failure) {
       plugin.getLogger().log(Level.WARNING, "Could not schedule standalone patch", failure);
-      reply(sender, location, "error.unexpected");
+      replyNow(sender, location, "error.unexpected");
       return 0;
     }
     return 1;
@@ -130,20 +132,37 @@ public final class PatchCommand extends PromptCommand {
         : null;
   }
 
+  /**
+   * Replies from the command thread while the command is still running. RCON returns only the
+   * messages sent during that window, so it gets them directly.
+   */
+  private void replyNow(
+      CommandSender sender, Location location, String key, Placeholder... placeholders) {
+    if (sender instanceof RemoteConsoleCommandSender) {
+      sender.sendMessage(message(sender, key, placeholders));
+    } else {
+      reply(sender, location, key, placeholders);
+    }
+  }
+
+  private Component message(CommandSender sender, String key, Placeholder... placeholders) {
+    return plugin
+        .getConfigLoader()
+        .getI18n()
+        .get("command.patch." + key, sender instanceof Player player ? player : null, placeholders);
+  }
+
   private void reply(
       CommandSender sender, Location location, String key, Placeholder... placeholders) {
-    Runnable send =
-        () ->
-            sender.sendMessage(
-                plugin
-                    .getConfigLoader()
-                    .getI18n()
-                    .get(
-                        "command.patch." + key,
-                        sender instanceof Player player ? player : null,
-                        placeholders));
+    Runnable send = () -> sender.sendMessage(message(sender, key, placeholders));
     try {
-      if (sender instanceof Player player)
+      if (sender instanceof RemoteConsoleCommandSender)
+        // The RCON response was returned when the command finished; log later replies instead.
+        plugin
+            .getScheduler()
+            .runSync(
+                () -> Bukkit.getConsoleSender().sendMessage(message(sender, key, placeholders)));
+      else if (sender instanceof Player player)
         player.getScheduler().run(plugin, task -> send.run(), () -> {});
       else if (location != null)
         Bukkit.getRegionScheduler().run(plugin, location, task -> send.run());

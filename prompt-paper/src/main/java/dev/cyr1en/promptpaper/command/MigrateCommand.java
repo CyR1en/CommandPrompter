@@ -14,11 +14,13 @@ import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.command.BlockCommandSender;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.entity.Player;
 
 /** Migrates a single configuration file, with paths relative to the plugins directory. */
@@ -115,7 +117,7 @@ public final class MigrateCommand extends PromptCommand {
     Location location =
         sender instanceof BlockCommandSender block ? block.getBlock().getLocation().clone() : null;
     if (!allowed(sender)) {
-      reply(sender, location, "denied");
+      replyNow(sender, location, "denied");
       return 0;
     }
     var config = plugin.getConfigLoader().getConfig();
@@ -123,7 +125,7 @@ public final class MigrateCommand extends PromptCommand {
         new LegacyPromptMigrator(
             config.parserConfig(), new MiniMessageTagFilter(), config.templateSyntax());
     var service = new MigrationService(plugin.getDataFolder().toPath());
-    reply(sender, location, undo ? "undo.started" : "started", value("path", path));
+    replyNow(sender, location, undo ? "undo.started" : "started", value("path", path));
     try {
       plugin
           .getScheduler()
@@ -220,7 +222,7 @@ public final class MigrateCommand extends PromptCommand {
               });
     } catch (Exception e) {
       plugin.getLogger().log(Level.WARNING, "Unable to schedule prompt migration", e);
-      reply(sender, location, "error.unexpected");
+      replyNow(sender, location, "error.unexpected");
       return 0;
     }
     return 1;
@@ -230,20 +232,37 @@ public final class MigrateCommand extends PromptCommand {
     return Placeholder.of(name, MiniMessage.miniMessage().escapeTags(String.valueOf(value)));
   }
 
+  /**
+   * Replies from the command thread while the command is still running. RCON returns only the
+   * messages sent during that window, so it gets them directly.
+   */
+  private void replyNow(
+      CommandSender sender, Location location, String key, Placeholder... placeholders) {
+    if (sender instanceof RemoteConsoleCommandSender) {
+      sender.sendMessage(message(sender, key, placeholders));
+    } else {
+      reply(sender, location, key, placeholders);
+    }
+  }
+
+  private Component message(CommandSender sender, String key, Placeholder... placeholders) {
+    return plugin
+        .getConfigLoader()
+        .getI18n()
+        .get("command.migrate." + key, sender instanceof Player p ? p : null, placeholders);
+  }
+
   private void reply(
       CommandSender sender, Location location, String key, Placeholder... placeholders) {
-    Runnable send =
-        () ->
-            sender.sendMessage(
-                plugin
-                    .getConfigLoader()
-                    .getI18n()
-                    .get(
-                        "command.migrate." + key,
-                        sender instanceof Player p ? p : null,
-                        placeholders));
+    Runnable send = () -> sender.sendMessage(message(sender, key, placeholders));
     try {
-      if (sender instanceof Player player) {
+      if (sender instanceof RemoteConsoleCommandSender) {
+        // The RCON response was returned when the command finished; log later replies instead.
+        plugin
+            .getScheduler()
+            .runSync(
+                () -> Bukkit.getConsoleSender().sendMessage(message(sender, key, placeholders)));
+      } else if (sender instanceof Player player) {
         player.getScheduler().run(plugin, task -> send.run(), () -> {});
       } else if (location != null) {
         Bukkit.getRegionScheduler().run(plugin, location, task -> send.run());
