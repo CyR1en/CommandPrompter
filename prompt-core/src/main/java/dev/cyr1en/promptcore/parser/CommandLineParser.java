@@ -47,16 +47,6 @@ public class CommandLineParser {
   private static final Logger LOG = Logger.getLogger(CommandLineParser.class.getName());
   private static final Pattern PCM_TARGET = Pattern.compile("(?<!\\S)@(console|player)(?=\\s|$)");
   private static final Pattern ANSWER_REF = Pattern.compile("\\{(\\d+)}");
-  private static final Pattern VALIDATOR_FLAG = Pattern.compile("(?<!\\S)-iv:(\\S*)(?!\\S)");
-  private static final Pattern DS_FLAG = Pattern.compile("(?<!\\S)-ds(?!\\S)");
-  private static final Pattern INT_FLAG = Pattern.compile("(?<!\\S)-int(?!\\S)");
-  private static final Pattern STR_FLAG = Pattern.compile("(?<!\\S)-str(?!\\S)");
-  private static final Pattern ALLOW_ARGS_FLAG =
-      Pattern.compile("(?<!\\S)-" + PromptTag.ALLOW_ARGS_FLAG + "(?!\\S)");
-  // The flag name must end after "timeout" so that custom flags such as -timeout_mode are left
-  // alone; malformed uses of the exact name (-timeout, -timeout=10) are still matched and rejected.
-  private static final Pattern TIMEOUT_FLAG =
-      Pattern.compile("(?<!\\S)-timeout(?![A-Za-z0-9_])\\S*");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
   private static final String DISPLAY_ESCAPABLE = "&";
@@ -68,7 +58,8 @@ public class CommandLineParser {
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
-  private final Pattern titleFlag;
+  private final FlagSet standardFlags;
+  private final FlagSet confirmationFlags;
   private final AtomicBoolean trailingKindWarningLogged = new AtomicBoolean();
 
   /** Maximum allowed prompt tags in a single command. */
@@ -133,19 +124,47 @@ public class CommandLineParser {
   public CommandLineParser(ParserConfig config, TagFilter tagFilter) {
     this.config = config;
     this.tagFilter = tagFilter;
-    this.titleFlag = titleFlagPattern(config.escape());
+    this.standardFlags = flagSet("\\s", config.escape());
+    this.confirmationFlags = flagSet("\\s|", config.escape());
   }
 
+  /** The built-in flag patterns for one set of token separators. */
+  private record FlagSet(
+      Pattern validator,
+      Pattern ds,
+      Pattern intFlag,
+      Pattern strFlag,
+      Pattern allowArgs,
+      Pattern timeout,
+      Pattern title) {}
+
   /**
-   * The title flag: a bare {@code -t} ending at whitespace or the end of the content, or {@code
-   * -t:} followed by unquoted and quoted parameter text. Inside the value the configured escape and
-   * a backslash before a quote are escapes, so an escaped quote never ends a quoted part.
+   * Builds the built-in flag patterns. A flag starts and ends at one of {@code separators}: only
+   * whitespace normally, and whitespace or a {@code |} in a confirmation tag, whose grammar splits
+   * prompt and button segments at pipes. The {@code -timeout} name must end after "timeout", so
+   * custom flags such as {@code -timeout_mode} are left alone while malformed uses of the exact
+   * name ({@code -timeout}, {@code -timeout=10}) are still matched and rejected.
+   *
+   * <p>The title flag is a bare {@code -t} or {@code -t:} followed by unquoted and quoted parameter
+   * text. Its value may contain pipes (they separate title, subtitle and duration), so it always
+   * starts after whitespace. Inside the value the configured escape and a backslash before a quote
+   * are escapes, so an escaped quote never ends a quoted part.
    */
-  private static Pattern titleFlagPattern(String escape) {
+  private static FlagSet flagSet(String separators, String escape) {
+    var before = "(?<![^" + separators + "])";
+    var after = "(?![^" + separators + "])";
+    var value = "[^" + separators + "]*";
     var esc = Pattern.quote(escape);
     var unquoted = "(?:" + esc + "\\S|\\\\\"|[^\"\\s])++";
     var quoted = "\"(?:" + esc + ".|\\\\.|[^\"\\\\])*\"";
-    return Pattern.compile("(?<!\\S)-t(?:(?!\\S)|:(?:" + unquoted + "|" + quoted + ")*+)");
+    return new FlagSet(
+        Pattern.compile(before + "-iv:(" + value + ")" + after),
+        Pattern.compile(before + "-ds" + after),
+        Pattern.compile(before + "-int" + after),
+        Pattern.compile(before + "-str" + after),
+        Pattern.compile(before + "-" + PromptTag.ALLOW_ARGS_FLAG + after),
+        Pattern.compile(before + "-timeout(?![A-Za-z0-9_])" + value),
+        Pattern.compile("(?<!\\S)-t(?:" + after + "|:(?:" + unquoted + "|" + quoted + ")*+)"));
   }
 
   /** Returns the {@link ParserConfig} used by this parser. */
@@ -601,26 +620,27 @@ public class CommandLineParser {
       breakIf = breakIfResult.condition();
     }
 
-    var newRemainder = stripFlags(DS_FLAG, remainder, false);
+    var flagSet = ConfirmationGrammar.isConfirmationKey(key) ? confirmationFlags : standardFlags;
+    var newRemainder = stripFlags(flagSet.ds(), remainder, false);
     var sanitize = remainder.length() == newRemainder.length();
     remainder = newRemainder;
     var allowArgs = false;
     if (isBuiltInKey(key)) {
-      var withoutAllowArgs = stripFlags(ALLOW_ARGS_FLAG, remainder, false);
+      var withoutAllowArgs = stripFlags(flagSet.allowArgs(), remainder, false);
       allowArgs = remainder.length() != withoutAllowArgs.length();
       remainder = withoutAllowArgs;
     }
-    var timeout = extractTimeout(remainder);
+    var timeout = extractTimeout(remainder, flagSet);
     if (timeout != null) {
-      remainder = stripFlags(TIMEOUT_FLAG, remainder, true);
+      remainder = stripFlags(flagSet.timeout(), remainder, true);
     }
-    var validatorAlias = extractValidator(remainder);
-    remainder = stripFlags(VALIDATOR_FLAG, remainder, false);
-    var type = extractType(remainder);
-    remainder = stripFlags(INT_FLAG, remainder, false);
-    remainder = stripFlags(STR_FLAG, remainder, false);
-    var title = extractTitle(remainder);
-    remainder = stripTitleFlag(remainder, title);
+    var validatorAlias = extractValidator(remainder, flagSet);
+    remainder = stripFlags(flagSet.validator(), remainder, false);
+    var type = extractType(remainder, flagSet);
+    remainder = stripFlags(flagSet.intFlag(), remainder, false);
+    remainder = stripFlags(flagSet.strFlag(), remainder, false);
+    var title = extractTitle(remainder, flagSet);
+    remainder = stripTitleFlag(remainder, title, flagSet);
 
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
     if (filter == null) warnIfTrailingKind(rawContent);
@@ -934,24 +954,25 @@ public class CommandLineParser {
     var contentWithoutBreakIf = breakIfResult.remainingContent();
     var breakIf = breakIfResult.condition();
 
-    var contentWithoutDs = stripFlags(DS_FLAG, contentWithoutBreakIf, false);
+    var flagSet = standardFlags;
+    var contentWithoutDs = stripFlags(flagSet.ds(), contentWithoutBreakIf, false);
     var sanitize = contentWithoutBreakIf.length() == contentWithoutDs.length();
-    var withoutAllowArgs = stripFlags(ALLOW_ARGS_FLAG, contentWithoutDs, false);
+    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), contentWithoutDs, false);
     var allowArgs = contentWithoutDs.length() != withoutAllowArgs.length();
     contentWithoutDs = withoutAllowArgs;
-    var timeout = extractTimeout(contentWithoutDs);
+    var timeout = extractTimeout(contentWithoutDs, flagSet);
     if (timeout != null) {
-      contentWithoutDs = stripFlags(TIMEOUT_FLAG, contentWithoutDs, true);
+      contentWithoutDs = stripFlags(flagSet.timeout(), contentWithoutDs, true);
     }
-    var validatorAlias = extractValidator(contentWithoutDs);
-    var type = extractType(contentWithoutDs);
-    var title = extractTitle(contentWithoutDs);
+    var validatorAlias = extractValidator(contentWithoutDs, flagSet);
+    var type = extractType(contentWithoutDs, flagSet);
+    var title = extractTitle(contentWithoutDs, flagSet);
 
     // Strip flags from the compound tag content.
-    var stripped = stripTitleFlag(contentWithoutDs, title);
-    stripped = stripFlags(VALIDATOR_FLAG, stripped, false);
-    stripped = stripFlags(INT_FLAG, stripped, false);
-    stripped = stripFlags(STR_FLAG, stripped, false).trim();
+    var stripped = stripTitleFlag(contentWithoutDs, title, flagSet);
+    stripped = stripFlags(flagSet.validator(), stripped, false);
+    stripped = stripFlags(flagSet.intFlag(), stripped, false);
+    stripped = stripFlags(flagSet.strFlag(), stripped, false).trim();
 
     var subContents = splitCompound(stripped);
     var subTags = new ArrayList<PromptTag>();
@@ -1069,8 +1090,8 @@ public class CommandLineParser {
    * are removed from each part. An empty part (from {@code ||}) is treated as "skip" (null) for
    * {@code sub} and {@code ticks}; an empty {@code main} is preserved as an empty string.
    */
-  TitleConfig extractTitle(String content) {
-    var matches = flagMatches(titleFlag, content);
+  TitleConfig extractTitle(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.title(), content);
     if (matches.isEmpty()) return null;
     if (matches.size() > 1) {
       throw new IllegalArgumentException("Duplicate -t flag in tag");
@@ -1108,9 +1129,9 @@ public class CommandLineParser {
    * Strips the first {@code -t…} match from {@code content}. If {@code title} is {@code null} (no
    * title flag was found), the content is returned unchanged.
    */
-  String stripTitleFlag(String content, TitleConfig title) {
+  String stripTitleFlag(String content, TitleConfig title, FlagSet flagSet) {
     if (title == null) return content;
-    return stripFlags(titleFlag, content, true);
+    return stripFlags(flagSet.title(), content, true);
   }
 
   /**
@@ -1153,8 +1174,8 @@ public class CommandLineParser {
     return s;
   }
 
-  Integer extractTimeout(String content) {
-    var matches = flagMatches(TIMEOUT_FLAG, content);
+  Integer extractTimeout(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.timeout(), content);
     if (matches.isEmpty()) return null;
     var matched = matches.getFirst().group();
     if (!matched.startsWith("-timeout:") || matched.length() <= "-timeout:".length()) {
@@ -1176,8 +1197,8 @@ public class CommandLineParser {
     return val;
   }
 
-  private String extractValidator(String content) {
-    var matches = flagMatches(VALIDATOR_FLAG, content);
+  private String extractValidator(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.validator(), content);
     if (matches.isEmpty()) return null;
     if (matches.size() > 1) {
       throw new IllegalArgumentException("Duplicate -iv flag in tag");
@@ -1194,18 +1215,23 @@ public class CommandLineParser {
     var matcher = pattern.matcher(content);
     int cursor = 0;
     int searchFrom = 0;
+    int escapedUpTo = -1;
     boolean inQuotes = false;
     while (matcher.find(searchFrom)) {
       while (cursor < matcher.start()) {
         int escapeLength = escapeLength(content, cursor, config.escape(), inQuotes);
         if (escapeLength > 0) {
           cursor += escapeLength;
+          escapedUpTo = cursor;
         } else {
           if (content.charAt(cursor) == '"') inQuotes = !inQuotes;
           cursor++;
         }
       }
-      if (!inQuotes && cursor == matcher.start()) {
+      // An escaped pipe is literal text, so it cannot be the boundary a confirmation flag needs.
+      boolean afterEscapedPipe =
+          escapedUpTo == matcher.start() && content.charAt(matcher.start() - 1) == '|';
+      if (!inQuotes && cursor == matcher.start() && !afterEscapedPipe) {
         matches.add(matcher.toMatchResult());
         searchFrom = matcher.end();
       } else {
@@ -1226,9 +1252,9 @@ public class CommandLineParser {
     return output.append(content, cursor, content.length()).toString();
   }
 
-  private PromptTag.AnswerType extractType(String content) {
-    if (!flagMatches(INT_FLAG, content).isEmpty()) return PromptTag.AnswerType.INTEGER;
-    if (!flagMatches(STR_FLAG, content).isEmpty()) return PromptTag.AnswerType.STRING;
+  private PromptTag.AnswerType extractType(String content, FlagSet flagSet) {
+    if (!flagMatches(flagSet.intFlag(), content).isEmpty()) return PromptTag.AnswerType.INTEGER;
+    if (!flagMatches(flagSet.strFlag(), content).isEmpty()) return PromptTag.AnswerType.STRING;
     return PromptTag.AnswerType.NONE;
   }
 

@@ -1316,6 +1316,39 @@ class CommandLineParserTest {
   }
 
   @Test
+  void confirmationFlagsEndAtStructuralPipes() {
+    var before = parser.parse("/cmd <c:Continue? -timeout:45|Yes|No>").promptTags().getFirst();
+    assertEquals(45, before.timeout());
+    assertEquals("Yes", ConfirmationGrammar.parse(before).confirmLabel());
+
+    var after = parser.parse("/cmd <c:Continue?|-timeout:45 Yes|No>").promptTags().getFirst();
+    assertEquals(45, after.timeout());
+    assertEquals("Yes", ConfirmationGrammar.parse(after).confirmLabel());
+
+    var validator = parser.parse("/cmd <c:Continue? -iv:required|Yes|No>").promptTags().getFirst();
+    assertEquals("required", validator.validatorAlias());
+    var syntax = ConfirmationGrammar.parse(validator);
+    assertEquals("Yes", syntax.confirmLabel());
+    assertEquals("No", syntax.cancelLabel());
+
+    var title = parser.parse("/cmd <c:Continue? -t|Yes|No>").promptTags().getFirst();
+    assertEquals("", title.title().main());
+    assertEquals("Yes", ConfirmationGrammar.parse(title).confirmLabel());
+  }
+
+  @Test
+  void escapedOrQuotedPipesDoNotStartConfirmationFlags() {
+    var escaped = parser.parse("/cmd <c:Continue? \\|-ds|Yes|No>").promptTags().getFirst();
+    assertTrue(escaped.sanitize());
+    var quoted = parser.parse("/cmd <c:\"Continue? |-ds\"|Yes|No>").promptTags().getFirst();
+    assertTrue(quoted.sanitize());
+    // Outside confirmation tags a pipe is ordinary text.
+    var anvil = parser.parse("/cmd <a:Pick one|-ds>").promptTags().getFirst();
+    assertTrue(anvil.sanitize());
+    assertEquals("Pick one|-ds", anvil.displayText());
+  }
+
+  @Test
   void standardFlagsInsideQuotedTextAreLiteral() {
     var display = "\"Keep -ds -iv:fake -int -str -timeout:bad -t:fake literal\"";
     for (var key : List.of("a", "c", "i", "customscreen")) {
