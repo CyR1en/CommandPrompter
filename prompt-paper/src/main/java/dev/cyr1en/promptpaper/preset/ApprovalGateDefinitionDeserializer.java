@@ -9,11 +9,22 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import java.lang.reflect.Type;
+import java.util.List;
 import java.util.Locale;
 
 /** Gson serializer and deserializer for {@link ApprovalGateDefinition}. */
 public class ApprovalGateDefinitionDeserializer
     implements JsonDeserializer<ApprovalGateDefinition>, JsonSerializer<ApprovalGateDefinition> {
+
+  private static final List<String> KNOWN_KEYS =
+      List.of(
+          "id",
+          "target",
+          "message",
+          "timeout",
+          "self_approval_policy",
+          "on_deny",
+          "on_deny_action");
 
   private final TemplateSyntax syntax;
 
@@ -37,6 +48,14 @@ public class ApprovalGateDefinitionDeserializer
     }
 
     JsonObject obj = json.getAsJsonObject();
+    // Reject unknown keys (the schema forbids them) so a misspelled self_approval_policy cannot
+    // silently fall back to auto_approve.
+    for (String key : obj.keySet()) {
+      if (!KNOWN_KEYS.contains(key)) {
+        throw new IllegalArgumentException(
+            "Approval gate has unknown field '" + key + "'; allowed fields are " + KNOWN_KEYS);
+      }
+    }
 
     if (!obj.has("id") || obj.get("id").isJsonNull()) {
       throw new IllegalArgumentException("Approval gate missing required 'id' field");
