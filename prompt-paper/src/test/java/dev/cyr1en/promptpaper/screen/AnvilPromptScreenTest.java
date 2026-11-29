@@ -138,6 +138,28 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertTrue(screen.isOpen());
   }
 
+  /** The chat fallback has no presentation of its own, so it shows the configured cancel text. */
+  @Test
+  void chatFallbackShowsTheConfiguredCancelText() {
+    when(promptConfig.sendCancelText()).thenReturn(true);
+    when(promptConfig.textCancelMessage()).thenReturn(" (Cancel)");
+    when(promptConfig.textCancelHoverMessage()).thenReturn("Click to cancel");
+    var player = createPlayer();
+    var button = new AnvilButton(true, "", "PAPER", "", 0);
+
+    new AnvilPromptScreen(
+            plugin,
+            player,
+            new AnvilPrompt("anvil", "json-preset", "Anvil", "Enter:", button, button, true),
+            emptyProviders)
+        .open();
+
+    var message = player.nextMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("Enter:"), message);
+    assertTrue(message.contains("(Cancel)"), message);
+  }
+
   @Test
   void openWithValidProviderDelegates() {
     var player = createPlayer();

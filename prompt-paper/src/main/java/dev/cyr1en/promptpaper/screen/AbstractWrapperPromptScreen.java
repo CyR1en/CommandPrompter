@@ -30,7 +30,11 @@ public abstract class AbstractWrapperPromptScreen implements InputScreen {
     this.providers = providers;
   }
 
-  /** Creates a {@link ChatPromptScreen} fallback wired to this screen's result callback. */
+  /**
+   * Creates a {@link ChatPromptScreen} fallback wired to this screen's result callback. The
+   * fallback is marked inline: it has no presentation of its own, so the chat screen shows the
+   * configured cancel text for it.
+   */
   protected InputScreen fallbackToChat() {
     plugin.getPluginLogger().debug("Falling back to chat prompt for " + player.getName());
     var fallback =
@@ -42,6 +46,9 @@ public abstract class AbstractWrapperPromptScreen implements InputScreen {
                 "inline-fallback",
                 displayText,
                 new dev.cyr1en.promptpaper.preset.CancelBehavior(false, "", false, ""),
+                true,
+                null,
+                null,
                 true));
     fallback.onResult(this::handleFallbackResult);
     return fallback;
