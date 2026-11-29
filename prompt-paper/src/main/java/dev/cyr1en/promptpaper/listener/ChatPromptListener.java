@@ -2,8 +2,8 @@ package dev.cyr1en.promptpaper.listener;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
-import dev.cyr1en.promptui.ComponentUtil;
 import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 
@@ -45,8 +45,9 @@ public class ChatPromptListener implements Listener {
 
   /**
    * Intercepts chat messages when the player has an active chat screen, cancels the event to
-   * prevent the message from reaching other listeners, and forwards the serialized text to the
-   * screen manager on the player's scheduler.
+   * prevent the message from reaching other listeners, and forwards the plain text the player typed
+   * (not a MiniMessage serialization, which would escape {@code <} and {@code \}) to the screen
+   * manager on the player's scheduler.
    */
   public void onPlayerChat(AsyncChatEvent event) {
     var player = event.getPlayer();
@@ -64,7 +65,8 @@ public class ChatPromptListener implements Listener {
     event.setCancelled(true);
     var message = event.message();
     plugin.getPluginLogger().debug("Chat input captured for " + player.getName());
-    screenManager.handleChatInput(player, ComponentUtil.serialize(message));
+    screenManager.handleChatInput(
+        player, PlainTextComponentSerializer.plainText().serialize(message));
   }
 
   /**
