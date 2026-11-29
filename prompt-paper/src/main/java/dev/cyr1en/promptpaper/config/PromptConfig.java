@@ -376,7 +376,11 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("ConfirmationUI.Default-Mode")
         @NodeDefault("gui")
-        @NodeComment({"Default confirmation presentation mode: gui, dialog, chat"})
+        @NodeComment({
+          "Default confirmation presentation mode: gui, dialog, chat",
+          "Bedrock players get the GUI before chat even in chat mode, because they",
+          "cannot click chat buttons."
+        })
         String confirmationDefaultMode,
     @ConfigNode
         @NodeName("ConfirmationUI.GUI.Title")
