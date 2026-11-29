@@ -839,9 +839,8 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var customManager =
         new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> throwingScreen);
 
-    // startSession triggers showPrompt -> screen.open() -> throws RuntimeException
-    assertThrows(
-        RuntimeException.class,
+    // startSession triggers showPrompt -> screen.open() -> throws; showPrompt handles it fully
+    assertDoesNotThrow(
         () -> {
           customManager.startSession(player, "/delete world <c:Delete?> <!!error_pcm open_error>");
         });

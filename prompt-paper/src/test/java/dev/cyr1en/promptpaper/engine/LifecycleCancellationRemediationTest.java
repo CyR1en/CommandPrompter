@@ -336,6 +336,39 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     assertEquals(List.of("open", "close", "menu main"), events);
   }
 
+  @Test
+  @DisplayName("A synchronous screen-open failure still runs its delayed on-cancel actions")
+  void synchronousOpenFailureKeepsDelayedOnCancelActions() {
+    var manager = managerWith((p, tag, ctx) -> new ThrowingScreen());
+    var player = createPlayer("OpenFailUser");
+
+    assertDoesNotThrow(
+        () -> manager.startSession(player, "/say cmd <p1> <!!:5lifecyclelog OpenFailed>"));
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+
+    performTicks(10);
+    assertEquals(List.of("lifecyclelog OpenFailed"), dispatchedCommands);
+    assertEquals(0, executionRegistry.size());
+  }
+
+  @Test
+  @DisplayName("A screen-open failure during a typed command cancels the command and keeps on-cancel")
+  void synchronousOpenFailureThroughTheListenerCancelsTheCommandAndKeepsOnCancel() {
+    var manager = managerWith((p, tag, ctx) -> new ThrowingScreen());
+    var player = createPlayer("ListenerOpenFailUser");
+    var event =
+        new org.bukkit.event.player.PlayerCommandPreprocessEvent(
+            player, "/say cmd <p1> <!!:5lifecyclelog OpenFailed>", java.util.Set.of());
+
+    new dev.cyr1en.promptpaper.listener.PlayerCommandListener(plugin, manager, engine)
+        .onPlayerCommand(event);
+
+    assertTrue(event.isCancelled(), "the raw tagged command must not run");
+    performTicks(10);
+    assertEquals(List.of("lifecyclelog OpenFailed"), dispatchedCommands);
+  }
+
   private ScreenManager managerWith(ScreenManager.ScreenCreator creator) {
     return new ScreenManager(
         plugin,
@@ -361,6 +394,26 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
                 return true;
               }
             });
+  }
+
+  /** Screen stub whose open() fails synchronously, as an NMS or provider screen can. */
+  private static final class ThrowingScreen implements dev.cyr1en.promptui.InputScreen {
+    @Override
+    public void open() {
+      throw new IllegalStateException("boom");
+    }
+
+    @Override
+    public void close() {}
+
+    @Override
+    public boolean isOpen() {
+      return false;
+    }
+
+    @Override
+    public void onResult(
+        java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
   }
 
   /** Screen stub that records open and close, standing in for a screen that closes the UI. */

@@ -611,13 +611,17 @@ public class ScreenManager {
         } else if (screen instanceof CustomScreenAdapter customAdapter) {
           customAdapter.teardownDetach();
         }
+        cancelTimeout(uuid);
+        unlinkActiveScreen(uuid);
         var dispatchContext = takeDispatchContext(uuid);
-        engine.cancel(player, CancelReason.MANUAL, dispatchContext);
+        // As in teardown: release before the cancel, which starts the on-cancel actions that a
+        // later executionCoordinator.cancel would stop again.
+        releaseDerivedResources(uuid);
         try {
           player.closeInventory();
         } catch (Throwable ignored) {
         }
-        discardState(uuid);
+        engine.cancel(player, CancelReason.MANUAL, dispatchContext);
         return;
       }
 
@@ -655,14 +659,10 @@ public class ScreenManager {
       } else if (screen instanceof CustomScreenAdapter customAdapter) {
         customAdapter.teardownDetach();
       }
-      if (plugin.getNonceRegistry() != null) {
-        plugin.getNonceRegistry().invalidatePlayer(uuid);
-      }
-      if (plugin.getRateLimiter() != null) {
-        plugin.getRateLimiter().reset(uuid);
-      }
       var dispatchContext = takeDispatchContext(uuid);
-      engine.cancel(player, CancelReason.ERROR, dispatchContext);
+      // As in teardown: release before the cancel, which starts the on-cancel actions that a
+      // later executionCoordinator.cancel would stop again.
+      releaseDerivedResources(uuid);
       if (screen != null) {
         try {
           screen.close();
@@ -670,15 +670,15 @@ public class ScreenManager {
           // The owning player may already be retired after an open failure.
         }
       }
-      discardState(uuid);
+      engine.cancel(player, CancelReason.ERROR, dispatchContext);
       var safeMsg =
           e.getMessage() != null
               ? C0_CONTROLS.matcher(e.getMessage()).replaceAll("")
               : e.getClass().getSimpleName();
       plugin.getPluginLogger().err("Unable to open prompt screen for " + uuid + ": " + safeMsg);
-      if (e instanceof RuntimeException runtimeException) throw runtimeException;
+      // The failure is fully handled here. Rethrowing it would make the callers discard the
+      // player's state again, which cancels the on-cancel actions just started.
       if (e instanceof Error error) throw error;
-      throw new IllegalStateException("Prompt screen open failed", e);
     }
   }
 
