@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.dialog;
 
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 
 /**
@@ -261,6 +262,26 @@ public record DialogConstraints(
     var snapped = minValue.add(stepValue.multiply(BigDecimal.valueOf(steps))).floatValue();
     if (snapped > max) snapped -= step;
     return Math.max(min, Math.min(max, snapped));
+  }
+
+  /**
+   * Formats a submitted number answer: whole values as integers, other values in plain notation
+   * rounded to the decimals of the slider's grid, so float noise ({@code 4.999996E-4}) and
+   * scientific notation ({@code 2.5E7}) never reach the command.
+   */
+  public String formatNumber(float value) {
+    var decimals =
+        Math.max(
+            Math.max(decimals(step), decimals(initial)), Math.max(decimals(min), decimals(max)));
+    return new BigDecimal(Float.toString(value))
+        .setScale(decimals, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString();
+  }
+
+  private static int decimals(float value) {
+    if (!Float.isFinite(value)) return 0;
+    return Math.max(0, new BigDecimal(Float.toString(value)).stripTrailingZeros().scale());
   }
 
   private static DialogConstraints parseTab(String bracket, DialogConfig d) {

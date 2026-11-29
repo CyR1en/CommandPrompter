@@ -515,11 +515,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
       case NUMBER -> {
         var value = view.getFloat(key);
         if (!constraints.acceptsNumber(value)) yield null;
-        var bounded = Math.clamp(value, constraints.min(), constraints.max());
-        if ((dialogPrompt != null || constraints.step() == 1f) && Math.floor(bounded) == bounded) {
-          yield Long.toString((long) bounded);
-        }
-        yield Float.toString(bounded);
+        yield constraints.formatNumber(Math.clamp(value, constraints.min(), constraints.max()));
       }
       case TAB, TITLE, BODY -> throw new IllegalArgumentException("Expected an input row");
     };

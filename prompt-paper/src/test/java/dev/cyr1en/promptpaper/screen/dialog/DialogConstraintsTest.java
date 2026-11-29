@@ -273,6 +273,27 @@ class DialogConstraintsTest {
   }
 
   @Test
+  void numberAnswersAreWholeWhenTheValueIsWhole() {
+    var coarse = DialogConstraints.from("num[0,64,8]", defaults);
+    assertEquals("32", coarse.formatNumber(32f));
+    var wide = DialogConstraints.from("num[0,100000000,1000000]", defaults);
+    assertEquals("25000000", wide.formatNumber(25_000_000f));
+    assertEquals("32", DialogConstraints.from("num[0,64]", defaults).formatNumber(32f));
+    assertEquals("0", DialogConstraints.from("num[-1,1]", defaults).formatNumber(-0f));
+  }
+
+  @Test
+  void fractionalNumberAnswersUsePlainNotationOnTheStepGrid() {
+    var tiny = DialogConstraints.number(List.of("0", "0.01", "0.0005"), "", defaults);
+    // What the client's float arithmetic sends for the lowest notch above zero.
+    assertEquals("0.0005", tiny.formatNumber(4.999996E-4f));
+    var tenths = DialogConstraints.from("num[0,1,0.1]", defaults);
+    assertEquals("0.7", tenths.formatNumber(0.70000005f));
+    var offset = DialogConstraints.from("num[0,10,1,0.25]", defaults);
+    assertEquals("3.25", offset.formatNumber(3.25f));
+  }
+
+  @Test
   void textOverrideMaxLength() {
     var c = DialogConstraints.from("text[64]", defaults);
     assertEquals(64, c.maxLength());
