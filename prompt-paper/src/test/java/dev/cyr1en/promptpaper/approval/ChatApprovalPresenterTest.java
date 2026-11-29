@@ -116,7 +116,9 @@ class ChatApprovalPresenterTest {
     assertTrue(plain.contains("<click:run_command:/op attacker>"));
     assertTrue(plain.contains("<newline>"));
     assertTrue(plain.contains("<green>Green Text</green>"));
-    assertTrue(plain.contains("§cRed"));
+    // The client would apply a legacy section-sign code even inside literal text.
+    assertFalse(plain.contains("§"));
+    assertTrue(plain.contains("cRed"));
     assertTrue(plain.contains("&aGreen"));
     assertTrue(plain.contains("[Approve]"));
     assertTrue(plain.contains("[Deny]"));
