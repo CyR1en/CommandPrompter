@@ -418,6 +418,28 @@ class SignPromptScreenTest extends MockBukkitTest {
     assertEquals("custom1 custom2", resultRef.get().answer());
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"Player:\nAmount: 100\n\n", "Player:\nAmount:\n\n", "Amount: 100\n\n\n"})
+  void multiArgWithABlankOrMissingFieldIsABlankInput(String typed) {
+    var player = createPlayer();
+    var screen =
+        new SignPromptScreen(
+            plugin,
+            player,
+            new dev.cyr1en.promptpaper.preset.SignPrompt(
+                "sign", "inline-test", "Player:{br}Amount:", List.of(), true),
+            emptyProviders);
+    var resultRef = new AtomicReference<ScreenResult>();
+    screen.onResult(resultRef::set);
+    screen.open();
+
+    screen.handleResult(ScreenResult.answer(typed));
+
+    assertTrue(resultRef.get().cancelled(), "a shifted answer must never be submitted");
+    assertEquals(dev.cyr1en.promptcore.CancelReason.BLANK_INPUT, resultRef.get().cancelReason());
+  }
+
   @Test
   void presetDefaultLinesWithALabelledPromptTextReadTheTypedLine() {
     var player = createPlayer();

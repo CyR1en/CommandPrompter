@@ -22,6 +22,7 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
 
   private String[] promptLines;
   private boolean multiArg;
+  private int labelCount;
   private final dev.cyr1en.promptpaper.preset.SignPrompt signPrompt;
 
   public SignPromptScreen(
@@ -45,8 +46,11 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
         !signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty();
     // A preset's default lines replace the prompt parts on the sign, so their labels are not shown
     // and the result must not be read as labelled fields.
-    this.multiArg =
-        !usesDefaultLines && Arrays.stream(parts).anyMatch(p -> p.matches("[\\S]+:"));
+    this.labelCount =
+        usesDefaultLines
+            ? 0
+            : (int) Arrays.stream(parts).limit(4).filter(p -> p.matches("[\\S]+:")).count();
+    this.multiArg = labelCount > 0;
     var config = buildConfig(promptConfig);
 
     String[] arranged;
@@ -217,6 +221,15 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
       var parts = new ArrayList<String>();
       for (var line : lines) {
         if (line.matches("[\\S]+:.*")) parts.add(line.split(":", 2)[1].trim());
+      }
+      if (parts.size() != labelCount || parts.contains("")) {
+        // A blank field or a removed label would move the remaining values into the wrong
+        // arguments, so it counts as a blank sign.
+        plugin
+            .getPluginLogger()
+            .debug("Sign result for " + player.getName() + " has a blank or missing field");
+        callback.accept(ScreenResult.blankInput());
+        return;
       }
       processed = String.join(" ", parts);
     } else if (!signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty()) {
