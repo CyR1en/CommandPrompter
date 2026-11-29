@@ -1101,6 +1101,12 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
             PresetSnapshot.empty(),
             DispatchContextSnapshot.player());
 
+    org.mockito.Mockito.when(
+            i18n.get(
+                org.mockito.ArgumentMatchers.eq("prompt.error.reload_in_progress"),
+                org.mockito.ArgumentMatchers.any(org.bukkit.entity.Player.class)))
+        .thenReturn(net.kyori.adventure.text.Component.text("Reload in progress."));
+
     assertTrue(engine.beginReload());
     try {
       assertTrue(customCoordinator.coordinate(player, completion).isEmpty());
@@ -1113,7 +1119,7 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
     var message = player.nextComponentMessage();
     assertNotNull(message, "The player must be told the command did not run");
     assertEquals(
-        "Failed to reload.",
+        "Reload in progress.",
         net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
             .serialize(message));
   }
