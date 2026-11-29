@@ -553,6 +553,41 @@ class CommandLineParserTest {
   }
 
   @Test
+  void unifiedDialogForm_deprecationWarningInspectsTheLabelNotFlagValues() {
+    var logger = java.util.logging.Logger.getLogger(CommandLineParser.class.getName());
+    var warnings = new java.util.concurrent.atomic.AtomicInteger();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel() == java.util.logging.Level.WARNING
+                && record.getMessage() != null
+                && record.getMessage().contains("trailing-kind")) {
+              warnings.incrementAndGet();
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      new CommandLineParser().parse("/test <d:Question -t:text>");
+      assertEquals(0, warnings.get(), "a title value is not a trailing kind");
+      for (var tag : List.of("<d:Legacy label bool -timeout:30>", "<D:Legacy label bool>")) {
+        warnings.set(0);
+        new CommandLineParser().parse("/test " + tag);
+        assertEquals(1, warnings.get(), tag);
+      }
+    } finally {
+      logger.removeHandler(handler);
+    }
+  }
+
+  @Test
   void titleFlagStandalone() {
     var result = parser.parse("/kick <a:Why? -t>");
     var tag = result.promptTags().get(0);

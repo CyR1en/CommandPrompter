@@ -643,7 +643,7 @@ public class CommandLineParser {
     remainder = stripTitleFlag(remainder, title, flagSet);
 
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
-    if (filter == null) warnIfTrailingKind(rawContent);
+    if (filter == null) warnIfTrailingKind(key, remainder);
 
     Map<String, String> flags = allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of();
     if (!isBuiltInKey(key)) {
@@ -1261,15 +1261,15 @@ public class CommandLineParser {
   /**
    * Log a one-shot deprecation warning for the legacy trailing-kind dialog form ({@code <d:Title
    * bool>}). Only fires when the key is {@code d} to avoid noise from sign prompts ending in
-   * "text".
+   * "text". It inspects the label after the flags have been stripped, so a flag value such as
+   * {@code -t:text} does not trigger it and trailing flags do not hide a legacy label.
+   *
+   * @param key the lower-cased tag key
+   * @param label the tag text with its key, filter and built-in flags removed
    */
-  private void warnIfTrailingKind(String rawContent) {
-    if (rawContent == null) return;
-    var firstColon = rawContent.indexOf(':');
-    if (firstColon <= 0) return; // no key, can't be a dialog tag
-    var key = rawContent.substring(0, firstColon).trim();
+  private void warnIfTrailingKind(String key, String label) {
     if (!"d".equals(key)) return; // only warn for the default dialog key
-    if (!TRAILING_KIND_DETECT.matcher(rawContent).find()) return;
+    if (!TRAILING_KIND_DETECT.matcher(label).find()) return;
     if (!trailingKindWarningLogged.compareAndSet(false, true)) return;
     LOG.warning(
         "Deprecated trailing-kind dialog syntax detected. Use the unified form '<d:kind[constraints]:display>'. "
