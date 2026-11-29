@@ -396,6 +396,91 @@ class PlayerCommandListenerTest extends MockBukkitTest {
     verify(screenManager, org.mockito.Mockito.never()).startSession(any(), anyString());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"msg", "tell"})
+  void ignoredCommandCoversEveryAliasOfTheSameCommand(String listed) {
+    registerMsgCommand();
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of(listed));
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+
+    for (var typed : java.util.List.of("/msg Bob <3>", "/tell Bob <3>", "/testplugin:w Bob <3>")) {
+      var event = new PlayerCommandPreprocessEvent(createPlayer(), typed);
+      listener.onPlayerCommand(event);
+      assertFalse(event.isCancelled(), typed);
+    }
+    verify(screenManager, org.mockito.Mockito.never()).startSession(any(), anyString());
+  }
+
+  @Test
+  void ignoredAliasDoesNotCoverADifferentCommand() {
+    registerMsgCommand();
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of("tell"));
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+    var player = createPlayer();
+
+    listener.onPlayerCommand(new PlayerCommandPreprocessEvent(player, "/spawn <where>"));
+
+    verify(screenManager).startSession(eq(player), eq("spawn <where>"));
+  }
+
+  @Test
+  void unregisteredLabelIsMatchedLiterally() {
+    registerMsgCommand();
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of("nosuchcmd"));
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+    var player = createPlayer();
+
+    var listed = new PlayerCommandPreprocessEvent(player, "/nosuchcmd <x>");
+    listener.onPlayerCommand(listed);
+    listener.onPlayerCommand(new PlayerCommandPreprocessEvent(player, "/othercmd <x>"));
+
+    assertFalse(listed.isCancelled());
+    verify(screenManager, org.mockito.Mockito.never())
+        .startSession(eq(player), eq("nosuchcmd <x>"));
+    verify(screenManager).startSession(eq(player), eq("othercmd <x>"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"msg", "tell"})
+  void allowedInPromptCoversEveryAliasOfTheSameCommand(String listed) {
+    registerMsgCommand();
+    when(plugin.getConfigLoader().getConfig().allowedWhileInPrompt())
+        .thenReturn(java.util.List.of(listed));
+    when(screenManager.startSession(any(), anyString()))
+        .thenReturn(dev.cyr1en.promptpaper.engine.InterceptResult.NoPrompts.INSTANCE);
+
+    for (var typed : java.util.List.of("/msg Bob hi", "/tell Bob hi", "/testplugin:w Bob hi")) {
+      var event = new PlayerCommandPreprocessEvent(createPlayer(), typed);
+      listener.onPlayerCommand(event);
+      assertFalse(event.isCancelled(), typed);
+    }
+    var other = new PlayerCommandPreprocessEvent(createPlayer(), "/spawn");
+    listener.onPlayerCommand(other);
+    assertTrue(other.isCancelled());
+  }
+
+  /** Registers {@code msg} with aliases {@code tell} and {@code w} in the server's command map. */
+  private void registerMsgCommand() {
+    when(plugin.getServer()).thenReturn(server);
+    server
+        .getCommandMap()
+        .register(
+            "testplugin",
+            new org.bukkit.command.Command("msg", "", "/msg", java.util.List.of("tell", "w")) {
+              @Override
+              public boolean execute(
+                  org.bukkit.command.CommandSender sender, String label, String[] args) {
+                return true;
+              }
+            });
+  }
+
   @Test
   void earlierScreenDoesNotCancelAnAllowedCommandTheEngineLeavesAlone() {
     when(plugin.getConfigLoader().getConfig().allowedWhileInPrompt())
