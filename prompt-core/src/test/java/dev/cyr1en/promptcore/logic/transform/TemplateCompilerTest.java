@@ -250,6 +250,30 @@ class TemplateCompilerTest {
   }
 
   @Test
+  void compile_customEscape_quotedDefaultsUseTheConfiguredEscape() {
+    TemplateSyntax syntax = new TemplateSyntax("{", "}", ":", "~");
+
+    assertEquals(
+        "say ~ a~b",
+        TemplateCompiler.compile("say ~~ {0:default=\"a~~b\"}", syntax)
+            .render(List.of(""))
+            .getOrThrow());
+    assertEquals(
+        "say C:\\dir",
+        TemplateCompiler.compile("say {0:default=\"C:\\dir\"}", syntax)
+            .render(List.of(""))
+            .getOrThrow());
+    assertEquals(
+        "say a\\\\b \"q\"",
+        TemplateCompiler.compile("say {0:default=\"a\\\\b ~\"q~\"\"}", syntax)
+            .render(List.of(""))
+            .getOrThrow());
+    assertEquals(
+        "x\\",
+        TemplateCompiler.compile("{0:default=\"x\\\"}", syntax).render(List.of("")).getOrThrow());
+  }
+
+  @Test
   void compile_customSyntax_malformed() {
     TemplateSyntax syntax = new TemplateSyntax("[[", "]]", "|", "\\");
 

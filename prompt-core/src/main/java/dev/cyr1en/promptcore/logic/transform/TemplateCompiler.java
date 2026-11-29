@@ -179,7 +179,8 @@ public final class TemplateCompiler {
                 i = nextIdx + 1;
                 continue;
               } else if (source.startsWith(escape, nextIdx)) {
-                body.append('\\').append('\\');
+                // The body is re-read with backslash escapes, so emit the literal escape token.
+                body.append(escape.replace("\\", "\\\\"));
                 i = nextIdx + escape.length();
                 continue;
               } else {
@@ -195,6 +196,12 @@ public final class TemplateCompiler {
           }
 
           char inner = source.charAt(i);
+          if (inQuotes && inner == '\\') {
+            // Only reachable with a custom escape token: a raw backslash is literal text.
+            body.append('\\').append('\\');
+            i++;
+            continue;
+          }
           if (inner == '"') {
             inQuotes = !inQuotes;
             body.append(inner);
