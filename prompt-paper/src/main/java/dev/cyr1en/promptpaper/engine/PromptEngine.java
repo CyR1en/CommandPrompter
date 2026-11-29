@@ -366,6 +366,10 @@ public class PromptEngine {
               "Structural command parse failed for %s: %s",
               player.getName(),
               MINI_MESSAGE.escapeTags(safeMsg));
+      if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        player.sendMessage(
+            plugin.getConfigLoader().getI18n().get("prompt.error.malformed_tag", player));
+      }
       return recordLastResult(
           player,
           new InterceptResult.RejectedFailClosed("Structural command parse failed: " + safeMsg));

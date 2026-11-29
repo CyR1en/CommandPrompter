@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +39,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   void setUp() {
     registry = mock(PresetRegistry.class);
     when(plugin.getPresetRegistry()).thenReturn(registry);
+    when(i18n.get(eq("prompt.error.malformed_tag"), org.mockito.ArgumentMatchers.any(Player.class)))
+        .thenReturn(Component.text("Malformed prompt tag."));
     engine = new PromptEngine(plugin, scheduler);
   }
 
@@ -546,6 +549,19 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   }
 
   // --- player feedback and console rendering of rejected commands ---
+
+  @Test
+  void structuralParseErrorTellsThePlayerTheCommandWasNotRun() {
+    var player = createPlayer("MalformedUser");
+    when(i18n.get(eq("prompt.error.malformed_tag"), same(player)))
+        .thenReturn(Component.text("Malformed prompt tag."));
+
+    var result = engine.interceptResult(player, "/say <a:Choose -timeout:-5>");
+
+    assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
+    assertEquals("Malformed prompt tag.", player.nextMessage());
+    assertNull(player.nextMessage());
+  }
 
   @Test
   void presetMissingFromTheCapturedSnapshotFailsClosedEvenWhenTheLiveRegistryHasIt() {

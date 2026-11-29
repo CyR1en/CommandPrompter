@@ -19,6 +19,8 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,6 +62,8 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
 
     pluginLogger = spy(pluginLogger);
     when(plugin.getPluginLogger()).thenReturn(pluginLogger);
+    when(i18n.get(eq("prompt.error.malformed_tag"), any(Player.class)))
+        .thenReturn(Component.text("Malformed prompt tag."));
 
     engine = new PromptEngine(plugin, scheduler, resolver);
 
