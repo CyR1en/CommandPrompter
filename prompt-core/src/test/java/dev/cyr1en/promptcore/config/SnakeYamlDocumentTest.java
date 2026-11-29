@@ -31,6 +31,23 @@ class SnakeYamlDocumentTest {
   }
 
   @Test
+  void malformedYamlMessageNamesTheLineAndReason() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(file, "Debug-Mode: false\nMystery: [one, two\n", StandardCharsets.UTF_8);
+
+    var failure =
+        assertThrows(ConfigurationException.class, () -> new SnakeYamlDocument(file.toFile()));
+
+    // Operators see only the message, so it must carry the parser's location and reason.
+    String message = failure.getMessage();
+    assertTrue(message.contains(file.toFile().getAbsolutePath()), message);
+    assertTrue(message.contains("line 3, column 1"), message);
+    assertTrue(message.contains("line 2, column 10"), message);
+    assertTrue(message.contains("expected ',' or ']'"), message);
+    assertFalse(message.contains("\n"), message);
+  }
+
+  @Test
   void duplicateTopLevelKeyIsRejectedWithoutChangingTheSource() throws Exception {
     Path file = tempDir.resolve("config.yml");
     String original = "Prompt-Timeout: 10\nPrompt-Timeout: 20\n";

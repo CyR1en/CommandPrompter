@@ -18,6 +18,8 @@ import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.constructor.DuplicateKeyException;
+import org.yaml.snakeyaml.error.Mark;
+import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.representer.Representer;
 
 public class SnakeYamlDocument implements YamlDocument {
@@ -67,10 +69,38 @@ public class SnakeYamlDocument implements YamlDocument {
     } catch (DuplicateKeyException e) {
       throw new ConfigurationException(
           "Duplicate YAML key in configuration file " + file.getAbsolutePath() + ": " + e, e);
+    } catch (MarkedYAMLException e) {
+      throw new ConfigurationException(parseFailure(e), e);
     } catch (IOException | RuntimeException e) {
       throw new ConfigurationException(
-          "Failed to read or parse configuration file " + file.getAbsolutePath(), e);
+          "Failed to read or parse configuration file " + file.getAbsolutePath() + ": " + e, e);
     }
+  }
+
+  /**
+   * Describes a YAML syntax error on one line, with its location and reason, because operator
+   * feedback shows only this message and not the exception's cause.
+   */
+  private String parseFailure(MarkedYAMLException e) {
+    var message = new StringBuilder("Failed to parse configuration file ");
+    message.append(file.getAbsolutePath());
+    Mark problemMark = e.getProblemMark() != null ? e.getProblemMark() : e.getContextMark();
+    if (problemMark != null) message.append(" at ").append(position(problemMark));
+    message.append(": ");
+    if (e.getContext() != null) {
+      message.append(e.getContext());
+      Mark contextMark = e.getContextMark();
+      if (contextMark != null && contextMark != problemMark) {
+        message.append(" (from ").append(position(contextMark)).append(')');
+      }
+      message.append(", ");
+    }
+    message.append(e.getProblem() != null ? e.getProblem().trim() : String.valueOf(e.getMessage()));
+    return message.toString();
+  }
+
+  private static String position(Mark mark) {
+    return "line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1);
   }
 
   @Override
