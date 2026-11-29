@@ -155,6 +155,15 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void dialogNumberCommentDoesNotDocumentAnUnreadInitialSetting() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    new PaperConfigLoader(plugin);
+    var file = Files.readString(tempDir.resolve("prompt-config.yml"));
+    assertFalse(file.contains("Initial is optional"), file);
+    assertTrue(file.contains("unless the tag sets an initial"), file);
+  }
+
+  @Test
   void signMaterialAcceptsTheSpellingsTheSignScreenResolves() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);

@@ -350,7 +350,8 @@ public record PromptConfig(
         @NodeDefault("0")
         @NodeComment({
           "defaults for the <d:num...> variant.",
-          "Initial is optional; if omitted, uses (min + max) / 2."
+          "A slider starts at (min + max) / 2 unless the tag sets an initial",
+          "value: <d:num[a,b,s,i]:Display>."
         })
         float dialogNumberMin,
     @ConfigNode @NodeName("DialogUI.Defaults.Number.Max") @NodeDefault("100") float dialogNumberMax,
