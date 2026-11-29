@@ -105,6 +105,29 @@ public final class ConditionCompiler {
         continue;
       }
 
+      // Answer reference with configured template delimiters, e.g. [[N]]
+      if (options.hasCustomAnswerRefDelimiters()) {
+        int end = customAnswerRefEnd(source, i, options);
+        if (end != -1) {
+          String indexStr = source.substring(i + options.answerRefOpen().length(), end).trim();
+          int index;
+          try {
+            index = Integer.parseInt(indexStr);
+          } catch (NumberFormatException e) {
+            throw new ConditionParseException(
+                "Invalid answer index in "
+                    + options.answerRefOpen()
+                    + indexStr
+                    + options.answerRefClose()
+                    + " at position "
+                    + i);
+          }
+          tokens.add(new Token(TokenType.ANSWER_REF, index, i));
+          i = end + options.answerRefClose().length();
+          continue;
+        }
+      }
+
       if (c == '(') {
         tokens.add(new Token(TokenType.LPAREN, "(", i));
         i++;
@@ -335,6 +358,23 @@ public final class ConditionCompiler {
     }
 
     return tokens;
+  }
+
+  /**
+   * Returns the index of the closing delimiter when a custom answer reference whose body is only
+   * digits starts at {@code start}, or -1 so ordinary tokenization handles the text instead.
+   */
+  private static int customAnswerRefEnd(String source, int start, ConditionCompileOptions options) {
+    if (!source.startsWith(options.answerRefOpen(), start)) return -1;
+    int bodyStart = start + options.answerRefOpen().length();
+    int end = source.indexOf(options.answerRefClose(), bodyStart);
+    if (end == -1) return -1;
+    String body = source.substring(bodyStart, end).trim();
+    if (body.isEmpty()) return -1;
+    for (int j = 0; j < body.length(); j++) {
+      if (!isDigit(body.charAt(j))) return -1;
+    }
+    return end;
   }
 
   private static boolean isDigit(char c) {

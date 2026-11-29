@@ -232,6 +232,35 @@ class ConditionCompilerTest {
   }
 
   @Nested
+  @DisplayName("Configured answer reference delimiters")
+  class AnswerRefDelimiterTests {
+
+    private final ConditionCompileOptions brackets =
+        ConditionCompileOptions.forPreset().withAnswerRefDelimiters("[[", "]]");
+
+    @Test
+    void customDelimitersCompileAndEvaluate() {
+      var condition = ConditionCompiler.compile("[[0]] >= 500 && {1} == 2", brackets);
+      assertTrue(condition.evaluate(ConditionBindings.ofAnswers(List.of("600", "2"))));
+      assertFalse(condition.evaluate(ConditionBindings.ofAnswers(List.of("400", "2"))));
+    }
+
+    @Test
+    void customDelimitersAreRejectedWithoutTheOption() {
+      assertThrows(
+          ConditionParseException.class,
+          () -> ConditionCompiler.compile("[[0]] >= 500", ConditionCompileOptions.forPreset()));
+    }
+
+    @Test
+    void nonNumericCustomBodyFallsBackToOrdinaryTokens() {
+      var parens = ConditionCompileOptions.forInline().withAnswerRefDelimiters("(", ")");
+      var condition = ConditionCompiler.compile("((0) == 1) || ({1} < 0)", parens);
+      assertTrue(condition.evaluate(ConditionBindings.ofAnswers(List.of("1", "5"))));
+    }
+  }
+
+  @Nested
   @DisplayName("FLOW-03 & Depth / Node Bounds")
   class BoundsTests {
 
