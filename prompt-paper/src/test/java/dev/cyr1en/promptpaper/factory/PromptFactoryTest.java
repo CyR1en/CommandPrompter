@@ -117,6 +117,15 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
+  void materialMapperFallsBackToPaperOnBlockOnlyMaterial() {
+    var mapper = new MaterialMapper(plugin.getPluginLogger());
+    for (var name : List.of("CARROTS", "water", "minecraft:wall_torch", "redstone_wire")) {
+      assertEquals(org.bukkit.Material.PAPER, mapper.resolveOrDefault(name, "test ctx"), name);
+    }
+    assertEquals(org.bukkit.Material.CARROT, mapper.resolveOrDefault("carrot", "test ctx"));
+  }
+
+  @Test
   void materialMapperFallsBackToPaperOnNull() {
     var mapper = new MaterialMapper(plugin.getPluginLogger());
     var mat = mapper.resolveOrDefault(null, "test ctx");
