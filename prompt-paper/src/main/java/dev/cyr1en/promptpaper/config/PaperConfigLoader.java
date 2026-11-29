@@ -4,6 +4,7 @@ import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.SnakeYamlDocument;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigHeader;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
+import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
@@ -129,6 +130,14 @@ public class PaperConfigLoader {
     if (!created) return config;
     var document = new SnakeYamlDocument(file);
     for (var sample : samples) document.set(sample.getKey(), sample.getValue(), null);
+    // The loader only writes comments for keys it adds, so register the section comments here for
+    // the sample keys being added; a later load of the unchanged file would not write them.
+    var sectionComments = configClass.getAnnotation(SectionComments.class);
+    if (sectionComments != null) {
+      for (var comment : sectionComments.value()) {
+        document.setComments(comment.path(), comment.comments());
+      }
+    }
     document.save(configClass.getAnnotation(ConfigHeader.class).value());
     return configManager.getConfig(configClass);
   }
