@@ -32,6 +32,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -454,6 +456,25 @@ class HeadCacheTest extends MockBukkitTest {
 
     assertFilterClasses(filters, CacheFilter.RadialFilter.class);
     assertTrue(filters.get(0).filter(viewer).contains(far));
+  }
+
+  /** On Folia a player listed in the viewer's world may already be in another one. */
+  @Test
+  void radialFilterSkipsPlayerWhoChangedWorldInsteadOfThrowing() {
+    var world = mock(World.class);
+    var nether = mock(World.class);
+    var viewer = mock(Player.class);
+    var near = mock(Player.class);
+    var moved = mock(Player.class);
+    when(viewer.getWorld()).thenReturn(world);
+    when(world.getPlayers()).thenReturn(List.of(viewer, near, moved));
+    when(viewer.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+    when(near.getLocation()).thenReturn(new Location(world, 3, 64, 0));
+    when(moved.getLocation()).thenReturn(new Location(nether, 1, 64, 0));
+
+    var filter = new CacheFilter.RadialFilter(10);
+
+    assertEquals(List.of(viewer, near), assertDoesNotThrow(() -> filter.filter(viewer)));
   }
 
   @Test

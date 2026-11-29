@@ -93,10 +93,21 @@ public abstract class CacheFilter {
       }
     }
 
+    /**
+     * On Folia other players tick on other region threads, so one may change worlds between {@code
+     * getPlayers()} and {@code getLocation()}. Each location is read once and a player now in
+     * another world is left out, instead of {@link org.bukkit.Location#distance} throwing.
+     */
     @Override
     public List<Player> filter(Player p) {
+      var origin = p.getLocation();
       return p.getWorld().getPlayers().stream()
-          .filter(o -> o.getLocation().distance(p.getLocation()) <= radius)
+          .filter(
+              o -> {
+                var location = o.getLocation();
+                return Objects.equals(location.getWorld(), origin.getWorld())
+                    && location.distance(origin) <= radius;
+              })
           .toList();
     }
   }
