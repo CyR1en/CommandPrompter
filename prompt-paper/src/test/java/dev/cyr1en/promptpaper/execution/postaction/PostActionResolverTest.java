@@ -108,6 +108,66 @@ class PostActionResolverTest {
       assertNotNull(resolved);
       assertTrue(resolved.template().papiTokens().isEmpty());
     }
+
+    @Test
+    @DisplayName("Console-delegated session runs PASSTHROUGH as console and authorises @console")
+    void consoleDelegatedSessionAppliesToInlinePcm() {
+      var completion =
+          new InputCompletion(
+              initiator,
+              1L,
+              0L,
+              List.of("Steve"),
+              "primary",
+              null,
+              PresetSnapshot.empty(),
+              DispatchContextSnapshot.console());
+
+      var passthrough =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "eco give {0} 5", new int[] {0}, 0, false, DispatchTarget.PASSTHROUGH, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.CONSOLE, passthrough.executeAs());
+      assertTrue(passthrough.provenance().isConsoleAuthorized(null));
+
+      var console =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "say thanks {0}", new int[] {0}, 0, false, DispatchTarget.CONSOLE, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.CONSOLE, console.executeAs());
+      assertTrue(console.provenance().isConsoleAuthorized(null));
+
+      var player =
+          PostActionResolver.resolve(
+              new PostCommandMeta("say hi", new int[] {}, 0, false, DispatchTarget.PLAYER, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.PLAYER, player.executeAs());
+    }
+
+    @Test
+    @DisplayName("Player session keeps PASSTHROUGH as player and @console unauthorised")
+    void playerSessionInlinePcmStaysUntrusted() {
+      var completion = createCompletion(List.of("Steve"), PresetSnapshot.empty());
+
+      var passthrough =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "eco give {0} 5", new int[] {0}, 0, false, DispatchTarget.PASSTHROUGH, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.PLAYER, passthrough.executeAs());
+      assertFalse(passthrough.provenance().consoleDelegated());
+      assertFalse(passthrough.provenance().isConsoleAuthorized(null));
+    }
   }
 
   @Nested
