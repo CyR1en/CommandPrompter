@@ -478,6 +478,8 @@ class PostActionResolverTest {
                   PostActionResolver.resolve(
                       pcm, ExecutionPolicy.ON_COMPLETE, completion, PapiReferenceResolver.empty()));
       assertEquals(DispatchErrorKind.INVALID_REQUEST, ex.getError().kind());
+      assertTrue(ex.getError().detail().contains("cond_papi_miss"), ex.getError().detail());
+      assertNotNull(ex.getError().cause());
     }
 
     @Test
