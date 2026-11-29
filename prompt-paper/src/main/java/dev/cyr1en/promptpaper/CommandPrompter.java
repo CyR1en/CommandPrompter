@@ -132,13 +132,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initPresets() {
     this.presetRegistry = new PresetRegistry(this);
     this.presetRegistry.reload();
-    var presetMsg =
-        "Loaded presets: <green>"
-            + presetRegistry.promptCount()
-            + " prompts</green>, <gold>"
-            + presetRegistry.postCommandCount()
-            + " post commands</gold>";
-    pluginLogger.info(presetMsg);
+    var presetMsg = "Loaded presets: <green>%s prompts</green>, <gold>%s post commands</gold>";
+    pluginLogger.info(presetMsg, presetRegistry.promptCount(), presetRegistry.postCommandCount());
     pluginLogger.debug("Loaded prompt IDs: " + String.join(", ", presetRegistry.getPromptIds()));
     pluginLogger.debug(
         "Loaded post-command IDs: " + String.join(", ", presetRegistry.getPostCommandIds()));
@@ -148,13 +143,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     this.itemCatalogRegistry = new ItemCatalogRegistry(this);
     this.itemCatalogRegistry.reload();
     var snapshot = itemCatalogRegistry.getSnapshot();
-    var catalogMsg =
-        "Loaded item catalogs: <green>"
-            + snapshot.categoryCount()
-            + " categories</green>, <gold>"
-            + snapshot.totalEntryCount()
-            + " items</gold>";
-    pluginLogger.info(catalogMsg);
+    var catalogMsg = "Loaded item catalogs: <green>%s categories</green>, <gold>%s items</gold>";
+    pluginLogger.info(catalogMsg, snapshot.categoryCount(), snapshot.totalEntryCount());
     pluginLogger.debug("Loaded catalog categories: " + String.join(", ", snapshot.categories()));
   }
 

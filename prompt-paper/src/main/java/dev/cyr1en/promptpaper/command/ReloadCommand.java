@@ -198,12 +198,10 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
 
         if (registry != null) {
           var presetMsg =
-              "Loaded presets: <green>"
-                  + registry.promptCount()
-                  + " prompts</green>, <gold>"
-                  + registry.postCommandCount()
-                  + " post commands</gold>";
-          plugin.getPluginLogger().info(presetMsg);
+              "Loaded presets: <green>%s prompts</green>, <gold>%s post commands</gold>";
+          plugin
+              .getPluginLogger()
+              .info(presetMsg, registry.promptCount(), registry.postCommandCount());
           plugin
               .getPluginLogger()
               .debug("Loaded prompt IDs: " + String.join(", ", registry.getPromptIds()));
@@ -214,12 +212,10 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         if (catalogRegistry != null) {
           var catSnapshot = catalogRegistry.getSnapshot();
           var catalogMsg =
-              "Loaded item catalogs: <green>"
-                  + catSnapshot.categoryCount()
-                  + " categories</green>, <gold>"
-                  + catSnapshot.totalEntryCount()
-                  + " items</gold>";
-          plugin.getPluginLogger().info(catalogMsg);
+              "Loaded item catalogs: <green>%s categories</green>, <gold>%s items</gold>";
+          plugin
+              .getPluginLogger()
+              .info(catalogMsg, catSnapshot.categoryCount(), catSnapshot.totalEntryCount());
           plugin
               .getPluginLogger()
               .debug("Loaded catalog categories: " + String.join(", ", catSnapshot.categories()));
