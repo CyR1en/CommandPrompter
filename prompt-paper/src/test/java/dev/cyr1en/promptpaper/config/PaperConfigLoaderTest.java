@@ -74,6 +74,30 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void braceArgumentRegexFailsNamingArgumentRegexAndTemplateSyntax() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"), "Argument-Regex: \"{.*?}\"\n", StandardCharsets.UTF_8);
+
+    var ex = assertThrows(IllegalArgumentException.class, () -> new PaperConfigLoader(plugin));
+    assertTrue(ex.getMessage().contains("Argument-Regex '{.*?}'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("Syntax.Template.Open/Close"), ex.getMessage());
+  }
+
+  @Test
+  void braceArgumentRegexLoadsWhenTemplateSyntaxIsMovedOutOfTheWay() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        "Argument-Regex: \"{.*?}\"\nSyntax:\n  Template:\n    Open: \"[\"\n    Close: \"]\"\n",
+        StandardCharsets.UTF_8);
+
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals("{", loader.getConfig().parserConfig().opening());
+    assertEquals("}", loader.getConfig().parserConfig().closing());
+  }
+
+  @Test
   void samplesAreSeededOnFirstCreationAndStayDeletedOnceRemoved() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
