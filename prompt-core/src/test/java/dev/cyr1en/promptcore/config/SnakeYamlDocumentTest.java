@@ -3,6 +3,7 @@ package dev.cyr1en.promptcore.config;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,6 +18,29 @@ import org.junit.jupiter.api.io.TempDir;
 class SnakeYamlDocumentTest {
 
   @TempDir Path tempDir;
+
+  @Test
+  void keysContainingDotsAreReadBackThroughSegmentPaths() throws Exception {
+    Path file = tempDir.resolve("dotted.yml");
+    Files.writeString(
+        file,
+        """
+        Groups:
+          build.tools: [example.build]
+          back\\slash: plain
+        """);
+    var doc = new SnakeYamlDocument(file.toFile());
+
+    assertEquals(java.util.Set.of("build.tools", "back\\slash"), doc.getKeys("Groups"));
+    assertEquals(
+        java.util.List.of("example.build"),
+        doc.getList(YamlDocument.path("Groups", "build.tools")));
+    assertEquals("plain", doc.getString(YamlDocument.path("Groups", "back\\slash")));
+    assertNull(doc.get("Groups.build.tools"), "an unescaped dot still separates keys");
+
+    doc.set(YamlDocument.path("Groups", "deploy.tools"), java.util.List.of("x"), null);
+    assertTrue(doc.getKeys("Groups").contains("deploy.tools"));
+  }
 
   @Test
   void malformedYamlIsRejectedWithoutOverwritingTheFile() throws Exception {

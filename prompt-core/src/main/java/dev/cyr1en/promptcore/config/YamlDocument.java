@@ -3,7 +3,27 @@ package dev.cyr1en.promptcore.config;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * A YAML document read by dotted paths: {@code "PlayerUI.Size"} is the key {@code Size} under
+ * {@code PlayerUI}. A backslash escapes the next character, so {@code a\.b} is the single key
+ * {@code a.b}; build paths from keys found in the file with {@link #path}.
+ */
 public interface YamlDocument {
+
+  /**
+   * Builds a path from key segments, escaping dots and backslashes in each, so a key that itself
+   * contains a dot (a permission group named {@code build.tools}) stays one segment. Use it for
+   * every segment that comes from the file, such as a key returned by {@link #getKeys}.
+   */
+  static String path(String... segments) {
+    var path = new StringBuilder();
+    for (String segment : segments) {
+      if (!path.isEmpty()) path.append('.');
+      path.append(segment.replace("\\", "\\\\").replace(".", "\\."));
+    }
+    return path.toString();
+  }
+
   Object get(String nodeName);
 
   String getString(String nodeName);

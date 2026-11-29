@@ -15,7 +15,8 @@ public interface AliasedSection {
     var raw = rawConfig();
     Set<String> validations = raw.getKeys(section);
     for (var k : validations) {
-      String subPath = section + "." + k;
+      // k comes from the file and may contain a dot; key and query are fixed field names.
+      String subPath = YamlDocument.path(section, k);
       if (!raw.getKeys(subPath).contains(key)) continue;
       if (keyVal.equals(raw.getString(subPath + "." + key))) {
         return asserted(raw, subPath, key, keyVal, query);

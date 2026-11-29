@@ -932,7 +932,22 @@ public class SnakeYamlDocument implements YamlDocument {
     if (nodeName == null || nodeName.isBlank()) {
       throw new IllegalArgumentException("Configuration path must not be blank");
     }
-    String[] parts = nodeName.split("\\.", -1);
+    // A dot separates keys; a backslash escapes the next character (see YamlDocument.path).
+    var segments = new java.util.ArrayList<String>();
+    var segment = new StringBuilder();
+    for (int i = 0; i < nodeName.length(); i++) {
+      char c = nodeName.charAt(i);
+      if (c == '\\' && i + 1 < nodeName.length()) {
+        segment.append(nodeName.charAt(++i));
+      } else if (c == '.') {
+        segments.add(segment.toString());
+        segment.setLength(0);
+      } else {
+        segment.append(c);
+      }
+    }
+    segments.add(segment.toString());
+    String[] parts = segments.toArray(String[]::new);
     for (String part : parts) {
       if (part.isEmpty()) {
         throw new IllegalArgumentException(

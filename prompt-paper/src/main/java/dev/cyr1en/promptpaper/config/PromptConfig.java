@@ -492,7 +492,7 @@ public record PromptConfig(
         throw new IllegalArgumentException(
             "Cannot override reserved screen mapping key: '" + key + "'");
       }
-      String val = rawConfig.getString("screen-mappings." + key);
+      String val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
       if (val == null || val.isBlank()) {
         throw new IllegalArgumentException(
             "Screen mapping for key '" + key + "' must specify a valid ScreenType");
@@ -537,7 +537,7 @@ public record PromptConfig(
     if (aliases == null) return;
     for (String alias : aliases) {
       if (alias == null || alias.isBlank()) continue;
-      String basePath = "Input-Validation." + alias;
+      String basePath = YamlDocument.path("Input-Validation", alias);
       Set<String> fields = rawConfig.getKeys(basePath);
       if (fields == null || !fields.contains("Regex")) continue;
       String regex = rawConfig.getString(basePath + ".Regex");
@@ -557,7 +557,7 @@ public record PromptConfig(
     var owners = new HashMap<String, String>();
     for (String section : sections) {
       if (section == null) continue;
-      String alias = rawConfig.getString("Input-Validation." + section + ".Alias");
+      String alias = rawConfig.getString(YamlDocument.path("Input-Validation", section, "Alias"));
       if (alias == null || alias.isEmpty()) continue;
       String previous = owners.putIfAbsent(alias, section);
       if (previous != null) {
@@ -605,7 +605,7 @@ public record PromptConfig(
         if (key == null) continue;
         var normalized = key.trim().toLowerCase(Locale.ROOT);
         if (RESERVED_SCREEN_KEYS.contains(normalized)) continue;
-        var val = rawConfig.getString("screen-mappings." + key);
+        var val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
         if (val == null || val.isBlank()) continue;
         try {
           var screenType = ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
@@ -774,7 +774,7 @@ public record PromptConfig(
   public String getFilterFormat(String key) {
     var keys = rawConfig.getKeys("PlayerUI.Filter-Format");
     if (keys.isEmpty()) return "%s";
-    String val = rawConfig.getString("PlayerUI.Filter-Format." + key);
+    String val = rawConfig.getString(YamlDocument.path("PlayerUI", "Filter-Format", key));
     return val != null ? val : "%s";
   }
 

@@ -335,7 +335,7 @@ public record CommandPrompterConfig(
     if (configKeys == null || configKeys.isEmpty()) return new String[0];
     var keyExist = configKeys.contains(key);
     return keyExist
-        ? rawConfig.getList("Permission-Attachment.Permissions." + key).stream()
+        ? rawConfig.getList(YamlDocument.path("Permission-Attachment", "Permissions", key)).stream()
             .map(Object::toString)
             .toArray(String[]::new)
         : new String[0];
