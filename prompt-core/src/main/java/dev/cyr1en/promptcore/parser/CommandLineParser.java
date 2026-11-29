@@ -23,8 +23,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.logging.Logger;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -41,6 +43,14 @@ import java.util.regex.Pattern;
  * <b>skipped</b> — it is neither treated as a prompt tag nor as a PCM, and is left intact in the
  * template command. This is how MiniMessage syntax (e.g. {@code <red>}, {@code </red>}, {@code
  * <gradient:gold:yellow>}) is ignored when the prompt delimiters are angle brackets.
+ *
+ * <h2>Key aliases</h2>
+ *
+ * <p>An optional key resolver maps a key that is not built in (for example a {@code
+ * screen-mappings} alias such as {@code approve}) to the {@link BuiltInPromptType} it stands for. A
+ * tag with such a key is parsed exactly like a tag with the built-in key it maps to: the same
+ * flags, the same confirmation or item grammar and the same compound rules. Its {@link
+ * PromptTag#key()} stays the key as written; {@link #resolvePromptType(String)} gives the type.
  */
 public class CommandLineParser {
 
@@ -58,6 +68,7 @@ public class CommandLineParser {
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
+  private final Function<String, Optional<BuiltInPromptType>> keyResolver;
   private final FlagSet standardFlags;
   private final FlagSet confirmationFlags;
   private final AtomicBoolean trailingKindWarningLogged = new AtomicBoolean();
@@ -122,8 +133,30 @@ public class CommandLineParser {
    *     disable filtering
    */
   public CommandLineParser(ParserConfig config, TagFilter tagFilter) {
+    this(config, tagFilter, null);
+  }
+
+  /**
+   * Creates a parser with the given config, an optional tag filter and an optional key resolver.
+   *
+   * <p>The resolver is asked only about keys that are not built in, and receives the key trimmed
+   * and lower-cased. When it returns a type, the tag is parsed as if it had been written with that
+   * type's built-in key, while {@link PromptTag#key()} keeps the key as written. Built-in keys
+   * always resolve to their own type and cannot be redirected.
+   *
+   * @param config the delimiter configuration
+   * @param tagFilter a predicate that returns {@code true} for tags to skip, or {@code null} to
+   *     disable filtering
+   * @param keyResolver maps a custom key to the built-in prompt type it aliases, returning an empty
+   *     {@link Optional} for any other key, or {@code null} to recognise only the built-in keys
+   */
+  public CommandLineParser(
+      ParserConfig config,
+      TagFilter tagFilter,
+      Function<String, Optional<BuiltInPromptType>> keyResolver) {
     this.config = config;
     this.tagFilter = tagFilter;
+    this.keyResolver = keyResolver;
     this.standardFlags = flagSet("\\s", config.escape());
     this.confirmationFlags = flagSet("\\s|", config.escape());
   }
@@ -282,6 +315,26 @@ public class CommandLineParser {
   /** Returns the {@link TagFilter} used by this parser, or {@code null} if none is set. */
   public TagFilter getTagFilter() {
     return tagFilter;
+  }
+
+  /**
+   * The built-in prompt type a tag key stands for: the type of a built-in key, else the type the
+   * key resolver maps it to. This is how the parser itself treats the key.
+   *
+   * @param key a tag key as written, in any case
+   * @return the prompt type, or empty for a custom key (and for {@code null})
+   */
+  public Optional<BuiltInPromptType> resolvePromptType(String key) {
+    if (key == null) return Optional.empty();
+    var builtIn = BuiltInPromptType.resolve(key);
+    if (builtIn.isPresent() || keyResolver == null) return builtIn;
+    var aliased = keyResolver.apply(key.trim().toLowerCase(Locale.ROOT));
+    return aliased == null ? Optional.empty() : aliased;
+  }
+
+  private boolean isGrammarType(Optional<BuiltInPromptType> type) {
+    return type.isPresent()
+        && (type.get() == BuiltInPromptType.CONFIRMATION || type.get() == BuiltInPromptType.ITEM);
   }
 
   private boolean isGateTag(String content) {
@@ -445,7 +498,10 @@ public class CommandLineParser {
         }
       }
       if (!closed) {
-        if (inQuotes || isConfirmation || isItem) {
+        if (inQuotes
+            || isConfirmation
+            || isItem
+            || isGrammarAliasOpener(rawCommand.substring(start + opening.length()))) {
           throw new IllegalArgumentException(
               "Unclosed tag or unbalanced quotes: " + rawCommand.substring(start));
         }
@@ -463,6 +519,17 @@ public class CommandLineParser {
 
   private boolean isItemOpener(String s, int index) {
     return s.regionMatches(true, index, "i:", 0, 2) || s.regionMatches(true, index, "item:", 0, 5);
+  }
+
+  /**
+   * Whether an unclosed tag body starts with a key alias of a confirmation or item prompt, read the
+   * way {@link #splitTagContent} reads the key of a closed tag. Like the built-in openers, such a
+   * tag must not silently fall back to plain text.
+   */
+  private boolean isGrammarAliasOpener(String content) {
+    if (keyResolver == null || content.startsWith("@") || content.startsWith("!")) return false;
+    var key = splitTagContent(content, false).key();
+    return BuiltInPromptType.resolve(key).isEmpty() && isGrammarType(resolvePromptType(key));
   }
 
   private record TagMatch(int start, int end, String content, String rawText) {}
@@ -682,20 +749,22 @@ public class CommandLineParser {
     var key = tagContent.key().toLowerCase(Locale.ROOT);
     var filter = tagContent.filter();
     var remainder = tagContent.remainder();
+    var promptType = resolvePromptType(key).orElse(null);
+    var builtIn = promptType != null;
 
     Condition breakIf = null;
-    if (isBuiltInKey(key)) {
+    if (builtIn) {
       var breakIfResult = extractBreakIf(remainder, config);
       remainder = breakIfResult.remainingContent();
       breakIf = breakIfResult.condition();
     }
 
-    var flagSet = ConfirmationGrammar.isConfirmationKey(key) ? confirmationFlags : standardFlags;
+    var flagSet = promptType == BuiltInPromptType.CONFIRMATION ? confirmationFlags : standardFlags;
     var newRemainder = stripFlags(flagSet.ds(), remainder, false);
     var sanitize = remainder.length() == newRemainder.length();
     remainder = newRemainder;
     var allowArgs = false;
-    if (isBuiltInKey(key)) {
+    if (builtIn) {
       var withoutAllowArgs = stripFlags(flagSet.allowArgs(), remainder, false);
       allowArgs = remainder.length() != withoutAllowArgs.length();
       remainder = withoutAllowArgs;
@@ -716,7 +785,7 @@ public class CommandLineParser {
     if (filter == null) warnIfTrailingKind(key, remainder);
 
     Map<String, String> flags = allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of();
-    if (!isBuiltInKey(key)) {
+    if (!builtIn) {
       var flagResult = extractTrailingCustomFlags(remainder);
       remainder = flagResult.remainingContent();
       var unescapedFlags = new LinkedHashMap<String, String>();
@@ -727,9 +796,9 @@ public class CommandLineParser {
     var displayText = unescapeDisplay(remainder);
     // Confirmation and item parse backslash escapes themselves.
     var grammarSource = config.escape().equals("\\") ? remainder : displayText;
-    if (ConfirmationGrammar.isConfirmationKey(key)) {
+    if (promptType == BuiltInPromptType.CONFIRMATION) {
       ConfirmationGrammar.parse(grammarSource);
-    } else if (ItemGrammar.isItemKey(key)) {
+    } else if (promptType == BuiltInPromptType.ITEM) {
       ItemGrammar.parse(grammarSource);
     }
 
@@ -767,7 +836,7 @@ public class CommandLineParser {
 
     var key = prefix.trim();
     var rest = content.substring(firstColon + 1);
-    if (ConfirmationGrammar.isConfirmationKey(key) || ItemGrammar.isItemKey(key)) {
+    if (isGrammarType(resolvePromptType(key))) {
       return new TagContent(key, null, rest);
     }
     var filterEnd = findFilterSeparator(rest);
@@ -1072,13 +1141,13 @@ public class CommandLineParser {
     // with no text and the wrong answer count. Confirmation and item rows carry a grammar that a
     // dialog row cannot honour. Mirrors the "Compound presets must use a dialog prompt type" check.
     var compoundKey = subTags.get(0).key();
-    var compoundType = BuiltInPromptType.resolve(compoundKey);
+    var compoundType = resolvePromptType(compoundKey);
     if (compoundType.isPresent() && compoundType.get() != BuiltInPromptType.DIALOG) {
       throw new IllegalArgumentException(
           "Compound prompt tags must use dialog rows (d:...): <" + rawContent + ">");
     }
     for (var sub : subTags) {
-      if (ConfirmationGrammar.isConfirmationKey(sub.key()) || ItemGrammar.isItemKey(sub.key())) {
+      if (isGrammarType(resolvePromptType(sub.key()))) {
         throw new IllegalArgumentException(
             "Confirmation and item prompts cannot be compound rows: <" + rawContent + ">");
       }
@@ -1430,6 +1499,7 @@ public class CommandLineParser {
 
   /**
    * Checks whether the specified key is a built-in or reserved prompt type key (case-insensitive).
+   * It does not know a parser's key aliases; {@link #resolvePromptType(String)} does.
    *
    * @param key the key to check
    * @return {@code true} if built-in or empty, {@code false} for custom third-party keys
