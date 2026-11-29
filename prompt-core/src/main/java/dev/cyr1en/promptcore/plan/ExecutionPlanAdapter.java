@@ -60,7 +60,7 @@ public final class ExecutionPlanAdapter {
 
     var primaryCompiled = primaryLiteralTemplate(parsedCommand);
     var postActions =
-        parsedCommand.postCmds().stream().map(pcm -> toPostActionSpec(pcm, syntax)).toList();
+        parsedCommand.postCmds().stream().map(pcm -> toPostActionSpec(pcm, syntax, false)).toList();
 
     return new ExecutionPlanDefinition(primaryCompiled, gates, postActions);
   }
@@ -84,6 +84,17 @@ public final class ExecutionPlanAdapter {
   }
 
   public static PostActionSpec toPostActionSpec(PostCommandMeta pcm, TemplateSyntax syntax) {
+    return toPostActionSpec(pcm, syntax, true);
+  }
+
+  /**
+   * @param keepMetadataIndices whether the meta's answer indices are explicit and kept alongside
+   *     the template's references. Parsed tags carry a brace regex guess instead, which also
+   *     matches literal text such as a quoted default {@code "{99}"}, so plans built from a parsed
+   *     command use the compiled template's references only.
+   */
+  private static PostActionSpec toPostActionSpec(
+      PostCommandMeta pcm, TemplateSyntax syntax, boolean keepMetadataIndices) {
     Objects.requireNonNull(pcm, "pcm must not be null");
     Objects.requireNonNull(syntax, "syntax must not be null");
 
@@ -96,11 +107,12 @@ public final class ExecutionPlanAdapter {
               pcm.command(), pcm.answerIndices(), trigger, pcm.dispatchTarget());
     } else {
       var compiledTemplate = compilePostAction(pcm.command(), syntax);
+      var templateIndices = PostActionSpec.extractAnswerIndices(compiledTemplate);
       var indices =
-          IntStream.concat(
-                  Arrays.stream(pcm.answerIndices()),
-                  Arrays.stream(PostActionSpec.extractAnswerIndices(compiledTemplate)))
-              .toArray();
+          keepMetadataIndices
+              ? IntStream.concat(Arrays.stream(pcm.answerIndices()), Arrays.stream(templateIndices))
+                  .toArray()
+              : templateIndices;
       baseSpec =
           new PostActionSpec.ImmediateCommand(
               compiledTemplate, indices, trigger, pcm.dispatchTarget());

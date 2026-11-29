@@ -241,6 +241,38 @@ class ExecutionPlanAdapterTest {
   }
 
   @Test
+  void literalBraceNumbersDoNotCountTowardTheAnswerIndexLimit() {
+    var references = new StringBuilder("{0:default=\"{99}\"}");
+    for (int i = 1; i < PostActionSpec.MAX_ANSWER_INDICES; i++)
+      references.append(" {").append(i).append('}');
+    var parsed =
+        new CommandLineParser()
+            .parse("say " + "<a:Field> ".repeat(16) + "<!say " + references + ">");
+    var custom =
+        new CommandLineParser()
+            .parse(
+                "say "
+                    + "<a:Field> ".repeat(16)
+                    + "<!say ticket {99}"
+                    + " [[0]] [[1]] [[2]] [[3]] [[4]] [[5]] [[6]] [[7]] [[8]] [[9]] [[10]]"
+                    + " [[11]] [[12]] [[13]] [[14]] [[15]]>");
+    var syntax = new TemplateSyntax("[[", "]]", "|", "\\");
+    int[] expected = java.util.stream.IntStream.range(0, 16).toArray();
+
+    var action =
+        assertInstanceOf(
+            PostActionSpec.ImmediateCommand.class,
+            ExecutionPlanAdapter.fromParsedCommand(parsed).postActions().getFirst());
+    var customAction =
+        assertInstanceOf(
+            PostActionSpec.ImmediateCommand.class,
+            ExecutionPlanAdapter.fromParsedCommand(custom, syntax).postActions().getFirst());
+
+    assertArrayEquals(expected, action.answerIndices());
+    assertArrayEquals(expected, customAction.answerIndices());
+  }
+
+  @Test
   void testConversionDerivesAnswerIndicesFromTemplateWhenEmpty() {
     PostCommandMeta pcm =
         new PostCommandMeta(
