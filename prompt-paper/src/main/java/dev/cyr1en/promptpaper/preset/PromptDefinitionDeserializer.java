@@ -59,9 +59,15 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
       if (dt.has("max_buttons")) PresetGson.readInteger(dt.get("max_buttons"), "max_buttons");
     }
 
-    // Inject the schema default of true for sanitize if absent.
+    // Inject the schema default of true for sanitize if absent. A present value must be a JSON
+    // boolean: Gson would read any other string (e.g. "yes") as false and turn sanitising off.
     if (!obj.has("sanitize")) {
       obj.addProperty("sanitize", true);
+    } else {
+      var sanitize = obj.get("sanitize");
+      if (!sanitize.isJsonPrimitive() || !sanitize.getAsJsonPrimitive().isBoolean()) {
+        throw new IllegalArgumentException("sanitize must be true or false, got: " + sanitize);
+      }
     }
 
     return switch (type) {
