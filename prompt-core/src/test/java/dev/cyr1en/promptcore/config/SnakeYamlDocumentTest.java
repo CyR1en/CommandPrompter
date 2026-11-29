@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -217,6 +218,75 @@ class SnakeYamlDocumentTest {
 
     assertEquals(permissions, Files.getPosixFilePermissions(file));
     assertFalse(new SnakeYamlDocument(file.toFile()).getBoolean("Debug-Mode"));
+  }
+
+  @Test
+  void plainScalarsKeepTheirSpellingWhenReadAsText() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(
+        file,
+        "Prompt-Message: yes\nTitle: 007\nQuoted: '007'\nflag: yes\ncount: 007\n"
+            + "ratio: 1_000.50\nIgnored: [no, 007, plain, 'on']\n",
+        StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    assertEquals("yes", document.getString("Prompt-Message"));
+    assertEquals("007", document.getString("Title"));
+    assertEquals("007", document.getString("Quoted"));
+    assertEquals("1_000.50", document.getString("ratio"));
+    // Typed reads still see YAML's typing.
+    assertTrue(document.getBoolean("flag"));
+    assertEquals(7, document.getInt("count"));
+    assertEquals(List.of("no", "007", "plain", "on"), document.getList("Ignored", String.class));
+    assertEquals(List.of(false, 7, "plain", "on"), document.getList("Ignored"));
+  }
+
+  @Test
+  void aChangedValueIsNotReadAsItsOldSpelling() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(file, "Title: 007\nSection:\n  Flag: yes\n", StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    document.set("Title", 8, new String[0]);
+    document.set("Section", Map.of("Flag", false), new String[0]);
+
+    assertEquals("8", document.getString("Title"));
+    assertEquals("false", document.getString("Section.Flag"));
+  }
+
+  @Test
+  void plainMappingKeysAreNames() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(
+        file, "screen-mappings:\n  on: DIALOG\n  1: ANVIL\n  no: SIGN\n", StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    assertEquals(
+        java.util.Set.of("on", "1", "no"), document.getKeys("screen-mappings"));
+    assertEquals("DIALOG", document.getString("screen-mappings.on"));
+    assertEquals("ANVIL", document.getString("screen-mappings.1"));
+  }
+
+  @Test
+  void aQuotedAndAPlainKeyWithTheSameSpellingAreDuplicates() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(file, "on: DIALOG\n'on': SIGN\n", StandardCharsets.UTF_8);
+
+    var failure =
+        assertThrows(ConfigurationException.class, () -> new SnakeYamlDocument(file.toFile()));
+    assertTrue(failure.getMessage().contains("Duplicate YAML key"), failure.getMessage());
+  }
+
+  @Test
+  void aFractionThatRoundsToAWholeDoubleIsNotAnInteger() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(
+        file, "value: 45.000000000000001\nwhole: 45.0\nexponent: -4.5e+1\n", StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    assertThrows(ConfigurationException.class, () -> document.getInt("value"));
+    assertEquals(45, document.getInt("whole"));
+    assertEquals(-45, document.getInt("exponent"));
   }
 
     private java.util.Set<String> fileNames() throws java.io.IOException {

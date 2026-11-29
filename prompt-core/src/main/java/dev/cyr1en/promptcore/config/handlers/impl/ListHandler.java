@@ -15,9 +15,10 @@ import java.util.List;
 public class ListHandler implements ConfigTypeHandler<List<?>> {
   @Override
   public List<?> getValue(YamlDocument config, String nodeName, Field field) {
+    var elementType = elementType(field);
     final List<?> value;
     try {
-      value = config.getList(nodeName);
+      value = config.getList(nodeName, elementType);
     } catch (ConfigurationException e) {
       throw e;
     } catch (RuntimeException e) {
@@ -29,7 +30,6 @@ public class ListHandler implements ConfigTypeHandler<List<?>> {
           "Invalid list configuration value for '" + nodeName + "': list must not be null");
     }
 
-    var elementType = elementType(field);
     for (var element : value) {
       if (element == null) {
         throw new ConfigurationException(

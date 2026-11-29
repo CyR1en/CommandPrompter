@@ -2,6 +2,7 @@ package dev.cyr1en.promptcore.config;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -21,27 +22,54 @@ import java.util.Set;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.composer.Composer;
 import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
+import org.yaml.snakeyaml.events.Event;
+import org.yaml.snakeyaml.events.ScalarEvent;
+import org.yaml.snakeyaml.nodes.MappingNode;
+import org.yaml.snakeyaml.nodes.Node;
+import org.yaml.snakeyaml.nodes.NodeTuple;
+import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.parser.ParserImpl;
+import org.yaml.snakeyaml.reader.StreamReader;
 import org.yaml.snakeyaml.representer.Representer;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 public class SnakeYamlDocument implements YamlDocument {
+
+  /** Tags SnakeYAML gives plain scalars that a text-valued setting reads by their spelling. */
+  private static final Set<Tag> TYPED_SCALAR_TAGS = Set.of(Tag.BOOL, Tag.INT, Tag.FLOAT);
+
+  /** Tags of plain mapping keys that are read as their spelling, since keys are always names. */
+  private static final Set<Tag> TEXT_KEY_TAGS =
+      Set.of(Tag.BOOL, Tag.INT, Tag.FLOAT, Tag.NULL, Tag.TIMESTAMP);
 
   private final File file;
   private final Map<String, Object> data;
   private final Map<String, String[]> commentsMap = new LinkedHashMap<>();
   private final Yaml yaml;
 
+  /**
+   * The file as SnakeYAML composed it, before any value was typed, or null when there is no file
+   * or it could not be composed. It is never constructed, so aliases and merge keys are intact.
+   */
+  private final Node source;
+
+  /** Paths changed by {@link #set}; their values no longer come from {@link #source}. */
+  private final Set<List<String>> changedPaths = new LinkedHashSet<>();
+
   public SnakeYamlDocument(File file) {
     if (file == null) throw new IllegalArgumentException("Configuration file must not be null");
     this.file = file;
-    LoaderOptions loaderOptions = new LoaderOptions();
-    loaderOptions.setAllowDuplicateKeys(false);
     DumperOptions dumperOptions = new DumperOptions();
     dumperOptions.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
     dumperOptions.setIndent(2);
+    LoaderOptions loaderOptions = loaderOptions(false);
     this.yaml =
         new Yaml(
             new Constructor(loaderOptions),
@@ -51,11 +79,14 @@ public class SnakeYamlDocument implements YamlDocument {
 
     if (!file.exists()) {
       this.data = new LinkedHashMap<>();
+      this.source = null;
       return;
     }
 
-    try (var reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-      Object loaded = yaml.load(reader);
+    final String text;
+    try {
+      text = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+      Object loaded = loadData(text);
       if (loaded == null) {
         this.data = new LinkedHashMap<>();
       } else if (loaded instanceof Map<?, ?> map) {
@@ -79,6 +110,67 @@ public class SnakeYamlDocument implements YamlDocument {
     } catch (IOException | RuntimeException e) {
       throw new ConfigurationException(
           "Failed to read or parse configuration file " + file.getAbsolutePath() + ": " + e, e);
+    }
+    this.source = composeSource(text);
+  }
+
+  private static LoaderOptions loaderOptions(boolean processComments) {
+    LoaderOptions options = new LoaderOptions();
+    options.setAllowDuplicateKeys(false);
+    options.setProcessComments(processComments);
+    return options;
+  }
+
+  /** Loads YAML text into plain Java values, as {@link Yaml#load} does, with text keys. */
+  private static Object loadData(String text) {
+    LoaderOptions options = loaderOptions(false);
+    var constructor = new Constructor(options);
+    constructor.setAllowDuplicateKeys(options.isAllowDuplicateKeys());
+    constructor.setComposer(composer(text, options));
+    return constructor.getSingleData(Object.class);
+  }
+
+  /**
+   * Composes the source tree, with comments where SnakeYAML can read them, for reading values by
+   * their spelling. Only a convenience: the data is already loaded, so failure returns null.
+   */
+  private static Node composeSource(String text) {
+    for (boolean comments : new boolean[] {true, false}) {
+      try {
+        return composer(text, loaderOptions(comments)).getSingleNode();
+      } catch (RuntimeException ignored) {
+        // Try again without comments, then go without the source tree.
+      }
+    }
+    return null;
+  }
+
+  private static Composer composer(String text, LoaderOptions options) {
+    return new TextKeyComposer(
+        new ParserImpl(new StreamReader(new StringReader(text)), options), options);
+  }
+
+  /**
+   * Composes plain mapping keys such as {@code on}, {@code no} or {@code 1} as strings. YAML would
+   * type them as booleans or numbers, but a configuration key is always a name.
+   */
+  private static final class TextKeyComposer extends Composer {
+    TextKeyComposer(ParserImpl parser, LoaderOptions options) {
+      super(parser, new Resolver(), options);
+    }
+
+    @Override
+    protected Node composeKeyNode(MappingNode node) {
+      Event event = parser.peekEvent();
+      Node key = super.composeKeyNode(node);
+      if (event instanceof ScalarEvent scalar
+          && scalar.isPlain()
+          && scalar.getImplicit().canOmitTagInPlainScalar()
+          && key instanceof ScalarNode
+          && TEXT_KEY_TAGS.contains(key.getTag())) {
+        key.setTag(Tag.STR);
+      }
+      return key;
     }
   }
 
@@ -117,8 +209,12 @@ public class SnakeYamlDocument implements YamlDocument {
   public String getString(String nodeName) {
     Object val = get(nodeName);
     if (val == null) return null;
-    if (val instanceof CharSequence || val instanceof Number || val instanceof Boolean) {
-      return String.valueOf(val);
+    if (val instanceof CharSequence) return val.toString();
+    if (val instanceof Number || val instanceof Boolean) {
+      // SnakeYAML types plain scalars before the setting's type is known. A text setting reads
+      // what the admin wrote, so `yes` stays "yes" and `007` stays "007".
+      String text = sourceText(sourceNode(nodeName), val);
+      return text != null ? text : String.valueOf(val);
     }
     throw valueError(nodeName, "a scalar string-compatible value", val);
   }
@@ -146,7 +242,7 @@ public class SnakeYamlDocument implements YamlDocument {
       if (!Double.isFinite(number)) {
         throw valueError(nodeName, "a finite integer", val);
       }
-      decimal = BigDecimal.valueOf(number);
+      decimal = sourceDecimal(nodeName, number);
     } else if (val instanceof Number number) {
       try {
         decimal = new BigDecimal(number.toString());
@@ -216,6 +312,25 @@ public class SnakeYamlDocument implements YamlDocument {
   }
 
   @Override
+  public List<?> getList(String nodeName, Class<?> elementType) {
+    List<?> list = getList(nodeName);
+    if (elementType != String.class) return list;
+    List<Node> items =
+        sourceNode(nodeName) instanceof SequenceNode sequence
+                && sequence.getValue().size() == list.size()
+            ? sequence.getValue()
+            : null;
+    if (items == null) return list;
+    var elements = new java.util.ArrayList<Object>(list.size());
+    for (int i = 0; i < list.size(); i++) {
+      Object element = list.get(i);
+      String text = sourceText(items.get(i), element);
+      elements.add(text != null ? text : element);
+    }
+    return List.copyOf(elements);
+  }
+
+  @Override
   public Set<String> getKeys(String nodeName) {
     Object val = get(nodeName);
     if (val instanceof Map<?, ?> map) {
@@ -265,6 +380,7 @@ public class SnakeYamlDocument implements YamlDocument {
       }
     }
     current.put(parts[parts.length - 1], value);
+    changedPaths.add(List.of(parts));
   }
 
   @Override
@@ -272,6 +388,65 @@ public class SnakeYamlDocument implements YamlDocument {
     if (comments != null && comments.length > 0) {
       commentsMap.put(nodeName, comments);
     }
+  }
+
+  /**
+   * Returns the source node at a path, or null when the value was changed by {@link #set} or is
+   * not written directly in the file (for example when it only comes from a merge key).
+   */
+  private Node sourceNode(String nodeName) {
+    if (source == null) return null;
+    List<String> path = List.of(splitPath(nodeName));
+    for (List<String> changed : changedPaths) {
+      if (changed.size() <= path.size() && path.subList(0, changed.size()).equals(changed)) {
+        return null;
+      }
+    }
+    Node current = source;
+    for (String part : path) {
+      if (!(current instanceof MappingNode mapping)) return null;
+      NodeTuple tuple = sourceTuple(mapping, part);
+      if (tuple == null) return null;
+      current = tuple.getValueNode();
+    }
+    return current;
+  }
+
+  private static NodeTuple sourceTuple(MappingNode mapping, String key) {
+    for (NodeTuple tuple : mapping.getValue()) {
+      if (tuple.getKeyNode() instanceof ScalarNode scalar
+          && Tag.STR.equals(scalar.getTag())
+          && key.equals(scalar.getValue())) {
+        return tuple;
+      }
+    }
+    return null;
+  }
+
+  /** The spelling of a typed plain scalar in the file, if {@code node} is the source of value. */
+  private static String sourceText(Node node, Object value) {
+    if (!(node instanceof ScalarNode scalar) || !TYPED_SCALAR_TAGS.contains(scalar.getTag())) {
+      return null;
+    }
+    boolean matches = Tag.BOOL.equals(scalar.getTag()) ? value instanceof Boolean : value instanceof Number;
+    return matches ? scalar.getValue() : null;
+  }
+
+  /**
+   * Returns the decimal the file spelled, so a fraction that rounds to a whole double, such as
+   * {@code 45.000000000000001}, is still seen as a fraction.
+   */
+  private BigDecimal sourceDecimal(String nodeName, double number) {
+    String text = sourceText(sourceNode(nodeName), number);
+    if (text != null) {
+      try {
+        var exact = new BigDecimal(text.replace("_", ""));
+        if (exact.doubleValue() == number) return exact;
+      } catch (NumberFormatException ignored) {
+        // A spelling BigDecimal cannot read, such as sexagesimal: use the double.
+      }
+    }
+    return BigDecimal.valueOf(number);
   }
 
   private Object getNested(String nodeName) {
