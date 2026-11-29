@@ -1,7 +1,9 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
+import com.sk89q.worldguard.LocalPlayer;
 import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import com.sk89q.worldguard.domains.DefaultDomain;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import dev.cyr1en.promptpaper.CommandPrompter;
@@ -34,8 +36,9 @@ public class WorldGuardHook extends BaseHook implements FilterHook {
   }
 
   /**
-   * Extracts online players whose UUIDs appear in a WorldGuard region's domain (members or owners),
-   * using the provided domain-extraction function.
+   * Extracts online players contained in a WorldGuard region's domain (members or owners), using
+   * the provided domain-extraction function. {@link DefaultDomain#contains(LocalPlayer)} covers
+   * UUID, name and group ({@code g:<group>}) entries, as WorldGuard's own membership checks do.
    */
   private static List<Player> filterDomain(
       Player relative, String regionId, Function<ProtectedRegion, DefaultDomain> extract) {
@@ -44,10 +47,11 @@ public class WorldGuardHook extends BaseHook implements FilterHook {
     if (regions == null) return List.of();
     var region = regions.getRegion(regionId);
     if (region == null) return List.of();
-    var ids = extract.apply(region).getUniqueIds();
+    var domain = extract.apply(region);
+    var worldGuard = WorldGuardPlugin.inst();
     return Bukkit.getOnlinePlayers().stream()
         .<Player>map(p -> p)
-        .filter(p -> ids.contains(p.getUniqueId()))
+        .filter(p -> domain.contains(worldGuard.wrapPlayer(p)))
         .toList();
   }
 
