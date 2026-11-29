@@ -67,23 +67,14 @@ class ConfigValidationTest extends MockBukkitTest {
   }
 
   @Test
-  void confirmationGuiItemSlotsMustBeBetween0And26() {
+  void confirmationGuiItemSlotsAcceptTheWholeChestRange() {
+    // A file cannot reach the constructor with a slot outside 0-26: the loader clamps it and warns
+    // (PaperConfigLoaderTest.outOfRangeConfirmationSlotIsClampedAndWarned).
     var data = new PromptConfigTestData();
-    // Slot 26 accepted
     var cfg26 = data.copy(Map.of("confirmationConfirmItemSlot", 26));
     org.junit.jupiter.api.Assertions.assertEquals(26, cfg26.confirmationConfirmItemSlot());
-
-    // Slot 27 rejected
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", 27)));
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationCancelItemSlot", 27)));
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationInfoItemSlot", 27)));
-
-    // Negative slot rejected
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", -1)));
+    var cfg0 = data.copy(Map.of("confirmationInfoItemSlot", 0));
+    org.junit.jupiter.api.Assertions.assertEquals(0, cfg0.confirmationInfoItemSlot());
   }
 
   @Test

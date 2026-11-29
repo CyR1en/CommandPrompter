@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
@@ -18,16 +20,28 @@ import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.kyori.adventure.chat.SignedMessage;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerChatEvent;
+import org.bukkit.plugin.Plugin;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 class ChatPromptListenerTest extends MockBukkitTest {
 
@@ -38,6 +52,13 @@ class ChatPromptListenerTest extends MockBukkitTest {
   void setUpListener() {
     screenManager = org.mockito.Mockito.mock(ScreenManager.class);
     listener = new ChatPromptListener(plugin, screenManager);
+  }
+
+  @AfterEach
+  void unregisterChatListeners() {
+    // Handler lists are static; keep registrations from leaking into other tests.
+    HandlerList.unregisterAll((Plugin) plugin);
+    for (var other : server.getPluginManager().getPlugins()) HandlerList.unregisterAll(other);
   }
 
   @Test
@@ -140,6 +161,149 @@ class ChatPromptListenerTest extends MockBukkitTest {
     realListener.onPlayerChat(chatEvent(player, "fresh-answer"));
     while (!queued.isEmpty()) queued.removeFirst().accept(mock(ScheduledTask.class));
     assertEquals(List.of("fresh-answer"), engine.getSession(player).orElseThrow().answers());
+  }
+
+  @Test
+  void noLegacyHandlerWhenNoOtherPluginListensOnLegacyChat() {
+    when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+    listener.refreshRegistration();
+
+    assertFalse(listener.registerLegacyHandlerIfNeeded());
+
+    assertEquals(0, ownRegistrations(AsyncPlayerChatEvent.getHandlerList()));
+    assertEquals(0, ownRegistrations(PlayerChatEvent.getHandlerList()));
+    assertEquals(0, AsyncPlayerChatEvent.getHandlerList().getRegisteredListeners().length);
+  }
+
+  @Test
+  void legacyListenerOfAnotherPluginNeverSeesTheAnswerAndPromptGetsItOnce() throws Exception {
+    when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+    when(screenManager.hasChatScreen(any())).thenReturn(true);
+    var seenByOther = registerOtherLegacyListener(AsyncPlayerChatEvent.class);
+    listener.refreshRegistration();
+    assertTrue(listener.registerLegacyHandlerIfNeeded());
+    var player = createPlayer();
+
+    var legacy = chatLikePaper(player, "my answer");
+
+    assertEquals(List.of(), seenByOther);
+    assertTrue(legacy.isCancelled());
+    assertTrue(legacy.getRecipients().isEmpty());
+    verify(screenManager, times(1)).handleChatInput(any(), any());
+    verify(screenManager).handleChatInput(player, "my answer");
+  }
+
+  @Test
+  void legacyListenerOfAnotherPluginStillSeesChatWhenNoPromptIsOpen() throws Exception {
+    when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+    when(screenManager.hasChatScreen(any())).thenReturn(false);
+    var seenByOther = registerOtherLegacyListener(AsyncPlayerChatEvent.class);
+    listener.refreshRegistration();
+    assertTrue(listener.registerLegacyHandlerIfNeeded());
+    var player = createPlayer();
+
+    var legacy = chatLikePaper(player, "hello all");
+
+    assertEquals(List.of("hello all"), seenByOther);
+    assertFalse(legacy.isCancelled());
+    assertTrue(legacy.getRecipients().contains(player));
+    verify(screenManager, times(0)).handleChatInput(any(), any());
+  }
+
+  @Test
+  void modernHandlerDoesNotTakeALegacyCapturedAnswerAgainEvenIfUncancelled() {
+    when(screenManager.hasChatScreen(any())).thenReturn(true);
+    var player = createPlayer();
+    var legacy = new AsyncPlayerChatEvent(true, player, "secret", new HashSet<>(Set.of(player)));
+
+    listener.onLegacyChat(legacy);
+    legacy.setCancelled(false); // a later legacy listener that ignores cancellation un-cancels it
+    var modern = chatEvent(player, legacy.getMessage());
+    listener.onPlayerChat(modern);
+
+    assertTrue(modern.isCancelled());
+    verify(screenManager, times(1)).handleChatInput(player, "secret");
+
+    // The next message is a fresh one and is taken normally.
+    listener.onPlayerChat(chatEvent(player, "next"));
+    verify(screenManager).handleChatInput(player, "next");
+  }
+
+  @Test
+  void legacyHandlerIsAddedWhenAnotherPluginStartsListeningAfterSetupAndStays() {
+    assertFalse(listener.registerLegacyHandlerIfNeeded());
+    var other = MockBukkit.createMockPlugin("LaterChatPlugin");
+    registerOtherLegacyListener(other, PlayerChatEvent.class);
+
+    assertTrue(listener.registerLegacyHandlerIfNeeded());
+    assertTrue(listener.registerLegacyHandlerIfNeeded());
+    assertEquals(1, ownRegistrations(AsyncPlayerChatEvent.getHandlerList()));
+    assertEquals(
+        EventPriority.LOWEST,
+        Arrays.stream(AsyncPlayerChatEvent.getHandlerList().getRegisteredListeners())
+            .filter(registration -> registration.getPlugin() == plugin)
+            .findFirst()
+            .orElseThrow()
+            .getPriority());
+
+    HandlerList.unregisterAll(other);
+    assertTrue(listener.registerLegacyHandlerIfNeeded());
+    assertEquals(1, ownRegistrations(AsyncPlayerChatEvent.getHandlerList()));
+  }
+
+  /** Registers a NORMAL, ignore-cancelled legacy listener for a second plugin. */
+  private List<String> registerOtherLegacyListener(Class<? extends Event> type) {
+    return registerOtherLegacyListener(MockBukkit.createMockPlugin("OtherChatPlugin"), type);
+  }
+
+  private static List<String> registerOtherLegacyListener(
+      Plugin other, Class<? extends Event> type) {
+    var seen = new CopyOnWriteArrayList<String>();
+    other
+        .getServer()
+        .getPluginManager()
+        .registerEvent(
+            type,
+            new Listener() {},
+            EventPriority.NORMAL,
+            (registered, event) -> {
+              if (event instanceof AsyncPlayerChatEvent chat) seen.add(chat.getMessage());
+              if (event instanceof PlayerChatEvent chat) seen.add(chat.getMessage());
+            },
+            other,
+            true);
+    return seen;
+  }
+
+  private long ownRegistrations(HandlerList handlers) {
+    return Arrays.stream(handlers.getRegisteredListeners())
+        .filter(registration -> registration.getPlugin() == plugin)
+        .count();
+  }
+
+  /**
+   * Fires one chat message the way Paper's ChatProcessor does when legacy listeners exist: the
+   * legacy event first, then the modern event carrying its cancelled flag, on one async thread.
+   */
+  private AsyncPlayerChatEvent chatLikePaper(Player player, String message) throws Exception {
+    var legacy = new AsyncPlayerChatEvent(true, player, message, new HashSet<>(Set.of(player)));
+    var failure = new AtomicReference<Throwable>();
+    var thread =
+        new Thread(
+            () -> {
+              try {
+                server.getPluginManager().callEvent(legacy);
+                var modern = chatEvent(player, legacy.getMessage());
+                modern.setCancelled(legacy.isCancelled());
+                server.getPluginManager().callEvent(modern);
+              } catch (Throwable e) {
+                failure.set(e);
+              }
+            });
+    thread.start();
+    thread.join();
+    if (failure.get() != null) throw new AssertionError(failure.get());
+    return legacy;
   }
 
   private static AsyncChatEvent chatEvent(Player player, String message) {

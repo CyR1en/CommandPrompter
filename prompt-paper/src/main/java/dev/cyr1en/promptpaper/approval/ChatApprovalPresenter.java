@@ -172,6 +172,26 @@ public final class ChatApprovalPresenter {
     audience.sendMessage(render(capability, rawPrompt));
   }
 
+  /**
+   * Sends the rendered approval prompt from a raw prompt string, with {@code typedHint} on a line
+   * of its own under the buttons. The hint tells the approver they can also answer by typing a
+   * command, which is the only way for a client that cannot click chat buttons.
+   *
+   * @param audience recipient audience (e.g. Player)
+   * @param capability the approval capability
+   * @param rawPrompt the raw prompt text
+   * @param typedHint the line offering the typed commands, or null for none
+   */
+  public void present(
+      Audience audience, ApprovalCapability capability, String rawPrompt, Component typedHint) {
+    Objects.requireNonNull(audience, "audience must not be null");
+    Component message = render(capability, rawPrompt);
+    if (typedHint != null && !typedHint.equals(Component.empty())) {
+      message = message.append(Component.newline()).append(typedHint);
+    }
+    audience.sendMessage(message);
+  }
+
   @Override
   public String toString() {
     return "ChatApprovalPresenter[]";

@@ -134,7 +134,7 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
   Map<String, String> buildConfig(PromptConfig cfg) {
     var config = new HashMap<String, String>();
 
-    boolean isPreset = !anvilPrompt.id().startsWith("inline-");
+    boolean isPreset = !anvilPrompt.inline();
     boolean bedrockPlayer = BedrockUtil.isBedrockPlayer(player);
     boolean patchedAnvil =
         plugin.getHookContainer() != null
@@ -153,8 +153,17 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
 
     config.put("enableTitle", isPreset ? "true" : String.valueOf(cfg.enableTitle()));
     config.put("customTitle", isPreset ? anvilPrompt.title() : cfg.customTitle());
-    config.put(
-        "enableFirstItem", isPreset ? String.valueOf(anvilPrompt.leftButton().show()) : "true");
+    // The left slot holds the input item; without it the client shows no text field, so the
+    // prompt could only submit an empty answer. It is always shown.
+    config.put("enableFirstItem", "true");
+    if (isPreset && !anvilPrompt.leftButton().show()) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "Anvil preset '"
+                  + anvilPrompt.id()
+                  + "' hides left_button, but it holds the text input; showing it anyway");
+    }
     config.put("promptMessage", isPreset ? anvilPrompt.promptText() : initialText);
     config.put(
         "itemHoverText",

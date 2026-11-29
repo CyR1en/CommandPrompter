@@ -47,7 +47,7 @@ public class ChatPromptScreen implements InputScreen {
     String cancelMsg = promptConfig.textCancelMessage();
     String hoverMsg = promptConfig.textCancelHoverMessage();
 
-    if (chatPrompt.cancel() != null && !chatPrompt.id().startsWith("inline-")) {
+    if (chatPrompt.cancel() != null && !chatPrompt.inline()) {
       sendCancel = chatPrompt.cancel().send();
       isClickable = chatPrompt.cancel().clickable();
       if (chatPrompt.cancel().message() != null && !chatPrompt.cancel().message().isBlank()) {
@@ -81,6 +81,8 @@ public class ChatPromptScreen implements InputScreen {
               : ComponentUtil.mini(linePrefix + line).append(lineCancel);
       player.sendMessage(lineComponent);
     }
+    // Pick up a plugin that started listening on the legacy chat events since the last prompt.
+    plugin.refreshLegacyChatHandler();
     open = true;
   }
 

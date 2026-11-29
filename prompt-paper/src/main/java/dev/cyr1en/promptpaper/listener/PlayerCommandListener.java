@@ -7,6 +7,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.CommandEventBridge;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import java.util.List;
 import java.util.Locale;
+import org.bukkit.command.Command;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -89,12 +90,11 @@ public class PlayerCommandListener implements Listener {
     var config = plugin.getConfigLoader().getConfig();
     var commandLine = message.startsWith("/") ? message.substring(1) : message;
     // The in-prompt block applies to every command; Ignored-Commands only skips tag interception.
-    if (hasActiveScreen
-        && config.allowedWhileInPrompt().stream().noneMatch(c -> c.equalsIgnoreCase(commandName))) {
+    if (hasActiveScreen && !matchesCommand(config.allowedWhileInPrompt(), commandName)) {
       plugin.getPluginLogger().debug("Player has active screen, cancelling event");
       event.setCancelled(true);
     }
-    if (isIgnored(config.ignoredCommands(), commandName)) {
+    if (matchesCommand(config.ignoredCommands(), commandName)) {
       plugin.getPluginLogger().debug("Command is in ignored-commands list, not intercepting");
       return;
     }
@@ -169,13 +169,34 @@ public class PlayerCommandListener implements Listener {
   }
 
   /**
-   * Whether {@code commandName} is in {@code Ignored-Commands}, either as typed or without its
-   * {@code namespace:} prefix, so {@code msg} also covers {@code /essentials:msg}.
+   * Whether {@code commandName} is covered by a command list ({@code Ignored-Commands} or {@code
+   * Allowed-Commands-In-Prompt}). It is when the label as typed or without its {@code namespace:}
+   * prefix is listed, or when the label resolves through the server's command map to a command
+   * whose primary name or any alias is listed, or to the same command a listed entry resolves to.
+   * Listing either {@code msg} or {@code tell} therefore covers both when they are one command. A
+   * label that does not resolve to a registered command is matched literally.
    */
-  private static boolean isIgnored(List<String> ignored, String commandName) {
+  private boolean matchesCommand(List<String> entries, String commandName) {
     int colon = commandName.indexOf(':');
     var unqualified = colon >= 0 ? commandName.substring(colon + 1) : commandName;
-    return ignored.stream()
-        .anyMatch(c -> c.equalsIgnoreCase(commandName) || c.equalsIgnoreCase(unqualified));
+    if (entries.stream()
+        .anyMatch(c -> c.equalsIgnoreCase(commandName) || c.equalsIgnoreCase(unqualified))) {
+      return true;
+    }
+    var command = resolveCommand(commandName);
+    if (command == null) return false;
+    for (var entry : entries) {
+      if (entry.equalsIgnoreCase(command.getName())) return true;
+      if (command.getAliases().stream().anyMatch(entry::equalsIgnoreCase)) return true;
+      if (resolveCommand(entry) == command) return true;
+    }
+    return false;
+  }
+
+  private Command resolveCommand(String label) {
+    if (label == null || label.isBlank()) return null;
+    var server = plugin.getServer();
+    var commandMap = server != null ? server.getCommandMap() : null;
+    return commandMap != null ? commandMap.getCommand(label.toLowerCase(Locale.ROOT)) : null;
   }
 }

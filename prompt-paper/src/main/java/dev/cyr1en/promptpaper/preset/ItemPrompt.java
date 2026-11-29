@@ -32,8 +32,37 @@ public record ItemPrompt(
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
     Integer timeout,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public ItemPrompt(
+      String type,
+      String id,
+      String promptText,
+      ItemSource source,
+      ItemOutputFormat output,
+      String category,
+      String sound,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      Integer timeout,
+      PromptBehavior behavior) {
+    this(
+        type,
+        id,
+        promptText,
+        source,
+        output,
+        category,
+        sound,
+        sanitize,
+        titleDisplay,
+        timeout,
+        behavior,
+        false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public ItemPrompt(
       String type,

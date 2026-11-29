@@ -523,6 +523,22 @@ class PromptFactoryTest extends MockBukkitTest {
     assertInstanceOf(ChatPromptScreen.class, screen);
   }
 
+  /** An inline tag has no presentation of its own, so its screen shows the configured one. */
+  @Test
+  void createFromTagChatShowsTheConfiguredCancelText() {
+    Mockito.when(promptConfig.sendCancelText()).thenReturn(true);
+    Mockito.when(promptConfig.textCancelMessage()).thenReturn(" (Cancel)");
+    Mockito.when(promptConfig.textCancelHoverMessage()).thenReturn("Click to cancel");
+    var player = createPlayer();
+
+    factory.createFromTag(player, new PromptTag("<Name?>", "", null, "Name?")).open();
+
+    var message = player.nextMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("Name?"), message);
+    assertTrue(message.contains("(Cancel)"), message);
+  }
+
   @Test
   void createFromTagAnvilYieldsAnvilScreen() {
     var tag = new PromptTag("<a:Enter value>", "a", null, "Enter value");

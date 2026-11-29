@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.engine;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.ParserConfig;
@@ -218,7 +219,20 @@ public class PromptEngine {
             && "<".equals(parserConfig.opening())
             && ">".equals(parserConfig.closing());
     var filter = useFilter ? new MiniMessageTagFilter() : null;
-    return new CommandLineParser(parserConfig, filter);
+    return new CommandLineParser(parserConfig, filter, this::resolveMappedPromptType);
+  }
+
+  /**
+   * The built-in prompt type a {@code screen-mappings} key aliases, so the parser reads an alias
+   * tag like the built-in key it maps to. The mappings are read when a tag is parsed, from the same
+   * published configuration the screen is later resolved from, so they follow a reload.
+   */
+  private Optional<BuiltInPromptType> resolveMappedPromptType(String key) {
+    if (plugin == null || plugin.getConfigLoader() == null) return Optional.empty();
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var mappings = promptConfig != null ? promptConfig.getScreenMappings() : null;
+    var type = mappings != null ? mappings.get(key) : null;
+    return type != null ? Optional.of(BuiltInPromptType.valueOf(type.name())) : Optional.empty();
   }
 
   /** Publishes a parser returned by {@link #prepareParser(CommandPrompterConfig)}. */
@@ -324,6 +338,16 @@ public class PromptEngine {
   }
 
   /**
+   * Like {@link #intercept(Player, String)}, for a command line that a delegate command started.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session; such a session skips the target's {@code promptpaper.use} check
+   */
+  public Optional<ParsedCommand> intercept(Player player, String commandLine, boolean delegated) {
+    return interceptResult(player, commandLine, delegated).toOptional();
+  }
+
+  /**
    * Authoritative interception method that parses the command line, validates all preset
    * references, validator aliases, and screen keys fail-closed, and begins a new prompt session if
    * valid prompts are present.
@@ -333,6 +357,17 @@ public class PromptEngine {
    * @return the typed outcome of the interception attempt
    */
   public InterceptResult interceptResult(Player player, String commandLine) {
+    return interceptResult(player, commandLine, false);
+  }
+
+  /**
+   * Like {@link #interceptResult(Player, String)}.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session. Both are console-only, so the console wrote the command line and the target's
+   *     {@code promptpaper.use} is not checked. Every other rejection still applies.
+   */
+  public InterceptResult interceptResult(Player player, String commandLine, boolean delegated) {
     if (rejectIfReloading(player) || (plugin != null && !plugin.isPluginActive())) {
       return recordLastResult(
           player,
@@ -342,7 +377,10 @@ public class PromptEngine {
         plugin != null && plugin.getConfigLoader() != null
             ? plugin.getConfigLoader().getConfig()
             : null;
-    if (config != null && config.enablePermission() && !player.hasPermission("promptpaper.use")) {
+    if (!delegated
+        && config != null
+        && config.enablePermission()
+        && !player.hasPermission("promptpaper.use")) {
       plugin
           .getPluginLogger()
           .debug(
@@ -428,8 +466,13 @@ public class PromptEngine {
                   + player.getName()
                   + " already has an active session or execution, aborting new session");
       if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        // A waiting initiator or a reserved approver is told so; a prompt session stays generic.
+        var i18n = plugin.getConfigLoader().getI18n();
         player.sendMessage(
-            plugin.getConfigLoader().getI18n().get("prompt.error.session_active", player));
+            hasActiveSession(player)
+                ? i18n.get("prompt.error.session_active", player)
+                : dev.cyr1en.promptpaper.approval.ApprovalNotices.busyMessage(plugin, player)
+                    .orElseGet(() -> i18n.get("prompt.error.session_active", player)));
       }
       return recordLastResult(player, InterceptResult.RejectedActiveSession.INSTANCE);
     }

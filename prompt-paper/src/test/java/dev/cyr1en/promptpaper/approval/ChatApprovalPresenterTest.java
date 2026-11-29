@@ -164,6 +164,31 @@ class ChatApprovalPresenterTest {
   }
 
   @Test
+  @DisplayName("present with a typed hint puts the hint on its own line under the buttons")
+  void testPresentWithTypedHint() {
+    AtomicReference<Component> sent = new AtomicReference<>();
+    Audience audience =
+        new Audience() {
+          @Override
+          public void sendMessage(Component message) {
+            sent.set(message);
+          }
+        };
+
+    presenter.present(audience, capability, "Authorize action?", Component.text("Or type it."));
+    String plain = PlainTextComponentSerializer.plainText().serialize(sent.get());
+    assertTrue(plain.endsWith("[Approve] [Deny]\nOr type it."), plain);
+    var clicks = new java.util.ArrayList<ClickEvent>();
+    collectClickEvents(sent.get(), clicks);
+    assertEquals(2, clicks.size(), "the hint adds no click action");
+
+    presenter.present(audience, capability, "Authorize action?", null);
+    assertTrue(
+        PlainTextComponentSerializer.plainText().serialize(sent.get()).endsWith("[Deny]"),
+        "no hint, no extra line");
+  }
+
+  @Test
   @DisplayName("presenter and capability toString do not expose raw nonces in logs")
   void testNoNonceLeakInToString() {
     assertFalse(presenter.toString().contains(nonce));

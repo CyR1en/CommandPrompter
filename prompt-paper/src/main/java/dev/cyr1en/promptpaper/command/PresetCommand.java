@@ -97,10 +97,6 @@ public final class PresetCommand extends PromptCommand {
               || !id.equals(reference.promptTags().getFirst().displayText())) {
             throw new IllegalArgumentException("ID must be usable in a preset reference");
           }
-          if (id.startsWith(InlineTagMapper.INLINE_ID_PREFIX)) {
-            throw new IllegalArgumentException(
-                "IDs starting with '" + InlineTagMapper.INLINE_ID_PREFIX + "' are reserved");
-          }
           var source = inline == null ? "" : inline.strip();
           var parsed = parser.parse(source);
           if (parsed.promptTags().size() != 1

@@ -1,10 +1,8 @@
 package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.preset.ActionsSource;
-import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
-import dev.cyr1en.promptpaper.preset.InputType;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -50,25 +48,20 @@ record TabFlowState(List<String> completions, boolean fallback) {
   }
 
   /**
-   * Effective answer arity for a multi-action tab-completion flow built from this snapshot: the
-   * injected fallback input adds one answer when the flow fell back to a confirmation layout.
+   * Effective answer arity for a multi-action flow built from this snapshot: exactly one, the
+   * clicked button's value or, when the flow fell back to a confirmation layout, the text typed
+   * into the injected input. A multi-action dialog renders no configured input rows.
    */
-  int multiActionArity(int configuredInputRows) {
-    return fallback ? configuredInputRows + 1 : 1;
+  int multiActionArity() {
+    return 1;
   }
 
   /**
-   * Which answers of the fallback layout the player typed: the configured text rows and the
-   * injected text input, which comes last. {@code null} when the flow did not fall back, because
-   * the buttons then submit a value the dialog offered.
+   * Which answers of the fallback layout the player typed: its one answer, the injected text input.
+   * {@code null} when the flow did not fall back, because the buttons then submit a value the
+   * dialog offered.
    */
-  boolean[] typedAnswers(List<DialogRow> configuredInputRows) {
-    if (!fallback) return null;
-    var typed = new boolean[configuredInputRows.size() + 1];
-    for (int i = 0; i < configuredInputRows.size(); i++) {
-      typed[i] = configuredInputRows.get(i).inputType() == InputType.TEXT;
-    }
-    typed[configuredInputRows.size()] = true;
-    return typed;
+  boolean[] typedAnswers() {
+    return fallback ? new boolean[] {true} : null;
   }
 }

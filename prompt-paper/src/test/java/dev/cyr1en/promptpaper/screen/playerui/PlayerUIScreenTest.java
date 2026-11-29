@@ -953,8 +953,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertNull(display.getItem(2, 0), "a hidden preset button does not fall back to the default");
   }
 
+  /** A preset's explicit button keeps its slot over the search button, and the clash is logged. */
   @Test
-  void clashingControlSlotsAreLogged() throws Exception {
+  void presetButtonWinsItsSlotOverSearchAndClashIsLogged() throws Exception {
     var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(logger);
     var preset =
@@ -968,9 +969,106 @@ class PlayerUIScreenTest extends MockBukkitTest {
             new UIButton(true, 8, "&aNext", "FEATHER", "&7Go forward", 0),
             true);
 
-    controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of()));
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
 
-    verify(logger).warn(org.mockito.ArgumentMatchers.contains("replaces next_button"));
+    assertEquals(Material.FEATHER, display.getItem(8, 0).getItem().getType(), "preset next");
+    verify(logger)
+        .warn(
+            org.mockito.ArgumentMatchers.contains(
+                "search_column uses slot 8 already taken by next_button"));
+  }
+
+  /** A preset's explicit button keeps its slot over a config-default button added after it. */
+  @Test
+  void presetButtonWinsItsSlotOverConfigDefaultButton() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    // Preset previous at slot 6, where the default next (column 7) lands afterwards.
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "test-pui",
+            "Choose",
+            null,
+            null,
+            new UIButton(true, 6, "&ePrev", "ARROW", "&7Go back", 0),
+            null,
+            true);
+
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+
+    assertEquals(Material.ARROW, display.getItem(6, 0).getItem().getType(), "preset previous");
+    verify(logger)
+        .warn(
+            org.mockito.ArgumentMatchers.contains(
+                "next_column uses slot 6 already taken by previous_button"));
+  }
+
+  /** A preset's explicit button replaces a config-default button that was added before it. */
+  @Test
+  void presetButtonReplacesEarlierConfigDefaultButton() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    // Preset cancel at slot 2, where the default previous (column 3) was placed first.
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "test-pui",
+            "Choose",
+            null,
+            new UIButton(true, 2, "&cCancel", "REDSTONE", "&7Cancel", 0),
+            null,
+            null,
+            true);
+
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+
+    assertEquals(Material.REDSTONE, display.getItem(2, 0).getItem().getType(), "preset cancel");
+    verify(logger)
+        .warn(
+            org.mockito.ArgumentMatchers.contains(
+                "cancel_button uses slot 2 and replaces previous_column"));
+  }
+
+  /** Among explicit preset buttons the fixed order stays: the later one wins. */
+  @Test
+  void laterPresetButtonWinsAmongPresetButtons() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "test-pui",
+            "Choose",
+            null,
+            new UIButton(true, 1, "&cCancel", "REDSTONE", "&7Cancel", 0),
+            new UIButton(true, 1, "&ePrev", "ARROW", "&7Go back", 0),
+            null,
+            true);
+
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+
+    assertEquals(Material.REDSTONE, display.getItem(1, 0).getItem().getType(), "cancel is later");
+    verify(logger)
+        .warn(
+            org.mockito.ArgumentMatchers.contains(
+                "cancel_button uses slot 1 and replaces previous_button"));
+  }
+
+  /** Among config-default buttons the fixed order stays: search, added last, wins. */
+  @Test
+  void searchWinsAmongConfigDefaultButtons() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptConfig.searchColumn()).thenReturn(7);
+
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, null, List.of())).display();
+
+    assertEquals(Material.NAME_TAG, display.getItem(6, 0).getItem().getType(), "search");
+    verify(logger)
+        .warn(
+            org.mockito.ArgumentMatchers.contains(
+                "search_column uses slot 6 and replaces next_column"));
   }
 
   private StaticPane controlPane(PlayerUIScreen puiScreen) throws Exception {

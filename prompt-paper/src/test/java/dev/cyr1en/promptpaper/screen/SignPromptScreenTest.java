@@ -59,6 +59,37 @@ class SignPromptScreenTest extends MockBukkitTest {
     assertTrue(screen.isOpen());
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void defaultLinesFollowTheInlineFlagNotTheIdPrefix(boolean inline) {
+    var player = createPlayer();
+    var mockProvider = mock(ScreenProvider.class);
+    var shownLines = new AtomicReference<String[]>();
+    when(mockProvider.createSign(any(CommandPrompter.class), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              shownLines.set(invocation.getArgument(2));
+              return mock(SignInputScreen.class);
+            });
+
+    new SignPromptScreen(
+            plugin,
+            player,
+            new dev.cyr1en.promptpaper.preset.SignPrompt(
+                "sign",
+                "inline-looking",
+                "Enter:",
+                List.of("Preset line"),
+                true,
+                null,
+                null,
+                inline),
+            List.of(mockProvider))
+        .open();
+
+    assertEquals(!inline, List.of(shownLines.get()).contains("Preset line"));
+  }
+
   @Test
   void openWithValidProviderDelegates() {
     var player = createPlayer();

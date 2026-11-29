@@ -5,8 +5,12 @@ import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
+import dev.cyr1en.promptpaper.util.CancellableTask;
+import dev.cyr1en.promptpaper.util.Scheduler;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -363,6 +367,58 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     assertNotNull(outcomeRef.get());
     assertTrue(outcomeRef.get().isFailure());
     assertEquals(DispatchErrorKind.DISPATCH_RETURNED_FALSE, outcomeRef.get().error().kind());
+  }
+
+  @Test
+  @DisplayName("CONSOLE mode: asks canDispatch inside the queued task, right before the command")
+  void asksCanDispatchInsideTheQueuedConsoleTask() {
+    var player = createPlayer("TestPlayer");
+    var calls = new ArrayList<String>();
+    recordingCommand("guardedconsole", calls);
+    var queued = new ArrayDeque<Runnable>();
+    var queuing =
+        new Scheduler() {
+          @Override
+          public void runSync(Runnable task) {
+            queued.add(task);
+          }
+
+          @Override
+          public void runAsync(Runnable task) {
+            task.run();
+          }
+
+          @Override
+          public CancellableTask runLater(Runnable task, long delayTicks) {
+            return scheduler.runLater(task, delayTicks);
+          }
+        };
+    var allowed = new AtomicBoolean(true);
+    var asked = new AtomicInteger();
+    var outcomeRef = new AtomicReference<DispatchOutcome>();
+    var request =
+        new PrimaryDispatchRequest(
+            player,
+            "guardedconsole",
+            DispatchMode.CONSOLE,
+            null,
+            null,
+            null,
+            () -> {
+              asked.incrementAndGet();
+              return allowed.get();
+            });
+
+    new PaperPrimaryCommandDispatcher(plugin, queuing).dispatch(request, outcomeRef::set);
+
+    assertEquals(0, asked.get(), "not asked while the command is only queued");
+    assertNull(outcomeRef.get());
+    allowed.set(false);
+    queued.remove().run();
+
+    assertEquals(1, asked.get());
+    assertEquals(List.of(), calls, "the command must not run");
+    assertEquals(DispatchErrorKind.EXECUTION_CANCELLED, outcomeRef.get().error().kind());
   }
 
   @Test

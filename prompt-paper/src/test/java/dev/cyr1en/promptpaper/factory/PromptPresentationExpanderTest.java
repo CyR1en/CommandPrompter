@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.factory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.google.gson.JsonPrimitive;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
+import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -30,6 +32,7 @@ import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -315,6 +318,82 @@ class PromptPresentationExpanderTest {
     assertTrue(out.dialogType().actions().isEmpty());
     assertEquals("[confirm %a%]", out.dialogType().confirmAction().label());
     assertNull(out.dialogType().cancelAction());
+  }
+
+  // ------------------------------------------------------------------
+  // Components that are not text
+  // ------------------------------------------------------------------
+
+  /**
+   * One inline tag per screen type. Each has a title, a timeout, an answer type and a custom flag,
+   * so the definition mapped from it has every optional component set.
+   */
+  private static List<PromptTag> oneTagPerScreenType() {
+    var tags = new ArrayList<PromptTag>();
+    for (var source :
+        List.of(
+            new String[] {"", null, "Name?"},
+            new String[] {"a", null, "Name?"},
+            new String[] {"s", null, "Name?"},
+            new String[] {"p", null, "Who?"},
+            new String[] {"d", "text", "Name?"},
+            new String[] {"c", null, "Sure?"},
+            new String[] {"i", null, "Which?"})) {
+      tags.add(
+          new PromptTag(
+              "<" + source[0] + ":" + source[2] + ">",
+              source[0],
+              source[1],
+              source[2],
+              false,
+              null,
+              PromptTag.AnswerType.STRING,
+              List.of(),
+              false,
+              new TitleConfig("Main", "Sub", 40),
+              30,
+              Map.of("rarity", "rare"),
+              null));
+    }
+    return tags;
+  }
+
+  /**
+   * Screens show the configured defaults for an inline prompt and the definition's own presentation
+   * for a preset, so the marker has to come out of the expander as it went in.
+   */
+  @Test
+  void inlineMarkerSurvivesExpansionForEveryScreenType() {
+    var dialogDefaults = DialogConfig.legacy("Dialog", "Confirm", "", "Cancel", "");
+    var types = new ArrayList<String>();
+    for (var tag : oneTagPerScreenType()) {
+      var inline = InlineTagMapper.toPromptDefinition(tag);
+      types.add(inline.type());
+      assertTrue(inline.inline(), inline.type());
+      assertTrue(expander.expandInline(player, inline).inline(), inline.type());
+      assertTrue(expander.expandInline(player, inline, true).inline(), inline.type());
+
+      var saved = InlineTagMapper.toPromptDefinition(tag, Map.of(), "saved", dialogDefaults);
+      assertFalse(saved.inline(), saved.type());
+      assertFalse(expander.expand(player, saved).inline(), saved.type());
+    }
+    assertEquals(
+        List.of("chat", "anvil", "sign", "player_ui", "dialog", "confirmation", "item"), types);
+  }
+
+  /**
+   * The expander copies every record by hand, and a component it leaves out silently takes its
+   * default. An expansion that changes no text must therefore return an equal definition.
+   */
+  @Test
+  void expansionThatChangesNoTextKeepsEveryComponent() {
+    var unchanged = new PromptPresentationExpander((p, value) -> value);
+    for (var tag : oneTagPerScreenType()) {
+      var inline = InlineTagMapper.toPromptDefinition(tag);
+      assertNotNull(inline.behavior(), inline.type());
+      assertNotNull(inline.titleDisplay(), inline.type());
+      assertEquals(inline, unchanged.expand(player, inline), inline.type());
+    }
   }
 
   // ------------------------------------------------------------------

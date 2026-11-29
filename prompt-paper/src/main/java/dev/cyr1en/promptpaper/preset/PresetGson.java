@@ -34,6 +34,13 @@ public final class PresetGson {
     }
   }
 
+  static boolean readBoolean(JsonElement value, String field) {
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+      throw new IllegalArgumentException(field + " must be true or false, got: " + value);
+    }
+    return value.getAsBoolean();
+  }
+
   /**
    * Build a {@link Gson} instance configured with deserializers for all preset definitions using
    * default template syntax.
@@ -125,6 +132,20 @@ public final class PresetGson {
         .registerTypeAdapter(
             ConditionalPostCommandDefinition.class,
             new ConditionalPostCommandDefinitionDeserializer(effectiveSyntax))
+        // Whether a definition came from an inline tag is never read from or written to JSON.
+        .setExclusionStrategies(
+            new com.google.gson.ExclusionStrategy() {
+              @Override
+              public boolean shouldSkipField(com.google.gson.FieldAttributes field) {
+                return field.getName().equals("inline")
+                    && PromptDefinition.class.isAssignableFrom(field.getDeclaringClass());
+              }
+
+              @Override
+              public boolean shouldSkipClass(Class<?> type) {
+                return false;
+              }
+            })
         .setPrettyPrinting()
         .disableHtmlEscaping()
         .create();

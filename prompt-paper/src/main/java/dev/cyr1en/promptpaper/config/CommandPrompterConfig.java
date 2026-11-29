@@ -56,7 +56,11 @@ public record CommandPrompterConfig(
         @NodeName("Prompt-Timeout")
         @NodeDefault("300")
         @IntegerConstraint(min = 0, max = 3600)
-        @NodeComment({"After how many seconds until CommandPrompter cancels a prompt"})
+        @NodeComment({
+          "After how many seconds until CommandPrompter cancels a prompt",
+          "0 disables the timeout; a dialog prompt still ends after 12 hours, when its buttons",
+          "expire"
+        })
         int promptTimeout,
     @ConfigNode
         @NodeName("Cancel-Keyword")

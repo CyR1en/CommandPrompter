@@ -69,7 +69,10 @@ import org.bukkit.entity.Player;
       comments = {"The Cancel item to place on the Anvil GUI"}),
   @SectionComment(
       path = "TextPrompt",
-      comments = {"Text Prompt Config"}),
+      comments = {
+        "Text Prompt Config",
+        "Chat prompts are not meant for secrets such as passwords."
+      }),
   @SectionComment(
       path = "SignUI",
       comments = {"Sign UI Settings"}),
@@ -284,8 +287,10 @@ public record PromptConfig(
         @NodeName("TextPrompt.Response-Listener-Priority")
         @NodeDefault("LOWEST")
         @NodeComment({
-          "Change the priority of the response listener",
-          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR"
+          "Priority of the built-in chat listener that reads prompt answers.",
+          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR",
+          "Not used when CarbonChat is hooked: the answer is then always taken at",
+          "CarbonChat's earliest priority, which keeps it away from other subscribers."
         })
         String responseListenerPriority,
 
@@ -334,8 +339,8 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("DialogUI.Defaults.Text.Width")
         @NodeDefault("200")
-        @IntegerConstraint(min = 1, max = 8192)
-        @NodeComment({"Default width of text inputs in pixels."})
+        @IntegerConstraint(min = 1, max = 1024)
+        @NodeComment({"Default width of text inputs in pixels (1-1024)."})
         int dialogTextWidth,
     @ConfigNode
         @NodeName("DialogUI.Defaults.Choice.Default-Options")
@@ -371,7 +376,11 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("ConfirmationUI.Default-Mode")
         @NodeDefault("gui")
-        @NodeComment({"Default confirmation presentation mode: gui, dialog, chat"})
+        @NodeComment({
+          "Default confirmation presentation mode: gui, dialog, chat",
+          "Bedrock players get the GUI before chat even in chat mode, because they",
+          "cannot click chat buttons."
+        })
         String confirmationDefaultMode,
     @ConfigNode
         @NodeName("ConfirmationUI.GUI.Title")
@@ -472,7 +481,7 @@ public record PromptConfig(
               + confirmationCancelItemSlot
               + ", info="
               + confirmationInfoItemSlot
-              + ")");
+              + "; a slot outside 0-26 is clamped to 0 or 26, with a warning)");
     }
     validateSignMaterial(signMaterial);
     validateConfiguredRegexes(rawConfig);

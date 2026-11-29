@@ -513,6 +513,92 @@ class CustomScreenAdapterTest {
             assertFalse(open, "isOpen should safely return false on exception");
           });
     }
+
+    @Test
+    @DisplayName("A VirtualMachineError from the provider's open is rethrown, not contained")
+    void testDelegateOpenVirtualMachineErrorIsRethrown() {
+      var fatal = new StackOverflowError("provider recursion");
+      var throwing =
+          new FakeInputScreen() {
+            @Override
+            public void open() {
+              throw fatal;
+            }
+          };
+      var vmAdapter = new CustomScreenAdapter(handle, throwing, executor, validSnapshot, verifier);
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      vmAdapter.onOpenFailure(failure::set);
+
+      vmAdapter.open();
+
+      assertSame(fatal, assertThrows(StackOverflowError.class, executor::runAll));
+      assertNull(failure.get(), "A VirtualMachineError is not delivered as an open failure");
+    }
+
+    @Test
+    @DisplayName("A VirtualMachineError from a result callback is rethrown, not swallowed")
+    void testResultCallbackVirtualMachineErrorIsRethrown() {
+      var fatal = new StackOverflowError("validation retry recursion");
+      adapter.onResult(
+          result -> {
+            throw fatal;
+          });
+      adapter.open();
+      executor.runAll();
+
+      delegate.fireResult(ScreenResult.answer("diamond_sword"));
+
+      assertSame(fatal, assertThrows(StackOverflowError.class, executor::runAll));
+    }
+
+    @Test
+    @DisplayName("A VirtualMachineError from the provider's isOpen or close is rethrown")
+    void testIsOpenAndCloseVirtualMachineErrorIsRethrown() {
+      var fatal = new OutOfMemoryError("provider exhausted memory");
+      var throwing =
+          new FakeInputScreen() {
+            @Override
+            public boolean isOpen() {
+              throw fatal;
+            }
+
+            @Override
+            public void close() {
+              throw fatal;
+            }
+          };
+      var vmAdapter = new CustomScreenAdapter(handle, throwing, executor, validSnapshot, verifier);
+
+      assertSame(fatal, assertThrows(OutOfMemoryError.class, vmAdapter::isOpen));
+      vmAdapter.close();
+      assertSame(fatal, assertThrows(OutOfMemoryError.class, executor::runAll));
+    }
+
+    @Test
+    @DisplayName("An Error that is not a VirtualMachineError is still contained")
+    void testOtherErrorIsStillContained() {
+      var throwing =
+          new FakeInputScreen() {
+            @Override
+            public void open() {
+              throw new NoClassDefFoundError("provider class missing");
+            }
+
+            @Override
+            public boolean isOpen() {
+              throw new AssertionError("provider bug");
+            }
+          };
+      var errAdapter = new CustomScreenAdapter(handle, throwing, executor, validSnapshot, verifier);
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      errAdapter.onOpenFailure(failure::set);
+
+      errAdapter.open();
+      assertDoesNotThrow(executor::runAll);
+
+      assertInstanceOf(NoClassDefFoundError.class, failure.get());
+      assertFalse(assertDoesNotThrow(errAdapter::isOpen));
+    }
   }
 
   @Nested

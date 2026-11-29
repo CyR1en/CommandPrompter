@@ -178,10 +178,11 @@ public final class PostActionResolver {
             e);
       }
 
-      return ResolvedPostAction.of(
+      return ResolvedPostAction.ofPreset(
           template,
           def.executeAs(),
           def.delayTicks(),
+          def.allowArgs(),
           presetProvenance(def.id(), completion),
           def.id());
     }
@@ -272,10 +273,11 @@ public final class PostActionResolver {
           e);
     }
 
-    return ResolvedPostAction.of(
+    return ResolvedPostAction.ofPreset(
         template,
         branch.executeAs(),
         branch.delayTicks(),
+        branch.allowArgs(),
         presetProvenance(def.id(), completion),
         def.id());
   }

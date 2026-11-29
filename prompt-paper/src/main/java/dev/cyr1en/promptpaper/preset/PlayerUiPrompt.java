@@ -34,8 +34,35 @@ public record PlayerUiPrompt(
     @SerializedName("next_button") UIButton nextButton,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public PlayerUiPrompt(
+      String type,
+      String id,
+      String promptText,
+      String filter,
+      UIButton cancelButton,
+      UIButton previousButton,
+      UIButton nextButton,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(
+        type,
+        id,
+        promptText,
+        filter,
+        cancelButton,
+        previousButton,
+        nextButton,
+        sanitize,
+        titleDisplay,
+        behavior,
+        false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public PlayerUiPrompt(
       String type,

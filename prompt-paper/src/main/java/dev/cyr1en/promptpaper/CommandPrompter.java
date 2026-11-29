@@ -306,12 +306,23 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     }
     fallbackChatListener = new ChatPromptListener(this, screenManager);
     refreshChatListenerPriority();
+    fallbackChatListener.registerLegacyHandlerIfNeeded();
     pluginLogger.info("Using default Bukkit chat listener");
   }
 
   /** Applies the chat event priority when Bukkit is handling chat responses. */
   public void refreshChatListenerPriority() {
     if (fallbackChatListener != null) fallbackChatListener.refreshRegistration();
+  }
+
+  /**
+   * Registers the default chat listener's legacy chat handler if another plugin has started
+   * listening on the legacy chat events. Called each time a chat prompt opens; does nothing when
+   * CarbonChat or another hook handles chat input.
+   */
+  public void refreshLegacyChatHandler() {
+    var listener = fallbackChatListener;
+    if (listener != null) listener.registerLegacyHandlerIfNeeded();
   }
 
   /** Cancels all active screens and sessions for a disconnecting player. */

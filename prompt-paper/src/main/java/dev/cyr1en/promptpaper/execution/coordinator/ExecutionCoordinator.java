@@ -23,6 +23,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionRequest;
 import dev.cyr1en.promptpaper.execution.dispatch.PermissionAttachmentContext;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
+import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
@@ -37,6 +38,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
+import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
@@ -48,6 +50,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
@@ -89,6 +92,7 @@ public class ExecutionCoordinator {
   private final PostActionScheduler postActionScheduler;
   private final Function<Player, PapiReferenceResolver> papiResolverFactory;
   private final Function<Player, PlayerExecutor> playerExecutorFactory;
+  private final Predicate<Player> ownsPlayer;
 
   public ExecutionCoordinator(
       CommandPrompter plugin,
@@ -176,6 +180,35 @@ public class ExecutionCoordinator {
       PostActionScheduler postActionScheduler,
       Function<Player, PapiReferenceResolver> papiResolverFactory,
       Function<Player, PlayerExecutor> playerExecutorFactory) {
+    this(
+        plugin,
+        engine,
+        registry,
+        primaryDispatcher,
+        immediateActionDispatcher,
+        preDispatchGateHandler,
+        postActionScheduler,
+        papiResolverFactory,
+        playerExecutorFactory,
+        null);
+  }
+
+  /**
+   * @param ownsPlayer whether the calling thread may read the given player's inventory; {@code
+   *     null} asks Paper ({@link PlayerExecutor#isCurrentThreadOwningPlayer}). Tests pass their
+   *     own, because MockBukkit cannot answer that question.
+   */
+  public ExecutionCoordinator(
+      CommandPrompter plugin,
+      PromptEngine engine,
+      ExecutionRegistry registry,
+      PrimaryCommandDispatcher primaryDispatcher,
+      ImmediateActionDispatcher immediateActionDispatcher,
+      PreDispatchGateHandler preDispatchGateHandler,
+      PostActionScheduler postActionScheduler,
+      Function<Player, PapiReferenceResolver> papiResolverFactory,
+      Function<Player, PlayerExecutor> playerExecutorFactory,
+      Predicate<Player> ownsPlayer) {
     this.plugin = plugin;
     this.engine = engine;
     this.registry = Objects.requireNonNull(registry, "registry must not be null");
@@ -195,6 +228,7 @@ public class ExecutionCoordinator {
         playerExecutorFactory != null
             ? playerExecutorFactory
             : p -> PlayerExecutor.forPlayer(plugin, p);
+    this.ownsPlayer = ownsPlayer != null ? ownsPlayer : PlayerExecutor::isCurrentThreadOwningPlayer;
   }
 
   /** Returns the underlying execution registry. */
@@ -763,12 +797,23 @@ public class ExecutionCoordinator {
     ActionTemplateResult renderResult;
     try {
       PapiReferenceResolver papiResolver = papiResolverFactory.apply(player);
-      renderResult =
+      var onDenyTemplate =
           ActionTemplateCompiler.compile(
-                  onDenyAction.command().source(),
-                  currentTemplateSyntax(),
-                  ActionTrustLevel.TRUSTED_PRESET)
-              .render(
+              onDenyAction.command().source(),
+              currentTemplateSyntax(),
+              ActionTrustLevel.TRUSTED_PRESET);
+      var unsafeAnswer =
+          onDenyAction.executeAs() == ExecuteAs.CONSOLE && !onDenyAction.allowArgs()
+              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.answers())
+              : java.util.OptionalInt.empty();
+      renderResult =
+          unsafeAnswer.isPresent()
+              ? ActionTemplateResult.failure(
+                  ActionTemplateErrorCode.UNSAFE_CONSOLE_ARGUMENT,
+                  "answer "
+                      + unsafeAnswer.getAsInt()
+                      + " is not a single argument; the console action was not dispatched")
+              : onDenyTemplate.render(
                   ActionTemplateBindings.of(
                       completion.answers(),
                       player.getName(),
@@ -955,6 +1000,14 @@ public class ExecutionCoordinator {
 
   private void dispatchPrimaryOrPostActions(
       Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+    dispatchPrimaryOrPostActions(player, instance, initiatorExecutor, false);
+  }
+
+  private void dispatchPrimaryOrPostActions(
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      boolean itemsVerified) {
     InputCompletion completion = instance.getInputCompletion();
     String command = completion.assembledCommand();
     UUID initiatorUuid = completion.initiatorUuid();
@@ -985,10 +1038,36 @@ public class ExecutionCoordinator {
       return;
     }
 
+    if (!itemsVerified && !completion.itemSelections().isEmpty()) {
+      // Between the pick and now the player could move items, so check the picked slots again,
+      // on the player's thread, before the command runs.
+      initiatorExecutor.execute(
+          () -> {
+            try {
+              if (selectedItemChanged(player, completion)) {
+                refuseChangedItem(player, instance, initiatorExecutor);
+              } else {
+                dispatchPrimaryOrPostActions(player, instance, initiatorExecutor, true);
+              }
+            } catch (Throwable t) {
+              handleSynchronousFailure(
+                  player, instance, executionId, initiatorUuid, t, "item re-check error");
+            }
+          },
+          () -> handleInitiatorRetired(instance, executionId, initiatorUuid));
+      return;
+    }
+
     DispatchMode mode = mapDispatchMode(completion.dispatchContext());
     PermissionAttachmentContext attachmentContext =
         mapAttachmentContext(completion.dispatchContext());
 
+    // A player-run command is dispatched in the task that just checked the picked slots. A console
+    // command is dispatched from a later task, and the player can move items in between, so that
+    // task checks the slots once more, immediately before the command. It can only do so on a
+    // thread that owns the player: Folia runs console commands on its global region thread, which
+    // must not read a player's inventory, and there the check above is the last one.
+    AtomicBoolean itemChangedAtDispatch = new AtomicBoolean();
     PrimaryDispatchRequest request =
         new PrimaryDispatchRequest(
             player,
@@ -997,9 +1076,19 @@ public class ExecutionCoordinator {
             attachmentContext,
             initiatorExecutor,
             null,
-            () ->
-                registry.getByExecutionId(executionId).orElse(null) == instance
-                    && instance.getStage() == ExecutionStage.PRIMARY_DISPATCH);
+            () -> {
+              if (registry.getByExecutionId(executionId).orElse(null) != instance
+                  || instance.getStage() != ExecutionStage.PRIMARY_DISPATCH) {
+                return false;
+              }
+              if (!completion.itemSelections().isEmpty()
+                  && ownsPlayer.test(player)
+                  && selectedItemChanged(player, completion)) {
+                itemChangedAtDispatch.set(true);
+                return false;
+              }
+              return true;
+            });
 
     long expectedIncarnation = completion.incarnation();
 
@@ -1019,6 +1108,7 @@ public class ExecutionCoordinator {
                           expectedIncarnation,
                           command,
                           outcome,
+                          itemChangedAtDispatch.get(),
                           completion,
                           initiatorExecutor);
                     } catch (Throwable t) {
@@ -1040,6 +1130,46 @@ public class ExecutionCoordinator {
       handleSynchronousFailure(
           player, instance, executionId, initiatorUuid, t, "primary dispatcher error");
     }
+  }
+
+  /** Whether a slot picked for a slot-format item answer no longer holds the picked item. */
+  private static boolean selectedItemChanged(Player player, InputCompletion completion) {
+    var inventory = player.getInventory();
+    for (var snapshot : completion.itemSelections().values()) {
+      if (ItemSelectionVerifier.verifyPlayerSlot(inventory, snapshot.playerSlot(), snapshot)
+          .isFailure()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Ends the execution before the primary command, as a denied gate does, and tells the player. It
+   * is logged like a failed command: the console that delegated a command hears of it no other way.
+   */
+  private void refuseChangedItem(
+      Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin
+          .getPluginLogger()
+          .info(
+              "Command not run [execId="
+                  + instance.getExecutionId()
+                  + ", initiator="
+                  + instance.getInitiatorUuid()
+                  + "]: the item in a picked inventory slot changed");
+    }
+    if (plugin != null
+        && plugin.getConfigLoader() != null
+        && plugin.getConfigLoader().getI18n() != null) {
+      try {
+        player.sendMessage(
+            plugin.getConfigLoader().getI18n().get("prompt.error.item_changed", player));
+      } catch (Throwable ignored) {
+      }
+    }
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
   private void runPostActions(
@@ -1208,6 +1338,7 @@ public class ExecutionCoordinator {
       long expectedIncarnation,
       String command,
       DispatchOutcome outcome,
+      boolean itemChangedAtDispatch,
       InputCompletion completion,
       PlayerExecutor initiatorExecutor) {
     Optional<ExecutionPlanInstance> verifiedOpt =
@@ -1240,6 +1371,11 @@ public class ExecutionCoordinator {
                     + "] in unexpected stage: "
                     + instance.getStage());
       }
+      return;
+    }
+
+    if (itemChangedAtDispatch) {
+      refuseChangedItem(player, instance, initiatorExecutor);
       return;
     }
 
@@ -1405,6 +1541,35 @@ public class ExecutionCoordinator {
    */
   public boolean cancel(UUID initiator) {
     return registry.cancelAndRemove(initiator);
+  }
+
+  /**
+   * Withdraws the player's own execution while it waits at an approval gate, for {@code
+   * /commandprompter cancel}. It ends the way a cancel during a prompt does: its on-cancel
+   * post-actions run, then it ends as CANCELLED and its cleanup releases every reservation. Run it
+   * on the initiator's thread, where the execution's stage changes happen.
+   *
+   * @param player the initiator
+   * @return true if an execution was waiting for approval and has been withdrawn
+   */
+  public boolean withdrawAwaitingApproval(Player player) {
+    Optional<ExecutionPlanInstance> waiting =
+        registry
+            .getByInitiator(player.getUniqueId())
+            .filter(instance -> instance.getStage() == ExecutionStage.PRE_DISPATCH_GATES);
+    if (waiting.isEmpty()) {
+      return false;
+    }
+    ExecutionPlanInstance instance = waiting.get();
+    PlayerExecutor initiatorExecutor;
+    try {
+      initiatorExecutor = playerExecutorFactory.apply(player);
+    } catch (Throwable t) {
+      registry.cancelAndRemove(instance.getExecutionId());
+      return true;
+    }
+    runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+    return true;
   }
 
   /**

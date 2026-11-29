@@ -14,7 +14,6 @@ import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
-import dev.cyr1en.promptpaper.factory.InlineTagMapper;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -187,6 +186,7 @@ public class PresetRegistry {
         // Not reachable for JSON that parseDocument accepted.
       }
       warnUnusableIds(prepared);
+      warnIgnoredDialogSettings(prepared);
       return prepared;
     } catch (PresetLoadException e) {
       throw e;
@@ -527,6 +527,10 @@ public class PresetRegistry {
           if (delay != null && !delay.isJsonNull()) {
             PresetGson.readInteger(delay, "Post-command delay_ticks");
           }
+          if (element.getAsJsonObject().has("allow_args")) {
+            PresetGson.readBoolean(
+                element.getAsJsonObject().get("allow_args"), "Post-command allow_args");
+          }
         }
         definition = gson.fromJson(element, type);
         if (definition == null) {
@@ -639,19 +643,44 @@ public class PresetRegistry {
   private void warnUnusableIds(PresetSnapshot prepared) {
     for (var id : prepared.getPromptIds()) {
       warnIfUnreferenceable("prompt", id);
-      if (id.startsWith(InlineTagMapper.INLINE_ID_PREFIX)) {
-        warn(
-            "Prompt preset id '"
-                + id
-                + "' starts with the reserved prefix '"
-                + InlineTagMapper.INLINE_ID_PREFIX
-                + "'; it is treated as an inline prompt and its presentation settings are"
-                + " ignored. Rename it.");
-      }
     }
     for (var id : prepared.getPostCommandIds()) {
       warnIfUnreferenceable("post-command", id);
     }
+  }
+
+  /**
+   * Warns about dialog prompt settings that load but have no effect. They are not rejected, so the
+   * preset still loads and behaves as it would without them.
+   */
+  private void warnIgnoredDialogSettings(PresetSnapshot prepared) {
+    for (var id : prepared.getPromptIds()) {
+      if (!(prepared.getPrompt(id).orElse(null) instanceof DialogPrompt dialog)) continue;
+      if (dialog.dialogType().type() == DialogType.MULTI_ACTION
+          && dialog.base() != null
+          && !dialog.base().inputs().isEmpty()) {
+        warn(
+            "Dialog prompt preset '"
+                + id
+                + "' is a multi_action dialog with base.inputs; the inputs are ignored because a"
+                + " multi_action dialog submits only the clicked button's value. Use a"
+                + " confirmation dialog to collect inputs.");
+      }
+      var dialogType = dialog.dialogType();
+      warnIgnoredReturn(id, "confirm_action", dialogType.confirmAction());
+      warnIgnoredReturn(id, "cancel_action", dialogType.cancelAction());
+      warnIgnoredReturn(id, "exit_action", dialogType.exitAction());
+    }
+  }
+
+  private void warnIgnoredReturn(String id, String button, ActionButtonConfig config) {
+    if (config == null || config.returnValue() == null) return;
+    warn(
+        "Dialog prompt preset '"
+            + id
+            + "' sets 'return' on its "
+            + button
+            + "; it is ignored because 'return' only applies to the buttons in 'actions'.");
   }
 
   private void warnIfUnreferenceable(String kind, String id) {

@@ -22,11 +22,14 @@ import java.util.regex.Pattern;
  * @param command the pre-compiled command template
  * @param executeAs whether the command is dispatched as player or console
  * @param delayTicks the dispatch delay in server ticks (0..72000)
+ * @param allowArgs whether an answer this action inserts may be several arguments or a selector
+ *     when it runs as console; defaults to {@code false}
  */
 public record TrustedPresetAction(
     CompiledTemplate command,
     @SerializedName("execute_as") ExecuteAs executeAs,
-    @SerializedName("delay_ticks") int delayTicks) {
+    @SerializedName("delay_ticks") int delayTicks,
+    @SerializedName("allow_args") boolean allowArgs) {
 
   public static final int MAX_COMMAND_LENGTH = 1024;
   public static final int MAX_DELAY_TICKS = 72000;
@@ -50,6 +53,15 @@ public record TrustedPresetAction(
       throw new IllegalArgumentException(
           "delay_ticks must be between 0 and " + MAX_DELAY_TICKS + ", got: " + delayTicks);
     }
+  }
+
+  public TrustedPresetAction(CompiledTemplate command, ExecuteAs executeAs, int delayTicks) {
+    this(command, executeAs, delayTicks, false);
+  }
+
+  /** This action with {@code allow_args} set as given. */
+  public TrustedPresetAction withAllowArgs(boolean allowArgs) {
+    return new TrustedPresetAction(command, executeAs, delayTicks, allowArgs);
   }
 
   public static TrustedPresetAction of(
