@@ -231,6 +231,32 @@ class ScreenManagerTest extends MockBukkitTest {
     assertEquals(List.of(answer), engine.getSession(player).orElseThrow().answers());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"&a", "()", "\u00A7a", ""})
+  void delegatedAnswerThatSanitizesToEmptyIsRejected(String answer) {
+    var player = createPlayer();
+    when(i18n.get(eq("validation.delegated_single_argument"), same(player)))
+        .thenReturn(net.kyori.adventure.text.Component.text("Single argument only."));
+    screenManager.startDelegatedSession(
+        player, "/lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
+
+    screenManager.handleChatInput(player, answer);
+
+    assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());
+    verify(i18n).get(eq("validation.delegated_single_argument"), same(player));
+  }
+
+  @Test
+  void delegatedSingleWordAnswerIsAccepted() {
+    var player = createPlayer();
+    screenManager.startDelegatedSession(
+        player, "/lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
+
+    screenManager.handleChatInput(player, "&aadmin");
+
+    assertEquals(List.of("admin"), engine.getSession(player).orElseThrow().answers());
+  }
+
   @Test
   void handleChatInputWithoutChatScreenIsNoop() {
     var player = createPlayer();

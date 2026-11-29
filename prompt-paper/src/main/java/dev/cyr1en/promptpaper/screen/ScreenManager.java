@@ -1455,7 +1455,9 @@ public class ScreenManager {
     if (isUnsafeDelegatedAnswer(player, cleanAnswer, tag)) {
       plugin
           .getPluginLogger()
-          .debug("Delegated answer rejected (whitespace or selector) for " + player.getName());
+          .debug(
+              "Delegated answer rejected (empty, whitespace or selector) for "
+                  + player.getName());
       player.sendMessage(i18n.get("validation.delegated_single_argument", player));
       return null;
     }
@@ -1512,13 +1514,16 @@ public class ScreenManager {
   /**
    * In sessions started by {@code /consoledelegate} or {@code /playerdelegate} the answer is
    * dispatched with console or temporarily elevated permissions, so by default it must stay one
-   * literal argument: no whitespace (extra arguments) and no leading {@code @} (entity selectors).
+   * literal argument: not empty (no argument, which shifts the later ones), no whitespace (extra
+   * arguments) and no leading {@code @} (entity selectors).
    */
   private boolean isUnsafeDelegatedAnswer(Player player, String answer, PromptTag tag) {
     if (!dispatchModes.containsKey(player.getUniqueId())) return false;
     if (tag.allowsArgs()) return false;
+    var submitted = tag.sanitize() ? PromptSession.sanitize(answer) : answer;
     // Check both forms so stripping decorations cannot expose a selector.
-    return isMultiArgumentOrSelector(answer)
+    return submitted.isEmpty()
+        || isMultiArgumentOrSelector(answer)
         || isMultiArgumentOrSelector(PromptSession.sanitize(answer));
   }
 
