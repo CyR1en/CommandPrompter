@@ -196,6 +196,30 @@ class TemplateCompilerTest {
   }
 
   @Test
+  void compile_customSyntax_mathArgumentsDoNotCollideWithTokens() {
+    var slash = new TemplateSyntax("{", "}", "/", "\\");
+    var paren = new TemplateSyntax("$(", ")", ":", "\\");
+    var parens = new TemplateSyntax("(", ")", ":", "\\");
+
+    assertEquals(
+        "6.00", TemplateCompiler.compile("{0/math(/2)}", slash).render(List.of("12")).getOrThrow());
+    assertEquals(
+        "x 6.00 y",
+        TemplateCompiler.compile("x $(0:math(/2)) y", paren).render(List.of("12")).getOrThrow());
+    assertEquals(
+        "7.00",
+        TemplateCompiler.compile("(0:math(/2 +1))", parens).render(List.of("12")).getOrThrow());
+
+    var chained =
+        assertThrows(
+            TransformException.class, () -> TemplateCompiler.compile("{0/math(/2)/upper}", slash));
+    assertEquals(TransformErrorCode.CHAINED_TRANSFORMER, chained.code());
+    var unclosed =
+        assertThrows(TransformException.class, () -> TemplateCompiler.compile("{0:math(/2}"));
+    assertEquals(TransformErrorCode.MALFORMED_TRANSFORMER_ARGUMENT, unclosed.code());
+  }
+
+  @Test
   void compile_customSyntax_multiCharEscape() {
     TemplateSyntax syntax = new TemplateSyntax("{{", "}}", ":", "%%");
     CompiledTemplate template =
