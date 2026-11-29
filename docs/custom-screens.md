@@ -24,8 +24,9 @@ dependencies {
     // Project reference when building as part of the CommandPrompter multi-module project:
     compileOnly(project(":prompt-ui-api"))
 
-    // External repository example (when published to a repository):
-    // compileOnly("dev.cyr1en.commandprompter:prompt-ui-api:<version>")
+    // External repository example (when published to a repository). The build publishes to
+    // maven("https://repo.cyr1en.dev/snapshots") under the group "dev.cyr1en":
+    // compileOnly("dev.cyr1en:prompt-ui-api:<version>")
 }
 ```
 
@@ -43,18 +44,27 @@ dependencies {
     // Project reference when building as part of the CommandPrompter multi-module project:
     compileOnly project(':prompt-ui-api')
 
-    // External repository example (when published to a repository):
-    // compileOnly 'dev.cyr1en.commandprompter:prompt-ui-api:<version>'
+    // External repository example (when published to a repository). The build publishes to
+    // maven 'https://repo.cyr1en.dev/snapshots' under the group 'dev.cyr1en':
+    // compileOnly 'dev.cyr1en:prompt-ui-api:<version>'
 }
 ```
 
 ### Maven (`pom.xml`)
 
 ```xml
+<!-- The repository the build publishes to (when published) -->
+<repositories>
+    <repository>
+        <id>cyr1en-snapshots</id>
+        <url>https://repo.cyr1en.dev/snapshots</url>
+    </repository>
+</repositories>
+
 <dependencies>
     <!-- Example dependency definition for prompt-ui-api -->
     <dependency>
-        <groupId>dev.cyr1en.commandprompter</groupId>
+        <groupId>dev.cyr1en</groupId>
         <artifactId>prompt-ui-api</artifactId>
         <version>${commandprompter.version}</version>
         <scope>provided</scope>
