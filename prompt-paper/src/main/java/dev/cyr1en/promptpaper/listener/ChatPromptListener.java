@@ -11,8 +11,8 @@ import org.bukkit.event.Listener;
 /**
  * Default Bukkit chat listener that captures player chat input when a chat-type screen is active.
  * Registered as a fallback when no {@link dev.cyr1en.promptpaper.hook.hooks.ChatListenerHook} (e.g.
- * CarbonChat) is available. Handles both Paper's {@link AsyncChatEvent} and the legacy {@link
- * AsyncPlayerChatEvent}.
+ * CarbonChat) is available. Handles only Paper's {@link AsyncChatEvent}; plugins listening on the
+ * legacy {@code AsyncPlayerChatEvent} or {@code PlayerChatEvent} receive the message before it.
  */
 public class ChatPromptListener implements Listener {
 
