@@ -103,6 +103,61 @@ class PresetEditTest {
   }
 
   @Test
+  void refusesToRewriteContentTheEditWouldLose() throws Exception {
+    for (var original :
+        new String[] {
+          "// staff prompts, see wiki\n{\"prompts\":[]}",
+          "{\"prompts\":[] /* note */}",
+          "{'prompts':[]}",
+          "{\"prompts\":[{\"type\":\"chat\",\"id\":\"first\",\"prompt_text\":\"a\","
+              + "\"cancel\":{\"send\":false,\"message\":\"m\",\"clickable\":false,"
+              + "\"hover_message\":\"h\"}}],\"prompts\":[]}",
+          "{\"extension\":{\"keep\":1,\"keep\":2}}"
+        }) {
+      var registry = registry(original);
+      var snapshot = registry.getSnapshot();
+      var error =
+          assertThrows(
+              IllegalStateException.class,
+              () -> registry.editPrompt(PresetRegistry.Edit.ADD, "new", definition("new", "<t>")),
+              original);
+      assertTrue(error.getMessage().contains("edit the file directly"), error.getMessage());
+      assertFalse(error.getMessage().contains("setStrictness"), error.getMessage());
+      assertEquals(original, Files.readString(registry.getPromptsFile().toPath()));
+      assertSame(snapshot, registry.getSnapshot());
+    }
+  }
+
+  @Test
+  void duplicateKeysLoadWithAWarning() throws Exception {
+    var logger = java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
+    var warnings = new java.util.ArrayList<String>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      registry("// comments alone are fine\n{\"prompts\":[]}");
+      assertTrue(warnings.isEmpty(), warnings.toString());
+      registry("{\"prompts\":[],\"prompts\":[]}");
+    } finally {
+      logger.removeHandler(handler);
+    }
+    assertEquals(1, warnings.size(), warnings.toString());
+    assertTrue(warnings.getFirst().contains("duplicate key 'prompts'"), warnings.getFirst());
+  }
+
+  @Test
   void validatesBeforeWritingAndRejectsStaleReloads() throws Exception {
     var registry = registry("{}");
     var prepared = registry.prepareReload();

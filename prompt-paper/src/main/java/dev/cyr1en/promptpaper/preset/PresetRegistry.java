@@ -6,6 +6,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
@@ -14,9 +18,13 @@ import dev.cyr1en.promptpaper.factory.InlineTagMapper;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -163,6 +171,17 @@ public class PresetRegistry {
       }
 
       var prepared = parseDocument(bytes, syntax);
+      try {
+        checkJsonText(new String(bytes, StandardCharsets.UTF_8), Strictness.LENIENT);
+      } catch (IllegalArgumentException duplicate) {
+        warn(
+            "presets.json: "
+                + duplicate.getMessage()
+                + "; only the last copy is used. In-game preset edits are refused until it is"
+                + " removed.");
+      } catch (IOException ignored) {
+        // Not reachable for JSON that parseDocument accepted.
+      }
       warnUnusableIds(prepared);
       return prepared;
     } catch (PresetLoadException e) {
@@ -291,6 +310,19 @@ public class PresetRegistry {
       if (edit != Edit.ADD && !exists)
         throw new IllegalArgumentException("Prompt preset does not exist: " + id);
       var text = new String(original, StandardCharsets.UTF_8).trim();
+      if (!text.isEmpty()) {
+        // The edit rewrites the whole file, so refuse content the rewrite would silently lose.
+        try {
+          checkJsonText(text, Strictness.STRICT);
+        } catch (IOException | IllegalArgumentException e) {
+          throw new IllegalStateException(
+              "presets.json contains comments, duplicate keys or other non-standard JSON that an"
+                  + " in-game edit would lose ("
+                  + e.getMessage()
+                  + "); edit the file directly or remove them first",
+              e);
+        }
+      }
       var document = text.isEmpty() ? new JsonObject() : JsonParser.parseString(text);
       var root = document.isJsonNull() ? new JsonObject() : document.getAsJsonObject();
       var prompts = readArray(root, "prompts");
@@ -534,6 +566,45 @@ public class PresetRegistry {
     }
 
     return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+  }
+
+  /**
+   * Walks {@code text} as JSON at the given strictness and rejects duplicate keys in any object.
+   *
+   * @throws IOException if the text is not JSON at that strictness
+   * @throws IllegalArgumentException if an object repeats a key
+   */
+  private static void checkJsonText(String text, Strictness strictness) throws IOException {
+    // A StringReader holds no resources, so the reader is left open to report where it stopped.
+    var reader = new JsonReader(new StringReader(text));
+    reader.setStrictness(strictness);
+    Deque<Set<String>> objects = new ArrayDeque<>();
+    try {
+      while (reader.peek() != JsonToken.END_DOCUMENT) {
+        switch (reader.peek()) {
+          case BEGIN_OBJECT -> {
+            reader.beginObject();
+            objects.push(new HashSet<>());
+          }
+          case END_OBJECT -> {
+            reader.endObject();
+            objects.pop();
+          }
+          case BEGIN_ARRAY -> reader.beginArray();
+          case END_ARRAY -> reader.endArray();
+          case NAME -> {
+            var name = reader.nextName();
+            if (!objects.peek().add(name)) {
+              throw new IllegalArgumentException(
+                  "duplicate key '" + name + "' at " + reader.getPath());
+            }
+          }
+          default -> reader.skipValue();
+        }
+      }
+    } catch (MalformedJsonException e) {
+      throw new IOException("not standard JSON at " + reader.getPath(), e);
+    }
   }
 
   /**
