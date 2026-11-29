@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1163,6 +1164,14 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     } catch (IllegalArgumentException ignored) {
     }
     return Optional.ofNullable(Bukkit.getPlayerExact(targetNameOrUuid));
+  }
+
+  /**
+   * The players who currently hold an approval request to answer. A snapshot only: callers notify
+   * them outside this coordinator's monitor.
+   */
+  public Set<UUID> pendingApprovalTargets() {
+    return Set.copyOf(pendingByTarget.keySet());
   }
 
   /** Clears all state and invalidates all capabilities/leases. */

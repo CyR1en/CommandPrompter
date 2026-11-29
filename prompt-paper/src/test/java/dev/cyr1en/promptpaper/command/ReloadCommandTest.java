@@ -280,6 +280,25 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void approversOfCancelledPendingApprovalsAreTold() {
+    var approver = createPlayer("Approver");
+    var bystander = createPlayer("Bystander");
+    var approvals = mock(dev.cyr1en.promptpaper.approval.ApprovalCoordinator.class);
+    when(approvals.pendingApprovalTargets()).thenReturn(java.util.Set.of(approver.getUniqueId()));
+    when(plugin.getApprovalCoordinator()).thenReturn(approvals);
+    when(reloadI18n.get(eq("command.reload.approval_cancelled"), same(approver)))
+        .thenReturn(Component.text("The approval request was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("The approval request was cancelled.", approver.nextMessage());
+    assertNull(bystander.nextMessage());
+  }
+
+  @Test
   void reloadSucceedsEvenWhenRegistryIsNull() {
     // Defensive: a fresh / early reload where the registry has not yet been wired should
     // still succeed for the config side. The reload command must not NPE.

@@ -98,7 +98,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       return;
     }
     // Collected before the per-player teardown, which already cancels online players' executions.
-    var interruptedInitiators = pendingInitiators();
+    var interrupted = new Interrupted(pendingInitiators(), pendingApprovers());
     ArrayList<Player> players;
     try {
       players = new ArrayList<>(plugin.getServer().getOnlinePlayers());
@@ -112,7 +112,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       return;
     }
     if (plugin.getScreenManager() == null || plugin.getEngine() == null || players.isEmpty()) {
-      scheduleReload(sender, feedbackLocation, gateOwner, prepared, interruptedInitiators);
+      scheduleReload(sender, feedbackLocation, gateOwner, prepared, interrupted);
       return;
     }
 
@@ -126,7 +126,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
             if (completed.compareAndSet(false, true)
                 && remaining.decrementAndGet() == 0
                 && reloadScheduled.compareAndSet(false, true)) {
-              scheduleReload(sender, feedbackLocation, gateOwner, prepared, interruptedInitiators);
+              scheduleReload(sender, feedbackLocation, gateOwner, prepared, interrupted);
             }
           };
       try {
@@ -207,14 +207,13 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       Location feedbackLocation,
       PromptEngine gateOwner,
       PreparedGeneration prepared,
-      Set<UUID> interruptedInitiators) {
+      Interrupted interrupted) {
     try {
       plugin
           .getScheduler()
           .runSync(
               () ->
-                  reloadAfterTeardown(
-                      sender, feedbackLocation, gateOwner, prepared, interruptedInitiators));
+                  reloadAfterTeardown(sender, feedbackLocation, gateOwner, prepared, interrupted));
     } catch (Throwable t) {
       plugin.getPluginLogger().err("Unable to schedule configuration reload: " + t.getMessage());
       try {
@@ -230,11 +229,12 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       Location feedbackLocation,
       PromptEngine gateOwner,
       PreparedGeneration prepared,
-      Set<UUID> interruptedInitiators) {
+      Interrupted interrupted) {
     try {
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
-      notifyInterrupted(interruptedInitiators);
+      notifyInterrupted(interrupted.initiators(), "command.reload.execution_cancelled");
+      notifyInterrupted(interrupted.approvers(), "command.reload.approval_cancelled");
       var loader = prepared.loader();
       var previousConfig = loader.getConfig();
       var registry = prepared.registry();
@@ -391,18 +391,29 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     return initiators;
   }
 
-  /** Tells each online initiator that the reload cancelled their pending command. */
-  private void notifyInterrupted(Set<UUID> initiators) {
-    for (var uuid : initiators) {
+  /** Players who approve a pending request; the reload drops the request without an outcome. */
+  private Set<UUID> pendingApprovers() {
+    try {
+      var approvals = plugin.getApprovalCoordinator();
+      return approvals != null ? approvals.pendingApprovalTargets() : Set.of();
+    } catch (Exception e) {
+      plugin.getPluginLogger().debug("Unable to list pending approvals: " + e.getMessage());
+      return Set.of();
+    }
+  }
+
+  /** Whom the reload interrupted: initiators of in-flight commands and their pending approvers. */
+  private record Interrupted(Set<UUID> initiators, Set<UUID> approvers) {}
+
+  /** Tells each online player that the reload cancelled something they were waiting on. */
+  private void notifyInterrupted(Set<UUID> players, String messageKey) {
+    for (var uuid : players) {
       try {
         var player = plugin.getServer().getPlayer(uuid);
         if (player == null) continue;
         player
             .getScheduler()
-            .run(
-                plugin,
-                task -> player.sendMessage(localize(player, "command.reload.execution_cancelled")),
-                () -> {});
+            .run(plugin, task -> player.sendMessage(localize(player, messageKey)), () -> {});
       } catch (Exception e) {
         plugin.getPluginLogger().debug("Unable to notify " + uuid + ": " + e.getMessage());
       }
