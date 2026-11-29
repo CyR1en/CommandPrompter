@@ -5,7 +5,6 @@ import dev.cyr1en.promptcore.ConfirmationMode;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
-import dev.cyr1en.promptcore.config.annotations.field.Match;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
@@ -36,6 +35,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 
 /**
@@ -286,8 +286,7 @@ public record PromptConfig(
           "Valid locations - top, top-aggregate, bottom, bottom-aggregate"
         })
         String inputFieldLocation,
-    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") @Match(regex = "(.*SIGN.*)")
-        String signMaterial,
+    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") String signMaterial,
 
     // ============================== Input Validation ==============================
     @ConfigNode
@@ -492,6 +491,7 @@ public record PromptConfig(
               + confirmationInfoItemSlot
               + ")");
     }
+    validateSignMaterial(signMaterial);
     validateRegex("Input-Validation.Integer-Sample.Regex", intSampleRegex);
     validateRegex("Input-Validation.Alpha-Sample.Regex", strSampleRegex);
     validateConfiguredRegexes(rawConfig);
@@ -521,6 +521,19 @@ public record PromptConfig(
         throw new IllegalArgumentException(
             "Invalid ScreenType '" + val + "' for screen mapping key '" + key + "'", e);
       }
+    }
+  }
+
+  /**
+   * Resolves {@code SignUI.Material} with the same {@link Material#matchMaterial} lookup the sign
+   * screen uses, so any spelling it accepts ({@code oak_sign}, {@code minecraft:oak_sign}) loads,
+   * and a name it cannot resolve to a sign fails the load instead of silently becoming oak.
+   */
+  private static void validateSignMaterial(String signMaterial) {
+    var material = signMaterial == null ? null : Material.matchMaterial(signMaterial);
+    if (material == null || material.isLegacy() || !material.name().endsWith("_SIGN")) {
+      throw new IllegalArgumentException(
+          "SignUI.Material must name a sign material such as OAK_SIGN; got: " + signMaterial);
     }
   }
 

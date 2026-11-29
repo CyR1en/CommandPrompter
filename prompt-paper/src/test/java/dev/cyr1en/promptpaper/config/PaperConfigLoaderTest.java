@@ -74,6 +74,30 @@ class PaperConfigLoaderTest extends MockBukkitTest {
   }
 
   @Test
+  void signMaterialAcceptsTheSpellingsTheSignScreenResolves() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    for (var spelling : new String[] {"oak_sign", "minecraft:spruce_sign", "Birch_Sign"}) {
+      Files.writeString(file, "SignUI:\n  Material: " + spelling + "\n", StandardCharsets.UTF_8);
+      loader.reload();
+      assertEquals(spelling, loader.getPromptConfig().signMaterial());
+    }
+  }
+
+  @Test
+  void signMaterialRejectsNamesThatAreNotSigns() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    for (var name : new String[] {"MISSING_SIGN", "DIAMOND", "LEGACY_SIGN"}) {
+      Files.writeString(file, "SignUI:\n  Material: " + name + "\n", StandardCharsets.UTF_8);
+      var ex = assertThrows(IllegalArgumentException.class, loader::reload, name);
+      assertTrue(ex.getMessage().contains("SignUI.Material"), ex.getMessage());
+    }
+  }
+
+  @Test
   void collidingConfiguredKeyReloadRejectsAndKeepsOldStateUntilUnregistered() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
 
