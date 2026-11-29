@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -476,9 +477,46 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     var screen = new AnvilPromptScreen(plugin, player, preset, emptyProviders);
     var configMap = screen.buildConfig(promptConfig);
 
-    assertEquals("false", configMap.get("enableFirstItem"));
+    assertEquals("true", configMap.get("enableFirstItem"), "the input item is always shown");
     assertEquals("", configMap.get("promptMessage"));
     assertEquals("false", configMap.get("enableCancelItem"));
+  }
+
+  @Test
+  void buildConfigPresetHidingLeftButtonShowsItAnywayAndWarns() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    var leftBtn = new dev.cyr1en.promptpaper.preset.AnvilButton(false, "Left Name", "PAPER", "", 0);
+    var rightBtn =
+        new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Cancel Name", "BARRIER", "", 0);
+    var preset =
+        new dev.cyr1en.promptpaper.preset.AnvilPrompt(
+            "anvil", "hidden-input", "Custom Title", "Type", leftBtn, rightBtn, true);
+
+    var configMap =
+        new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+
+    assertEquals("true", configMap.get("enableFirstItem"));
+    assertEquals("PAPER", configMap.get("anvilItem"));
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("'hidden-input' hides left_button"));
+  }
+
+  @Test
+  void buildConfigPresetShowingLeftButtonDoesNotWarn() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    var leftBtn = new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Left Name", "PAPER", "", 0);
+    var rightBtn =
+        new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Cancel Name", "BARRIER", "", 0);
+    var preset =
+        new dev.cyr1en.promptpaper.preset.AnvilPrompt(
+            "anvil", "shown-input", "Custom Title", "Type", leftBtn, rightBtn, true);
+
+    new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+
+    verify(logger, never()).warn(anyString());
   }
 
   @Test
