@@ -158,7 +158,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("SingleBreakUser");
     screenManager.startSession(
         player,
-        "/custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!on_complete {0}> <!!on_cancel>");
+        "custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!on_complete {0}> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
 
@@ -187,7 +187,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("SingleProceedUser");
     screenManager.startSession(
         player,
-        "/custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!on_complete {0}> <!!on_cancel>");
+        "custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!on_complete {0}> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Submit "proceed" which does NOT match the condition
@@ -214,7 +214,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("MultiBreakUser");
     screenManager.startSession(
         player,
-        "/custom_ban <a:Target> <a:Reason -breakIf:{0} equals \"admin\" || {1} equals \"ignore\"> <!on_complete {0} {1}> <!!on_cancel {0}>");
+        "custom_ban <a:Target> <a:Reason -breakIf:{0} equals \"admin\" || {1} equals \"ignore\"> <!on_complete {0} {1}> <!!on_cancel {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Step 1: Prompt 0 answered with "steve"
@@ -260,7 +260,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("MultiProceedUser");
     screenManager.startSession(
         player,
-        "/custom_ban <a:Target> <a:Reason -breakIf:{0} equals \"admin\" || {1} equals \"ignore\"> <!on_complete {0} {1}>");
+        "custom_ban <a:Target> <a:Reason -breakIf:{0} equals \"admin\" || {1} equals \"ignore\"> <!on_complete {0} {1}>");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "steve");
@@ -284,7 +284,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("CompoundBreakUser");
     screenManager.startSession(
         player,
-        "/custom_dlg <d:text:A && d:text:B -breakIf:{0} equals \"x\" && {1} equals \"y\"> <!!on_cancel>");
+        "custom_dlg <d:text:A && d:text:B -breakIf:{0} equals \"x\" && {1} equals \"y\"> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
     var screen = (FakeDialogScreen) screenManager.getActiveScreen(player);
@@ -303,7 +303,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   void compoundDialogPromptBatchBreakIfFalse() {
     var player = createPlayer("CompoundProceedUser");
     screenManager.startSession(
-        player, "/custom_dlg <d:text:A && d:text:B -breakIf:{0} equals \"x\" && {1} equals \"y\">");
+        player, "custom_dlg <d:text:A && d:text:B -breakIf:{0} equals \"x\" && {1} equals \"y\">");
     assertTrue(engine.hasActiveSession(player));
 
     var screen = (FakeDialogScreen) screenManager.getActiveScreen(player);
@@ -321,7 +321,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("MixedCompoundBreakUser");
     screenManager.startSession(
         player,
-        "/custom_dlg <a:First> <d:text:B && d:text:C -breakIf:{0} equals \"p0\" && {2} equals \"p2\"> <!!on_cancel>");
+        "custom_dlg <a:First> <d:text:B && d:text:C -breakIf:{0} equals \"p0\" && {2} equals \"p2\"> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Prompt 0 answered with "p0"
@@ -359,7 +359,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
     customManager.startSession(
-        player, "/custom_pvp <c:Enable? -value -breakIf:{0} equals \"true\"> <!!on_cancel>");
+        player, "custom_pvp <c:Enable? -value -breakIf:{0} equals \"true\"> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Emit Confirmed (candidate is "true")
@@ -384,7 +384,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
     customManager.startSession(
-        player, "/custom_pvp <c:Enable? -value -breakIf:{0} equals \"false\">");
+        player, "custom_pvp <c:Enable? -value -breakIf:{0} equals \"false\">");
     assertTrue(engine.hasActiveSession(player));
 
     // Emit Confirmed (candidate is "true", condition is {0} equals "false" -> false)
@@ -406,7 +406,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     var player = createPlayer("UnresolvableUser");
     // Condition references index 5, which does not exist in a single 1-answer prompt
     screenManager.startSession(
-        player, "/custom_test <a:Input -breakIf:{5} equals \"test\"> <!!error_pcm>");
+        player, "custom_test <a:Input -breakIf:{5} equals \"test\"> <!!error_pcm>");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "hello");
@@ -431,7 +431,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   void typeMismatchRuntimeErrorFailsClosedError() {
     var player = createPlayer("TypeMismatchUser");
     // Numeric comparison on a non-numeric string answer
-    screenManager.startSession(player, "/custom_test <a:Input -breakIf:{0} <= 10> <!!error_pcm>");
+    screenManager.startSession(player, "custom_test <a:Input -breakIf:{0} <= 10> <!!error_pcm>");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "not_a_number");
@@ -453,7 +453,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   void validationFailureDoesNotEvaluateBreakIf() {
     var player = createPlayer("ValidationUser");
     // Type constraint INTEGER: "abc" will fail validation
-    screenManager.startSession(player, "/custom_test <a:Age -int -breakIf:{0} == 0> <!!on_cancel>");
+    screenManager.startSession(player, "custom_test <a:Age -int -breakIf:{0} == 0> <!!on_cancel>");
     assertTrue(screenManager.hasChatScreen(player));
 
     screenManager.handleChatInput(player, "abc");
@@ -478,7 +478,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   void duplicateCallbackDoesNotEvaluateTwice() throws Exception {
     var player = createPlayer("DuplicateUser");
     screenManager.startSession(
-        player, "/custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!!on_cancel>");
+        player, "custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
     var session = engine.getSession(player).orElseThrow();

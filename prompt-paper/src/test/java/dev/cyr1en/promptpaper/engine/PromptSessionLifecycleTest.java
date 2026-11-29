@@ -76,7 +76,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
               }
             });
 
-    screenManager.startSession(player, "/give AtomicUser <item> <!log {0}>");
+    screenManager.startSession(player, "give AtomicUser <item> <!log {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Invoke chat input twice simulating duplicate racing callbacks
@@ -107,7 +107,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
             });
 
     when(config.promptTimeout()).thenReturn(1);
-    screenManager.startSession(player, "/cmd <test> <!!audit cancelled>");
+    screenManager.startSession(player, "cmd <test> <!!audit cancelled>");
     assertTrue(engine.hasActiveSession(player));
 
     // Let the timeout fire, then race a manual cancel and a late answer against it.
@@ -194,7 +194,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     screenManager =
         new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> customScreen);
 
-    screenManager.startSession(player, "/cmd <test> <!!oncancel cancelled>");
+    screenManager.startSession(player, "cmd <test> <!!oncancel cancelled>");
     assertTrue(engine.hasActiveSession(player));
 
     // Teardown
@@ -211,7 +211,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
   @Test
   void oldSessionStaleCallbackNeverMatchesNewSessionAba() throws Exception {
     var player = createPlayer("AbaSessionUser");
-    screenManager.startSession(player, "/cmd <first>");
+    screenManager.startSession(player, "cmd <first>");
     var session1 = engine.getSession(player).orElseThrow();
     long inc1 = session1.incarnation();
     long gen1 = session1.generation();
@@ -221,7 +221,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
 
     // Start session 2 for the same player
-    screenManager.startSession(player, "/cmd <second>");
+    screenManager.startSession(player, "cmd <second>");
     var session2 = engine.getSession(player).orElseThrow();
     long inc2 = session2.incarnation();
     long gen2 = session2.generation();
@@ -249,7 +249,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
   void validationRetryScreenAttemptTokenDiscardsOldScreenCallbackAba() throws Exception {
     var player = createPlayer("AbaScreenUser");
     // Tag with INTEGER validation: only valid integers will be accepted
-    screenManager.startSession(player, "/cmd <amount -int>");
+    screenManager.startSession(player, "cmd <amount -int>");
     var session = engine.getSession(player).orElseThrow();
     assertEquals(0L, session.generation());
     long inc = session.incarnation();

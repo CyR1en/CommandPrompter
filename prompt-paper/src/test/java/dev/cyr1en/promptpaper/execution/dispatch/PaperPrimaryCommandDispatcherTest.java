@@ -120,7 +120,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
         });
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
-    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "/eventcmd a b"), outcomeRef::set);
+    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "eventcmd a b"), outcomeRef::set);
 
     assertEquals(List.of("/eventcmd a b"), seen);
     assertEquals(List.of("eventcmd a b"), calls);
@@ -145,9 +145,9 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
         });
 
     var first = new AtomicReference<DispatchOutcome>();
-    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "/original y"), first::set);
+    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "original y"), first::set);
     var second = new AtomicReference<DispatchOutcome>();
-    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "/blockedcmd"), second::set);
+    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "blockedcmd"), second::set);
 
     assertEquals(List.of("rewritten x"), calls);
     assertTrue(first.get().isSuccess());
@@ -163,7 +163,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     registerMockCommand("plaincmd", true);
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
-    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "/plaincmd a"), outcomeRef::set);
+    dispatcher.dispatch(PrimaryDispatchRequest.player(player, "plaincmd a"), outcomeRef::set);
 
     assertTrue(outcomeRef.get().isSuccess());
     assertNull(outcomeRef.get().rewrittenCommand());
@@ -182,7 +182,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var context = PermissionAttachmentContext.of("KEY", List.of(permKey));
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     dispatcher.dispatch(
-        PrimaryDispatchRequest.attachment(player, "/attachevent", context), outcomeRef::set);
+        PrimaryDispatchRequest.attachment(player, "attachevent", context), outcomeRef::set);
 
     assertEquals(Boolean.FALSE, permDuringEvent.get());
     assertEquals(List.of(true), permDuringCommand);
@@ -203,7 +203,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var context = PermissionAttachmentContext.of("KEY", List.of(permKey));
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     dispatcher.dispatch(
-        PrimaryDispatchRequest.attachment(player, "/attachoriginal", context), outcomeRef::set);
+        PrimaryDispatchRequest.attachment(player, "attachoriginal", context), outcomeRef::set);
 
     assertEquals(List.of(false), permDuringCommand);
     assertTrue(outcomeRef.get().isSuccess());
@@ -221,7 +221,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var context = PermissionAttachmentContext.of("KEY", List.of("test.cancel.perm"));
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     dispatcher.dispatch(
-        PrimaryDispatchRequest.attachment(player, "/attachblocked", context), outcomeRef::set);
+        PrimaryDispatchRequest.attachment(player, "attachblocked", context), outcomeRef::set);
 
     assertTrue(calls.isEmpty());
     assertTrue(outcomeRef.get().isCancelledByListener());
@@ -258,7 +258,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var callbackCount = new AtomicInteger(0);
 
-    var request = PrimaryDispatchRequest.player(player, "/testplayerok arg1");
+    var request = PrimaryDispatchRequest.player(player, "testplayerok arg1");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -304,7 +304,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var callbackCount = new AtomicInteger(0);
 
-    var request = PrimaryDispatchRequest.player(player, "/testplayerthrow");
+    var request = PrimaryDispatchRequest.player(player, "testplayerthrow");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -329,7 +329,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var callbackCount = new AtomicInteger(0);
 
-    var request = PrimaryDispatchRequest.console(player, "/testconsoleok");
+    var request = PrimaryDispatchRequest.console(player, "testconsoleok");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -384,7 +384,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     server.getCommandMap().register("checkperm", checkingCmd);
 
     var context = PermissionAttachmentContext.of("KEY", List.of(permKey));
-    var request = PrimaryDispatchRequest.attachment(player, "/checkperm", context);
+    var request = PrimaryDispatchRequest.attachment(player, "checkperm", context);
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var callbackCount = new AtomicInteger(0);

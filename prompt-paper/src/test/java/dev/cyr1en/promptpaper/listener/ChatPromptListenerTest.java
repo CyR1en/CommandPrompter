@@ -126,14 +126,14 @@ class ChatPromptListenerTest extends MockBukkitTest {
             factory::createFromTag,
             p -> PlayerExecutor.forPlayer(plugin, p, ignored -> false));
     var realListener = new ChatPromptListener(plugin, manager);
-    manager.startSession(player, "/old <value>");
+    manager.startSession(player, "old <value>");
     var event = chatEvent(player, "old-answer");
 
     realListener.onPlayerChat(event);
     assertTrue(event.isCancelled());
     assertEquals(1, queued.size());
     manager.cancelAll(player);
-    manager.startSession(player, "/new <first> <second>");
+    manager.startSession(player, "new <first> <second>");
     while (!queued.isEmpty()) queued.removeFirst().accept(mock(ScheduledTask.class));
 
     assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());

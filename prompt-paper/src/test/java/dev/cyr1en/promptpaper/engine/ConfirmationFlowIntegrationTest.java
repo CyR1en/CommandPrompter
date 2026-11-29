@@ -158,26 +158,26 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var player = createPlayer("ConfirmUser");
 
     // <c:Proceed?>
-    screenManager.startSession(player, "/say <c:Proceed?>");
+    screenManager.startSession(player, "say <c:Proceed?>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
     assertFalse(screenManager.hasChatScreen(player));
     screenManager.cancelAll(player);
 
     // <C:Proceed?>
-    screenManager.startSession(player, "/say <C:Proceed?>");
+    screenManager.startSession(player, "say <C:Proceed?>");
     assertTrue(engine.hasActiveSession(player));
     assertFalse(screenManager.hasChatScreen(player));
     screenManager.cancelAll(player);
 
     // <confirm:Proceed?>
-    screenManager.startSession(player, "/say <confirm:Proceed?>");
+    screenManager.startSession(player, "say <confirm:Proceed?>");
     assertTrue(engine.hasActiveSession(player));
     assertFalse(screenManager.hasChatScreen(player));
     screenManager.cancelAll(player);
 
     // <CONFIRM:Proceed?>
-    screenManager.startSession(player, "/say <CONFIRM:Proceed?>");
+    screenManager.startSession(player, "say <CONFIRM:Proceed?>");
     assertTrue(engine.hasActiveSession(player));
     assertFalse(screenManager.hasChatScreen(player));
     screenManager.cancelAll(player);
@@ -193,7 +193,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
         () -> {
           dev.cyr1en.promptcore.ConfirmationGrammar.parse("Prompt? -mode:invalidMode");
         });
-    screenManager.startSession(player, "/say <c:Prompt? -mode:invalidMode>");
+    screenManager.startSession(player, "say <c:Prompt? -mode:invalidMode>");
     assertFalse(engine.hasActiveSession(player));
     assertFalse(screenManager.hasActiveScreen(player));
   }
@@ -210,7 +210,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var screen = new ConfirmationPromptScreen(view);
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
-    customManager.startSession(player, "/delete world <c:Delete world?> <!!cancel_pcm decline>");
+    customManager.startSession(player, "delete world <c:Delete world?> <!!cancel_pcm decline>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(customManager.hasActiveScreen(player));
 
@@ -241,7 +241,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var registry = new NonceResponseRegistry(clock);
     when(plugin.getNonceRegistry()).thenReturn(registry);
     var player = createPlayer();
-    screenManager.startSession(player, "/say <c:Continue? -mode:chat>");
+    screenManager.startSession(player, "say <c:Continue? -mode:chat>");
     var screen = (ConfirmationPromptScreen) screenManager.getActiveScreen(player);
     var chat = (ConfirmationChatView) screen.activeView().orElseThrow();
 
@@ -261,7 +261,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var registry = new NonceResponseRegistry(clock);
     when(plugin.getNonceRegistry()).thenReturn(registry);
     var player = createPlayer();
-    screenManager.startSession(player, "/say <c:Continue? -mode:chat>");
+    screenManager.startSession(player, "say <c:Continue? -mode:chat>");
     var screen = (ConfirmationPromptScreen) screenManager.getActiveScreen(player);
     var chat = (ConfirmationChatView) screen.activeView().orElseThrow();
 
@@ -276,7 +276,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var player = createPlayer("GatingDeclineNonceUser");
 
     screenManager.startSession(
-        player, "/delete world <c:Delete world? -mode:chat> <!!cancel_pcm decline>");
+        player, "delete world <c:Delete world? -mode:chat> <!!cancel_pcm decline>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
     assertEquals(1, nonceRegistry.size(), "Chat mode confirmation must register a nonce");
@@ -313,7 +313,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var player = createPlayer("TimeoutUser");
 
     screenManager.startSession(
-        player, "/delete world <c:Are you sure? -timeout:1> <!!timeout_pcm timeout>");
+        player, "delete world <c:Are you sure? -timeout:1> <!!timeout_pcm timeout>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
 
@@ -342,7 +342,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
   @Test
   void conf05_expiredNonceThroughResponseCommandPathNoStateChange() {
     var player = createPlayer("ExpiredNonceUser");
-    screenManager.startSession(player, "/delete world <c:Delete world?> <!!cancel_pcm>");
+    screenManager.startSession(player, "delete world <c:Delete world?> <!!cancel_pcm>");
     var session = engine.getSession(player).orElseThrow();
 
     // Register an already-expired nonce (expired 10 seconds ago)
@@ -384,7 +384,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
     customManager.startSession(
-        player, "/delete world <c:Delete world? -timeout:1> <!!timeout_pcm timeout>");
+        player, "delete world <c:Delete world? -timeout:1> <!!timeout_pcm timeout>");
     assertTrue(engine.hasActiveSession(player));
 
     // 1. View confirms first
@@ -420,7 +420,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
     customManager.startSession(
-        player, "/delete world <c:Delete world? -timeout:1> <!!timeout_pcm timeout>");
+        player, "delete world <c:Delete world? -timeout:1> <!!timeout_pcm timeout>");
     assertTrue(engine.hasActiveSession(player));
 
     // 1. Timeout triggers first
@@ -453,7 +453,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var screen = new ConfirmationPromptScreen(view);
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
-    customManager.startSession(player, "/delete world <c:Delete world?> <!!cancel_pcm decline>");
+    customManager.startSession(player, "delete world <c:Delete world?> <!!cancel_pcm decline>");
     assertTrue(engine.hasActiveSession(player));
 
     // 1. Programmatic close (cancelAll)
@@ -484,7 +484,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var screen = new ConfirmationPromptScreen(view);
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
-    customManager.startSession(player, "/delete world <c:Delete world?> <!!cancel_pcm decline>");
+    customManager.startSession(player, "delete world <c:Delete world?> <!!cancel_pcm decline>");
     assertTrue(engine.hasActiveSession(player));
 
     // Rapid duplicate emits
@@ -508,11 +508,11 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var playerA = createPlayer("PlayerA");
     var playerB = createPlayer("PlayerB");
 
-    screenManager.startSession(playerA, "/say SecretA <c:Confirm A?>");
+    screenManager.startSession(playerA, "say SecretA <c:Confirm A?>");
     var sessionA = engine.getSession(playerA).orElseThrow();
 
     // Player B ALSO starts an active session to progress past the no-session early check
-    screenManager.startSession(playerB, "/say SecretB <c:Confirm B?>");
+    screenManager.startSession(playerB, "say SecretB <c:Confirm B?>");
     var sessionB = engine.getSession(playerB).orElseThrow();
 
     assertTrue(engine.hasActiveSession(playerA));
@@ -574,7 +574,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
     customManager.startSession(
-        player, "/delete world <c:Delete world?> <!audit success> <!!cancel_pcm decline>");
+        player, "delete world <c:Delete world?> <!audit success> <!!cancel_pcm decline>");
     var session = engine.getSession(player).orElseThrow();
 
     // Baseline before completion: active session, screen, registered nonce, rate limiter attempt
@@ -626,7 +626,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
   @Test
   void conf10_burstRateLimitingThroughResponseCommandSingleAggregatedLog() {
     var player = createPlayer("BurstUser");
-    screenManager.startSession(player, "/say <c:Proceed?>");
+    screenManager.startSession(player, "say <c:Proceed?>");
 
     // Burst 10 rapid response command calls
     for (int i = 0; i < 10; i++) {
@@ -658,20 +658,20 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var player = createPlayer("ValueUser");
 
     // Value mode confirm
-    screenManager.startSession(player, "/pvp set <c:Enable PvP? -value>");
+    screenManager.startSession(player, "pvp set <c:Enable PvP? -value>");
     var session = engine.getSession(player).orElseThrow();
     assertEquals(0, session.currentIndex());
 
     var confirmSubmitted = engine.submitAnswers(player, List.of("true"), 1);
     assertTrue(confirmSubmitted.isPresent());
-    assertEquals("/pvp set true", confirmSubmitted.get().assembledCommand());
+    assertEquals("pvp set true", confirmSubmitted.get().assembledCommand());
     assertEquals(List.of("true"), confirmSubmitted.get().answers());
 
     // Value mode decline
-    screenManager.startSession(player, "/pvp set <c:Enable PvP? -value>");
+    screenManager.startSession(player, "pvp set <c:Enable PvP? -value>");
     var declineSubmitted = engine.submitAnswers(player, List.of("false"), 1);
     assertTrue(declineSubmitted.isPresent());
-    assertEquals("/pvp set false", declineSubmitted.get().assembledCommand());
+    assertEquals("pvp set false", declineSubmitted.get().assembledCommand());
     assertEquals(List.of("false"), declineSubmitted.get().answers());
   }
 
@@ -731,7 +731,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
   @Test
   void nonTerminalAdvancementInvalidatesPreviousPromptNonceWithoutResettingRateLimiter() {
     var player = createPlayer("MultiPromptUser");
-    screenManager.startSession(player, "/say <c:Step 1? -value> <c:Step 2? -value>");
+    screenManager.startSession(player, "say <c:Step 1? -value> <c:Step 2? -value>");
     var session = engine.getSession(player).orElseThrow();
 
     // Register nonces for prompt 0 and prompt 1
@@ -792,7 +792,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var screen = new ConfirmationPromptScreen(failingView);
     var customManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
 
-    customManager.startSession(player, "/delete world <c:Delete?> <!!error_pcm open_error>");
+    customManager.startSession(player, "delete world <c:Delete?> <!!error_pcm open_error>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(customManager.hasActiveScreen(player));
 
@@ -842,7 +842,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     // startSession triggers showPrompt -> screen.open() -> throws; showPrompt handles it fully
     assertDoesNotThrow(
         () -> {
-          customManager.startSession(player, "/delete world <c:Delete?> <!!error_pcm open_error>");
+          customManager.startSession(player, "delete world <c:Delete?> <!!error_pcm open_error>");
         });
     performTicks(5);
 
@@ -864,7 +864,7 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
   @Test
   void quitAndSchedulerRetirementCleanupsReturnToBaseline() {
     var player = createPlayer("CleanupUser");
-    screenManager.startSession(player, "/say <c:Proceed?>");
+    screenManager.startSession(player, "say <c:Proceed?>");
     assertTrue(engine.hasActiveSession(player));
 
     nonceRegistry.register(player.getUniqueId(), 0L, 0L, 0, Duration.ofMinutes(1), d -> {});
@@ -885,8 +885,8 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     var player1 = createPlayer("DisableUser1");
     var player2 = createPlayer("DisableUser2");
 
-    screenManager.startSession(player1, "/say <c:Proceed 1?>");
-    screenManager.startSession(player2, "/say <c:Proceed 2?>");
+    screenManager.startSession(player1, "say <c:Proceed 1?>");
+    screenManager.startSession(player2, "say <c:Proceed 2?>");
 
     nonceRegistry.register(player1.getUniqueId(), 0L, 0L, 0, Duration.ofMinutes(1), d -> {});
     nonceRegistry.register(player2.getUniqueId(), 0L, 0L, 0, Duration.ofMinutes(1), d -> {});

@@ -42,7 +42,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void consoleDelegateWithNoPromptsDispatchesDirectly() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd no prompts", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd no prompts", ScreenManager.DispatchMode.CONSOLE, null);
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
@@ -50,7 +50,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void consoleDelegateWithPromptsCreatesScreen() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -58,7 +58,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void playerDelegateWithNoPromptsDispatchesDirectly() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd no prompts", ScreenManager.DispatchMode.ATTACHMENT, "test-key");
+        player, "cmd no prompts", ScreenManager.DispatchMode.ATTACHMENT, "test-key");
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
@@ -66,7 +66,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void playerDelegateWithPromptsCreatesScreen() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.ATTACHMENT, "test-key");
+        player, "cmd <test>", ScreenManager.DispatchMode.ATTACHMENT, "test-key");
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -74,7 +74,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void normalDelegateWithPromptsCreatesScreen() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.NORMAL, null);
+        player, "cmd <test>", ScreenManager.DispatchMode.NORMAL, null);
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -82,7 +82,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void delegatedSessionCompletesWithChatInput() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
     assertTrue(screenManager.hasChatScreen(player));
 
     screenManager.handleChatInput(player, "myValue");
@@ -111,7 +111,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
     if (key != null) when(config.getPermissionAttachment(key)).thenReturn(new String[] {"p.x"});
     var dispatched = captureDispatches("givegems");
     var player = createPlayer();
-    screenManager.startDelegatedSession(player, "/givegems <amount>", mode, key);
+    screenManager.startDelegatedSession(player, "givegems <amount>", mode, key);
     assertTrue(screenManager.hasChatScreen(player));
 
     screenManager.handleChatInput(player, answer);
@@ -164,7 +164,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
     var dispatched = captureDispatches("givegems");
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/givegems <amount -allowargs>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "givegems <amount -allowargs>", ScreenManager.DispatchMode.CONSOLE, null);
     assertTrue(screenManager.hasChatScreen(player));
 
     screenManager.handleChatInput(player, "1 extra");
@@ -179,7 +179,7 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   void nonDelegatedSessionStillAcceptsSpacesAndSelectors() {
     var dispatched = captureDispatches("givegems");
     var player = createPlayer();
-    screenManager.startSession(player, "/givegems <amount>");
+    screenManager.startSession(player, "givegems <amount>");
     assertTrue(screenManager.hasChatScreen(player));
 
     screenManager.handleChatInput(player, "@a extra");

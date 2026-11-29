@@ -61,7 +61,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var count = new AtomicInteger(0);
 
-    var request = ImmediateActionRequest.player(player, "/actplayerok");
+    var request = ImmediateActionRequest.player(player, "actplayerok");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -92,7 +92,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     try {
       dispatcher.dispatch(
-          ImmediateActionRequest.trustedPreset(player, "/actnoevent", ExecuteAs.PLAYER, "preset1"),
+          ImmediateActionRequest.trustedPreset(player, "actnoevent", ExecuteAs.PLAYER, "preset1"),
           outcomeRef::set);
     } finally {
       HandlerList.unregisterAll(listener);
@@ -121,8 +121,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     try {
-      dispatcher.dispatch(
-          ImmediateActionRequest.player(player, "/actblocked now"), outcomeRef::set);
+      dispatcher.dispatch(ImmediateActionRequest.player(player, "actblocked now"), outcomeRef::set);
     } finally {
       HandlerList.unregisterAll(listener);
     }
@@ -151,7 +150,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     try {
-      dispatcher.dispatch(ImmediateActionRequest.player(player, "/actoriginal"), outcomeRef::set);
+      dispatcher.dispatch(ImmediateActionRequest.player(player, "actoriginal"), outcomeRef::set);
     } finally {
       HandlerList.unregisterAll(listener);
     }
@@ -188,7 +187,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
     var count = new AtomicInteger(0);
 
     var request =
-        ImmediateActionRequest.trustedPreset(player, "/actconsoleok", ExecuteAs.CONSOLE, "preset1");
+        ImmediateActionRequest.trustedPreset(player, "actconsoleok", ExecuteAs.CONSOLE, "preset1");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -226,7 +225,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
     registerMockCommand("actdelegatedok", true);
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
-    var request = ImmediateActionRequest.consoleDelegated(player, "/actdelegatedok", "delegated1");
+    var request = ImmediateActionRequest.consoleDelegated(player, "actdelegatedok", "delegated1");
 
     dispatcher.dispatch(request, outcomeRef::set);
 

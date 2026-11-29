@@ -135,7 +135,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
   void disableClosesTheItemPickerSoItsCopiesCannotBeTaken() {
     var player = createPlayer("ItemUser");
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND_BLOCK, 64));
-    screenManager.startSession(player, "/say <i:Pick>");
+    screenManager.startSession(player, "say <i:Pick>");
     assertInstanceOf(ItemScreenHolder.class, top(player).getHolder());
 
     disablePlugin();
@@ -149,7 +149,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
   void disableClosesThePlayerPicker() {
     var player = createPlayer("HeadUser");
     createPlayer("Other");
-    screenManager.startSession(player, "/msg <p:Who?> hi");
+    screenManager.startSession(player, "msg <p:Who?> hi");
     assertTrue(Gui.getGui(top(player)) != null, "player picker should be open");
 
     disablePlugin();
@@ -161,7 +161,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
   @Test
   void disableClosesTheConfirmationGui() {
     var player = createPlayer("ConfirmUser");
-    screenManager.startSession(player, "/say <c:Proceed? -mode:gui>");
+    screenManager.startSession(player, "say <c:Proceed? -mode:gui>");
     performOneTick();
     assertInstanceOf(ConfirmationGuiHolder.class, top(player).getHolder());
     assertTrue(clickTopSlot(player, 0), "the open GUI guards its slots");

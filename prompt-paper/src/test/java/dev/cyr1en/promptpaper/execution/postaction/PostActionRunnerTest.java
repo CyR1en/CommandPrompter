@@ -697,7 +697,7 @@ class PostActionRunnerTest extends MockBukkitTest {
     }
 
     @Test
-    @DisplayName("Strips leading slash only at dispatcher boundary")
+    @DisplayName("Strips the authored leading slash once, where the post-action enters dispatch")
     void stripsLeadingSlashAtDispatcherBoundary() {
       var pcm =
           new PostCommandMeta(
@@ -721,6 +721,30 @@ class PostActionRunnerTest extends MockBukkitTest {
       assertEquals(
           "teleport " + player.getName() + " 0 100 0",
           dispatcher.dispatchedRequests.get(0).command());
+    }
+
+    @Test
+    @DisplayName("A post-command for a label that starts with a slash keeps that slash")
+    void doubleSlashPostCommandKeepsTheLabelSlash() {
+      // WorldEdit registers //set as the Bukkit command "/set".
+      var pcm =
+          new PostCommandMeta("//set stone", new int[] {}, 0, false, DispatchTarget.PLAYER, false);
+      var instance = createPlanInstance(List.of(pcm), PresetSnapshot.empty(), List.of());
+      var dispatcher = new RecordingDispatcher();
+      var resultRef = new AtomicReference<PostActionResult>();
+
+      PostActionRunner.execute(
+          player,
+          playerExecutor,
+          instance,
+          ExecutionPolicy.ON_COMPLETE,
+          dispatcher,
+          testScheduler,
+          PapiReferenceResolver.empty(),
+          resultRef::set);
+
+      assertTrue(resultRef.get().isSuccess());
+      assertEquals("/set stone", dispatcher.dispatchedRequests.get(0).command());
     }
 
     private PostActionResult runConsolePreset(

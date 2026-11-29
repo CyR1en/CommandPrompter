@@ -17,6 +17,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.DispatchError;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchErrorKind;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchMode;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchOutcome;
+import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionRequest;
 import dev.cyr1en.promptpaper.execution.dispatch.PermissionAttachmentContext;
@@ -798,7 +799,8 @@ public class ExecutionCoordinator {
       return;
     }
 
-    String renderedCommand = renderResult.renderedText();
+    // An on-deny action enters dispatch here, so its authored slash is removed here only.
+    String renderedCommand = DispatchSanitizer.stripLeadingSlash(renderResult.renderedText());
     ExecuteAs executeAs = onDenyAction.executeAs();
     String sourceId = "approval-gate:" + (gateId != null ? gateId : "unknown");
     ActionProvenance provenance =

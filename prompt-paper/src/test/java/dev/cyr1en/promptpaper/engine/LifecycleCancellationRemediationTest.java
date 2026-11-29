@@ -130,7 +130,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Player quit with active prompt and delayed ON_CANCEL meta performs DISCARD_ONLY with zero execution registration")
   void playerQuitDiscardsActivePromptWithoutOnCancelExecution() {
     var player = createPlayer("QuitUser");
-    screenManager.startSession(player, "/say test <p1> <!!:20lifecyclelog QuitCancelled>");
+    screenManager.startSession(player, "say test <p1> <!!:20lifecyclelog QuitCancelled>");
     assertTrue(engine.hasActiveSession(player));
     assertTrue(screenManager.hasActiveScreen(player));
 
@@ -158,7 +158,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Player quit with in-flight delayed post action cancels execution and leaves zero dangling tasks")
   void playerQuitWithInFlightDelayedExecutionCancelsCleanly() {
     var player = createPlayer("QuitWithDelayUser");
-    screenManager.startSession(player, "/say done <p1> <!:20lifecyclelog DelayedAction>");
+    screenManager.startSession(player, "say done <p1> <!:20lifecyclelog DelayedAction>");
     assertTrue(engine.hasActiveSession(player));
 
     // Complete the prompt to enter delayed POST_ACTIONS stage
@@ -192,11 +192,11 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var player2 = createPlayer("ReloadUser2");
 
     // Player 1: active prompt with delayed ON_CANCEL
-    screenManager.startSession(player1, "/say cmd <p1> <!!:20lifecyclelog OnCancelPcm>");
+    screenManager.startSession(player1, "say cmd <p1> <!!:20lifecyclelog OnCancelPcm>");
     assertTrue(engine.hasActiveSession(player1));
 
     // Player 2: completed prompt with in-flight delayed post action
-    screenManager.startSession(player2, "/say cmd <p2> <!:20lifecyclelog DelayedPcm>");
+    screenManager.startSession(player2, "say cmd <p2> <!:20lifecyclelog DelayedPcm>");
     screenManager.handleChatInput(player2, "ans");
     performTicks(2);
     assertEquals(1, executionRegistry.size());
@@ -231,7 +231,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Plugin disable teardown seam cancels all state with DISCARD_ONLY without running delayed cancel actions")
   void pluginDisableTeardownPerformsDiscardOnly() {
     var player = createPlayer("DisableUser");
-    screenManager.startSession(player, "/say cmd <p1> <!!:15lifecyclelog OnDisableCancel>");
+    screenManager.startSession(player, "say cmd <p1> <!!:15lifecyclelog OnDisableCancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Invoke plugin disable; Paper clears isEnabled before calling onDisable
@@ -279,7 +279,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var activeHandle =
         new ActiveScreenHandle(player.getUniqueId(), dummyScreen, 1L, 1L, 0L, 0, customHandle);
 
-    screenManager.startSession(player, "/cmd <p1> <!!:10lifecyclelog CustomOnCancel>");
+    screenManager.startSession(player, "cmd <p1> <!!:10lifecyclelog CustomOnCancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Teardown provider
@@ -299,7 +299,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
       "Manual cancel control with USER_ACTIONS executes delayed on-cancel action owned by execution coordinator")
   void manualCancelExecutesDelayedOnCancelAction() {
     var player = createPlayer("ManualCancelUser");
-    screenManager.startSession(player, "/say cmd <p1> <!!:10lifecyclelog ManualCancelDispatched>");
+    screenManager.startSession(player, "say cmd <p1> <!!:10lifecyclelog ManualCancelDispatched>");
     assertTrue(engine.hasActiveSession(player));
 
     // User triggers manual cancel (e.g. /cmdp cancel)
@@ -329,7 +329,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var manager = managerWith((p, tag, ctx) -> new RecordingScreen(events));
     var player = createPlayer("MenuUser");
 
-    manager.startSession(player, "/say cmd <p1> <!!menu main>");
+    manager.startSession(player, "say cmd <p1> <!!menu main>");
     manager.cancelAll(player);
     performTicks(5);
 
@@ -344,7 +344,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var player = createPlayer("OpenFailUser");
 
     assertDoesNotThrow(
-        () -> manager.startSession(player, "/say cmd <p1> <!!:5lifecyclelog OpenFailed>"));
+        () -> manager.startSession(player, "say cmd <p1> <!!:5lifecyclelog OpenFailed>"));
     assertFalse(engine.hasActiveSession(player));
     assertFalse(manager.hasActiveScreen(player));
 
@@ -381,7 +381,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var player = new ConnectionPlayer(server, "Leaver");
     server.addPlayer(player);
 
-    manager.startSession(player, "/say cmd <p1> <!!lifecyclelog OnCancel>");
+    manager.startSession(player, "say cmd <p1> <!!lifecyclelog OnCancel>");
     assertTrue(engine.hasActiveSession(player));
 
     // Paper marks the player disconnected, closes the open inventory (the screen reports a GUI
@@ -407,7 +407,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var player = new ConnectionPlayer(server, "Stayer");
     server.addPlayer(player);
 
-    manager.startSession(player, "/say cmd <p1> <!!lifecyclelog OnCancel>");
+    manager.startSession(player, "say cmd <p1> <!!lifecyclelog OnCancel>");
     screen.deliver(dev.cyr1en.promptui.ScreenResult.guiExit());
     performTicks(10);
 

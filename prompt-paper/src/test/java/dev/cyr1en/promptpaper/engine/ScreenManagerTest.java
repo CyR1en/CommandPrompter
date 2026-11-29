@@ -49,14 +49,14 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void startSessionWithNoPromptsDoesNothing() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd no prompts");
+    screenManager.startSession(player, "cmd no prompts");
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
   @Test
   void startSessionWithPromptsCreatesScreen() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -65,12 +65,12 @@ class ScreenManagerTest extends MockBukkitTest {
     var player = createPlayer();
     assertTrue(engine.beginReload());
 
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertFalse(screenManager.hasActiveScreen(player));
     assertFalse(engine.hasActiveSession(player));
 
     engine.endReload();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -80,7 +80,7 @@ class ScreenManagerTest extends MockBukkitTest {
     assertTrue(engine.beginReload());
 
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
 
     assertFalse(screenManager.hasActiveScreen(player));
     assertFalse(engine.hasActiveSession(player));
@@ -90,7 +90,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void hasChatScreenReturnsTrueForChatPrompt() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
   }
 
@@ -98,7 +98,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void cancelAllRemovesScreen() {
     when(config.showCancelled()).thenReturn(true);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
     while (player.nextMessage() != null) {
       // Discard the prompt text before checking that the default path stays silent.
@@ -112,7 +112,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void cancelAllWithNotificationNotifiesPlayerWithActiveSession() {
     when(config.showCancelled()).thenReturn(true);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     while (player.nextMessage() != null) {
       // Discard the prompt text so only cancellation feedback remains to assert.
     }
@@ -140,7 +140,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void startDelegatedSessionWithoutPromptsDoesNotCreateScreen() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd no prompts", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd no prompts", ScreenManager.DispatchMode.CONSOLE, null);
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
@@ -148,7 +148,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void startDelegatedSessionWithPromptsCreatesScreen() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
     assertTrue(screenManager.hasActiveScreen(player));
   }
 
@@ -178,10 +178,10 @@ class ScreenManagerTest extends MockBukkitTest {
     var manager = new ScreenManager(plugin, engine, factory, scheduler, recording, null);
 
     manager.startDelegatedSession(
-        createPlayer(), "/cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
-    manager.startSession(createPlayer(), "/cmd <test>");
+        createPlayer(), "cmd <test>", ScreenManager.DispatchMode.CONSOLE, null);
+    manager.startSession(createPlayer(), "cmd <test>");
     manager.startDelegatedSession(
-        createPlayer(), "/cmd <test>", ScreenManager.DispatchMode.ATTACHMENT, "some.key");
+        createPlayer(), "cmd <test>", ScreenManager.DispatchMode.ATTACHMENT, "some.key");
 
     assertEquals(java.util.List.of(true, false, true), origins);
   }
@@ -195,7 +195,7 @@ class ScreenManagerTest extends MockBukkitTest {
     assertFalse(player.hasPermission("promptpaper.use"));
 
     screenManager.startDelegatedSession(
-        player, "/givegems <Amount?>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "givegems <Amount?>", ScreenManager.DispatchMode.CONSOLE, null);
 
     assertFalse(engine.hasActiveSession(player));
     var warnings =
@@ -215,7 +215,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void handleChatInputProcessesAnswer() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
     screenManager.handleChatInput(player, "myValue");
     assertFalse(screenManager.hasActiveScreen(player));
@@ -226,7 +226,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void integerValidationUsesTheConfiguredSanitization(boolean sanitize) {
     var player = createPlayer();
     var flags = sanitize ? "-int" : "-int -ds";
-    screenManager.startSession(player, "/cmd <Number " + flags + "> <Next>");
+    screenManager.startSession(player, "cmd <Number " + flags + "> <Next>");
 
     screenManager.handleChatInput(player, "&a42");
 
@@ -238,7 +238,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @ValueSource(strings = {"\uFF16\uFF14", "\u0664\u0662", "+5", "1_000", "2147483648"})
   void integerValidationRejectsWhatCommandParsersCannotRead(String answer) {
     var player = createPlayer();
-    screenManager.startSession(player, "/give <Amount -int> <Next>");
+    screenManager.startSession(player, "give <Amount -int> <Next>");
 
     screenManager.handleChatInput(player, answer);
 
@@ -250,7 +250,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @ValueSource(strings = {"64", "-12", "0"})
   void integerValidationAcceptsAsciiIntegers(String answer) {
     var player = createPlayer();
-    screenManager.startSession(player, "/give <Amount -int> <Next>");
+    screenManager.startSession(player, "give <Amount -int> <Next>");
 
     screenManager.handleChatInput(player, answer);
 
@@ -264,7 +264,7 @@ class ScreenManagerTest extends MockBukkitTest {
     when(i18n.get(eq("validation.delegated_single_argument"), same(player)))
         .thenReturn(net.kyori.adventure.text.Component.text("Single argument only."));
     screenManager.startDelegatedSession(
-        player, "/lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
 
     screenManager.handleChatInput(player, answer);
 
@@ -276,7 +276,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void delegatedSingleWordAnswerIsAccepted() {
     var player = createPlayer();
     screenManager.startDelegatedSession(
-        player, "/lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
+        player, "lpx <Group?> 1d <Reason?>", ScreenManager.DispatchMode.CONSOLE, null);
 
     screenManager.handleChatInput(player, "&aadmin");
 
@@ -286,7 +286,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void completionWithoutInceptionArtifactsFillsTheCommandFailedPlaceholder() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     var session = engine.getSession(player).orElseThrow();
     assertTrue(
         engine.takeInceptionArtifacts(player.getUniqueId(), session.incarnation()).isPresent());
@@ -319,7 +319,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void nonCompoundTitleFilterAbortsSessionAndCreatesNoScreen() {
     var player = createPlayer();
     // <d:title:Prompt> parses to key="d", filter="title", isCompound()=false
-    screenManager.startSession(player, "/cmd <d:title:Prompt>");
+    screenManager.startSession(player, "cmd <d:title:Prompt>");
     assertFalse(
         screenManager.hasActiveScreen(player),
         "No screen should be opened for a non-compound TITLE tag");
@@ -354,7 +354,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var player = createPlayer();
     // Compound: first sub-tag has filter=title, second has filter=text. The "d" key is mapped to
     // CHAT above, so no Paper dialog classes are needed.
-    screenManager.startSession(player, "/cmd <d:title:Header && d:text:Enter value>");
+    screenManager.startSession(player, "cmd <d:title:Header && d:text:Enter value>");
     // The guard must NOT have fired — session is still alive (screen is open)
     assertTrue(
         screenManager.hasActiveScreen(player),
@@ -364,7 +364,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void handleChatInputWithCancelKeywordCancelsSession() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
     screenManager.handleChatInput(player, "cancel");
     assertFalse(screenManager.hasActiveScreen(player));
@@ -374,7 +374,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void handleChatInputWithCancelKeywordCaseInsensitiveAndSpacedCancelsSession() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
     screenManager.handleChatInput(player, "  cAnCeL  ");
     assertFalse(screenManager.hasActiveScreen(player));
@@ -391,7 +391,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> picker);
     var player = createPlayer();
 
-    manager.startSession(player, "/msg <Who?> <Message>");
+    manager.startSession(player, "msg <Who?> <Message>");
     callback.get().accept(ScreenResult.answer("Cancel"));
 
     assertEquals(List.of("Cancel"), engine.getSession(player).orElseThrow().answers());
@@ -405,7 +405,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
     var player = createPlayer();
 
-    manager.startSession(player, "/trade <d:tab:Action> <Next>");
+    manager.startSession(player, "trade <d:tab:Action> <Next>");
     callback.get().accept(ScreenResult.answer("cancel"));
 
     assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
@@ -419,7 +419,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
     var player = createPlayer();
 
-    manager.startSession(player, "/report <d:text:Reason> <Next>");
+    manager.startSession(player, "report <d:text:Reason> <Next>");
     callback.get().accept(ScreenResult.answer("cancel"));
 
     assertFalse(engine.hasActiveSession(player));
@@ -433,7 +433,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
     var player = createPlayer();
 
-    manager.startSession(player, "/report <d:text[256,4]:Reason> <Next>");
+    manager.startSession(player, "report <d:text[256,4]:Reason> <Next>");
     callback.get().accept(ScreenResult.answer("Griefed my base\nat spawn\r\nyesterday"));
 
     assertEquals(
@@ -477,7 +477,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void blankStringValidationFailureUsesPlayerContext() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test -str> please");
+    screenManager.startSession(player, "cmd <test -str> please");
     assertTrue(screenManager.hasChatScreen(player));
     while (player.nextMessage() != null) {
       // Discard the prompt text.
@@ -496,7 +496,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void integerValidationFailureUsesPlayerContext() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test -int> please");
+    screenManager.startSession(player, "cmd <test -int> please");
     assertTrue(screenManager.hasChatScreen(player));
     while (player.nextMessage() != null) {
       // Discard the prompt text.
@@ -512,7 +512,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void answerLengthAtConfiguredMaxIsAccepted() {
     when(config.maxAnswerLength()).thenReturn(256);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
 
     String answer256 = "a".repeat(256);
@@ -526,7 +526,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void answerLengthOverConfiguredMaxIsRejectedAndReprompted() {
     when(config.maxAnswerLength()).thenReturn(256);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
 
     String answer257 = "a".repeat(257);
@@ -550,7 +550,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void c0CharactersStrippedBeforeAnswerLengthCheck() {
     when(config.maxAnswerLength()).thenReturn(256);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
 
     // 256 'a's plus 5 C0 control chars = 261 raw chars, 256 clean chars -> accepted
@@ -565,7 +565,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void c0CharactersStrippedStillOverMaxIsRejected() {
     when(config.maxAnswerLength()).thenReturn(256);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasChatScreen(player));
 
     // 257 'a's plus 5 C0 control chars = 262 raw chars, 257 clean chars -> rejected
@@ -585,7 +585,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void multiPromptAnswerOverLimitIsRejectedAndReprompted() {
     when(config.maxAnswerLength()).thenReturn(10);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <first> <second>");
+    screenManager.startSession(player, "cmd <first> <second>");
     assertTrue(screenManager.hasChatScreen(player));
 
     // First prompt receives answer > 10 chars
@@ -618,7 +618,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void compoundTagAnswerOverLimitIsRejectedAndReprompted() throws Exception {
     when(config.maxAnswerLength()).thenReturn(10);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <first && second>");
+    screenManager.startSession(player, "cmd <first && second>");
     assertTrue(engine.getSession(player).isPresent());
 
     // Send compound payload where second answer exceeds maxAnswerLength (10)
@@ -646,7 +646,7 @@ class ScreenManagerTest extends MockBukkitTest {
     when(config.promptTimeout()).thenReturn(1);
     when(config.showCancelled()).thenReturn(true);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
     while (player.nextMessage() != null) {
       // Discard the prompt text.
@@ -676,7 +676,7 @@ class ScreenManagerTest extends MockBukkitTest {
     var player = createPlayer();
 
     screenManager.startDelegatedSession(
-        player, "/cmd no prompts", ScreenManager.DispatchMode.ATTACHMENT, "KEY");
+        player, "cmd no prompts", ScreenManager.DispatchMode.ATTACHMENT, "KEY");
 
     assertFalse(
         player.hasPermission("perm.old"),
@@ -721,7 +721,7 @@ class ScreenManagerTest extends MockBukkitTest {
         .thenReturn(dummyScreen);
 
     var player = createPlayer();
-    customScreenManager.startSession(player, "/cmd <@my_tab_preset>");
+    customScreenManager.startSession(player, "cmd <@my_tab_preset>");
 
     var captor =
         org.mockito.ArgumentCaptor.forClass(
@@ -730,7 +730,7 @@ class ScreenManagerTest extends MockBukkitTest {
         .createFromTag(eq(player), any(PromptTag.class), captor.capture(), eq(false));
 
     assertNotNull(captor.getValue());
-    assertEquals("/cmd ", captor.getValue().partialCommand());
+    assertEquals("cmd ", captor.getValue().partialCommand());
     assertEquals(player, captor.getValue().player());
   }
 
@@ -752,10 +752,10 @@ class ScreenManagerTest extends MockBukkitTest {
             });
     var player = createPlayer();
 
-    manager.startSession(player, "/cmd <" + alias + ":tab:Pick>");
+    manager.startSession(player, "cmd <" + alias + ":tab:Pick>");
 
     assertNotNull(context.get());
-    assertEquals("/cmd ", context.get().partialCommand());
+    assertEquals("cmd ", context.get().partialCommand());
   }
 
   @Test
@@ -786,7 +786,7 @@ class ScreenManagerTest extends MockBukkitTest {
         .thenReturn(dummyScreen);
 
     var player = createPlayer();
-    customScreenManager.startSession(player, "/cmd <@my_conf_preset>");
+    customScreenManager.startSession(player, "cmd <@my_conf_preset>");
 
     var captor =
         org.mockito.ArgumentCaptor.forClass(
@@ -804,7 +804,7 @@ class ScreenManagerTest extends MockBukkitTest {
     when(config.promptTimeout()).thenReturn(1);
     when(config.showCancelled()).thenReturn(true);
     var player = createPlayer("TimeoutUser");
-    screenManager.startSession(player, "/cmd <test> <!!cancel_pcm>");
+    screenManager.startSession(player, "cmd <test> <!!cancel_pcm>");
     assertTrue(screenManager.hasActiveScreen(player));
 
     performTicks(20);
@@ -818,7 +818,7 @@ class ScreenManagerTest extends MockBukkitTest {
   void tagLevelTimeoutOverridesGlobalTimeout() {
     when(config.promptTimeout()).thenReturn(10);
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test -timeout:1>");
+    screenManager.startSession(player, "cmd <test -timeout:1>");
     assertTrue(screenManager.hasActiveScreen(player));
 
     performTicks(20);
@@ -857,7 +857,7 @@ class ScreenManagerTest extends MockBukkitTest {
                     : factory.createFromTag(p, tag, ctx));
     var player = createPlayer();
 
-    manager.startSession(player, "/cmd <first -timeout:1> <second -timeout:2>");
+    manager.startSession(player, "cmd <first -timeout:1> <second -timeout:2>");
     assertEquals(1, engine.getSession(player).orElseThrow().currentIndex());
 
     performTicks(20);
@@ -869,7 +869,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void staleCallbackWithOldGenerationTokenIsDiscarded() throws Exception {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <first> <second>");
+    screenManager.startSession(player, "cmd <first> <second>");
     assertTrue(screenManager.hasActiveScreen(player));
 
     var sessionBefore = engine.getSession(player).orElseThrow();
@@ -899,7 +899,7 @@ class ScreenManagerTest extends MockBukkitTest {
   @Test
   void duplicateTerminalCallbacksRejectedSec13() throws Exception {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test>");
+    screenManager.startSession(player, "cmd <test>");
     assertTrue(screenManager.hasActiveScreen(player));
 
     var handleMethod =
@@ -924,17 +924,17 @@ class ScreenManagerTest extends MockBukkitTest {
     handleMethod.setAccessible(true);
 
     var p1 = createPlayer();
-    screenManager.startSession(p1, "/cmd <test>");
+    screenManager.startSession(p1, "cmd <test>");
     handleMethod.invoke(screenManager, p1, ScreenResult.blankInput(), 0L);
     assertFalse(engine.hasActiveSession(p1));
 
     var p2 = createPlayer();
-    screenManager.startSession(p2, "/cmd <test>");
+    screenManager.startSession(p2, "cmd <test>");
     handleMethod.invoke(screenManager, p2, ScreenResult.manualCancel(), 0L);
     assertFalse(engine.hasActiveSession(p2));
 
     var p3 = createPlayer();
-    screenManager.startSession(p3, "/cmd <test>");
+    screenManager.startSession(p3, "cmd <test>");
     handleMethod.invoke(screenManager, p3, ScreenResult.guiExit(), 0L);
     assertFalse(engine.hasActiveSession(p3));
   }
@@ -959,7 +959,7 @@ class ScreenManagerTest extends MockBukkitTest {
                 });
 
     var player = createPlayer();
-    customScreenManager.startSession(player, "/cmd <test>");
+    customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
     var handleMethod =
@@ -989,7 +989,7 @@ class ScreenManagerTest extends MockBukkitTest {
             p -> (task, retired) -> scheduledTasks.add(task));
 
     var player = createPlayer();
-    customScreenManager.startSession(player, "/cmd <test>");
+    customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
     var handleMethod =
@@ -1025,7 +1025,7 @@ class ScreenManagerTest extends MockBukkitTest {
             p -> (task, retired) -> task.run());
 
     var player = createPlayer("Forger");
-    customScreenManager.startSession(player, "/cmd <test>");
+    customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
     var session = engine.getSession(player).orElseThrow();

@@ -235,7 +235,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "testscreen", (p, ctx) -> stub);
 
       Player player = createPlayer("DisableEventUser");
-      screenManager.startSession(player, "/cmd <testscreen:Select item -rarity:epic>");
+      screenManager.startSession(player, "cmd <testscreen:Select item -rarity:epic>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll(); // executes open
@@ -288,8 +288,8 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       Player playerA = createPlayer("PlayerA");
       Player playerB = createPlayer("PlayerB");
 
-      screenManager.startSession(playerA, "/cmd <screen_a:Prompt A>");
-      screenManager.startSession(playerB, "/cmd <screen_b:Prompt B>");
+      screenManager.startSession(playerA, "cmd <screen_a:Prompt A>");
+      screenManager.startSession(playerB, "cmd <screen_b:Prompt B>");
 
       getExecutor(playerA).runAll();
       getExecutor(playerB).runAll();
@@ -348,7 +348,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
           .register(CommandPrompterAPI.class, apiFacade, plugin, ServicePriority.Normal);
 
       Player player = createPlayer("ShutdownUser");
-      screenManager.startSession(player, "/cmd <shutscreen:Prompt>");
+      screenManager.startSession(player, "cmd <shutscreen:Prompt>");
       getExecutor(player).runAll();
 
       assertTrue(engine.hasActiveSession(player));
@@ -512,7 +512,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
 
       Player player = createPlayer("User01");
       screenManager.startSession(
-          player, "/give diamonds <mygui:Choose Reward -rarity:mythic -glow>");
+          player, "give diamonds <mygui:Choose Reward -rarity:mythic -glow>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -564,7 +564,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
           });
 
       Player player = createPlayer("ErrorUser");
-      screenManager.startSession(player, "/test <errscreen:Prompt>");
+      screenManager.startSession(player, "test <errscreen:Prompt>");
 
       getExecutor(player).runAll();
 
@@ -579,7 +579,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "foreignscreen", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("ForeignThreadUser");
-      screenManager.startSession(player, "/say <foreignscreen:Input>");
+      screenManager.startSession(player, "say <foreignscreen:Input>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -628,7 +628,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "racescreen", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("RaceUser");
-      screenManager.startSession(player, "/say <racescreen:Prompt>");
+      screenManager.startSession(player, "say <racescreen:Prompt>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -651,7 +651,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "raceterminal", (p, ctx) -> mockScreen);
 
       Player player = createPlayer("RaceTerminalUser");
-      screenManager.startSession(player, "/cmd <raceterminal:Prompt>");
+      screenManager.startSession(player, "cmd <raceterminal:Prompt>");
 
       FakePlayerExecutor executor = getExecutor(player);
       executor.runAll();
@@ -678,7 +678,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       StrictTeardownStub stub = new StrictTeardownStub();
       customRegistry.registerScreen(thirdPartyPlugin, "invscreen", (p, ctx) -> stub);
 
-      screenManager.startSession(spyPlayer, "/cmd <invscreen:Prompt>");
+      screenManager.startSession(spyPlayer, "cmd <invscreen:Prompt>");
       getExecutor(spyPlayer).runAll();
 
       assertTrue(screenManager.hasActiveScreen(spyPlayer));
@@ -711,7 +711,7 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
       customRegistry.registerScreen(thirdPartyPlugin, "prodkey", (p, ctx) -> new MockScreen());
 
       Player player = createPlayer("ProdAuditUser");
-      screenManager.startSession(player, "/cmd <prodkey:Prompt>");
+      screenManager.startSession(player, "cmd <prodkey:Prompt>");
       getExecutor(player).runAll();
 
       // Trigger provider disable via coordinator

@@ -384,8 +384,8 @@ public class ScreenManager {
                   + mode
                   + " permKey="
                   + permissionKey);
-      var normalized = commandLine.startsWith("/") ? commandLine.substring(1) : commandLine;
-      normalized = normalized.replace("%target_player%", target.getName());
+      // The delegate command already removed the typed slash; any slash left is the label's own.
+      var normalized = commandLine.replace("%target_player%", target.getName());
       var parsed = engine.intercept(target, normalized);
       if (parsed.isEmpty()) {
         if (!engine.commandHasTagForm(normalized)) {

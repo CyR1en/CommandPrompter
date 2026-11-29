@@ -34,7 +34,7 @@ class MultiPromptIntegrationTest extends MockBukkitTest {
   @Test
   void threePromptCommandCyclesThroughAllPrompts() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <First> <Second> <Third>");
+    screenManager.startSession(player, "cmd <First> <Second> <Third>");
 
     assertTrue(screenManager.hasActiveScreen(player));
     assertTrue(screenManager.hasChatScreen(player));
@@ -54,7 +54,7 @@ class MultiPromptIntegrationTest extends MockBukkitTest {
   @Test
   void singlePromptReturnsAssembledCommand() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <test> please");
+    screenManager.startSession(player, "cmd <test> please");
 
     assertTrue(screenManager.hasActiveScreen(player));
     screenManager.handleChatInput(player, "myValue");
@@ -67,7 +67,7 @@ class MultiPromptIntegrationTest extends MockBukkitTest {
   @Test
   void cancelDuringMultiPromptRemovesSession() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <First> <Second> <Third>");
+    screenManager.startSession(player, "cmd <First> <Second> <Third>");
 
     assertTrue(screenManager.hasActiveScreen(player));
     screenManager.handleChatInput(player, "first");
@@ -81,7 +81,7 @@ class MultiPromptIntegrationTest extends MockBukkitTest {
   @Test
   void cancelKeywordDuringMultiPromptCancelsSession() {
     var player = createPlayer();
-    screenManager.startSession(player, "/cmd <First> <Second> <Third>");
+    screenManager.startSession(player, "cmd <First> <Second> <Third>");
 
     assertTrue(screenManager.hasActiveScreen(player));
     screenManager.handleChatInput(player, "first");

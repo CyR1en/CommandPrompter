@@ -55,7 +55,7 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
                   : screen;
             });
 
-    manager.startSession(player, "/cmd <first> <second>");
+    manager.startSession(player, "cmd <first> <second>");
     server.getScheduler().performTicks(2);
     assertTrue(manager.hasChatScreen(player));
 
@@ -92,7 +92,7 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
                     scheduler,
                     plugin));
 
-    manager.startSession(player, "/cmd <first> <second>");
+    manager.startSession(player, "cmd <first> <second>");
     server.getScheduler().performTicks(2);
 
     // The title is still showing: chat must reach chat normally, not be swallowed.
