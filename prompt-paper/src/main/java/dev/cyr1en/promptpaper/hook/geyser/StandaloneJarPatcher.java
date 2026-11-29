@@ -128,6 +128,8 @@ public final class StandaloneJarPatcher {
       throw new Failure("invalid_path");
     }
     var input = directory.resolve(name);
+    // A Windows drive-relative name such as D:Geyser.jar resolves outside compat/.
+    if (!directory.equals(input.getParent())) throw new Failure("invalid_path");
     if (!Files.isRegularFile(input, NOFOLLOW_LINKS)) throw new Failure("not_found");
     if (!ACTIVE.add(input)) throw new Failure("busy");
     try {
