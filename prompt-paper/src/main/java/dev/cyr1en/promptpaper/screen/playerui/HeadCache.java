@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -55,6 +56,23 @@ public class HeadCache implements Listener {
    * textures). Both live in one value, so there is no second structure to keep in sync.
    */
   private record CachedHead(ItemStack item, String textures) {}
+
+  /**
+   * Keys of the filters the optional hooks register (WorldGuard, LuckPerms, Towny, HuskTowns). They
+   * stay reserved when the hook is absent, so such a key is never re-read as built-in filters (the
+   * {@code w} of {@code wgrm...;} as the world filter, an {@code s} in a region name as the self
+   * filter). An unavailable hook key matches nobody rather than everyone.
+   */
+  private static final List<Pattern> HOOK_FILTER_KEYS =
+      List.of(
+          Pattern.compile("wgrm[^;\\s]+;"),
+          Pattern.compile("wgro[^;\\s]+;"),
+          Pattern.compile("wgr"),
+          Pattern.compile("lpg[^;\\s]+;"),
+          Pattern.compile("lpo"),
+          Pattern.compile("tt"),
+          Pattern.compile("tn"),
+          Pattern.compile("ht"));
 
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
@@ -104,6 +122,10 @@ public class HeadCache implements Listener {
    * CacheFilter#reConstruct(String)} on the exact matched substring so hooks can extract their
    * parameters.
    *
+   * <p>A key reserved by an optional hook whose filter is not registered (the hook's plugin is
+   * absent) is consumed as one token and becomes a filter that matches nobody, with a warning, so
+   * the picker is empty instead of restricted by unrelated built-in filters.
+   *
    * <p>If no filter matches at a cursor position, the entire unrecognized span is skipped
    * (advancing until a position matches or the input ends), one debug line is logged with the
    * skipped substring, and parsing continues. Returns {@link List#of()} for null/blank input and
@@ -151,7 +173,41 @@ public class HeadCache implements Listener {
         best = new TokenMatch(filter, matcher.end());
       }
     }
+    // A registered filter wins over a reserved key of the same length.
+    for (Pattern reserved : HOOK_FILTER_KEYS) {
+      var matcher = reserved.matcher(key);
+      matcher.region(pos, key.length());
+      if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
+        best = new TokenMatch(new UnavailableHookFilter(reserved, plugin), matcher.end());
+      }
+    }
     return best;
+  }
+
+  /** Stands in for a hook filter whose plugin is absent: it matches no player. */
+  private static final class UnavailableHookFilter extends CacheFilter {
+    private final CommandPrompter plugin;
+
+    UnavailableHookFilter(Pattern key, CommandPrompter plugin) {
+      super(key, "UnavailableHook");
+      this.plugin = plugin;
+    }
+
+    @Override
+    public CacheFilter reConstruct(String promptKey) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "PlayerUI filter '"
+                  + promptKey
+                  + "' needs a plugin that is not installed or not hooked; it matches no players");
+      return this;
+    }
+
+    @Override
+    public List<Player> filter(Player relativePlayer) {
+      return List.of();
+    }
   }
 
   /**

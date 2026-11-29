@@ -384,6 +384,30 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
+  void absentHookKeyIsNotReadAsBuiltInFiltersAndMatchesNobody() {
+    var cache = registeredHeadCache();
+    var other = server.addPlayer("Other");
+
+    for (var key : List.of("wgrmshop;", "wgroshop;", "lpgstaff;", "wgrmarena5;", "wgr", "tt")) {
+      var filters = cache.extractFilters(key);
+      assertEquals(1, filters.size(), key + " must be one token, not built-in w/s/r filters");
+      assertFalse(
+          filters.get(0) instanceof CacheFilter.WorldFilter
+              || filters.get(0) instanceof CacheFilter.SelfFilter
+              || filters.get(0) instanceof CacheFilter.RadialFilter,
+          key + " must not be reinterpreted as a built-in filter");
+      assertTrue(
+          filters.get(0).filter(other).isEmpty(),
+          key + " cannot be evaluated without its plugin, so it must match nobody");
+    }
+
+    var combined = cache.extractFilters("r10wgrmshop;s");
+    assertEquals(
+        List.of("Radial", "UnavailableHook", "Self"),
+        combined.stream().map(CacheFilter::getConfigKey).toList());
+  }
+
+  @Test
   void extractFiltersReconstructsParameters() {
     var hookContainer = mock(HookContainer.class);
     when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
