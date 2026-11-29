@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -210,6 +211,7 @@ public final class StandaloneJarPatcher {
           || !sourceHash.equals(digest(input))
           || !java.util.Objects.equals(previousOutput, existingOutput(output)))
         throw new Failure("changed");
+      copyPermissions(input, temporary);
       Files.move(
           temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
       return output;
@@ -218,6 +220,14 @@ public final class StandaloneJarPatcher {
     } finally {
       if (temporary != null) Files.deleteIfExists(temporary);
     }
+  }
+
+  /** Gives the output the input's POSIX permissions instead of the temporary file's 0600. */
+  private static void copyPermissions(Path from, Path to) throws IOException {
+    var source = Files.getFileAttributeView(from, PosixFileAttributeView.class, NOFOLLOW_LINKS);
+    var target = Files.getFileAttributeView(to, PosixFileAttributeView.class, NOFOLLOW_LINKS);
+    if (source == null || target == null) return;
+    target.setPermissions(source.readAttributes().permissions());
   }
 
   void prepareDirectory() throws IOException {
