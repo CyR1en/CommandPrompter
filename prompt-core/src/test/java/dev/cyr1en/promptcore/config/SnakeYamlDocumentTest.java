@@ -161,7 +161,9 @@ class SnakeYamlDocumentTest {
   void keysOfAPresentNonMappingAreRejected() throws Exception {
     Path file = tempDir.resolve("config.yml");
     Files.writeString(
-        file, "screen-mappings:\n  - quick: DIALOG\nscalar: text\nempty:\n", StandardCharsets.UTF_8);
+        file,
+        "screen-mappings:\n  - quick: DIALOG\nscalar: text\nempty:\n",
+        StandardCharsets.UTF_8);
     var document = new SnakeYamlDocument(file.toFile());
 
     var failure =
@@ -204,7 +206,7 @@ class SnakeYamlDocumentTest {
     assertEquals(java.util.Set.of("config.yml"), fileNames());
   }
 
-@Test
+  @Test
   void saveKeepsTheExistingPosixPermissions() throws Exception {
     Path file = Files.writeString(tempDir.resolve("config.yml"), "Prompt-Timeout: 45\n");
     org.junit.jupiter.api.Assumptions.assumeTrue(
@@ -261,8 +263,7 @@ class SnakeYamlDocumentTest {
         file, "screen-mappings:\n  on: DIALOG\n  1: ANVIL\n  no: SIGN\n", StandardCharsets.UTF_8);
     var document = new SnakeYamlDocument(file.toFile());
 
-    assertEquals(
-        java.util.Set.of("on", "1", "no"), document.getKeys("screen-mappings"));
+    assertEquals(java.util.Set.of("on", "1", "no"), document.getKeys("screen-mappings"));
     assertEquals("DIALOG", document.getString("screen-mappings.on"));
     assertEquals("ANVIL", document.getString("screen-mappings.1"));
   }
@@ -281,7 +282,9 @@ class SnakeYamlDocumentTest {
   void aFractionThatRoundsToAWholeDoubleIsNotAnInteger() throws Exception {
     Path file = tempDir.resolve("config.yml");
     Files.writeString(
-        file, "value: 45.000000000000001\nwhole: 45.0\nexponent: -4.5e+1\n", StandardCharsets.UTF_8);
+        file,
+        "value: 45.000000000000001\nwhole: 45.0\nexponent: -4.5e+1\n",
+        StandardCharsets.UTF_8);
     var document = new SnakeYamlDocument(file.toFile());
 
     assertThrows(ConfigurationException.class, () -> document.getInt("value"));
@@ -317,7 +320,7 @@ class SnakeYamlDocumentTest {
     }
   }
 
-    private java.util.Set<String> fileNames() throws java.io.IOException {
+  private java.util.Set<String> fileNames() throws java.io.IOException {
     try (var files = Files.list(tempDir)) {
       return files
           .map(path -> path.getFileName().toString())
