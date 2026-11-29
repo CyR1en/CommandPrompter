@@ -369,6 +369,49 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     assertEquals(List.of("lifecyclelog OpenFailed"), dispatchedCommands);
   }
 
+  @Test
+  @DisplayName("The inventory close Paper sends before PlayerQuitEvent does not run on-cancel actions")
+  void disconnectCloseBeforeQuitDiscardsWithoutOnCancelActions() {
+    var screen = new CallbackScreen();
+    var manager = managerWith((p, tag, ctx) -> screen);
+    org.mockito.Mockito.when(plugin.getScreenManager()).thenReturn(manager);
+    var player = new ConnectionPlayer(server, "Leaver");
+    server.addPlayer(player);
+
+    manager.startSession(player, "/say cmd <p1> <!!lifecyclelog OnCancel>");
+    assertTrue(engine.hasActiveSession(player));
+
+    // Paper marks the player disconnected, closes the open inventory (the screen reports a GUI
+    // exit), and only then fires PlayerQuitEvent.
+    player.connected = false;
+    screen.deliver(dev.cyr1en.promptui.ScreenResult.guiExit());
+    plugin.onPlayerQuit(
+        new PlayerQuitEvent(
+            player, Component.text("quit"), PlayerQuitEvent.QuitReason.DISCONNECTED));
+    performTicks(10);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+    assertEquals(List.of(), dispatchedCommands, "no on-cancel action may run for a leaving player");
+    assertEquals(0, executionRegistry.size());
+  }
+
+  @Test
+  @DisplayName("A GUI exit by a connected player still runs the on-cancel actions")
+  void guiExitByConnectedPlayerRunsOnCancelActions() {
+    var screen = new CallbackScreen();
+    var manager = managerWith((p, tag, ctx) -> screen);
+    var player = new ConnectionPlayer(server, "Stayer");
+    server.addPlayer(player);
+
+    manager.startSession(player, "/say cmd <p1> <!!lifecyclelog OnCancel>");
+    screen.deliver(dev.cyr1en.promptui.ScreenResult.guiExit());
+    performTicks(10);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertEquals(List.of("lifecyclelog OnCancel"), dispatchedCommands);
+  }
+
   private ScreenManager managerWith(ScreenManager.ScreenCreator creator) {
     return new ScreenManager(
         plugin,
@@ -394,6 +437,52 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
                 return true;
               }
             });
+  }
+
+  /** Player whose connection state the test controls; MockBukkit leaves isConnected() out. */
+  private static final class ConnectionPlayer
+      extends dev.cyr1en.promptpaper.testutil.TestPlayerMock {
+    private volatile boolean connected = true;
+
+    private ConnectionPlayer(org.mockbukkit.mockbukkit.ServerMock server, String name) {
+      super(server, name);
+    }
+
+    @Override
+    public boolean isConnected() {
+      return connected;
+    }
+  }
+
+  /** Screen stub that lets the test deliver a result, as an inventory-backed screen does. */
+  private static final class CallbackScreen implements dev.cyr1en.promptui.InputScreen {
+    private java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback;
+    private boolean open;
+
+    private void deliver(dev.cyr1en.promptui.ScreenResult result) {
+      open = false;
+      callback.accept(result);
+    }
+
+    @Override
+    public void open() {
+      open = true;
+    }
+
+    @Override
+    public void close() {
+      open = false;
+    }
+
+    @Override
+    public boolean isOpen() {
+      return open;
+    }
+
+    @Override
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {
+      this.callback = callback;
+    }
   }
 
   /** Screen stub whose open() fails synchronously, as an NMS or provider screen can. */

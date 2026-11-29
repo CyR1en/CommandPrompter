@@ -860,6 +860,11 @@ public class ScreenManager {
       return;
     }
 
+    if (isDisconnecting(player)) {
+      discardDisconnecting(player);
+      return;
+    }
+
     var errorDetail = "";
     if (error != null) {
       var msg = error.getMessage();
@@ -932,6 +937,11 @@ public class ScreenManager {
                   + ", current attempt="
                   + currentAttempt
                   + ")");
+      return;
+    }
+
+    if (isDisconnecting(player)) {
+      discardDisconnecting(player);
       return;
     }
 
@@ -1049,6 +1059,33 @@ public class ScreenManager {
 
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
+  }
+
+  /**
+   * Whether the player is leaving the server. Paper marks the player disconnected, then closes their
+   * open inventory (which inventory-backed screens report as a cancel), and only then fires {@link
+   * org.bukkit.event.player.PlayerQuitEvent}.
+   */
+  private static boolean isDisconnecting(Player player) {
+    try {
+      return player.isOnline() && !player.isConnected();
+    } catch (RuntimeException e) {
+      // Implementations without isConnected() keep treating the result as a normal one.
+      return false;
+    }
+  }
+
+  /** Discards a leaving player's session the way the quit handler does: no on-cancel actions. */
+  private void discardDisconnecting(Player player) {
+    plugin
+        .getPluginLogger()
+        .debug("Discarding the prompt of disconnecting player " + player.getName());
+    teardown(
+        player,
+        CancelReason.MANUAL,
+        false,
+        false,
+        dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY);
   }
 
   public static dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen
