@@ -58,7 +58,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build plugin
-        run: ./gradlew clean prompt-paper:shadowJar
+        run: ./gradlew clean build
 
       - name: Prepare development artifact
         env:
