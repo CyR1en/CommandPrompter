@@ -409,7 +409,7 @@ public class ScreenManager {
                   + permissionKey);
       // The delegate command already removed the typed slash; any slash left is the label's own.
       var normalized = commandLine.replace("%target_player%", target.getName());
-      var parsed = engine.intercept(target, normalized);
+      var parsed = engine.intercept(target, normalized, true);
       if (parsed.isEmpty()) {
         if (!engine.commandHasTagForm(normalized)) {
           plugin.getPluginLogger().debug("No prompts, dispatching directly");
@@ -463,10 +463,7 @@ public class ScreenManager {
   private void reportDelegatedRejection(Player target) {
     var result = engine.lastInterceptResult(target).orElse(null);
     String reason;
-    if (result instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedPermission) {
-      reason = "the target lacks promptpaper.use (Enable-Permission is on)";
-    } else if (result
-        instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedActiveSession) {
+    if (result instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedActiveSession) {
       reason = "the target already has an active prompt";
     } else if (result
         instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedFailClosed failClosed) {

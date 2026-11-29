@@ -272,6 +272,49 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("A delegated session skips the target's promptpaper.use check")
+  void delegatedSessionSkipsThePermissionCheck() {
+    when(config.enablePermission()).thenReturn(true);
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+    when(player.getName()).thenReturn("NoPermUser");
+    when(player.hasPermission("promptpaper.use")).thenReturn(false);
+
+    var result = engine.interceptResult(player, "/cmd <a:prompt>", true);
+
+    assertInstanceOf(InterceptResult.Started.class, result);
+    org.mockito.Mockito.verify(player, org.mockito.Mockito.never())
+        .hasPermission("promptpaper.use");
+  }
+
+  @Test
+  @DisplayName("A delegated session still fails closed on a malformed tag and during a reload")
+  void delegatedSessionKeepsTheOtherRejections() {
+    when(config.enablePermission()).thenReturn(true);
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+    when(player.getName()).thenReturn("NoPermUser");
+    when(player.hasPermission("promptpaper.use")).thenReturn(false);
+
+    assertInstanceOf(
+        InterceptResult.RejectedFailClosed.class,
+        engine.interceptResult(player, "/cmd <@no_such_preset>", true));
+    assertTrue(engine.beginReload());
+    try {
+      assertInstanceOf(
+          InterceptResult.RejectedFailClosed.class,
+          engine.interceptResult(player, "/cmd <a:prompt>", true));
+    } finally {
+      engine.endReload();
+    }
+    var first = engine.interceptResult(player, "/cmd <a:prompt>", true);
+    assertInstanceOf(InterceptResult.Started.class, first);
+    assertInstanceOf(
+        InterceptResult.RejectedActiveSession.class,
+        engine.interceptResult(player, "/cmd <a:again>", true));
+  }
+
+  @Test
   @DisplayName("Active session rejection returns REJECTED_ACTIVE_SESSION")
   void testActiveSessionRejection() {
     var player = createPlayer("ActiveUser");

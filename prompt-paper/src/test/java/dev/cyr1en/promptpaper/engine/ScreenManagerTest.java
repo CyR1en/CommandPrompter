@@ -187,17 +187,43 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
-  void delegatedPromptRejectedForMissingPermissionIsReportedToTheConsole() {
+  void delegatedPromptStartsForATargetWithoutPromptpaperUse() {
     when(config.enablePermission()).thenReturn(true);
-    var logger = org.mockito.Mockito.spy(pluginLogger);
-    when(plugin.getPluginLogger()).thenReturn(logger);
     var player = createPlayer();
     assertFalse(player.hasPermission("promptpaper.use"));
 
     screenManager.startDelegatedSession(
         player, "givegems <Amount?>", ScreenManager.DispatchMode.CONSOLE, null);
 
+    assertTrue(engine.hasActiveSession(player));
+    assertTrue(screenManager.hasActiveScreen(player));
+  }
+
+  @Test
+  void playerTypedPromptIsStillRejectedWithoutPromptpaperUse() {
+    when(config.enablePermission()).thenReturn(true);
+    var player = createPlayer();
+    assertFalse(player.hasPermission("promptpaper.use"));
+
+    var result = screenManager.startSession(player, "givegems <Amount?>");
+
+    assertInstanceOf(InterceptResult.RejectedPermission.class, result);
     assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void delegatedPromptRejectedForAnActiveSessionIsReportedToTheConsole() {
+    when(config.enablePermission()).thenReturn(true);
+    var logger = org.mockito.Mockito.spy(pluginLogger);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    screenManager.startDelegatedSession(
+        player, "first <One>", ScreenManager.DispatchMode.CONSOLE, null);
+    assertTrue(engine.hasActiveSession(player));
+
+    screenManager.startDelegatedSession(
+        player, "givegems <Amount?>", ScreenManager.DispatchMode.CONSOLE, null);
+
     var warnings =
         org.mockito.Mockito.mockingDetails(logger).getInvocations().stream()
             .filter(invocation -> invocation.getMethod().getName().equals("warn"))
@@ -209,7 +235,7 @@ class ScreenManagerTest extends MockBukkitTest {
             .toList();
     assertEquals(1, warnings.size(), warnings.toString());
     assertTrue(warnings.get(0).contains(player.getName()), warnings.get(0));
-    assertTrue(warnings.get(0).contains("promptpaper.use"), warnings.get(0));
+    assertTrue(warnings.get(0).contains("already has an active prompt"), warnings.get(0));
   }
 
   @Test

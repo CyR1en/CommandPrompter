@@ -324,6 +324,16 @@ public class PromptEngine {
   }
 
   /**
+   * Like {@link #intercept(Player, String)}, for a command line that a delegate command started.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session; such a session skips the target's {@code promptpaper.use} check
+   */
+  public Optional<ParsedCommand> intercept(Player player, String commandLine, boolean delegated) {
+    return interceptResult(player, commandLine, delegated).toOptional();
+  }
+
+  /**
    * Authoritative interception method that parses the command line, validates all preset
    * references, validator aliases, and screen keys fail-closed, and begins a new prompt session if
    * valid prompts are present.
@@ -333,6 +343,17 @@ public class PromptEngine {
    * @return the typed outcome of the interception attempt
    */
   public InterceptResult interceptResult(Player player, String commandLine) {
+    return interceptResult(player, commandLine, false);
+  }
+
+  /**
+   * Like {@link #interceptResult(Player, String)}.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session. Both are console-only, so the console wrote the command line and the target's
+   *     {@code promptpaper.use} is not checked. Every other rejection still applies.
+   */
+  public InterceptResult interceptResult(Player player, String commandLine, boolean delegated) {
     if (rejectIfReloading(player) || (plugin != null && !plugin.isPluginActive())) {
       return recordLastResult(
           player,
@@ -342,7 +363,10 @@ public class PromptEngine {
         plugin != null && plugin.getConfigLoader() != null
             ? plugin.getConfigLoader().getConfig()
             : null;
-    if (config != null && config.enablePermission() && !player.hasPermission("promptpaper.use")) {
+    if (!delegated
+        && config != null
+        && config.enablePermission()
+        && !player.hasPermission("promptpaper.use")) {
       plugin
           .getPluginLogger()
           .debug(
