@@ -4,7 +4,6 @@ import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
-import dev.cyr1en.promptcore.logic.transform.RenderResult;
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
@@ -13,6 +12,7 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionProvenance;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchError;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchErrorKind;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchMode;
@@ -24,6 +24,10 @@ import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateErrorCode;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateResult;
 import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionId;
@@ -749,8 +753,27 @@ public class ExecutionCoordinator {
     }
 
     InputCompletion completion = instance.getInputCompletion();
-    TemplateBindings bindings = createTemplateBindings(player, completion.answers());
-    RenderResult renderResult = onDenyAction.command().render(bindings, MathMode.STRICT);
+    // Rendered like the other trusted preset actions, so {input}, {input:N} and %papi% resolve.
+    ActionTemplateResult renderResult;
+    try {
+      PapiReferenceResolver papiResolver = papiResolverFactory.apply(player);
+      renderResult =
+          ActionTemplateCompiler.compile(
+                  onDenyAction.command().source(),
+                  currentTemplateSyntax(),
+                  ActionTrustLevel.TRUSTED_PRESET)
+              .render(
+                  ActionTemplateBindings.of(
+                      completion.answers(),
+                      player.getName(),
+                      papiResolver != null ? papiResolver : PapiReferenceResolver.empty()),
+                  MathMode.STRICT);
+    } catch (Throwable t) {
+      renderResult =
+          ActionTemplateResult.failure(
+              ActionTemplateErrorCode.MALFORMED_TEMPLATE,
+              t.getMessage() != null ? t.getMessage() : "render error");
+    }
 
     if (renderResult.isFailure()) {
       if (plugin != null && plugin.getPluginLogger() != null) {
@@ -1053,12 +1076,7 @@ public class ExecutionCoordinator {
       return;
     }
 
-    var templateSyntax =
-        plugin != null
-                && plugin.getConfigLoader() != null
-                && plugin.getConfigLoader().getConfig() != null
-            ? plugin.getConfigLoader().getConfig().templateSyntax()
-            : TemplateSyntax.DEFAULT;
+    var templateSyntax = currentTemplateSyntax();
 
     try {
       PostActionRunner.execute(
@@ -1123,6 +1141,14 @@ public class ExecutionCoordinator {
               "Exception launching PostActionRunner: " + sanitizeDetail(t.getMessage()),
               t));
     }
+  }
+
+  private TemplateSyntax currentTemplateSyntax() {
+    return plugin != null
+            && plugin.getConfigLoader() != null
+            && plugin.getConfigLoader().getConfig() != null
+        ? plugin.getConfigLoader().getConfig().templateSyntax()
+        : TemplateSyntax.DEFAULT;
   }
 
   private void handleSynchronousFailure(

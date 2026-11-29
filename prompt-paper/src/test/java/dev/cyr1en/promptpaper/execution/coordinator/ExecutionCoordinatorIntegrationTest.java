@@ -1027,6 +1027,54 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  void onDenyActionRendersInputAndPapiLikeOtherPresetActions() {
+    var player = createPlayer("OnDenyRender");
+    var dispatched = new ArrayList<String>();
+    PreDispatchGateHandler denyingGateHandler =
+        (p, instance, spec, gateIndex, callback) ->
+            callback.onResult(
+                PreDispatchGateResult.denied(
+                    TrustedPresetAction.of(
+                        "msg {player} denied {input} {1} %vault_rank%", ExecuteAs.PLAYER)));
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> cb.onComplete(DispatchOutcome.success()),
+            (req, cb) -> {
+              dispatched.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            denyingGateHandler,
+            null,
+            p ->
+                dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver.fromMap(
+                    Map.of("vault_rank", "vip")),
+            p -> (task, retired) -> task.run());
+    var planDef =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("primary"),
+            List.of(new PreDispatchGateSpec.Approval("gate_1")),
+            List.of());
+    var completion =
+        new InputCompletion(
+            player.getUniqueId(),
+            1L,
+            1L,
+            List.of("Steve", "diamond"),
+            "primary",
+            planDef,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player());
+
+    var instance = customCoordinator.coordinate(player, completion).orElseThrow();
+
+    assertEquals(ExecutionStage.CANCELLED, instance.getStage());
+    assertEquals(List.of("msg OnDenyRender denied Steve diamond vip"), dispatched);
+  }
+
+  @Test
   void gateErrorRunsCancelPostActionsAndEndsInError() {
     var player = createPlayer("TestGateErrorCancelPcm");
     var dispatchedActions = new ArrayList<String>();
