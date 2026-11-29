@@ -81,13 +81,21 @@ public class JSExprValidator implements InputValidator, CompoundableValidator {
     values.put(inputBinding, input);
     final var player = inputPlayer;
     final var initialExpr = expression.replace("%prompt_input%", inputBinding);
-    var exprStr =
-        plugin
-            .getHookContainer()
-            .getHook(PapiHook.class)
-            .filter(h -> player != null)
-            .map(h -> bindPlaceholders(h, player, initialExpr, values))
-            .orElse(initialExpr);
+    String exprStr;
+    try {
+      exprStr =
+          plugin
+              .getHookContainer()
+              .getHook(PapiHook.class)
+              .filter(h -> player != null)
+              .map(h -> bindPlaceholders(h, player, initialExpr, values))
+              .orElse(initialExpr);
+    } catch (Exception | LinkageError e) {
+      // A third-party PlaceholderAPI expansion threw; the answer cannot be validated, so reject
+      // it instead of letting the throwable escape the prompt's answer handling.
+      logger.warn("Validator '" + alias + "' could not resolve a placeholder: " + e);
+      return false;
+    }
 
     logger.debug("JS expression: " + exprStr);
     if (exprStr.isBlank()) {
