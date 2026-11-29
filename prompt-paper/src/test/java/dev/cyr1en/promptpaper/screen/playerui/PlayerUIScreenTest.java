@@ -931,6 +931,54 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals(1, prevMeta.lore().size());
   }
 
+  /** As PlayerUiPrompt documents: a null preset button uses the default, show:false hides it. */
+  @Test
+  void nullPresetButtonUsesConfigDefaultAndShowFalseHidesIt() throws Exception {
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "test-pui",
+            "Choose",
+            null,
+            null,
+            new UIButton(false, 0, "&ePrev", "FEATHER", "&7Go back", 0),
+            null,
+            true);
+
+    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+
+    assertEquals(Material.BARRIER, display.getItem(4, 0).getItem().getType(), "default cancel");
+    assertEquals(Material.FEATHER, display.getItem(6, 0).getItem().getType(), "default next");
+    assertNull(display.getItem(0, 0), "show:false hides the previous button");
+    assertNull(display.getItem(2, 0), "a hidden preset button does not fall back to the default");
+  }
+
+  @Test
+  void clashingControlSlotsAreLogged() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "test-pui",
+            "Choose",
+            null,
+            null,
+            null,
+            new UIButton(true, 8, "&aNext", "FEATHER", "&7Go forward", 0),
+            true);
+
+    controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of()));
+
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("replaces next_button"));
+  }
+
+  private StaticPane controlPane(PlayerUIScreen puiScreen) throws Exception {
+    var method = PlayerUIScreen.class.getDeclaredMethod("buildControlPane", PromptConfig.class);
+    method.setAccessible(true);
+    return (StaticPane) method.invoke(puiScreen, promptConfig);
+  }
+
   private static class NameMatchFilter extends CacheFilter {
     private final String name;
 

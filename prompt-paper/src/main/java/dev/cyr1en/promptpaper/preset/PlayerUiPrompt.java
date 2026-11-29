@@ -15,9 +15,12 @@ import java.util.Objects;
  * @param id the unique identifier
  * @param promptText the inventory title
  * @param filter optional filter expression; {@code null} if not provided
- * @param cancelButton optional cancel-button layout; {@code null} hides the button
- * @param previousButton optional previous-page button layout; {@code null} hides the button
- * @param nextButton optional next-page button layout; {@code null} hides the button
+ * @param cancelButton optional cancel-button layout; {@code null} uses the {@code PlayerUI}
+ *     default from {@code prompt-config.yml}, and {@code "show": false} hides the button
+ * @param previousButton optional previous-page button layout; {@code null} uses the {@code
+ *     PlayerUI} default from {@code prompt-config.yml}, and {@code "show": false} hides the button
+ * @param nextButton optional next-page button layout; {@code null} uses the {@code PlayerUI}
+ *     default from {@code prompt-config.yml}, and {@code "show": false} hides the button
  * @param sanitize whether to strip color codes from the player's input
  * @param titleDisplay optional title-wrapper config; {@code null} when not requested
  */

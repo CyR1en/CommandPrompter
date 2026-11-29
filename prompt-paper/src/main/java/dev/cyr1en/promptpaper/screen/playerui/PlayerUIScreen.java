@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -330,8 +331,31 @@ public class PlayerUIScreen implements InputScreen {
     return slot;
   }
 
+  /**
+   * Adds a control button. A pane slot holds one item, so a later button replaces an earlier one in
+   * the same slot; that is logged so a preset or config with clashing slots is visible.
+   */
+  private void addControl(
+      StaticPane control, Map<Integer, String> placed, GuiItem item, int slot, String name) {
+    var replaced = placed.put(slot, name);
+    if (replaced != null) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "PlayerUI "
+                  + name
+                  + " uses slot "
+                  + slot
+                  + " and replaces "
+                  + replaced
+                  + "; give the control buttons different slots");
+    }
+    control.addItem(item, slot, 0);
+  }
+
   private StaticPane buildControlPane(PromptConfig cfg) {
     var control = new StaticPane(9, 1);
+    var placed = new HashMap<Integer, String>();
 
     boolean isPreset = puiPrompt != null && !puiPrompt.id().startsWith("inline-");
 
@@ -339,7 +363,9 @@ public class PlayerUIScreen implements InputScreen {
       var btn = puiPrompt.previousButton();
       if (btn.show()) {
         int slot = validateSlot(btn.slot(), "previous_button");
-        control.addItem(
+        addControl(
+            control,
+            placed,
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
@@ -350,11 +376,13 @@ public class PlayerUIScreen implements InputScreen {
                   gui.update();
                 }),
             slot,
-            0);
+            "previous_button");
       }
     } else {
       int slot = validateSlot(cfg.previousColumn() - 1, "previous_column");
-      control.addItem(
+      addControl(
+          control,
+          placed,
           buildItem(
               cfg.previousItem(),
               cfg.previousCustomModelData(),
@@ -365,14 +393,16 @@ public class PlayerUIScreen implements InputScreen {
                 gui.update();
               }),
           slot,
-          0);
+          "previous_column");
     }
 
     if (isPreset && puiPrompt.nextButton() != null) {
       var btn = puiPrompt.nextButton();
       if (btn.show()) {
         int slot = validateSlot(btn.slot(), "next_button");
-        control.addItem(
+        addControl(
+            control,
+            placed,
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
@@ -383,11 +413,13 @@ public class PlayerUIScreen implements InputScreen {
                   gui.update();
                 }),
             slot,
-            0);
+            "next_button");
       }
     } else {
       int slot = validateSlot(cfg.nextColumn() - 1, "next_column");
-      control.addItem(
+      addControl(
+          control,
+          placed,
           buildItem(
               cfg.nextItem(),
               cfg.nextCustomModelData(),
@@ -398,14 +430,16 @@ public class PlayerUIScreen implements InputScreen {
                 gui.update();
               }),
           slot,
-          0);
+          "next_column");
     }
 
     if (isPreset && puiPrompt.cancelButton() != null) {
       var btn = puiPrompt.cancelButton();
       if (btn.show()) {
         int slot = validateSlot(btn.slot(), "cancel_button");
-        control.addItem(
+        addControl(
+            control,
+            placed,
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
@@ -418,11 +452,13 @@ public class PlayerUIScreen implements InputScreen {
                   }
                 }),
             slot,
-            0);
+            "cancel_button");
       }
     } else {
       int slot = validateSlot(cfg.cancelColumn() - 1, "cancel_column");
-      control.addItem(
+      addControl(
+          control,
+          placed,
           buildItem(
               cfg.cancelItem(),
               cfg.cancelCustomModelData(),
@@ -435,11 +471,13 @@ public class PlayerUIScreen implements InputScreen {
                 }
               }),
           slot,
-          0);
+          "cancel_column");
     }
 
     int searchSlot = validateSlot(cfg.searchColumn() - 1, "search_column");
-    control.addItem(
+    addControl(
+        control,
+        placed,
         buildItem(
             cfg.searchItem(),
             cfg.searchCustomModelData(),
@@ -447,7 +485,7 @@ public class PlayerUIScreen implements InputScreen {
             null,
             event -> startSearch()),
         searchSlot,
-        0);
+        "search_column");
 
     return control;
   }
