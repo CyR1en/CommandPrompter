@@ -959,7 +959,21 @@ public class CommandLineParser {
       }
     }
 
+    // Only a dialog renders rows: a compound led by another built-in screen would open that screen
+    // with no text and the wrong answer count. Confirmation and item rows carry a grammar that a
+    // dialog row cannot honour. Mirrors the "Compound presets must use a dialog prompt type" check.
     var compoundKey = subTags.get(0).key();
+    var compoundType = BuiltInPromptType.resolve(compoundKey);
+    if (compoundType.isPresent() && compoundType.get() != BuiltInPromptType.DIALOG) {
+      throw new IllegalArgumentException(
+          "Compound prompt tags must use dialog rows (d:...): <" + rawContent + ">");
+    }
+    for (var sub : subTags) {
+      if (ConfirmationGrammar.isConfirmationKey(sub.key()) || ItemGrammar.isItemKey(sub.key())) {
+        throw new IllegalArgumentException(
+            "Confirmation and item prompts cannot be compound rows: <" + rawContent + ">");
+      }
+    }
     LOG.fine(
         "Compound tag: key="
             + compoundKey

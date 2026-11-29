@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CommandLineParserTest {
 
@@ -795,6 +796,21 @@ class CommandLineParserTest {
     assertEquals("Ban Tom && his alts?", syntax.promptText());
     assertEquals("Yes", syntax.confirmLabel());
     assertTrue(syntax.valueMode());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/ban Steve <c:Really ban? -value && d:text:Reason>",
+        "/ban Steve <c:Sure? -mode:bogus && d:text:Reason>",
+        "/give Steve <i:Pick -source:catalog -cat:minerals && d:num:Count>",
+        "/say <a:Name && d:text:Age>",
+        "/say <Name && d:text:Age>",
+        "/say <d:text:Reason && c:Sure? | Yes | No>",
+        "/say <d:text:Reason && item:Pick>"
+      })
+  void compoundTagsOutsideDialogRowsAreRejected(String command) {
+    assertThrows(IllegalArgumentException.class, () -> parser.parse(command));
   }
 
   @Test
