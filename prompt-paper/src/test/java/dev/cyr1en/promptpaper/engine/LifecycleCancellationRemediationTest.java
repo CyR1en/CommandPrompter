@@ -353,7 +353,8 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("A screen-open failure during a typed command cancels the command and keeps on-cancel")
+  @DisplayName(
+      "A screen-open failure during a typed command cancels the command and keeps on-cancel")
   void synchronousOpenFailureThroughTheListenerCancelsTheCommandAndKeepsOnCancel() {
     var manager = managerWith((p, tag, ctx) -> new ThrowingScreen());
     var player = createPlayer("ListenerOpenFailUser");
@@ -370,7 +371,8 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("The inventory close Paper sends before PlayerQuitEvent does not run on-cancel actions")
+  @DisplayName(
+      "The inventory close Paper sends before PlayerQuitEvent does not run on-cancel actions")
   void disconnectCloseBeforeQuitDiscardsWithoutOnCancelActions() {
     var screen = new CallbackScreen();
     var manager = managerWith((p, tag, ctx) -> screen);
@@ -501,8 +503,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     }
 
     @Override
-    public void onResult(
-        java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
   }
 
   /** Screen stub that records open and close, standing in for a screen that closes the UI. */
@@ -532,7 +533,6 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     }
 
     @Override
-    public void onResult(
-        java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
+    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
   }
 }

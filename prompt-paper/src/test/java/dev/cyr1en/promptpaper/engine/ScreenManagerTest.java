@@ -288,7 +288,8 @@ class ScreenManagerTest extends MockBukkitTest {
     var player = createPlayer();
     screenManager.startSession(player, "/cmd <test>");
     var session = engine.getSession(player).orElseThrow();
-    assertTrue(engine.takeInceptionArtifacts(player.getUniqueId(), session.incarnation()).isPresent());
+    assertTrue(
+        engine.takeInceptionArtifacts(player.getUniqueId(), session.incarnation()).isPresent());
 
     screenManager.handleChatInput(player, "value");
 
@@ -384,7 +385,8 @@ class ScreenManagerTest extends MockBukkitTest {
 
   @Test
   void pickedPlayerHeadNamedLikeTheCancelKeywordIsSubmitted() {
-    var picker = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen.class);
+    var picker =
+        org.mockito.Mockito.mock(dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen.class);
     var callback = captureResultCallback(picker);
     var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> picker);
     var player = createPlayer();

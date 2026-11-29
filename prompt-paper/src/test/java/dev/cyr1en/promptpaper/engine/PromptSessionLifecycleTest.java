@@ -15,10 +15,8 @@ import dev.cyr1en.promptui.ScreenResult;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -193,7 +191,8 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
             this.callback = callback;
           }
         };
-    screenManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> customScreen);
+    screenManager =
+        new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> customScreen);
 
     screenManager.startSession(player, "/cmd <test> <!!oncancel cancelled>");
     assertTrue(engine.hasActiveSession(player));

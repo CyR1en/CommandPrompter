@@ -1105,7 +1105,8 @@ public class ScreenManager {
       // submits the clicked button's value.
       var definition = presetDefinition(player, tag);
       if (definition instanceof DialogPrompt dialogPrompt
-          && dialogPrompt.dialogType().type() == dev.cyr1en.promptpaper.preset.DialogType.CONFIRMATION
+          && dialogPrompt.dialogType().type()
+              == dev.cyr1en.promptpaper.preset.DialogType.CONFIRMATION
           && dialogPrompt.base() != null) {
         var rows = dialogPrompt.base().inputs();
         for (int i = 0; i < count && i < rows.size(); i++) {
@@ -1139,9 +1140,9 @@ public class ScreenManager {
   }
 
   /**
-   * Whether the player is leaving the server. Paper marks the player disconnected, then closes their
-   * open inventory (which inventory-backed screens report as a cancel), and only then fires {@link
-   * org.bukkit.event.player.PlayerQuitEvent}.
+   * Whether the player is leaving the server. Paper marks the player disconnected, then closes
+   * their open inventory (which inventory-backed screens report as a cancel), and only then fires
+   * {@link org.bukkit.event.player.PlayerQuitEvent}.
    */
   private static boolean isDisconnecting(Player player) {
     try {
@@ -1489,8 +1490,7 @@ public class ScreenManager {
       plugin
           .getPluginLogger()
           .debug(
-              "Delegated answer rejected (empty, whitespace or selector) for "
-                  + player.getName());
+              "Delegated answer rejected (empty, whitespace or selector) for " + player.getName());
       player.sendMessage(i18n.get("validation.delegated_single_argument", player));
       return null;
     }

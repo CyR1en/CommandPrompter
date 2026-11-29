@@ -364,8 +364,7 @@ public class PromptEngine {
           .getPluginLogger()
           .warn(
               "Structural command parse failed for %s: %s",
-              player.getName(),
-              MINI_MESSAGE.escapeTags(safeMsg));
+              player.getName(), MINI_MESSAGE.escapeTags(safeMsg));
       if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
         player.sendMessage(
             plugin.getConfigLoader().getI18n().get("prompt.error.malformed_tag", player));
@@ -1198,8 +1197,7 @@ public class PromptEngine {
         .getPluginLogger()
         .err(
             "Fail-fast: command from %s references unknown element(s) [%s] — command NOT executed.",
-            playerUuid,
-            summary);
+            playerUuid, summary);
     var i18n = plugin.getConfigLoader().getI18n();
     if (!missingValidators.isEmpty()
         && missingPrompts.isEmpty()
@@ -1259,8 +1257,7 @@ public class PromptEngine {
         .getPluginLogger()
         .warn(
             "Fail-fast: command from %s references unknown screen key [%s] — command NOT executed.",
-            safePlayer,
-            MINI_MESSAGE.escapeTags(safeKey));
+            safePlayer, MINI_MESSAGE.escapeTags(safeKey));
     if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
       player.sendMessage(
           plugin.getConfigLoader().getI18n().get("command.error.missing_preset", player));
