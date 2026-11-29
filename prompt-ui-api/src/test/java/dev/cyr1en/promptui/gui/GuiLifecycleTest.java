@@ -13,14 +13,18 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Comparator;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventException;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
@@ -28,6 +32,7 @@ import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
@@ -229,6 +234,46 @@ class GuiLifecycleTest {
 
     verify(item).remove();
     assertTrue(event.isCancelled());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void openCancelledByALaterHandlerDoesNotRegisterTheViewer(boolean cancelled) throws Exception {
+    var gui = anvil();
+    when(view.getTopInventory()).thenReturn(gui.getInventory());
+    var handler =
+        GuiListener.class
+            .getMethod("onInventoryOpen", InventoryOpenEvent.class)
+            .getAnnotation(EventHandler.class);
+    var tracking =
+        new RegisteredListener(
+            listener,
+            (target, open) -> listener.onInventoryOpen((InventoryOpenEvent) open),
+            handler.priority(),
+            plugin,
+            handler.ignoreCancelled());
+    var blocker =
+        new RegisteredListener(
+            mock(Listener.class),
+            (target, open) -> ((InventoryOpenEvent) open).setCancelled(cancelled),
+            EventPriority.NORMAL,
+            plugin,
+            false);
+    var event = new InventoryOpenEvent(view);
+
+    Stream.of(tracking, blocker)
+        .sorted(Comparator.comparing(RegisteredListener::getPriority))
+        .forEach(
+            registration -> {
+              try {
+                registration.callEvent(event);
+              } catch (EventException e) {
+                throw new IllegalStateException(e);
+              }
+            });
+
+    assertEquals(!cancelled, gui.isViewer(player));
+    assertEquals(!cancelled, Gui.getActiveGuis().contains(gui));
   }
 
   private AnvilGui openAnvil() {

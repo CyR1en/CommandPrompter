@@ -36,8 +36,12 @@ public final class GuiListener implements Listener {
     plugin.getServer().getPluginManager().registerEvents(this, plugin);
   }
 
-  /** Tracks the GUI when a player opens its inventory. */
-  @EventHandler(priority = EventPriority.LOWEST)
+  /**
+   * Tracks the GUI when a player opens its inventory. Runs at {@link EventPriority#MONITOR} so an
+   * open cancelled by any other handler never registers a viewer: a cancelled open fires no close
+   * event, so a viewer marked earlier would never be released.
+   */
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void onInventoryOpen(@NotNull InventoryOpenEvent event) {
     Gui gui = Gui.getGui(event.getInventory());
     if (gui != null && !event.isCancelled()) {
