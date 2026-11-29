@@ -185,6 +185,36 @@ class DialogResultRoutingTest extends MockBukkitTest {
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
+  @Test
+  void multiActionButtonWhoseValueIsTheCancelKeywordIsSubmitted() throws Exception {
+    registerPreset(
+        "trade",
+        new DialogPrompt(
+            "dialog",
+            "trade",
+            "Title",
+            new DialogBaseConfig(List.of(), List.of()),
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                null,
+                List.of(
+                    new ActionButtonConfig("Accept", null, "accept"),
+                    new ActionButtonConfig("Cancel trade", null, "cancel")),
+                null,
+                null,
+                null,
+                null),
+            true));
+    var player = createPlayer();
+    engine.intercept(player, "/trade <@trade> <next>");
+
+    injectActiveScreen(player, new FakeDialogScreen(1));
+    invokeHandleResult(player, ScreenResult.answer("cancel"));
+
+    // The player clicked a button the preset offers; the cancel keyword is for typed text.
+    assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
+  }
+
   /**
    * A malformed payload (wrong framing for the effective arity) is rejected and the prompt is
    * re-shown. With a Paper-free fake dialog screen factory injected, the replacement screen opens

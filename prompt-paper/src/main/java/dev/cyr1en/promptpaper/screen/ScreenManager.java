@@ -1129,14 +1129,17 @@ public class ScreenManager {
     return typed;
   }
 
+  /** The session's captured preset definition, or the live one when the capture lacks it. */
   private dev.cyr1en.promptpaper.preset.PromptDefinition presetDefinition(
       Player player, PromptTag tag) {
-    var captured = engine.getInceptionArtifacts(player.getUniqueId());
-    var snapshot =
-        captured.isPresent()
-            ? captured.get().presetSnapshot()
-            : plugin.getPresetRegistry() != null ? plugin.getPresetRegistry().getSnapshot() : null;
-    return snapshot != null ? snapshot.getPrompt(tag.displayText()).orElse(null) : null;
+    var id = tag.displayText();
+    var captured =
+        engine
+            .getInceptionArtifacts(player.getUniqueId())
+            .flatMap(artifacts -> artifacts.presetSnapshot().getPrompt(id));
+    if (captured.isPresent()) return captured.get();
+    var registry = plugin.getPresetRegistry();
+    return registry != null ? registry.getPrompt(id).orElse(null) : null;
   }
 
   /**
