@@ -649,7 +649,9 @@ public class CommandLineParser {
     if (!isBuiltInKey(key)) {
       var flagResult = extractTrailingCustomFlags(remainder);
       remainder = flagResult.remainingContent();
-      flags = flagResult.flags();
+      var unescapedFlags = new LinkedHashMap<String, String>();
+      flagResult.flags().forEach((name, value) -> unescapedFlags.put(name, unescapeValue(value)));
+      flags = Collections.unmodifiableMap(unescapedFlags);
     }
 
     var displayText = unescapeDisplay(remainder);

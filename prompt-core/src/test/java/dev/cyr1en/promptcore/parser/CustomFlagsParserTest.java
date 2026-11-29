@@ -128,6 +128,19 @@ class CustomFlagsParserTest {
   }
 
   @Test
+  @DisplayName("Custom flag values are unescaped")
+  void customFlagValuesAreUnescaped() {
+    var quoted = parser.parse("/give <ecoitem:Pick -desc:\"Say \\\"hi\\\"\">").promptTags().get(0);
+    assertEquals(Map.of("desc", "Say \"hi\""), quoted.flags());
+
+    var delimiter = parser.parse("/give <ecoitem:Pick -label:a\\>b>").promptTags().get(0);
+    assertEquals(Map.of("label", "a>b"), delimiter.flags());
+
+    var colon = parser.parse("/give <ecoitem:Pick -desc:\"a: \\\"b\\\"\">").promptTags().get(0);
+    assertEquals(Map.of("desc", "a: \"b\""), colon.flags());
+  }
+
+  @Test
   @DisplayName("Display text ending in an escaped quote is not a quoted flag value")
   void escapedTrailingQuoteIsDisplayText() {
     var tag = parser.parse("/give <ecoitem:Name your \\\"legendary\\\">").promptTags().get(0);
