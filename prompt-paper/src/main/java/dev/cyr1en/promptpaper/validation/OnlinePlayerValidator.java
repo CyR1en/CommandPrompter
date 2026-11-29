@@ -1,11 +1,15 @@
 package dev.cyr1en.promptpaper.validation;
 
+import dev.cyr1en.promptpaper.CommandPrompter;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
  * Validates that the input matches the name of a currently online player. Implements {@link
  * CompoundableValidator} with a configurable AND/OR type.
+ *
+ * <p>A vanished player counts as not online, exactly as the player picker hides them, so a typed
+ * name can neither reveal nor target a vanished player.
  */
 public class OnlinePlayerValidator implements InputValidator, CompoundableValidator {
 
@@ -15,19 +19,22 @@ public class OnlinePlayerValidator implements InputValidator, CompoundableValida
   private final String alias;
   private final String messageOnFail;
   private final Player inputPlayer;
+  private final CommandPrompter plugin;
 
-  public OnlinePlayerValidator(String alias, String messageOnFail, Player inputPlayer) {
+  public OnlinePlayerValidator(
+      String alias, String messageOnFail, Player inputPlayer, CommandPrompter plugin) {
     this.alias = alias;
     this.messageOnFail = messageOnFail;
     this.inputPlayer = inputPlayer;
+    this.plugin = plugin;
   }
 
-  /** Returns {@code true} if the input matches an online player's name. */
+  /** Returns {@code true} if the input matches the name of an online, non-vanished player. */
   @Override
   public boolean validate(String input) {
     if (input == null || input.isBlank()) return false;
     var player = Bukkit.getPlayerExact(input);
-    return player != null && player.isOnline();
+    return player != null && player.isOnline() && !plugin.getHeadCache().isVanished(player);
   }
 
   @Override
