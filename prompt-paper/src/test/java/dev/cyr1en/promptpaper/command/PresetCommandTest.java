@@ -132,7 +132,7 @@ class PresetCommandTest extends MockBukkitTest {
           "<!say hello>",
           "<a:unfinished",
           "<unknown:hello>",
-          "<first && second>",
+          "<first && d:text:second>",
           "<text -iv:missing>"
         }) {
       assertEquals(0, run("add bad " + input), input);
