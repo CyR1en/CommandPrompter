@@ -9,6 +9,10 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -365,6 +369,7 @@ public class SnakeYamlDocument implements YamlDocument {
         writer.write(output.toString());
         writer.flush();
       }
+      copyPosixAccess(target, temporary);
 
       try {
         Files.move(
@@ -413,6 +418,40 @@ public class SnakeYamlDocument implements YamlDocument {
               + Files.readSymbolicLink(target)
               + "); refusing to replace the link",
           e);
+    }
+  }
+
+  /**
+   * Gives the replacement file the group and permissions of the file it replaces, so an atomic
+   * save does not revoke access an admin set up. Group bits are only copied when the group could
+   * be kept, so no other group gains access. Best effort: unsupported file systems are skipped.
+   */
+  private static void copyPosixAccess(Path existing, Path replacement) {
+    final PosixFileAttributes original;
+    try {
+      original = Files.readAttributes(existing, PosixFileAttributes.class);
+    } catch (IOException | UnsupportedOperationException e) {
+      return;
+    }
+    var view = Files.getFileAttributeView(replacement, PosixFileAttributeView.class);
+    if (view == null) return;
+    try {
+      view.setGroup(original.group());
+    } catch (IOException | UnsupportedOperationException ignored) {
+      // Not a member of the original group; the group bits are dropped below.
+    }
+    try {
+      var permissions = new HashSet<>(original.permissions());
+      if (!original.group().equals(view.readAttributes().group())) {
+        permissions.removeAll(
+            Set.of(
+                PosixFilePermission.GROUP_READ,
+                PosixFilePermission.GROUP_WRITE,
+                PosixFilePermission.GROUP_EXECUTE));
+      }
+      view.setPermissions(permissions);
+    } catch (IOException | UnsupportedOperationException ignored) {
+      // Keep the temporary file's owner-only permissions.
     }
   }
 

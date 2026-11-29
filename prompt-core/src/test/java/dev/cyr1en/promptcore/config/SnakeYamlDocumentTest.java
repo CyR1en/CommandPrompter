@@ -203,7 +203,23 @@ class SnakeYamlDocumentTest {
     assertEquals(java.util.Set.of("config.yml"), fileNames());
   }
 
-  private java.util.Set<String> fileNames() throws java.io.IOException {
+@Test
+  void saveKeepsTheExistingPosixPermissions() throws Exception {
+    Path file = Files.writeString(tempDir.resolve("config.yml"), "Prompt-Timeout: 45\n");
+    org.junit.jupiter.api.Assumptions.assumeTrue(
+        file.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    var permissions = java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--");
+    Files.setPosixFilePermissions(file, permissions);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    document.set("Debug-Mode", false, new String[0]);
+    document.save(null);
+
+    assertEquals(permissions, Files.getPosixFilePermissions(file));
+    assertFalse(new SnakeYamlDocument(file.toFile()).getBoolean("Debug-Mode"));
+  }
+
+    private java.util.Set<String> fileNames() throws java.io.IOException {
     try (var files = Files.list(tempDir)) {
       return files
           .map(path -> path.getFileName().toString())
