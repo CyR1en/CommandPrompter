@@ -778,6 +778,39 @@ class CommandLineParserTest {
   }
 
   @Test
+  void literalAndInPromptTextDoesNotStartACompoundTag() {
+    var chat = parser.parse("/warn <Player?> <Reason, e.g. griefing && spam>").promptTags();
+    assertFalse(chat.get(1).isCompound());
+    assertEquals("Reason, e.g. griefing && spam", chat.get(1).displayText());
+
+    var anvil = parser.parse("/nick <a:Rock && roll?>").promptTags().getFirst();
+    assertFalse(anvil.isCompound());
+    assertEquals("a", anvil.key());
+    assertEquals("Rock && roll?", anvil.displayText());
+
+    var confirm =
+        parser.parse("/ban Tom <c:Ban Tom && his alts? | Yes | No -value>").promptTags().getFirst();
+    assertFalse(confirm.isCompound());
+    var syntax = ConfirmationGrammar.parse(confirm);
+    assertEquals("Ban Tom && his alts?", syntax.promptText());
+    assertEquals("Yes", syntax.confirmLabel());
+    assertTrue(syntax.valueMode());
+  }
+
+  @Test
+  void literalAndInsideACompoundRowStaysInThatRow() {
+    var rows =
+        parser
+            .parse("/say <d:text:Rock && roll && d:num[0,9]:Count>")
+            .promptTags()
+            .getFirst()
+            .subTags();
+    assertEquals(2, rows.size());
+    assertEquals("Rock && roll", rows.getFirst().displayText());
+    assertEquals("num[0,9]", rows.get(1).filter());
+  }
+
+  @Test
   void flagsDoNotMatchDisplayTextSubstrings() {
     var result = parser.parse("/say <a:cost-int cost-str cost-ds cost-iv:required>");
     var tag = result.promptTags().get(0);

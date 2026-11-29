@@ -691,7 +691,7 @@ public class CommandLineParser {
 
   /**
    * Whether {@code content} contains a top-level {@code &&} delimiter (bracket, paren, quote, and
-   * flag depth aware).
+   * flag depth aware) that is followed by a row, so {@code <a:Rock && roll?>} stays one prompt.
    *
    * <p>A literal {@code &&} inside a filter's constraint block (e.g. <code>num[0,24,&&step]</code>
    * ), inside parentheses/quotes, or inside a {@code -breakIf:} condition is ignored.
@@ -721,7 +721,7 @@ public class CommandLineParser {
             i = findBreakIfExpressionEnd(content, i + 9, config.escape()) - 1;
             continue;
           }
-          if (c == '&' && content.charAt(i + 1) == '&') {
+          if (c == '&' && content.charAt(i + 1) == '&' && isRowSeparator(content, i, false)) {
             return true;
           }
         }
@@ -757,15 +757,36 @@ public class CommandLineParser {
             continue;
           }
           if (c == '&' && s.charAt(i + 1) == '&') {
-            parts.add(s.substring(start, i));
+            if (isRowSeparator(s, i, true)) {
+              parts.add(s.substring(start, i));
+              start = i + 2;
+            }
             i++;
-            start = i + 1;
           }
         }
       }
     }
     parts.add(s.substring(start));
     return parts;
+  }
+
+  /**
+   * Whether the {@code &&} at {@code i} separates compound rows rather than being literal prompt
+   * text: what follows it (skipping whitespace and further {@code &&}) must start a row or a flag,
+   * per {@link #isValidFollowingSubTag}. A separator at the very end only counts when {@code
+   * trailingCounts} is set, which the splitter uses after block flags have been stripped.
+   */
+  private static boolean isRowSeparator(String s, int i, boolean trailingCounts) {
+    int k = i + 2;
+    while (true) {
+      while (k < s.length() && Character.isWhitespace(s.charAt(k))) {
+        k++;
+      }
+      if (!s.startsWith("&&", k)) break;
+      k += 2;
+    }
+    if (k >= s.length()) return trailingCounts;
+    return isValidFollowingSubTag(s, k);
   }
 
   /**
@@ -869,13 +890,17 @@ public class CommandLineParser {
     }
 
     // Case 2: Sub-tag starts with a prompt key followed by a colon (e.g. d:text:..., dialog:...,
-    // custom:...)
+    // custom:..., or a padded d :body:...)
     if (Character.isLetter(s.charAt(k))) {
       int idStart = k;
       while (k < s.length() && (Character.isLetterOrDigit(s.charAt(k)) || s.charAt(k) == '_')) {
         k++;
       }
-      if (k > idStart && k < s.length() && s.charAt(k) == ':') {
+      int idEnd = k;
+      while (k < s.length() && (s.charAt(k) == ' ' || s.charAt(k) == '\t')) {
+        k++;
+      }
+      if (idEnd > idStart && k < s.length() && s.charAt(k) == ':') {
         return true;
       }
     }
