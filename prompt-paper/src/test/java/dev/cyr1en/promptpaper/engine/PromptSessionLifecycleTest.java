@@ -132,11 +132,15 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertEquals(PromptSession.SessionState.CANCELLED, cancelled.state());
   }
 
+  /**
+   * Teardown closes the screen before it runs the on-cancel actions (so an action may open a new
+   * menu), but it unlinks the screen first: a cancel result that close() fires synchronously, as an
+   * inventory close event would, is discarded as stale instead of cancelling the session twice.
+   */
   @Test
-  void cancelBeforeCloseGuaranteesCloseListenerSeesTerminalState() throws Exception {
+  void resultFiredByTeardownCloseIsDiscardedAndCancelRunsOnce() {
     var player = createPlayer("CloseGuardUser");
     var programmaticCloseInvoked = new AtomicBoolean(false);
-    var sessionStateDuringClose = new AtomicReference<PromptSession.SessionState>();
     var hasActiveScreenDuringClose = new AtomicBoolean(true);
     var cancelPcmCount = new AtomicInteger(0);
 
@@ -167,9 +171,6 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
           public void close() {
             programmaticCloseInvoked.set(true);
             open = false;
-            // Capture state during screen.close()
-            var currentSession = engine.getSession(player);
-            sessionStateDuringClose.set(currentSession.map(PromptSession::state).orElse(null));
             hasActiveScreenDuringClose.set(screenManager.hasActiveScreen(player));
 
             // Simulates an inventory close event firing synchronously during programmatic close
@@ -188,25 +189,19 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
             this.callback = callback;
           }
         };
+    screenManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> customScreen);
 
-    engine.intercept(player, "/cmd <test> <!!oncancel cancelled>");
+    screenManager.startSession(player, "/cmd <test> <!!oncancel cancelled>");
     assertTrue(engine.hasActiveSession(player));
-
-    // Inject custom screen
-    var field = ScreenManager.class.getDeclaredField("activeScreens");
-    field.setAccessible(true);
-    ((Map<UUID, InputScreen>) field.get(screenManager)).put(player.getUniqueId(), customScreen);
 
     // Teardown
     screenManager.cancelAll(player, false);
 
     assertTrue(programmaticCloseInvoked.get(), "screen.close() must be invoked");
-    assertNull(
-        sessionStateDuringClose.get(),
-        "Session must already be removed/inactive during screen.close()");
     assertFalse(
         hasActiveScreenDuringClose.get(),
         "activeScreens must already be cleared during screen.close()");
+    assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmCount.get(), "Cancel PCM must execute exactly once");
   }
 
