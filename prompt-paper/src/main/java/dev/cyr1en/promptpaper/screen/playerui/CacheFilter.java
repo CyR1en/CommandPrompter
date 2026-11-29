@@ -84,7 +84,13 @@ public abstract class CacheFilter {
 
     public CacheFilter reConstruct(String s) {
       var m = getRegexKey().matcher(s);
-      return new RadialFilter(m.find() ? Integer.parseInt(m.group(1)) : 0);
+      if (!m.find()) return new RadialFilter(0);
+      try {
+        return new RadialFilter(Integer.parseInt(m.group(1)));
+      } catch (NumberFormatException e) {
+        // Only digits match, so this is a radius beyond int range: no effective limit.
+        return new RadialFilter(Integer.MAX_VALUE);
+      }
     }
 
     @Override

@@ -444,6 +444,19 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
+  void outOfRangeRadiusMeansNoLimitInsteadOfThrowing() {
+    var cache = registeredHeadCache();
+    var viewer = createPlayer("Viewer");
+    var far = createPlayer("Far");
+    far.teleport(viewer.getLocation().add(1_000_000, 0, 0));
+
+    var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
+
+    assertFilterClasses(filters, CacheFilter.RadialFilter.class);
+    assertTrue(filters.get(0).filter(viewer).contains(far));
+  }
+
+  @Test
   void extractFiltersReconstructsParameters() {
     var hookContainer = mock(HookContainer.class);
     when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
