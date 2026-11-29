@@ -197,8 +197,10 @@ public record MathTransformer(String rawExpression, List<MathOperation> operatio
     }
 
     List<TransformNotice> notices = new ArrayList<>();
+    boolean endsWithSubstitutedZero = false;
 
     for (MathOperation op : operations) {
+      endsWithSubstitutedZero = false;
       switch (op.operator()) {
         case ADD -> {
           current = current.add(op.operand());
@@ -239,8 +241,11 @@ public record MathTransformer(String rawExpression, List<MathOperation> operatio
               return SingleTransformResult.failure(
                   TransformErrorCode.DIVISION_BY_ZERO, "Division by zero in strict mode");
             } else {
+              // Substitute exact 0 for this division and keep evaluating left to right.
               notices.add(TransformNotice.DIVISION_BY_ZERO_SUBSTITUTED);
-              return SingleTransformResult.success("0", notices);
+              current = BigDecimal.ZERO;
+              endsWithSubstitutedZero = true;
+              continue;
             }
           }
           current = current.divide(op.operand(), TransformLimits.MATH_SCALE, RoundingMode.HALF_UP);
@@ -253,6 +258,9 @@ public record MathTransformer(String rawExpression, List<MathOperation> operatio
       }
     }
 
+    if (endsWithSubstitutedZero) {
+      return SingleTransformResult.success("0", notices);
+    }
     String formatted = formatMathResult(current);
     return SingleTransformResult.success(formatted, notices);
   }
