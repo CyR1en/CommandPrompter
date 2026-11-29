@@ -417,4 +417,21 @@ class SignPromptScreenTest extends MockBukkitTest {
     assertNotNull(resultRef.get());
     assertEquals("custom1 custom2", resultRef.get().answer());
   }
+
+  @Test
+  void presetDefaultLinesWithALabelledPromptTextReadTheTypedLine() {
+    var player = createPlayer();
+    var preset =
+        new dev.cyr1en.promptpaper.preset.SignPrompt(
+            "sign", "pin_prompt", "PIN:", List.of("^^^^^^^", "Enter PIN", "=======", ""), true);
+    var screen = new SignPromptScreen(plugin, player, preset, emptyProviders);
+    var resultRef = new AtomicReference<ScreenResult>();
+    screen.onResult(resultRef::set);
+    screen.open();
+
+    screen.handleResult(ScreenResult.answer("^^^^^^^\nEnter PIN\n=======\n1234"));
+
+    assertFalse(resultRef.get().cancelled());
+    assertEquals("1234", resultRef.get().answer());
+  }
 }

@@ -41,11 +41,16 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
   public void open() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
     var parts = displayText.split("\\{br\\}");
-    this.multiArg = Arrays.stream(parts).anyMatch(p -> p.matches("[\\S]+:"));
+    var usesDefaultLines =
+        !signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty();
+    // A preset's default lines replace the prompt parts on the sign, so their labels are not shown
+    // and the result must not be read as labelled fields.
+    this.multiArg =
+        !usesDefaultLines && Arrays.stream(parts).anyMatch(p -> p.matches("[\\S]+:"));
     var config = buildConfig(promptConfig);
 
     String[] arranged;
-    if (!signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty()) {
+    if (usesDefaultLines) {
       arranged = new String[4];
       Arrays.fill(arranged, "");
       for (int i = 0; i < Math.min(4, signPrompt.defaultLines().size()); i++) {
