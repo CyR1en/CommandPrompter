@@ -138,6 +138,41 @@ class TrustedPresetActionTest {
   }
 
   @Test
+  void inputPlaceholdersAcceptedAndRenderedOneBased() {
+    TrustedPresetAction action =
+        TrustedPresetAction.of("broadcast {player} paid {input:1} {input:2:upper}", ExecuteAs.CONSOLE);
+
+    var rendered =
+        action.command().render(java.util.Map.of("player", "Steve", "0", "750", "1", "bob"));
+
+    assertTrue(rendered.isSuccess(), String.valueOf(rendered.error()));
+    assertEquals("broadcast Steve paid 750 BOB", rendered.renderedText());
+    assertEquals("broadcast {player} paid {input:1} {input:2:upper}", action.command().source());
+  }
+
+  @Test
+  void conditionalBranchAcceptsInputPlaceholder() {
+    String json =
+        """
+        {
+          "id": "paid",
+          "condition": "%vault_eco_balance% > 0",
+          "execution_policy": "on_complete",
+          "if_true": {"command": "broadcast {player} paid {input:1}", "execute_as": "console"}
+        }
+        """;
+    var definition = gson.fromJson(json, ConditionalPostCommandDefinition.class);
+    assertEquals(
+        "broadcast {player} paid {input:1}", definition.ifTrueAction().command().source());
+  }
+
+  @Test
+  void invalidTransformerStillRejectedAtLoad() {
+    assertThrows(
+        RuntimeException.class, () -> TrustedPresetAction.of("say {0:mth(*2)}", ExecuteAs.CONSOLE));
+  }
+
+  @Test
   void jsonDeserializeMissingRequiredFieldsThrows() {
     String noCmd = "{\"execute_as\": \"console\"}";
     assertThrows(
