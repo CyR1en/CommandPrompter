@@ -234,7 +234,8 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     screenManager.startSession(player, "/say cmd <p1> <!!:15lifecyclelog OnDisableCancel>");
     assertTrue(engine.hasActiveSession(player));
 
-    // Invoke plugin disable
+    // Invoke plugin disable; Paper clears isEnabled before calling onDisable
+    org.mockito.Mockito.when(plugin.isEnabled()).thenReturn(false);
     plugin.onDisable();
 
     assertFalse(engine.hasActiveSession(player));

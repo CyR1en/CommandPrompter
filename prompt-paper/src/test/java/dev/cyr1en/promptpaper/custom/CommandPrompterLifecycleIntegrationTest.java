@@ -356,6 +356,8 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
 
       stub.markTeardownStarted();
 
+      // Paper clears isEnabled before calling onDisable.
+      when(plugin.isEnabled()).thenReturn(false);
       plugin.onDisable();
       getExecutor(player).runAll();
 

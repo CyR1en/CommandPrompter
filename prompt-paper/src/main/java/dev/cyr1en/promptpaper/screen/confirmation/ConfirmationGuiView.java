@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
 import dev.cyr1en.promptcore.CancelReason;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.Objects;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
@@ -174,30 +175,36 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     open = false;
     closeScheduled = true;
 
-    var task =
-        player
-            .getScheduler()
-            .runDelayed(
-                plugin,
-                scheduled -> {
-                  Consumer<ConfirmationOutcome> cb;
-                  synchronized (this) {
-                    try {
-                      if (isMatchingInventory(player.getOpenInventory(), null, player)) {
-                        player.closeInventory();
-                      }
-                      cb = callback;
-                    } finally {
-                      clearPendingClose();
-                    }
-                  }
-                  if (cb != null && outcome != null) cb.accept(outcome);
-                },
-                this::clearPendingClose,
-                1L);
+    ScheduledTask task;
+    try {
+      task =
+          player
+              .getScheduler()
+              .runDelayed(plugin, scheduled -> finishNow(outcome), this::clearPendingClose, 1L);
+    } catch (Throwable refused) {
+      // A disabled plugin cannot schedule (plugin disable tears screens down this way). Close now:
+      // once Bukkit unregisters this view's listener nothing guards the inventory any more.
+      finishNow(outcome);
+      return;
+    }
     if (task == null) {
       clearPendingClose();
     }
+  }
+
+  private void finishNow(ConfirmationOutcome outcome) {
+    Consumer<ConfirmationOutcome> cb;
+    synchronized (this) {
+      try {
+        if (isMatchingInventory(player.getOpenInventory(), null, player)) {
+          player.closeInventory();
+        }
+        cb = callback;
+      } finally {
+        clearPendingClose();
+      }
+    }
+    if (cb != null && outcome != null) cb.accept(outcome);
   }
 
   private synchronized void clearPendingClose() {

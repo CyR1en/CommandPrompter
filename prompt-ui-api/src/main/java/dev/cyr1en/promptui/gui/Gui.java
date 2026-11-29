@@ -372,6 +372,23 @@ public abstract class Gui {
     }
   }
 
+  /**
+   * Closes every open GUI and forgets the event listener. The owning plugin calls this from {@code
+   * onDisable}: Bukkit unregisters the listener right after that, and a GUI still open without it
+   * no longer cancels clicks. A GUI built afterwards registers a fresh listener.
+   */
+  @SuppressWarnings("PMD.AssignmentToNonFinalStatic")
+  public static void closeAllGuis() {
+    GuiListener current;
+    synchronized (LISTENER_LOCK) {
+      current = listener;
+      listener = null;
+    }
+    if (current != null) {
+      current.closeAll();
+    }
+  }
+
   /** Clears the global registry and active set after viewer restoration. */
   public static void clearRegistry() {
     GUI_INVENTORIES.clear();

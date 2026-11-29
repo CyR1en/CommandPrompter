@@ -2,6 +2,8 @@ package dev.cyr1en.promptui.gui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -274,6 +276,24 @@ class GuiLifecycleTest {
 
     assertEquals(!cancelled, gui.isViewer(player));
     assertEquals(!cancelled, Gui.getActiveGuis().contains(gui));
+  }
+
+  @Test
+  void closeAllGuisClosesOpenGuisAndDropsTheListener() throws Exception {
+    // The plugin calls this from onDisable; Bukkit unregisters the listener right afterwards.
+    var gui = openAnvil();
+    var field = Gui.class.getDeclaredField("listener");
+    field.setAccessible(true);
+    assertNotNull(field.get(null));
+
+    Gui.closeAllGuis();
+
+    verify(player).closeInventory();
+    assertFalse(gui.isViewer(player));
+    assertNull(Gui.getGui(gui.getInventory()));
+    assertNull(field.get(null));
+    anvil();
+    assertNotNull(field.get(null), "a GUI built afterwards registers a fresh listener");
   }
 
   private AnvilGui openAnvil() {

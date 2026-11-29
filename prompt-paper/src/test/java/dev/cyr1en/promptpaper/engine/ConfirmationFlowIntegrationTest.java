@@ -897,7 +897,8 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     assertEquals(1, rateLimiter.attemptCount(player1.getUniqueId()));
     assertEquals(1, rateLimiter.attemptCount(player2.getUniqueId()));
 
-    // Execute real plugin.onDisable()
+    // Execute real plugin.onDisable(); Paper clears isEnabled before calling it
+    when(plugin.isEnabled()).thenReturn(false);
     plugin.onDisable();
 
     assertEquals(0, nonceRegistry.size(), "onDisable must clear nonce registry");

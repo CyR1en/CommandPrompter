@@ -1717,24 +1717,18 @@ public class ScreenManager {
 
   /**
    * Tears down any remaining built-in active screens across online players during host shutdown.
+   *
+   * <p>Runs synchronously: by the time {@code onDisable} runs the plugin is already disabled, so
+   * the player schedulers refuse new tasks. Paper calls {@code onDisable} on the main thread, which
+   * owns every player, and the screens must be closed before Bukkit unregisters the listeners that
+   * guard their inventories.
    */
   public void teardownBuiltInScreens() {
     for (var player : Bukkit.getOnlinePlayers()) {
       var uuid = player.getUniqueId();
       if (hasActiveScreen(player)) {
         try {
-          var task =
-              player
-                  .getScheduler()
-                  .run(
-                      plugin,
-                      scheduledTask ->
-                          cancelAll(
-                              player,
-                              dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY,
-                              false),
-                      () -> discardState(uuid));
-          if (task == null) discardState(uuid);
+          cancelAll(player, dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY, false);
         } catch (Throwable t) {
           discardState(uuid);
         }
