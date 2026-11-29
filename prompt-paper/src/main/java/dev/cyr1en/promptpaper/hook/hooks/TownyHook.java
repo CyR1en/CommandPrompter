@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
 import com.palmergames.bukkit.towny.TownyAPI;
+import com.palmergames.bukkit.towny.object.Resident;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
 import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
@@ -8,7 +9,6 @@ import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
@@ -43,7 +43,7 @@ public class TownyHook extends BaseHook implements FilterHook {
       var town = TownyAPI.getInstance().getTown(relative);
       if (town == null) return List.of();
       return town.getResidents().stream()
-          .map(r -> Bukkit.getPlayer(r.getName()))
+          .map(Resident::getPlayer)
           .filter(Objects::nonNull)
           .distinct()
           .toList();
@@ -65,7 +65,7 @@ public class TownyHook extends BaseHook implements FilterHook {
       var nation = TownyAPI.getInstance().getNation(relative);
       if (nation == null) return List.of();
       return nation.getResidents().stream()
-          .map(r -> Bukkit.getPlayer(r.getName()))
+          .map(Resident::getPlayer)
           .filter(Objects::nonNull)
           .distinct()
           .toList();
