@@ -30,11 +30,8 @@ import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -48,15 +45,6 @@ public final class InlineTagMapper {
 
   /** Prefix used for transient ids assigned to inline prompts. */
   public static final String INLINE_ID_PREFIX = "inline-";
-
-  /**
-   * Flag-name prefixes the confirmation grammar acts on. Grammar flags match by prefix, so a
-   * misspelled {@code -modes:gui} is rejected exactly as it is on a {@code c:} tag.
-   */
-  private static final List<String> CONFIRMATION_FLAG_PREFIXES = List.of("mode", "value", "sound");
-
-  /** Flag-name prefixes the item grammar acts on. */
-  private static final List<String> ITEM_FLAG_PREFIXES = List.of("source", "out", "cat", "sound");
 
   private InlineTagMapper() {}
 
@@ -278,9 +266,7 @@ public final class InlineTagMapper {
 
   private static ConfirmationPrompt toConfirmationPrompt(
       PromptTag tag, String id, boolean sanitize) {
-    var grammarFlags = takeGrammarFlags(tag, CONFIRMATION_FLAG_PREFIXES);
-    var syntax = ConfirmationGrammar.parse(withFlags(tag.grammarSource(), grammarFlags));
-    tag = withoutFlags(tag, grammarFlags.keySet());
+    var syntax = ConfirmationGrammar.parse(tag.grammarSource());
     return new ConfirmationPrompt(
         "confirmation",
         id,
@@ -298,9 +284,7 @@ public final class InlineTagMapper {
   }
 
   private static ItemPrompt toItemPrompt(PromptTag tag, String id, boolean sanitize) {
-    var grammarFlags = takeGrammarFlags(tag, ITEM_FLAG_PREFIXES);
-    var syntax = ItemGrammar.parse(withFlags(tag.grammarSource(), grammarFlags));
-    tag = withoutFlags(tag, grammarFlags.keySet());
+    var syntax = ItemGrammar.parse(tag.grammarSource());
     return new ItemPrompt(
         "item",
         id,
@@ -313,62 +297,5 @@ public final class InlineTagMapper {
         resolveTitle(tag, syntax.promptText()),
         tag.timeout(),
         PromptBehavior.fromTag(tag));
-  }
-
-  /**
-   * Returns the trailing grammar flags the parser extracted as custom flags. The parser only knows
-   * the built-in keys, so on a {@code screen-mappings} alias such as {@code approve: CONFIRMATION}
-   * it moves {@code -value}, {@code -mode:gui} and the like out of {@link
-   * PromptTag#grammarSource()} into {@link PromptTag#flags()}. Built-in keys never carry them
-   * there.
-   */
-  private static Map<String, String> takeGrammarFlags(PromptTag tag, List<String> prefixes) {
-    var taken = new LinkedHashMap<String, String>();
-    for (var flag : tag.flags().entrySet()) {
-      if (prefixes.stream().anyMatch(flag.getKey()::startsWith)) {
-        taken.put(flag.getKey(), flag.getValue());
-      }
-    }
-    return taken;
-  }
-
-  /** Appends {@code flags} to the grammar source as the trailing tokens they were written as. */
-  private static String withFlags(String grammarSource, Map<String, String> flags) {
-    var source = new StringBuilder(grammarSource == null ? "" : grammarSource);
-    var entries = new ArrayList<>(flags.entrySet());
-    // The parser extracts trailing flags right to left; restore the written order.
-    Collections.reverse(entries);
-    for (var flag : entries) {
-      var name = flag.getKey();
-      var value = flag.getValue();
-      if (value.isEmpty() || value.chars().anyMatch(c -> c == '"' || Character.isWhitespace(c))) {
-        throw new IllegalArgumentException("Malformed -" + name + " flag: " + value);
-      }
-      source.append(" -").append(name);
-      // A bare flag is extracted with the value "true"; -value is the only bare grammar flag.
-      if (!(name.equals("value") && value.equals("true"))) source.append(':').append(value);
-    }
-    return source.toString();
-  }
-
-  private static PromptTag withoutFlags(PromptTag tag, Set<String> names) {
-    if (names.isEmpty()) return tag;
-    var flags = new LinkedHashMap<>(tag.flags());
-    flags.keySet().removeAll(names);
-    return new PromptTag(
-        tag.rawTag(),
-        tag.key(),
-        tag.filter(),
-        tag.displayText(),
-        tag.sanitize(),
-        tag.validatorAlias(),
-        tag.type(),
-        tag.subTags(),
-        tag.preset(),
-        tag.title(),
-        tag.timeout(),
-        flags,
-        tag.breakIf(),
-        tag.grammarSource());
   }
 }

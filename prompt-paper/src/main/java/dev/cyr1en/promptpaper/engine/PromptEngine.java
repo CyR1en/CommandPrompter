@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.engine;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.ParserConfig;
@@ -218,7 +219,20 @@ public class PromptEngine {
             && "<".equals(parserConfig.opening())
             && ">".equals(parserConfig.closing());
     var filter = useFilter ? new MiniMessageTagFilter() : null;
-    return new CommandLineParser(parserConfig, filter);
+    return new CommandLineParser(parserConfig, filter, this::resolveMappedPromptType);
+  }
+
+  /**
+   * The built-in prompt type a {@code screen-mappings} key aliases, so the parser reads an alias
+   * tag like the built-in key it maps to. The mappings are read when a tag is parsed, from the same
+   * published configuration the screen is later resolved from, so they follow a reload.
+   */
+  private Optional<BuiltInPromptType> resolveMappedPromptType(String key) {
+    if (plugin == null || plugin.getConfigLoader() == null) return Optional.empty();
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var mappings = promptConfig != null ? promptConfig.getScreenMappings() : null;
+    var type = mappings != null ? mappings.get(key) : null;
+    return type != null ? Optional.of(BuiltInPromptType.valueOf(type.name())) : Optional.empty();
   }
 
   /** Publishes a parser returned by {@link #prepareParser(CommandPrompterConfig)}. */

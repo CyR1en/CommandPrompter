@@ -2,6 +2,8 @@ package dev.cyr1en.promptpaper.factory;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
+import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -11,18 +13,24 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class InlinePresetConversionTest {
+  private static final Map<String, ScreenType> MAPPINGS =
+      Map.of("ask", ScreenType.CHAT, "approve", ScreenType.CONFIRMATION, "pick", ScreenType.ITEM);
+
+  /** Parses as the engine does, with the screen-mapping aliases resolved to their built-in type. */
+  private static final CommandLineParser PARSER =
+      new CommandLineParser(
+          ParserConfig.ANGLE_BRACKETS,
+          null,
+          key ->
+              java.util.Optional.ofNullable(MAPPINGS.get(key))
+                  .map(type -> BuiltInPromptType.valueOf(type.name())));
+
   private PromptDefinition convert(String source) {
-    var tag = new CommandLineParser().parse(source).promptTags().getFirst();
+    var tag = PARSER.parse(source).promptTags().getFirst();
     var definition =
         InlineTagMapper.toPromptDefinition(
             tag,
-            Map.of(
-                "ask",
-                ScreenType.CHAT,
-                "approve",
-                ScreenType.CONFIRMATION,
-                "pick",
-                ScreenType.ITEM),
+            MAPPINGS,
             "saved",
             DialogConfig.legacy("Configured title", "Confirm", "Yes", "Cancel", "No"));
     var gson = PresetGson.presetGson();
@@ -103,11 +111,11 @@ class InlinePresetConversionTest {
   }
 
   @Test
-  void aliasKeepsUnrelatedCustomFlagsAndRejectsMalformedGrammarFlags() {
+  void aliasReadsUnrelatedFlagsLikeTheBuiltInKeyAndRejectsMalformedGrammarFlags() {
     var confirmation =
         assertInstanceOf(ConfirmationPrompt.class, convert("<approve:Proceed? -glow -value>"));
     assertTrue(confirmation.valueMode());
-    assertEquals(Map.of("glow", "true"), confirmation.behavior().flags());
+    assertEquals(convert("<c:Proceed? -glow -value>"), confirmation);
     assertThrows(
         IllegalArgumentException.class, () -> convert("<approve:Proceed? -mode:sideways>"));
     assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -source:\"a b\">"));
@@ -189,8 +197,8 @@ class InlinePresetConversionTest {
     assertEquals("whole", behavior.validatorAlias());
     assertEquals(PromptTag.AnswerType.INTEGER, behavior.answerType());
     assertEquals(30, behavior.timeout());
-    var mapped = convert("<ask:Hello -theme:dark>");
-    assertEquals("dark", mapped.behavior().flags().get("theme"));
+    // A screen-mappings alias reads its flags exactly as the built-in key does.
+    assertEquals(convert("<Hello -theme:dark>"), convert("<ask:Hello -theme:dark>"));
     assertEquals("{0} == 5", behavior.breakIf());
   }
 }
