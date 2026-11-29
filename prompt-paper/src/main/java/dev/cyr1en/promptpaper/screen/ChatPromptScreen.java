@@ -81,6 +81,8 @@ public class ChatPromptScreen implements InputScreen {
               : ComponentUtil.mini(linePrefix + line).append(lineCancel);
       player.sendMessage(lineComponent);
     }
+    // Pick up a plugin that started listening on the legacy chat events since the last prompt.
+    plugin.refreshLegacyChatHandler();
     open = true;
   }
 

@@ -45,6 +45,12 @@ class ChatPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void openRechecksTheLegacyChatHandler() {
+    screen.open();
+    org.mockito.Mockito.verify(plugin).refreshLegacyChatHandler();
+  }
+
+  @Test
   void closeSetsOpenToFalse() {
     screen.open();
     screen.close();
