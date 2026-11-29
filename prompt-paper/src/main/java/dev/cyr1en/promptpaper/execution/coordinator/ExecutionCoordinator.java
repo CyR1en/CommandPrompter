@@ -55,7 +55,8 @@ import org.bukkit.entity.Player;
  *   <li>Upon gate approval, transitions to {@link ExecutionStage#PRIMARY_DISPATCH}, claims primary
  *       execution, and dispatches primary command.
  *   <li>Upon gate denial/timeout/disconnect, aborts primary command, dispatches optional immediate
- *       on-deny action, and runs lifecycle CANCEL post-actions.
+ *       on-deny action, and runs lifecycle CANCEL post-actions. A gate error also runs the CANCEL
+ *       post-actions, without the on-deny action, and ends in {@link ExecutionStage#ERROR}.
  *   <li>Runs post-actions sequentially via {@link PostActionRunner} in {@link
  *       ExecutionStage#POST_ACTIONS}, remaining active until runner completion before transitioning
  *       to terminal {@link ExecutionStage#COMPLETED} (or {@link ExecutionStage#ERROR} / {@link
@@ -591,13 +592,13 @@ public class ExecutionCoordinator {
 
     switch (result.status()) {
       case ERROR -> {
-        instance.tryTransitionTo(ExecutionStage.ERROR);
-        registry.removeIfExact(initiatorUuid, executionId);
         reportCommandFailure(
             player,
             executionId,
             initiatorUuid,
             result.detail() != null ? result.detail() : "gate evaluation error");
+        // The approver never decided, so no on-deny action; the plan still did not go through.
+        runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.ERROR);
         return;
       }
       case APPROVED -> {
@@ -644,10 +645,12 @@ public class ExecutionCoordinator {
                       + "]: "
                       + sanitizeDetail(t.getMessage()));
         }
-        runGateCancellationPostActions(player, instance, initiatorExecutor);
+        runGateCancellationPostActions(
+            player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       }
     } else {
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(
+          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -712,7 +715,8 @@ public class ExecutionCoordinator {
                             ? renderResult.error().message()
                             : "render error"));
       }
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(
+          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
       return;
     }
 
@@ -777,7 +781,8 @@ public class ExecutionCoordinator {
                     + "]: "
                     + sanitizeDetail(t.getMessage()));
       }
-      runGateCancellationPostActions(player, instance, initiatorExecutor);
+      runGateCancellationPostActions(
+          player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
     }
   }
 
@@ -837,15 +842,19 @@ public class ExecutionCoordinator {
       }
     }
 
-    runGateCancellationPostActions(player, instance, initiatorExecutor);
+    runGateCancellationPostActions(
+        player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
   private void runGateCancellationPostActions(
-      Player player, ExecutionPlanInstance instance, PlayerExecutor initiatorExecutor) {
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      ExecutionStage terminalStage) {
     UUID initiatorUuid = instance.getInitiatorUuid();
     ExecutionId executionId = instance.getExecutionId();
     if (!instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
-      instance.tryTransitionTo(ExecutionStage.CANCELLED);
+      instance.tryTransitionTo(terminalStage);
       registry.removeIfExact(initiatorUuid, executionId);
       return;
     }
@@ -856,11 +865,11 @@ public class ExecutionCoordinator {
         initiatorExecutor,
         ExecutionPolicy.ON_CANCEL,
         () -> {
-          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          instance.tryTransitionTo(terminalStage);
           registry.removeIfExact(initiatorUuid, executionId);
         },
         error -> {
-          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          instance.tryTransitionTo(terminalStage);
           registry.removeIfExact(initiatorUuid, executionId);
         });
   }

@@ -1027,6 +1027,70 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  void gateErrorRunsCancelPostActionsAndEndsInError() {
+    var player = createPlayer("TestGateErrorCancelPcm");
+    var dispatchedActions = new ArrayList<String>();
+    var primaryCommands = new ArrayList<String>();
+
+    ImmediateActionDispatcher recordingDispatcher =
+        (request, callback) -> {
+          dispatchedActions.add(request.command());
+          callback.onComplete(DispatchOutcome.success());
+        };
+
+    PreDispatchGateHandler erroringGateHandler =
+        (p, instance, spec, gateIndex, callback) ->
+            callback.onResult(PreDispatchGateResult.error("Target approver is offline"));
+
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> {
+              primaryCommands.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            recordingDispatcher,
+            erroringGateHandler,
+            p -> (task, retired) -> task.run());
+
+    var onCancelPcm =
+        new PostCommandMeta(
+            "say cancel-ran", new int[0], 0, true, DispatchTarget.PASSTHROUGH, false);
+    var onCompletePcm =
+        new PostCommandMeta(
+            "say complete-ran", new int[0], 0, false, DispatchTarget.PASSTHROUGH, false);
+    var planDef =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("primary"),
+            List.of(new PreDispatchGateSpec.Approval("gate_1")),
+            List.of());
+    var sessionResult =
+        new SessionResult("primary", List.of(), List.of(), List.of(onCancelPcm, onCompletePcm));
+    var completion =
+        InputCompletion.of(
+            player.getUniqueId(),
+            1L,
+            1L,
+            sessionResult,
+            planDef,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player(),
+            List.of(onCancelPcm, onCompletePcm));
+
+    var instanceOpt = customCoordinator.coordinate(player, completion, sessionResult);
+    assertTrue(instanceOpt.isPresent());
+    var instance = instanceOpt.get();
+
+    assertEquals(ExecutionStage.ERROR, instance.getStage());
+    assertTrue(instance.isCleanedUp());
+    assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+    assertTrue(primaryCommands.isEmpty());
+    assertEquals(List.of("say cancel-ran"), dispatchedActions);
+  }
+
+  @Test
   void duplicateGateResultCannotRestartNextGateOrRunStaleDenialAction() {
     var player = createPlayer("GateReplay");
     var callbacks = new ArrayList<PreDispatchGateCallback>();
