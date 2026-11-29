@@ -285,7 +285,21 @@ public record ParsedCommand(
       command.append(unescape(rawTemplate.substring(cursor), parsed.parserConfig()));
     }
 
-    var trimmed = command.toString().trim();
+    return partialCommandText(command.toString(), stoppedAtUnanswered);
+  }
+
+  /**
+   * Ends the partial command in a space. When it stops at an unanswered prompt glued to text
+   * ({@code minecraft:<d:tab>}), the prompt completes the argument that text begins, so the text is
+   * left as the last, unfinished token instead.
+   */
+  private static String partialCommandText(String assembled, boolean stoppedAtPrompt) {
+    var trimmed = assembled.trim();
+    boolean gluedToText =
+        stoppedAtPrompt
+            && !trimmed.isEmpty()
+            && !Character.isWhitespace(assembled.charAt(assembled.length() - 1));
+    if (gluedToText) return trimmed;
     return trimmed.endsWith(" ") ? trimmed : trimmed + " ";
   }
 
@@ -345,8 +359,7 @@ public record ParsedCommand(
       command.append(unescape(template.substring(cursor), parsed.parserConfig()));
     }
     // Do not use a wildcard PCM expression here: only spans from the parser are authoritative.
-    var trimmed = command.toString().trim();
-    return trimmed.endsWith(" ") ? trimmed : trimmed + " ";
+    return partialCommandText(command.toString(), stoppedEarly);
   }
 
   private static void rejectAmbiguousLegacyTags(

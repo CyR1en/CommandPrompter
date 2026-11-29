@@ -296,6 +296,20 @@ class ParsedCommandTest {
   }
 
   @Test
+  void partialCommandLeavesTextGluedToTheUnansweredPromptAsTheLastToken() {
+    // The prompt completes the argument that "minecraft:" begins, not the next one.
+    var glued = parser.parse("give @p minecraft:<d:tab> 1");
+    assertEquals(
+        "give @p minecraft:", ParsedCommand.buildPartialCommand(glued, List.of(), List.of()));
+    var separate = parser.parse("give @p <d:tab> 1");
+    assertEquals("give @p ", ParsedCommand.buildPartialCommand(separate, List.of(), List.of()));
+    var afterAnswer = parser.parse("give <a:Who> minecraft:<d:tab>");
+    assertEquals(
+        "give Steve minecraft:",
+        ParsedCommand.buildPartialCommand(afterAnswer, List.of("Steve"), List.of(1)));
+  }
+
+  @Test
   void arityAwareAssemblyRejectsNegativeCount() {
     var parsed = parser.parse("/cmd <@p>");
     assertThrows(
