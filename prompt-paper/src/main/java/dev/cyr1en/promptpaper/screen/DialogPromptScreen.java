@@ -677,40 +677,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    * NumberRangeDialogInput} builder doesn't reject it.
    */
   private DialogConstraints constraintsForNumberRow(DialogRow row) {
-    var cs = row.constraintsAsStrings();
-    var dNum = dialogConfig.number();
-    float min = dNum.min();
-    float max = dNum.max();
-    float step = dNum.step();
-    float initial = dNum.effectiveInitial();
-    var rangeOverridden = false;
-    var perTagInitialSupplied = false;
-    try {
-      if (cs.size() >= 1 && !cs.get(0).isBlank()) {
-        min = Float.parseFloat(cs.get(0).trim());
-        rangeOverridden = true;
-      }
-      if (cs.size() >= 2 && !cs.get(1).isBlank()) {
-        max = Float.parseFloat(cs.get(1).trim());
-        rangeOverridden = true;
-      }
-      if (cs.size() >= 3 && !cs.get(2).isBlank()) {
-        step = Float.parseFloat(cs.get(2).trim());
-      }
-      if (cs.size() >= 4 && !cs.get(3).isBlank()) {
-        initial = Float.parseFloat(cs.get(3).trim());
-        perTagInitialSupplied = true;
-      }
-    } catch (NumberFormatException ignored) {
-    }
-    if (min >= max) max = min + 1f;
-    if (step <= 0f) step = 1f;
-    if (rangeOverridden && !perTagInitialSupplied) {
-      initial = (min + max) / 2.0f;
-    }
-    initial = Math.max(min, Math.min(max, initial));
-    return new DialogConstraints(
-        DialogInputKind.NUMBER, "", 0, false, 0, 200, List.of(), min, max, step, initial, null);
+    return DialogConstraints.number(row.constraintsAsStrings(), "", dialogConfig);
   }
 
   /**
