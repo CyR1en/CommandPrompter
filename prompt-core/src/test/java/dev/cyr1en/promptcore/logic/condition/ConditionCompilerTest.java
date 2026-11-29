@@ -263,6 +263,46 @@ class ConditionCompilerTest {
     }
 
     @Test
+    @DisplayName("Redundant grouping up to the parse nesting limit compiles")
+    void testRedundantGroupingWithinNestingLimit() {
+      int n = ConditionCompiler.MAX_PARSE_NESTING;
+      String source = "(".repeat(n) + "{0} == 0" + ")".repeat(n);
+      assertEquals(1, Condition.compile(source).depth());
+    }
+
+    @Test
+    @DisplayName("Deep grouping fails with a typed error before exhausting a small stack")
+    void testDeepGroupingRejectedWithoutStackOverflow() throws Exception {
+      String source = "(".repeat(1020) + "1==1";
+      assertEquals(ConditionCompiler.MAX_SOURCE_LENGTH, source.length());
+      String closed =
+          "(".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1)
+              + "{0} == 0"
+              + ")".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1);
+
+      var failures = new java.util.ArrayList<Throwable>();
+      Runnable compileBoth =
+          () -> {
+            for (String s : List.of(source, closed)) {
+              try {
+                Condition.compile(s);
+                failures.add(new AssertionError("compiled: " + s));
+              } catch (Throwable t) {
+                failures.add(t);
+              }
+            }
+          };
+      Thread thread = new Thread(null, compileBoth, "small-stack", 128 * 1024);
+      thread.start();
+      thread.join();
+
+      assertEquals(2, failures.size());
+      for (Throwable t : failures) {
+        assertInstanceOf(ConditionDepthException.class, t);
+      }
+    }
+
+    @Test
     @DisplayName("Node count <= 128 compiles successfully")
     void testNodeCountWithinLimit() {
       // 64 comparisons: 64 leaves + 63 binary nodes = 127 nodes (depth 7 <= 10)

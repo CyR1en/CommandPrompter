@@ -16,6 +16,12 @@ public final class ConditionCompiler {
   public static final int MAX_AST_DEPTH = 10;
   public static final int MAX_AST_NODES = 128;
 
+  /**
+   * Maximum nesting of parentheses and negations while parsing. Redundant grouping adds no AST
+   * depth, so this separately bounds parser recursion before an AST exists.
+   */
+  public static final int MAX_PARSE_NESTING = 64;
+
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
 
   private ConditionCompiler() {}
@@ -343,6 +349,7 @@ public final class ConditionCompiler {
     private final String source;
     private final List<Token> tokens;
     private int cursor = 0;
+    private int nesting = 0;
 
     Parser(String source, List<Token> tokens) {
       this.source = source;
@@ -382,7 +389,9 @@ public final class ConditionCompiler {
 
     private ConditionNode parseUnary() {
       if (match(TokenType.NOT)) {
+        enterNesting();
         ConditionNode child = parseUnary();
+        nesting--;
         ConditionNode node = new NotNode(child);
         enforceBounds(node);
         return node;
@@ -396,11 +405,23 @@ public final class ConditionCompiler {
         if (match(TokenType.RPAREN)) {
           throw new ConditionParseException("Empty parentheses '()' at position " + pos);
         }
+        enterNesting();
         ConditionNode expr = parseOr();
+        nesting--;
         consume(TokenType.RPAREN, "Expected closing ')' after parenthesized expression");
         return expr;
       }
       return parseComparison();
+    }
+
+    private void enterNesting() {
+      if (++nesting > MAX_PARSE_NESTING) {
+        throw new ConditionDepthException(
+            "Condition expression exceeds maximum nesting of "
+                + MAX_PARSE_NESTING
+                + " at position "
+                + previous().position);
+      }
     }
 
     private ConditionNode parseComparison() {
