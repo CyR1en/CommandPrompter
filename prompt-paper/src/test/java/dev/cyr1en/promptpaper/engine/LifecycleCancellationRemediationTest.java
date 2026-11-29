@@ -204,6 +204,11 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     var reloadCmd = new ReloadCommand(plugin);
     var sender = org.mockito.Mockito.mock(CommandSender.class);
     org.mockito.Mockito.when(sender.getName()).thenReturn("Admin");
+    // A valid generation: reload validates the files before it tears anything down.
+    org.mockito.Mockito.when(configLoader.prepareReload())
+        .thenReturn(
+            new dev.cyr1en.promptpaper.config.PaperConfigLoader.PreparedReload(
+                config, promptConfig, i18n));
 
     // Execute reload
     reloadCmd.executeReload(sender);
