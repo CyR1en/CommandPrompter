@@ -138,9 +138,20 @@ class TrustedPresetActionTest {
   }
 
   @Test
+  void jsonDeserializeStringWithoutPrefixIsRejected() {
+    for (String raw : new String[] {"\"spawn\"", "\"player : spawn\"", "\"player spawn\""}) {
+      var error =
+          assertThrows(
+              IllegalArgumentException.class, () -> gson.fromJson(raw, TrustedPresetAction.class));
+      assertTrue(error.getMessage().contains("console:"), error.getMessage());
+    }
+  }
+
+  @Test
   void inputPlaceholdersAcceptedAndRenderedOneBased() {
     TrustedPresetAction action =
-        TrustedPresetAction.of("broadcast {player} paid {input:1} {input:2:upper}", ExecuteAs.CONSOLE);
+        TrustedPresetAction.of(
+            "broadcast {player} paid {input:1} {input:2:upper}", ExecuteAs.CONSOLE);
 
     var rendered =
         action.command().render(java.util.Map.of("player", "Steve", "0", "750", "1", "bob"));
@@ -162,8 +173,7 @@ class TrustedPresetActionTest {
         }
         """;
     var definition = gson.fromJson(json, ConditionalPostCommandDefinition.class);
-    assertEquals(
-        "broadcast {player} paid {input:1}", definition.ifTrueAction().command().source());
+    assertEquals("broadcast {player} paid {input:1}", definition.ifTrueAction().command().source());
   }
 
   @Test
