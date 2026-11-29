@@ -5,6 +5,8 @@ import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.factory.InlineTagMapper;
+import dev.cyr1en.promptpaper.preset.AnvilButton;
+import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.CancelBehavior;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
 import dev.cyr1en.promptpaper.preset.PresetGson;
@@ -13,6 +15,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.command.CommandSender;
@@ -130,6 +133,32 @@ public final class PresetCommand extends PromptCommand {
                         config.textCancelMessage(),
                         config.sendCancelText(),
                         config.textCancelHoverMessage())));
+          } else if (definition instanceof AnvilPrompt) {
+            // Presets take every anvil cosmetic from the JSON, so save the configured look the
+            // inline prompt was using instead of the mapper's placeholders.
+            json.addProperty(
+                "title",
+                config.enableTitle() ? Objects.requireNonNullElse(config.customTitle(), "") : " ");
+            json.add(
+                "left_button",
+                gson.toJsonTree(
+                    new AnvilButton(
+                        true,
+                        "",
+                        Objects.requireNonNullElse(config.anvilItem(), "PAPER"),
+                        Objects.requireNonNullElse(config.itemHoverText(), ""),
+                        config.itemCustomModelData(),
+                        config.itemDamage())));
+            json.add(
+                "right_button",
+                gson.toJsonTree(
+                    new AnvilButton(
+                        config.enableCancelItem(),
+                        Objects.requireNonNullElse(config.cancelItemName(), ""),
+                        Objects.requireNonNullElse(config.anvilCancelItem(), "BARRIER"),
+                        Objects.requireNonNullElse(config.cancelItemHoverText(), ""),
+                        config.cancelItemCustomModelData(),
+                        0)));
           }
         }
         registry.editPrompt(edit, id, json);

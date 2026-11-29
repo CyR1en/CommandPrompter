@@ -89,6 +89,36 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void savedAnvilPreservesConfiguredLook() throws Exception {
+    when(promptConfig.enableTitle()).thenReturn(true);
+    when(promptConfig.customTitle()).thenReturn("&cRename item");
+    when(promptConfig.anvilItem()).thenReturn("NAME_TAG");
+    when(promptConfig.itemHoverText()).thenReturn("Type a name");
+    when(promptConfig.itemCustomModelData()).thenReturn(7);
+    when(promptConfig.itemDamage()).thenReturn(1);
+    when(promptConfig.enableCancelItem()).thenReturn(true);
+    when(promptConfig.anvilCancelItem()).thenReturn("BARRIER");
+    when(promptConfig.cancelItemName()).thenReturn("&cCancel");
+    when(promptConfig.cancelItemHoverText()).thenReturn("Click to cancel");
+    when(promptConfig.cancelItemCustomModelData()).thenReturn(9);
+
+    assertEquals(1, run("add rename <a:Enter your new name>"));
+    registry.reload();
+    var saved = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
+    assertEquals("&cRename item", saved.title());
+    assertEquals(new AnvilButton(true, "", "NAME_TAG", "Type a name", 7, 1), saved.leftButton());
+    assertEquals(
+        new AnvilButton(true, "&cCancel", "BARRIER", "Click to cancel", 9, 0), saved.rightButton());
+
+    // A disabled title must not turn into a visible placeholder title.
+    when(promptConfig.enableTitle()).thenReturn(false);
+    assertEquals(1, run("update rename <a:Enter your new name>"));
+    var untitled = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
+    assertTrue(untitled.title().isBlank());
+    assertFalse(untitled.title().isEmpty());
+  }
+
+  @Test
   void rejectsInvalidInputWithoutChangingFileOrSnapshot() throws Exception {
     var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
     var snapshot = registry.getSnapshot();
