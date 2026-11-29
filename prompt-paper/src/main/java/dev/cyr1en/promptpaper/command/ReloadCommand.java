@@ -16,7 +16,9 @@ import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -95,6 +97,8 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       }
       return;
     }
+    // Collected before the per-player teardown, which already cancels online players' executions.
+    var interruptedInitiators = pendingInitiators();
     ArrayList<Player> players;
     try {
       players = new ArrayList<>(plugin.getServer().getOnlinePlayers());
@@ -108,7 +112,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       return;
     }
     if (plugin.getScreenManager() == null || plugin.getEngine() == null || players.isEmpty()) {
-      scheduleReload(sender, feedbackLocation, gateOwner, prepared);
+      scheduleReload(sender, feedbackLocation, gateOwner, prepared, interruptedInitiators);
       return;
     }
 
@@ -122,7 +126,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
             if (completed.compareAndSet(false, true)
                 && remaining.decrementAndGet() == 0
                 && reloadScheduled.compareAndSet(false, true)) {
-              scheduleReload(sender, feedbackLocation, gateOwner, prepared);
+              scheduleReload(sender, feedbackLocation, gateOwner, prepared, interruptedInitiators);
             }
           };
       try {
@@ -202,11 +206,15 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       CommandSender sender,
       Location feedbackLocation,
       PromptEngine gateOwner,
-      PreparedGeneration prepared) {
+      PreparedGeneration prepared,
+      Set<UUID> interruptedInitiators) {
     try {
       plugin
           .getScheduler()
-          .runSync(() -> reloadAfterTeardown(sender, feedbackLocation, gateOwner, prepared));
+          .runSync(
+              () ->
+                  reloadAfterTeardown(
+                      sender, feedbackLocation, gateOwner, prepared, interruptedInitiators));
     } catch (Throwable t) {
       plugin.getPluginLogger().err("Unable to schedule configuration reload: " + t.getMessage());
       try {
@@ -221,10 +229,12 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       CommandSender sender,
       Location feedbackLocation,
       PromptEngine gateOwner,
-      PreparedGeneration prepared) {
+      PreparedGeneration prepared,
+      Set<UUID> interruptedInitiators) {
     try {
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
+      notifyInterrupted(interruptedInitiators);
       var loader = prepared.loader();
       var previousConfig = loader.getConfig();
       var registry = prepared.registry();
@@ -366,6 +376,37 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
   static Placeholder reloadError(String detail) {
     return Placeholder.of(
         "error", MiniMessage.miniMessage().escapeTags(detail != null ? detail : ""));
+  }
+
+  /** Initiators of executions still in flight: waiting on an approval or a delayed post-command. */
+  private Set<UUID> pendingInitiators() {
+    var initiators = new HashSet<UUID>();
+    try {
+      var registry = plugin.getExecutionRegistry();
+      if (registry == null) return initiators;
+      for (var instance : registry.getAllActive()) initiators.add(instance.getInitiatorUuid());
+    } catch (Exception e) {
+      plugin.getPluginLogger().debug("Unable to list in-flight executions: " + e.getMessage());
+    }
+    return initiators;
+  }
+
+  /** Tells each online initiator that the reload cancelled their pending command. */
+  private void notifyInterrupted(Set<UUID> initiators) {
+    for (var uuid : initiators) {
+      try {
+        var player = plugin.getServer().getPlayer(uuid);
+        if (player == null) continue;
+        player
+            .getScheduler()
+            .run(
+                plugin,
+                task -> player.sendMessage(localize(player, "command.reload.execution_cancelled")),
+                () -> {});
+      } catch (Exception e) {
+        plugin.getPluginLogger().debug("Unable to notify " + uuid + ": " + e.getMessage());
+      }
+    }
   }
 
   private Location captureBlockLocation(CommandSender sender) {

@@ -259,6 +259,27 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void initiatorsOfCancelledInFlightExecutionsAreTold() {
+    var waiting = createPlayer("WaitingOnApproval");
+    var bystander = createPlayer("Bystander");
+    var instance = mock(dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance.class);
+    when(instance.getInitiatorUuid()).thenReturn(waiting.getUniqueId());
+    var executions = mock(dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(List.of(instance));
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.execution_cancelled"), same(waiting)))
+        .thenReturn(Component.text("Your pending command was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("Your pending command was cancelled.", waiting.nextMessage());
+    assertNull(bystander.nextMessage());
+  }
+
+  @Test
   void reloadSucceedsEvenWhenRegistryIsNull() {
     // Defensive: a fresh / early reload where the registry has not yet been wired should
     // still succeed for the config side. The reload command must not NPE.
