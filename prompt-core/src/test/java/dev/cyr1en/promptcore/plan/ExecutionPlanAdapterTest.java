@@ -72,6 +72,18 @@ class ExecutionPlanAdapterTest {
   }
 
   @Test
+  void namespacedPresetPostCommandBuildsAPlan() {
+    var parsed = new CommandLineParser().parse("/say <a:Message> <!@audit:trade>");
+
+    var action =
+        assertInstanceOf(
+            PostActionSpec.PresetReference.class,
+            ExecutionPlanAdapter.fromParsedCommand(parsed).postActions().getFirst());
+
+    assertEquals("audit:trade", action.presetId());
+  }
+
+  @Test
   void postActionTemplateErrorsStillRejectThePlan() {
     var parsed = new CommandLineParser().parse("/say <a:Msg> <! say {0:nope}>");
 
