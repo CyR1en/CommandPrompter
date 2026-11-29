@@ -11,13 +11,17 @@ import java.util.Objects;
  *
  * @param main the main title text; an empty string signals "use the prompt's display text"
  * @param sub the optional subtitle text; {@code null} when not provided
- * @param ticks the number of ticks the title stays on screen; {@code null} defaults to 70
+ * @param ticks the number of ticks the title stays on screen; {@code null} defaults to 70,
+ *     otherwise it must be positive because the prompt is opened on a delayed scheduler task
  */
 public record TitleConfig(String main, String sub, Integer ticks) {
 
-  /** Compact constructor that validates {@code main} is non-null. */
+  /** Compact constructor that validates {@code main} is non-null and {@code ticks} is positive. */
   public TitleConfig {
     Objects.requireNonNull(main, "main must not be null (use empty string for default)");
+    if (ticks != null && ticks <= 0) {
+      throw new IllegalArgumentException("Title ticks must be positive: " + ticks);
+    }
   }
 
   /**
