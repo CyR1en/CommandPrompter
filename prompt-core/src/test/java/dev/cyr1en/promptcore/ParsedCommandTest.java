@@ -37,6 +37,35 @@ class ParsedCommandTest {
   }
 
   @Test
+  void legacyConstructorRejectsEscapedLookalikeInUnescapedTemplate() {
+    var parsed = parser.parse("/say \\<a:Value\\> <a:Value>");
+    assertEquals(
+        "/say <a:Value> chosen ", ParsedCommand.buildPartialCommand(parsed, List.of("chosen")));
+    var legacy =
+        new ParsedCommand(
+            parsed.templateCommand(),
+            parsed.promptTags(),
+            parsed.postCmds(),
+            parsed.parserConfig());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ParsedCommand.buildPartialCommand(legacy, List.of("chosen")));
+  }
+
+  @Test
+  void legacyConstructorSkipsEscapedLookalikeInRawTemplate() {
+    var raw = "/say \\<a:Value> <a:Value>";
+    var parsed = parser.parse(raw);
+    var legacy =
+        new ParsedCommand(raw, parsed.promptTags(), parsed.postCmds(), parsed.parserConfig());
+    assertEquals(
+        ParsedCommand.buildPartialCommand(parsed, List.of("chosen")),
+        ParsedCommand.buildPartialCommand(legacy, List.of("chosen")));
+    assertEquals(
+        "/say <a:Value> chosen ", ParsedCommand.buildPartialCommand(legacy, List.of("chosen")));
+  }
+
+  @Test
   void emptyCommandAndNoAnswers() {
     var parsed = parser.parse("");
     var partial = ParsedCommand.buildPartialCommand(parsed, List.of());
