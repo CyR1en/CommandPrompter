@@ -300,6 +300,22 @@ Users and server administrators can use your registered key in any CommandPrompt
   - Bare flag: `-glow` &rarr; `context.booleanFlag("glow") == true`
   - Key-value: `-rarity:legendary` &rarr; `context.flag("rarity").get() == "legendary"`
   - Quoted string: `-desc:"Super sword"` &rarr; `context.flag("desc").get() == "Super sword"`
+- **Filter**: A custom tag is split like a built-in one, so a leading `Word:` (a single word with no space before the colon) is the tag's filter, not display text. `<ecoitem:Note:pick one>` gives `context.filter() == "Note"` and `context.displayText() == "pick one"`. To show a literal `Word:` at the start of the display text, escape the colon: `<ecoitem:Note\:pick one>` gives `context.filter() == ""` and `context.displayText() == "Note:pick one"`.
+
+### Built-in Flags on Custom Keys
+
+CommandPrompter reads these flags on every key, custom ones included. They are removed from the display text and never appear in `context.flags()`, so do not use these names for your own flags:
+
+| Flag | Effect |
+| --- | --- |
+| `-ds` | Disables answer sanitization; `context.sanitize()` is `false`. |
+| `-int` | The answer must be an integer. |
+| `-str` | The answer must not be blank. |
+| `-iv:<alias>` | The answer must pass the input validator configured under `<alias>`. |
+| `-timeout:<seconds>` | Overrides the prompt timeout (1 to 3600). |
+| `-t` / `-t:<title>` | Shows a title before your screen opens (`-t:"Main"\|Sub\|70` for subtitle and duration). |
+
+`-int`, `-str` and `-iv:` also validate the answer your screen submits: an answer that fails is rejected and the prompt is shown again, exactly as for a built-in screen. `-breakIf:` is read only on built-in keys; on a custom key it reaches your provider as an ordinary custom flag (`breakif`).
 
 ### `ScreenContext` Methods
 
@@ -313,6 +329,7 @@ Users and server administrators can use your registered key in any CommandPrompt
 | `context.hasFlag(name)` | `boolean` | `true` if flag exists in context. |
 | `context.flagOrDefault(name, default)` | `String` | Returns flag value or default fallback. |
 | `context.sanitize()` | `boolean` | `true` unless `-ds` flag was supplied in tag. |
+| `context.filter()` | `String` | The tag's filter (the `Word` of a leading `Word:`), or `""` when the tag has none. Never null. |
 
 ### Key & Flag Naming Restrictions
 
