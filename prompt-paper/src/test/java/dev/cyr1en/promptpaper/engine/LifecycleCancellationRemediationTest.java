@@ -319,4 +319,78 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     // Execution completes and returns to baseline
     assertEquals(0, executionRegistry.size());
   }
+
+  @Test
+  @DisplayName("Teardown closes the prompt screen before zero-delay on-cancel actions run")
+  void teardownClosesScreenBeforeImmediateOnCancelActions() {
+    var events = Collections.synchronizedList(new ArrayList<String>());
+    registerRecordingCommand("menu", events);
+    var manager = managerWith((p, tag, ctx) -> new RecordingScreen(events));
+    var player = createPlayer("MenuUser");
+
+    manager.startSession(player, "/say cmd <p1> <!!menu main>");
+    manager.cancelAll(player);
+    performTicks(5);
+
+    // The on-cancel action may open a menu; closing the prompt screen afterwards would dismiss it.
+    assertEquals(List.of("open", "close", "menu main"), events);
+  }
+
+  private ScreenManager managerWith(ScreenManager.ScreenCreator creator) {
+    return new ScreenManager(
+        plugin,
+        engine,
+        factory,
+        scheduler,
+        creator,
+        p -> dev.cyr1en.promptpaper.custom.PlayerExecutor.forPlayer(plugin, p),
+        null,
+        executionCoordinator);
+  }
+
+  private void registerRecordingCommand(String name, List<String> events) {
+    server
+        .getCommandMap()
+        .register(
+            name,
+            "minecraft",
+            new Command(name) {
+              @Override
+              public boolean execute(CommandSender sender, String commandLabel, String[] args) {
+                events.add(commandLabel + " " + String.join(" ", args));
+                return true;
+              }
+            });
+  }
+
+  /** Screen stub that records open and close, standing in for a screen that closes the UI. */
+  private static final class RecordingScreen implements dev.cyr1en.promptui.InputScreen {
+    private final List<String> events;
+    private boolean open;
+
+    private RecordingScreen(List<String> events) {
+      this.events = events;
+    }
+
+    @Override
+    public void open() {
+      open = true;
+      events.add("open");
+    }
+
+    @Override
+    public void close() {
+      open = false;
+      events.add("close");
+    }
+
+    @Override
+    public boolean isOpen() {
+      return open;
+    }
+
+    @Override
+    public void onResult(
+        java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {}
+  }
 }

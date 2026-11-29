@@ -1663,13 +1663,9 @@ public class ScreenManager {
       var screen = unlinkAndInvalidateScreen(uuid, false);
       var dispatchContext = takeDispatchContext(uuid);
       releaseDerivedResources(uuid);
-      engine.cancel(player, reason, dispatchContext, mode);
-      if (notifyCancelled
-          && plugin.getConfigLoader() != null
-          && plugin.getConfigLoader().getConfig() != null
-          && plugin.getConfigLoader().getConfig().showCancelled()) {
-        player.sendMessage(plugin.getConfigLoader().getI18n().get("prompt.cancelled", player));
-      }
+      // Close before the on-cancel actions run: one of them may open a menu or dialog, which the
+      // prompt screen's close would dismiss. The attempt is already unlinked, so a result that
+      // close() delivers is discarded as stale.
       if (closeScreen && screen != null) {
         try {
           screen.close();
@@ -1678,6 +1674,13 @@ public class ScreenManager {
               .getPluginLogger()
               .debug("Unable to close screen for " + uuid + ": " + e.getMessage());
         }
+      }
+      engine.cancel(player, reason, dispatchContext, mode);
+      if (notifyCancelled
+          && plugin.getConfigLoader() != null
+          && plugin.getConfigLoader().getConfig() != null
+          && plugin.getConfigLoader().getConfig().showCancelled()) {
+        player.sendMessage(plugin.getConfigLoader().getI18n().get("prompt.cancelled", player));
       }
     } finally {
       teardownInProgress.remove(uuid);
