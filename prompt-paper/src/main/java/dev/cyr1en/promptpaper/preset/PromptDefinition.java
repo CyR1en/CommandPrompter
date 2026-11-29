@@ -14,10 +14,24 @@ import dev.cyr1en.promptcore.TitleConfig;
  * and a corresponding branch in {@link PromptDefinitionDeserializer}.
  */
 public sealed interface PromptDefinition
-    permits ChatPrompt, AnvilPrompt, PlayerUiPrompt, SignPrompt, DialogPrompt {
+    permits ChatPrompt,
+        AnvilPrompt,
+        PlayerUiPrompt,
+        SignPrompt,
+        DialogPrompt,
+        ConfirmationPrompt,
+        ItemPrompt {
 
   /** The discriminator value as it appears in the JSON {@code type} field. */
   String type();
+
+  /** Optional execution options shared by every structured preset type. */
+  PromptBehavior behavior();
+
+  /** Optional top-level timeout in seconds, used when behavior does not override it. */
+  default Integer timeout() {
+    return null;
+  }
 
   /** The unique identifier referenced by {@code <@id>} tags in command strings. */
   String id();
@@ -35,4 +49,3 @@ public sealed interface PromptDefinition
    */
   TitleConfig titleDisplay();
 }
-

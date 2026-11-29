@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Direct unit coverage for {@link ParsedCommand#buildPartialCommand}.
@@ -21,6 +23,18 @@ import org.junit.jupiter.api.Test;
 class ParsedCommandTest {
 
   private final CommandLineParser parser = new CommandLineParser();
+
+  @Test
+  void legacyConstructorStopsAtFirstUnansweredPrompt() {
+    var parsed = parser.parse("/give <a:Player> diamond");
+    var legacy =
+        new ParsedCommand(
+            parsed.templateCommand(),
+            parsed.promptTags(),
+            parsed.postCmds(),
+            parsed.parserConfig());
+    assertEquals("/give ", ParsedCommand.buildPartialCommand(legacy, List.of()));
+  }
 
   @Test
   void emptyCommandAndNoAnswers() {
@@ -110,7 +124,7 @@ class ParsedCommandTest {
 
   @Test
   void emptyAnswerProducesEmptySlot() {
-    // Empty answer collapses slot without literal empty quotes.
+    // Empty answers leave the surrounding template spaces intact.
     var parsed = parser.parse("/give <a:Player> <a:Amount>");
     var partial = ParsedCommand.buildPartialCommand(parsed, List.of("", "64"));
     assertEquals("/give  64 ", partial);
@@ -230,10 +244,10 @@ class ParsedCommandTest {
   }
 
   @Test
-  void multiCountIgnoresEmptyValuesWhenJoining() {
+  void multiCountPreservesEmptyValuesWhenJoining() {
     var parsed = parser.parse("/cmd <@p> <a:next>");
     var partial = ParsedCommand.buildPartialCommand(parsed, List.of("a", "", "c"), List.of(2, 1));
-    assertEquals("/cmd a c ", partial);
+    assertEquals("/cmd a  c ", partial);
   }
 
   @Test
@@ -274,5 +288,121 @@ class ParsedCommandTest {
     var parsed = parser.parse("/set <d:choice[set,add]:Op && d:num[0,24]:Value>");
     var partial = ParsedCommand.buildPartialCommand(parsed, List.of("set", "5"));
     assertEquals("/set set 5 ", partial);
+  }
+
+  // ====================================================================
+  // Verbatim answer insertion
+  // ====================================================================
+
+  @Test
+  void answerWithSpacesIsInsertedVerbatim() {
+    var parsed = parser.parse("/kick <a:Reason>");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("griefing and spamming"));
+    assertEquals("/kick griefing and spamming ", partial);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void answerQuotesBackslashesAndInteriorWhitespaceRemainVerbatim(boolean legacy) {
+    var parsed = parseForAssembly("/say <a:Text>", legacy);
+    var answer = "he  said \"hello\" in C:\\test\\dir";
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of(answer));
+    assertEquals("/say he  said \"hello\" in C:\\test\\dir ", partial);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void explicitTemplateQuotesAndLiteralAffixesArePreserved(boolean legacy) {
+    var parsed = parseForAssembly("/cmd \"<a:Text>\" prefix-<a:Number>-suffix", legacy);
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("hello world", "64"));
+    assertEquals("/cmd \"hello world\" prefix-64-suffix ", partial);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void answerMarkupIsNotReparsedOrExpanded(boolean legacy) {
+    var parsed = parseForAssembly("/say <a:first> <a:second>", legacy);
+    var answer = "<a:second> <!log {0}> %player_name%; /stop";
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of(answer, "literal"));
+    assertEquals("/say <a:second> <!log {0}> %player_name%; /stop literal ", partial);
+    assertTrue(parsed.postCmds().isEmpty());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void nullAndEmptyCompoundAnswersPreserveJoinSpacing(boolean legacy) {
+    var parsed = parseForAssembly("/cmd <@p> <a:next>", legacy);
+    var answers = java.util.Arrays.asList("a", null, "", "c");
+    var partial = ParsedCommand.buildPartialCommand(parsed, answers, List.of(3, 1));
+    assertEquals("/cmd a   c ", partial);
+  }
+
+  @Test
+  void answerWithClosingBraceAndCommandLikeTextIsInsertedVerbatim() {
+    var parsed = parser.parse("/say <a:Msg>");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("} ; /stop"));
+    assertEquals("/say } ; /stop ", partial);
+  }
+
+  @Test
+  void templateUnescapingDoesNotAffectInsertedAnswers() {
+    var parsed = parser.parse("/say \\<admin\\> <a:Msg>");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("\\<not_unescaped\\>"));
+    assertEquals("/say <admin> \\<not_unescaped\\> ", partial);
+  }
+
+  @Test
+  void parsedCommandConstructorRejectsMoreThan16Tags() {
+    var tags = new java.util.ArrayList<PromptTag>();
+    for (int i = 0; i < 17; i++) {
+      tags.add(new PromptTag("<a:t" + i + ">", "a", null, "t" + i));
+    }
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new ParsedCommand("/cmd", tags, List.of(), ParserConfig.ANGLE_BRACKETS));
+  }
+
+  @Test
+  void parsedCommandConstructorRejectsMoreThan16Gates() {
+    var gates = new java.util.ArrayList<dev.cyr1en.promptcore.plan.PreDispatchGateSpec>();
+    for (int i = 0; i < 17; i++) {
+      gates.add(new dev.cyr1en.promptcore.plan.PreDispatchGateSpec.Approval("gate_" + i));
+    }
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new ParsedCommand("/cmd", List.of(), List.of(), gates, ParserConfig.ANGLE_BRACKETS));
+  }
+
+  @Test
+  void preDispatchGateSpansAreStrippedInBuildPartialCommand() {
+    var parsed = parser.parse("/give <a:Player> diamond 1 <!gate:@admin_approval>");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("Steve"));
+    assertEquals("/give Steve diamond 1 ", partial);
+    assertFalse(partial.contains("<!gate"));
+    assertFalse(partial.contains("admin_approval"));
+  }
+
+  @Test
+  void buildPartialCommand_customSyntaxBraces() {
+    var customParser = new CommandLineParser(new ParserConfig("{", "}", "\\"));
+    var parsed = customParser.parse("/ban {a:Why?} {! log to console}");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("spamming"));
+    assertEquals("/ban spamming ", partial);
+  }
+
+  @Test
+  void buildPartialCommand_customMultiCharDelimitersAndEscapes() {
+    var customParser = new CommandLineParser(new ParserConfig("{{", "}}", "%%"));
+    var parsed = customParser.parse("/give %%{{literal%%}} {{a:Player}} {{a:Amount}}");
+    var partial = ParsedCommand.buildPartialCommand(parsed, List.of("Steve", "64"));
+    assertEquals("/give {{literal}} Steve 64 ", partial);
+  }
+
+  private ParsedCommand parseForAssembly(String template, boolean legacy) {
+    var parsed = parser.parse(template);
+    return legacy
+        ? new ParsedCommand(
+            parsed.templateCommand(), parsed.promptTags(), parsed.postCmds(), parsed.parserConfig())
+        : parsed;
   }
 }

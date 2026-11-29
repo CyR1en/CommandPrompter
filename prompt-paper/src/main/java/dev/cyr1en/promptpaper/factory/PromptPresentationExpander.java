@@ -14,6 +14,7 @@ import dev.cyr1en.promptpaper.preset.DialogBodyConfig;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
@@ -34,20 +35,28 @@ import org.bukkit.entity.Player;
  * <h2>Expanded exactly once</h2>
  *
  * <ul>
- *   <li>{@code ChatPrompt}: {@code promptText}, {@code cancel.message},
- *       {@code cancel.hoverMessage}.
- *   <li>{@code AnvilPrompt}: {@code title}, {@code promptText}, both {@code AnvilButton}
- *       {@code buttonText} / {@code buttonHoverText}.
+ *   <li>{@code ChatPrompt}: {@code promptText}, {@code cancel.message}, {@code
+ *       cancel.hoverMessage}.
+ *   <li>{@code AnvilPrompt}: {@code title}, {@code promptText}, both {@code AnvilButton} {@code
+ *       buttonText} / {@code buttonHoverText}.
  *   <li>{@code SignPrompt}: {@code promptText}, every {@code defaultLines} entry.
- *   <li>{@code PlayerUiPrompt}: {@code promptText}, every {@code UIButton}
- *       {@code buttonText} / {@code buttonHoverText}.
- *   <li>{@code DialogPrompt}: {@code title}, every {@code DialogBodyConfig.content},
- *       every {@code DialogRow.label}, and the {@code label} / {@code tooltip} of every
- *       static / confirm / cancel / exit {@code ActionButtonConfig}.
+ *   <li>{@code PlayerUiPrompt}: {@code promptText}, every {@code UIButton} {@code buttonText} /
+ *       {@code buttonHoverText}.
+ *   <li>{@code DialogPrompt}: {@code title}, every {@code DialogBodyConfig.content}, every {@code
+ *       DialogRow.label}, and the {@code label} / {@code tooltip} of every static / confirm /
+ *       cancel / exit {@code ActionButtonConfig}.
  *   <li>All variants: {@code titleDisplay.main} / {@code titleDisplay.sub}.
- *   <li>Inline compound {@link PromptTag}: {@code displayText} of every sub-tag (recursively)
- *       and {@code title.main} / {@code title.sub}.
+ *   <li>Inline compound {@link PromptTag}: {@code displayText} of every sub-tag (recursively) and
+ *       {@code title.main} / {@code title.sub}.
  * </ul>
+ *
+ * <h2>Origin</h2>
+ *
+ * <p>Only preset-sourced definitions ({@link #expand}) are sent to the expansion delegate. Inline
+ * tags are written on the command line by the player, so {@link #expandInline} and {@link
+ * #expandInlineDialog} leave their text unexpanded (length-bounded only) unless the player holds
+ * {@value #INLINE_PLACEHOLDER_PERMISSION} or the caller marks the tag as written by the console
+ * ({@code /consoledelegate}, {@code /playerdelegate}).
  *
  * <h2>Never expanded</h2>
  *
@@ -57,35 +66,91 @@ import org.bukkit.entity.Player;
  * answers all pass through byte-for-byte unchanged.
  *
  * <p>Null and empty strings are never sent to the expansion delegate: null stays null and an empty
- * {@code titleDisplay.main} keeps its "use the prompt text" fallback meaning for
- * {@link PromptFactory}.
+ * {@code titleDisplay.main} keeps its "use the prompt text" fallback meaning for {@link
+ * PromptFactory}.
  */
 final class PromptPresentationExpander {
 
+  static final int MAX_DISPLAY_LENGTH = 1024;
+
+  /** Opt-in permission that lets a player's own inline prompt text reach the expansion delegate. */
+  static final String INLINE_PLACEHOLDER_PERMISSION = "promptpaper.inline.placeholders";
+
+  @FunctionalInterface
+  interface TruncationListener {
+    void onTruncate(Player player, int originalLength, int maxLength);
+  }
+
   private final BiFunction<Player, String, String> expander;
+  private final TruncationListener truncationListener;
+  // Same length bounding, but text never reaches the expansion delegate. Null on the literal
+  // instance itself.
+  private final PromptPresentationExpander literal;
 
   /**
    * @param expander the per-field expansion function (e.g. a PAPI hook). Injected so tests can use
    *     a deterministic, non-idempotent function.
    */
   PromptPresentationExpander(BiFunction<Player, String, String> expander) {
-    this.expander = Objects.requireNonNull(expander, "expander");
+    this(expander, (player, origLen, maxLen) -> {});
   }
 
   /**
-   * Production delegate: resolves PlaceholderAPI placeholders through the registered
-   * {@link PapiHook}, passing text through unchanged when the hook is absent. The hook lookup is
-   * deliberately lazy (inside the lambda) because {@code initHooks()} runs after the factory is
-   * constructed during plugin enable.
+   * @param expander the per-field expansion function.
+   * @param truncationListener callback invoked when an expanded string exceeds {@value
+   *     #MAX_DISPLAY_LENGTH}.
    */
-  static PromptPresentationExpander forPlugin(CommandPrompter plugin) {
-    return new PromptPresentationExpander((player, text) ->
-        plugin.getHookContainer().getHook(PapiHook.class)
-            .map(h -> h.setPlaceholder(player, text))
-            .orElse(text));
+  PromptPresentationExpander(
+      BiFunction<Player, String, String> expander, TruncationListener truncationListener) {
+    this(expander, truncationListener, true);
   }
 
-  /** Expands every player-visible presentation field of the definition; semantic fields are raw. */
+  private PromptPresentationExpander(
+      BiFunction<Player, String, String> expander,
+      TruncationListener truncationListener,
+      boolean withLiteral) {
+    this.expander = Objects.requireNonNull(expander, "expander");
+    this.truncationListener = Objects.requireNonNull(truncationListener, "truncationListener");
+    this.literal =
+        withLiteral
+            ? new PromptPresentationExpander((player, text) -> text, truncationListener, false)
+            : null;
+  }
+
+  /**
+   * Production delegate: resolves PlaceholderAPI placeholders through the registered {@link
+   * PapiHook}, passing text through unchanged when the hook is absent. The hook lookup is
+   * deliberately lazy (inside the lambda) because {@code initHooks()} runs after the factory is
+   * constructed during plugin enable.
+   *
+   * <p>When an expanded display string exceeds {@value #MAX_DISPLAY_LENGTH}, it emits a safe
+   * warning containing only player identity and lengths — never the expansion content.
+   */
+  static PromptPresentationExpander forPlugin(CommandPrompter plugin) {
+    return new PromptPresentationExpander(
+        (player, text) ->
+            plugin
+                .getHookContainer()
+                .getHook(PapiHook.class)
+                .map(h -> h.setPlaceholder(player, text))
+                .orElse(text),
+        (player, origLen, maxLen) -> {
+          if (plugin != null && plugin.getPluginLogger() != null) {
+            var identity = player != null ? player.getName() : "unknown";
+            plugin
+                .getPluginLogger()
+                .warn(
+                    "Expanded prompt display string truncated for player %s (length: %d, max: %d)",
+                    identity, origLen, maxLen);
+          }
+        });
+  }
+
+  /**
+   * Expands every player-visible presentation field of a <b>preset-sourced</b> definition; semantic
+   * fields are raw. Never pass a definition mapped from an inline tag here — use {@link
+   * #expandInline}.
+   */
   PromptDefinition expand(Player player, PromptDefinition raw) {
     Objects.requireNonNull(raw, "raw");
     return switch (raw) {
@@ -94,20 +159,87 @@ final class PromptPresentationExpander {
       case SignPrompt sign -> expandSign(player, sign);
       case PlayerUiPrompt pui -> expandPlayerUi(player, pui);
       case DialogPrompt dialog -> expandDialog(player, dialog);
+      case dev.cyr1en.promptpaper.preset.ConfirmationPrompt confirmation ->
+          expandConfirmation(player, confirmation);
+      case ItemPrompt item -> expandItem(player, item);
     };
   }
 
+  private ItemPrompt expandItem(Player player, ItemPrompt item) {
+    return new ItemPrompt(
+        item.type(),
+        item.id(),
+        expand(player, item.promptText()),
+        item.source(),
+        item.output(),
+        item.category(),
+        item.sound(),
+        item.sanitize(),
+        expandTitle(player, item.titleDisplay()),
+        item.timeout(),
+        item.behavior());
+  }
+
+  private dev.cyr1en.promptpaper.preset.ConfirmationPrompt expandConfirmation(
+      Player player, dev.cyr1en.promptpaper.preset.ConfirmationPrompt confirmation) {
+    return new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+        confirmation.type(),
+        confirmation.id(),
+        confirmation.mode(),
+        expand(player, confirmation.title()),
+        expand(player, confirmation.promptText()),
+        expand(player, confirmation.confirmText()),
+        expand(player, confirmation.cancelText()),
+        confirmation.valueMode(),
+        confirmation.sound(),
+        confirmation.sanitize(),
+        expandTitle(player, confirmation.titleDisplay()),
+        confirmation.timeout(),
+        confirmation.behavior());
+  }
+
   /**
-   * Expands the presentation-only copy of an inline (compound) dialog tag: every sub-tag's
-   * {@code displayText} (recursively) plus the {@code -t} title config. All parser/semantic
-   * components ({@code rawTag}, {@code key}, {@code filter}, {@code validatorAlias}, {@code type},
-   * {@code sanitize}, {@code preset}) are copied through unchanged.
+   * Materializes a definition mapped from an inline tag. Its text is player-authored, so it is
+   * passed through unexpanded unless the player holds {@value #INLINE_PLACEHOLDER_PERMISSION}.
+   */
+  PromptDefinition expandInline(Player player, PromptDefinition raw) {
+    return expandInline(player, raw, false);
+  }
+
+  /**
+   * @param trustedOrigin {@code true} when the inline tag was written by the console ({@code
+   *     /consoledelegate}, {@code /playerdelegate}), not typed by a player; such text is expanded.
+   */
+  PromptDefinition expandInline(Player player, PromptDefinition raw, boolean trustedOrigin) {
+    return forInline(player, trustedOrigin).expand(player, raw);
+  }
+
+  private PromptPresentationExpander forInline(Player player, boolean trustedOrigin) {
+    if (literal == null || trustedOrigin) return this;
+    return player != null && player.hasPermission(INLINE_PLACEHOLDER_PERMISSION) ? this : literal;
+  }
+
+  /**
+   * Expands the presentation-only copy of an inline (compound) dialog tag: every sub-tag's {@code
+   * displayText} (recursively) plus the {@code -t} title config. All parser/semantic components
+   * ({@code rawTag}, {@code key}, {@code filter}, {@code validatorAlias}, {@code type}, {@code
+   * sanitize}, {@code preset}) are copied through unchanged.
+   *
+   * <p>The text is player-authored: it only reaches the expansion delegate when the player holds
+   * {@value #INLINE_PLACEHOLDER_PERMISSION}.
    */
   PromptTag expandInlineDialog(Player player, PromptTag raw) {
+    return expandInlineDialog(player, raw, false);
+  }
+
+  /** As {@link #expandInlineDialog(Player, PromptTag)}; see {@link #expandInline} for the flag. */
+  PromptTag expandInlineDialog(Player player, PromptTag raw, boolean trustedOrigin) {
     Objects.requireNonNull(raw, "raw");
-    var subTags = raw.subTags().stream()
-        .map(sub -> expandInlineDialog(player, sub))
-        .toList();
+    return forInline(player, trustedOrigin).expandTag(player, raw);
+  }
+
+  private PromptTag expandTag(Player player, PromptTag raw) {
+    var subTags = raw.subTags().stream().map(sub -> expandTag(player, sub)).toList();
     return new PromptTag(
         raw.rawTag(),
         raw.key(),
@@ -118,12 +250,11 @@ final class PromptPresentationExpander {
         raw.type(),
         subTags,
         raw.preset(),
-        expandTitle(player, raw.title()));
+        expandTitle(player, raw.title()),
+        raw.timeout());
   }
 
-  // ------------------------------------------------------------------
   // Per-variant expansion
-  // ------------------------------------------------------------------
 
   private ChatPrompt expandChat(Player player, ChatPrompt chat) {
     return new ChatPrompt(
@@ -132,10 +263,12 @@ final class PromptPresentationExpander {
         expand(player, chat.promptText()),
         expandCancel(player, chat.cancel()),
         chat.sanitize(),
-        expandTitle(player, chat.titleDisplay()));
+        expandTitle(player, chat.titleDisplay()),
+        chat.behavior());
   }
 
   private CancelBehavior expandCancel(Player player, CancelBehavior cancel) {
+    if (cancel == null) return null;
     return new CancelBehavior(
         cancel.send(),
         expand(player, cancel.message()),
@@ -152,7 +285,8 @@ final class PromptPresentationExpander {
         expandAnvilButton(player, anvil.leftButton()),
         expandAnvilButton(player, anvil.rightButton()),
         anvil.sanitize(),
-        expandTitle(player, anvil.titleDisplay()));
+        expandTitle(player, anvil.titleDisplay()),
+        anvil.behavior());
   }
 
   private AnvilButton expandAnvilButton(Player player, AnvilButton button) {
@@ -162,7 +296,8 @@ final class PromptPresentationExpander {
         expand(player, button.buttonText()),
         button.buttonIcon(),
         expand(player, button.buttonHoverText()),
-        button.customModelData());
+        button.customModelData(),
+        button.damage());
   }
 
   private SignPrompt expandSign(Player player, SignPrompt sign) {
@@ -172,7 +307,8 @@ final class PromptPresentationExpander {
         expand(player, sign.promptText()),
         sign.defaultLines().stream().map(line -> expand(player, line)).toList(),
         sign.sanitize(),
-        expandTitle(player, sign.titleDisplay()));
+        expandTitle(player, sign.titleDisplay()),
+        sign.behavior());
   }
 
   private PlayerUiPrompt expandPlayerUi(Player player, PlayerUiPrompt pui) {
@@ -185,7 +321,8 @@ final class PromptPresentationExpander {
         expandUiButton(player, pui.previousButton()),
         expandUiButton(player, pui.nextButton()),
         pui.sanitize(),
-        expandTitle(player, pui.titleDisplay()));
+        expandTitle(player, pui.titleDisplay()),
+        pui.behavior());
   }
 
   private UIButton expandUiButton(Player player, UIButton button) {
@@ -207,7 +344,8 @@ final class PromptPresentationExpander {
         expandBase(player, dialog.base()),
         expandDialogType(player, dialog.dialogType()),
         dialog.sanitize(),
-        expandTitle(player, dialog.titleDisplay()));
+        expandTitle(player, dialog.titleDisplay()),
+        dialog.behavior());
   }
 
   private DialogBaseConfig expandBase(Player player, DialogBaseConfig base) {
@@ -244,7 +382,8 @@ final class PromptPresentationExpander {
         dt.actionsSource(),
         expandActionButton(player, dt.exitAction()),
         expandActionButton(player, dt.confirmAction()),
-        expandActionButton(player, dt.cancelAction()));
+        expandActionButton(player, dt.cancelAction()),
+        dt.maxButtons());
   }
 
   private ActionButtonConfig expandActionButton(Player player, ActionButtonConfig button) {
@@ -252,16 +391,14 @@ final class PromptPresentationExpander {
     // ActionButtonConfig forbids an empty label; if the expansion resolves to an empty string,
     // keep the original text rather than failing record construction.
     var expandedLabel = expand(player, button.label());
-    var label = expandedLabel.isEmpty() ? button.label() : expandedLabel;
+    var label = expandedLabel == null || expandedLabel.isEmpty() ? button.label() : expandedLabel;
     return new ActionButtonConfig(
         label,
         button.tooltip() == null ? null : expand(player, button.tooltip()),
         button.returnValue());
   }
 
-  // ------------------------------------------------------------------
   // Shared helpers
-  // ------------------------------------------------------------------
 
   /**
    * Expands {@code titleDisplay.main}/{@code sub}. An empty {@code main} is preserved verbatim so
@@ -280,9 +417,18 @@ final class PromptPresentationExpander {
    * Resolves one string through the expansion delegate. Null and empty strings are returned
    * unchanged and never reach the delegate (a PAPI expansion of an empty string is a no-op anyway,
    * and the empty-main marker must survive for the title fallback).
+   *
+   * <p>Expanded strings exceeding {@value #MAX_DISPLAY_LENGTH} characters are truncated to {@value
+   * #MAX_DISPLAY_LENGTH} and trigger the truncation listener with player identity and lengths.
    */
   private String expand(Player player, String text) {
     if (text == null || text.isEmpty()) return text;
-    return expander.apply(player, text);
+    var expanded = expander.apply(player, text);
+    if (expanded == null) return null;
+    if (expanded.length() > MAX_DISPLAY_LENGTH) {
+      truncationListener.onTruncate(player, expanded.length(), MAX_DISPLAY_LENGTH);
+      return expanded.substring(0, MAX_DISPLAY_LENGTH);
+    }
+    return expanded;
   }
 }

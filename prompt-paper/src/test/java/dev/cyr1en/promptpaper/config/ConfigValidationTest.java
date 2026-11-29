@@ -6,6 +6,7 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.lang.reflect.Constructor;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class ConfigValidationTest extends MockBukkitTest {
@@ -14,30 +15,81 @@ class ConfigValidationTest extends MockBukkitTest {
   void playerUiSizeMustBeAValidChestSize() {
     assertThrows(
         IllegalArgumentException.class,
-        () ->
-            new PromptConfigTestData().copy(Map.of("playerUISize", 20)));
+        () -> new PromptConfigTestData().copy(Map.of("playerUISize", 20)));
   }
 
   @Test
   void dialogNumberDefaultsRejectInvalidRanges() {
     var data = new PromptConfigTestData();
     assertThrows(
-        IllegalArgumentException.class,
-        () -> data.copy(Map.of("dialogNumberMin", Float.NaN)));
+        IllegalArgumentException.class, () -> data.copy(Map.of("dialogNumberMin", Float.NaN)));
     assertThrows(
         IllegalArgumentException.class,
         () -> data.copy(Map.of("dialogNumberMin", 10.0f, "dialogNumberMax", 10.0f)));
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> data.copy(Map.of("dialogNumberStep", 0.0f)));
+    assertThrows(IllegalArgumentException.class, () -> data.copy(Map.of("dialogNumberStep", 0.0f)));
   }
 
   @Test
   void allConfiguredValidatorRegexesAreCompiledDuringConstruction() {
     var data = new PromptConfigTestData();
+    assertThrows(IllegalArgumentException.class, () -> data.copy(Map.of("intSampleRegex", "[")));
+  }
+
+  @Test
+  void confirmationModeRejectsInvalidModes() {
+    var data = new PromptConfigTestData();
     assertThrows(
         IllegalArgumentException.class,
-        () -> data.copy(Map.of("intSampleRegex", "[")));
+        () -> data.copy(Map.of("confirmationDefaultMode", "invalid_mode")));
+  }
+
+  @Test
+  void confirmationGuiItemSlotsMustBeDistinct() {
+    var data = new PromptConfigTestData();
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            data.copy(Map.of("confirmationConfirmItemSlot", 15, "confirmationCancelItemSlot", 15)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> data.copy(Map.of("confirmationConfirmItemSlot", 13, "confirmationInfoItemSlot", 13)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> data.copy(Map.of("confirmationCancelItemSlot", 13, "confirmationInfoItemSlot", 13)));
+  }
+
+  @Test
+  void confirmationGuiItemSlotsMustBeBetween0And26() {
+    var data = new PromptConfigTestData();
+    // Slot 26 accepted
+    var cfg26 = data.copy(Map.of("confirmationConfirmItemSlot", 26));
+    org.junit.jupiter.api.Assertions.assertEquals(26, cfg26.confirmationConfirmItemSlot());
+
+    // Slot 27 rejected
+    assertThrows(
+        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", 27)));
+    assertThrows(
+        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationCancelItemSlot", 27)));
+    assertThrows(
+        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationInfoItemSlot", 27)));
+
+    // Negative slot rejected
+    assertThrows(
+        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", -1)));
+  }
+
+  @Test
+  void screenMappingsRejectsReservedKeyOverrides() {
+    for (String key : PromptConfig.RESERVED_SCREEN_KEYS) {
+      if (key.isEmpty()) continue;
+      var rawConfig = org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class);
+      org.mockito.Mockito.when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of(key));
+      org.mockito.Mockito.when(rawConfig.getString("screen-mappings." + key)).thenReturn("CHAT");
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> new PromptConfigTestData().copy(Map.of("rawConfig", rawConfig)),
+          "Should reject overriding reserved key: " + key);
+    }
   }
 
   /** Reflection helper keeps this test independent of the very wide flat config record. */
@@ -82,6 +134,8 @@ class ConfigValidationTest extends MockBukkitTest {
               "",
               false,
               "Paper",
+              0,
+              "",
               false,
               0,
               false,
@@ -90,6 +144,7 @@ class ConfigValidationTest extends MockBukkitTest {
               0,
               false,
               "Barrier",
+              "Cancel",
               false,
               0,
               false,
@@ -119,7 +174,21 @@ class ConfigValidationTest extends MockBukkitTest {
               0.0f,
               100.0f,
               1.0f,
-              5);
+              5,
+              "gui",
+              "&8Confirm Action",
+              "LIME_CONCRETE",
+              "&aConfirm",
+              11,
+              "RED_CONCRETE",
+              "&cCancel",
+              15,
+              "PAPER",
+              "&eInformation",
+              13,
+              "&aConfirm",
+              "&cCancel",
+              "");
     }
 
     private PromptConfig copy(Map<String, Object> changes) {
@@ -131,7 +200,8 @@ class ConfigValidationTest extends MockBukkitTest {
         }
         var byName = new HashMap<String, Integer>();
         for (int i = 0; i < components.length; i++) byName.put(components[i].getName(), i);
-        for (var entry : changes.entrySet()) arguments[byName.get(entry.getKey())] = entry.getValue();
+        for (var entry : changes.entrySet())
+          arguments[byName.get(entry.getKey())] = entry.getValue();
         Class<?>[] types =
             java.util.Arrays.stream(components)
                 .map(java.lang.reflect.RecordComponent::getType)

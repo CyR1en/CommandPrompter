@@ -25,13 +25,20 @@ configurations.all {
     }
 }
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
-}
-
 repositories {
+    // Reproducible compile/test baseline; the opt-in runtime patch has no version restriction.
+    ivy {
+        url = uri("https://download.geysermc.org/v2/projects/geyser/versions")
+        patternLayout { artifact("[revision]/builds/1245/downloads/spigot") }
+        metadataSources { artifact() }
+        content { includeModule("org.geysermc", "geyser-spigot-compat") }
+    }
+    ivy {
+        url = uri("https://download.geysermc.org/v2/projects/geyser/versions")
+        patternLayout { artifact("[revision]/builds/1245/downloads/standalone") }
+        metadataSources { artifact() }
+        content { includeModule("org.geysermc", "geyser-standalone-compat") }
+    }
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://repo.cyr1en.dev/snapshots")
@@ -41,6 +48,7 @@ repositories {
     maven("https://repo.william278.net/releases")
     maven("https://maven.enginehub.org/repo/")
     maven("https://repo.codemc.io/repository/maven-public/")
+    maven("https://repo.opencollab.dev/main/")
 }
 
 dependencies {
@@ -62,6 +70,10 @@ dependencies {
     compileOnly("net.william278.husktowns:husktowns-common:3.0.5")
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.1.0-SNAPSHOT")
     compileOnly("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
+    compileOnly("org.geysermc:geyser-spigot-compat:2.11.3")
+    compileOnly("io.netty:netty-buffer:4.2.15.Final") // Supplied by Paper.
+    testImplementation("org.geysermc:geyser-spigot-compat:2.11.3")
+    testImplementation("io.netty:netty-handler:4.2.15.Final")
 
     testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.0.0")
     testImplementation("org.mockito:mockito-core:5.14.0")
@@ -69,19 +81,75 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// Compile the same translator against standalone's unshaded dependencies. The payload is a
+// nested resource, so its classes never enter Paper's plugin classpath.
+val geyserCompatVersion = "2.11.3" // Baseline for payload compilation and the patcher's version gate.
+val standalone = sourceSets.create("standalone")
+val standaloneFixture = configurations.create("standaloneFixture") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val standaloneSources = tasks.register<Sync>("generateStandaloneSources") {
+    from("src/main/java") {
+        include("dev/cyr1en/promptpaper/hook/geyser/AnvilPatchProtocol.java")
+        include("dev/cyr1en/promptpaper/hook/geyser/GeyserAnvilDefinitions.java")
+        include("dev/cyr1en/promptpaper/hook/geyser/GeyserAnvilPatch.java")
+        include("dev/cyr1en/promptpaper/hook/geyser/PatchedAnvil*.java")
+        filter { line: String -> line.replace("org.geysermc.geyser.platform.spigot.shaded.", "") }
+    }
+    into(layout.buildDirectory.dir("generated/sources/standalone"))
+}
+standalone.java.srcDir(standaloneSources)
+dependencies {
+    add(standalone.compileOnlyConfigurationName, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
+    add(standaloneFixture.name, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
+}
+tasks.named<JavaCompile>(standalone.compileJavaTaskName) {
+    options.release.set(21)
+}
+val standalonePayload = tasks.register<Jar>("standalonePayload") {
+    from(standalone.output)
+    archiveFileName.set("geyser-standalone-patch.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("compat"))
+    // StandaloneJarPatcher reads this stamp to refuse patching untested Geyser versions.
+    manifest { attributes("Geyser-Version" to geyserCompatVersion) }
+}
+tasks.processResources {
+    from(standalonePayload) { into("compat") }
+}
+
+// Standalone tests run without Spigot/Paper, whose shaded dependencies differ from the proxy's.
+val standaloneTest = sourceSets.create("standaloneTest")
+dependencies {
+    add(standaloneTest.implementationConfigurationName, standalone.output)
+    add(standaloneTest.implementationConfigurationName, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
+    add(standaloneTest.implementationConfigurationName, "org.mockito:mockito-core:5.14.0")
+    add(standaloneTest.implementationConfigurationName, "org.junit.jupiter:junit-jupiter:5.11.4")
+    add(standaloneTest.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
+}
+val standaloneTests = tasks.register<Test>("standaloneTest") {
+    testClassesDirs = standaloneTest.output.classesDirs
+    classpath = standaloneTest.runtimeClasspath
+    useJUnitPlatform()
+    jvmArgs("-Dnet.bytebuddy.experimental=true")
+}
+tasks.check { dependsOn(standaloneTests) }
+
 tasks.withType<JavaCompile> {
     options.compilerArgs.add("-Xlint:deprecation")
 }
 
 tasks.processResources {
+    inputs.property("projectVersion", project.version.toString())
     filesMatching("paper-plugin.yml") {
         expand(project.properties)
     }
 }
 
 tasks.named<Test>("test") {
-    useJUnitPlatform()
     jvmArgs("-Dnet.bytebuddy.experimental=true")
+    inputs.files(standaloneFixture)
+    doFirst { systemProperty("geyserStandaloneJar", standaloneFixture.singleFile.absolutePath) }
 }
 
 tasks.shadowJar {
@@ -90,9 +158,9 @@ tasks.shadowJar {
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-    dependsOn(":prompt-ui-26.1:jar", ":prompt-ui-26.2:jar")
+    dependsOn(":prompt-ui-26.1:jar", ":prompt-ui-26.2:jar", ":prompt-ui-26.3:jar")
     val screenProviderService = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
-    // MUST use zipTree — avoids Java 25 NMS classes on Java 21 API classpath
+    // Include version-specific bytecode without adding NMS implementations to the compile classpath.
     val nms26_1 = project(":prompt-ui-26.1").tasks.named("jar", Jar::class)
     from(nms26_1.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
@@ -100,6 +168,11 @@ tasks.shadowJar {
 
     val nms26_2 = project(":prompt-ui-26.2").tasks.named("jar", Jar::class)
     from(nms26_2.map { zipTree(it.archiveFile) }) {
+        exclude(screenProviderService)
+    }
+
+    val nms26_3 = project(":prompt-ui-26.3").tasks.named("jar", Jar::class)
+    from(nms26_3.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
     }
 
@@ -163,7 +236,7 @@ data class ServerProcessRecord(
 )
 
 fun httpGet(url: String): String {
-    // nosemgrep
+
     val conn =
         (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -344,7 +417,7 @@ fun downloadFile(
     println("         → $target")
     target.parentFile.mkdirs()
     val temporary = Files.createTempFile(target.parentFile.toPath(), ".${target.name}.", ".part")
-    // nosemgrep
+
     val conn =
         (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
@@ -497,12 +570,18 @@ fun processMatches(
             .takeIf { it >= 0 }
             ?.let { arguments.getOrNull(it + 1) }
     val commandLine = info.commandLine().orElse("")
-    val jarMatches = jarArgument == expectedJar.path || commandLine.contains(expectedJar.path)
-    if (!jarMatches) return false
+    val commandAvailable = arguments.isNotEmpty() || commandLine.isNotEmpty()
+    if (commandAvailable) {
+        val jarMatches = jarArgument == expectedJar.path || commandLine.contains(expectedJar.path)
+        if (!jarMatches) return false
+    }
 
+    val actualStart = info.startInstant().map { it.toEpochMilli() }.orElse(0L)
+    // Windows may omit process arguments. Require a verifiable start time in that case;
+    // a stale PID file alone is never enough authority to stop a process.
+    if (!commandAvailable && (record.startMillis <= 0L || actualStart <= 0L)) return false
     if (record.startMillis > 0L) {
-        val actualStart = info.startInstant().map { it.toEpochMilli() }.orElse(0L)
-        if (actualStart == 0L || actualStart != record.startMillis) return false
+        if (actualStart > 0L && Math.abs(actualStart - record.startMillis) > 2000L) return false
     }
     return true
 }
@@ -673,6 +752,10 @@ tasks.register("copyPlugin") {
                 .archiveFile
                 .get()
                 .asFile
+        pluginsDir
+            .listFiles { f ->
+                f.isFile && f.name.startsWith("CommandPrompterPaper-") && f.name != shadowJarFile.name
+            }?.forEach { it.delete() }
         val dest = File(pluginsDir, shadowJarFile.name)
         if (dest.exists()) dest.delete()
         shadowJarFile.copyTo(dest, overwrite = true)
@@ -713,12 +796,20 @@ tasks.register("startServer") {
                     languageVersion = JavaLanguageVersion.of(25)
                 }.get()
                 .executablePath.asFile
+
+        // inheritIO() must not be used here: under the Gradle daemon the inherited stdout is a
+        // pipe nobody drains, so Paper's TerminalConsoleAppender blocks on write and stalls the
+        // whole log4j async appender — latest.log freezes and the main thread can wedge once the
+        // queue fills. Append console output to a file in the server root instead.
+        val consoleLog = File(serverRoot, "console.out.log")
         println("Starting $jar in $serverRoot with Java 25 launcher $javaLauncher …")
+        println("Server console output → $consoleLog")
 
         val process =
             ProcessBuilder(javaLauncher.absolutePath, "-jar", jar.absolutePath, "-nogui")
                 .directory(serverRoot)
-                .inheritIO()
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(consoleLog))
                 .start()
         try {
             writeServerProcessRecord(serverRoot, process, jar)

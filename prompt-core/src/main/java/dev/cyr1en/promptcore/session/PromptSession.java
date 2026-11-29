@@ -1,7 +1,14 @@
 package dev.cyr1en.promptcore.session;
 
-import dev.cyr1en.promptcore.*;
-import java.util.*;
+import dev.cyr1en.promptcore.CancelReason;
+import dev.cyr1en.promptcore.ParsedCommand;
+import dev.cyr1en.promptcore.PostCommandMeta;
+import dev.cyr1en.promptcore.PromptTag;
+import dev.cyr1en.promptcore.SessionResult;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
@@ -15,6 +22,10 @@ public final class PromptSession {
 
   private static final Logger LOG = Logger.getLogger(PromptSession.class.getName());
   private static final Pattern COLOR_SYMBOLS = Pattern.compile("[{}\\[\\]<>()$§&\\u00A7]+");
+  private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
+
+  /** Absolute hard cap for answer length at ingestion boundary. */
+  public static final int MAX_ANSWER_LENGTH = 1024;
 
   private final String userId;
   private final ParsedCommand parsedCommand;
@@ -24,6 +35,8 @@ public final class PromptSession {
   private final List<PostCommandMeta> pcmQueue;
   private final SessionState state;
   private final CancelReason cancelReason;
+  private final long incarnation;
+  private final long generation;
 
   /** The lifecycle state of a {@link PromptSession}. */
   public enum SessionState {
@@ -43,15 +56,19 @@ public final class PromptSession {
       List<PromptTag> remaining,
       List<PostCommandMeta> pcmQueue,
       SessionState state,
-      CancelReason cancelReason) {
+      CancelReason cancelReason,
+      long incarnation,
+      long generation) {
     this.userId = userId;
     this.parsedCommand = parsedCommand;
-    this.answers = answers;
-    this.submittedAnswerCounts = submittedAnswerCounts;
-    this.remaining = remaining;
-    this.pcmQueue = pcmQueue;
+    this.answers = List.copyOf(answers);
+    this.submittedAnswerCounts = List.copyOf(submittedAnswerCounts);
+    this.remaining = List.copyOf(remaining);
+    this.pcmQueue = List.copyOf(pcmQueue);
     this.state = state;
     this.cancelReason = cancelReason;
+    this.incarnation = incarnation;
+    this.generation = generation;
   }
 
   /**
@@ -66,19 +83,40 @@ public final class PromptSession {
    * @return a new session in {@link SessionState#AWAITING_INPUT} (or COMPLETED if no prompts)
    */
   public static PromptSession start(String userId, ParsedCommand parsedCommand) {
-    var remaining = new ArrayList<>(parsedCommand.promptTags());
+    return start(userId, parsedCommand, 0L);
+  }
+
+  /**
+   * Create a new session for a given user, parsed command, and monotonic session incarnation.
+   *
+   * @param userId a platform-agnostic user identifier
+   * @param parsedCommand the parsed command
+   * @param incarnation monotonic incarnation identifier
+   * @return a new session in {@link SessionState#AWAITING_INPUT} (or COMPLETED if no prompts)
+   */
+  public static PromptSession start(String userId, ParsedCommand parsedCommand, long incarnation) {
+    var remaining = parsedCommand.promptTags();
     var state = remaining.isEmpty() ? SessionState.COMPLETED : SessionState.AWAITING_INPUT;
     LOG.fine(
-        "Session started for " + userId + " with " + remaining.size() + " prompts, state=" + state);
+        "Session started for "
+            + userId
+            + " (inc="
+            + incarnation
+            + ") with "
+            + remaining.size()
+            + " prompts, state="
+            + state);
     return new PromptSession(
         userId,
         parsedCommand,
         List.of(),
         List.of(),
         remaining,
-        List.copyOf(parsedCommand.postCmds()),
+        parsedCommand.postCmds(),
         state,
-        null);
+        null,
+        incarnation,
+        0L);
   }
 
   /** The platform-agnostic user identifier this session belongs to. */
@@ -93,12 +131,12 @@ public final class PromptSession {
 
   /** Unmodifiable view of the post-command queue snapshot held by this session. */
   public List<PostCommandMeta> pcmQueue() {
-    return Collections.unmodifiableList(pcmQueue);
+    return pcmQueue;
   }
 
   /** Unmodifiable list of answers collected so far, in prompt order. */
   public List<String> answers() {
-    return Collections.unmodifiableList(answers);
+    return answers;
   }
 
   /**
@@ -110,10 +148,20 @@ public final class PromptSession {
    * nothing.
    */
   public List<Integer> submittedAnswerCounts() {
-    return Collections.unmodifiableList(submittedAnswerCounts);
+    return submittedAnswerCounts;
   }
 
-  /** The current lifecycle state of this session. */
+  /** The monotonic incarnation token of this session. */
+  public long incarnation() {
+    return incarnation;
+  }
+
+  /** The monotonic generation token of this session. */
+  public long generation() {
+    return generation;
+  }
+
+  /** The lifecycle state of this session. */
   public SessionState state() {
     return state;
   }
@@ -141,7 +189,7 @@ public final class PromptSession {
   /** Returns the current prompt waiting for an answer, or empty if no prompts remain. */
   public Optional<PromptTag> currentPrompt() {
     if (remaining.isEmpty()) return Optional.empty();
-    return Optional.of(remaining.get(0));
+    return Optional.of(remaining.getFirst());
   }
 
   /** Number of remaining prompts to answer. */
@@ -182,14 +230,14 @@ public final class PromptSession {
     }
     Objects.requireNonNull(answer);
 
-    var current = remaining.get(0);
-    var processedAnswer = current.sanitize() ? sanitize(answer) : answer;
+    var current = remaining.getFirst();
+    var processedAnswer = cleanAnswer(answer, current.sanitize());
     var newAnswers = new ArrayList<>(this.answers);
     newAnswers.add(processedAnswer);
     var newCounts = new ArrayList<>(submittedAnswerCounts);
     newCounts.add(1);
     var newRemaining = new ArrayList<>(remaining);
-    newRemaining.remove(0);
+    newRemaining.removeFirst();
 
     var newState = newRemaining.isEmpty() ? SessionState.COMPLETED : SessionState.AWAITING_INPUT;
     LOG.fine(
@@ -204,12 +252,14 @@ public final class PromptSession {
     return new PromptSession(
         userId,
         parsedCommand,
-        Collections.unmodifiableList(newAnswers),
-        Collections.unmodifiableList(newCounts),
-        Collections.unmodifiableList(newRemaining),
+        newAnswers,
+        newCounts,
+        newRemaining,
         pcmQueue,
         newState,
-        null);
+        null,
+        this.incarnation,
+        this.generation + 1);
   }
 
   /**
@@ -229,7 +279,7 @@ public final class PromptSession {
     if (answers.isEmpty()) {
       throw new IllegalStateException("Compound submit requires at least one answer");
     }
-    var current = remaining.get(0);
+    var current = remaining.getFirst();
     var expected = current.isCompound() ? current.subTags().size() : 1;
     return submitAnswers(answers, expected);
   }
@@ -277,18 +327,17 @@ public final class PromptSession {
               + answers.size());
     }
 
-    var current = remaining.get(0);
+    var current = remaining.getFirst();
     var newAnswers = new ArrayList<>(this.answers);
     var processed = new ArrayList<String>(answers.size());
     for (var raw : answers) {
-      Objects.requireNonNull(raw, "answers must not contain null elements");
-      processed.add(current.sanitize() ? sanitize(raw) : raw);
+      processed.add(cleanAnswer(raw, current.sanitize()));
     }
     newAnswers.addAll(processed);
     var newCounts = new ArrayList<>(submittedAnswerCounts);
     newCounts.add(expectedCount);
     var newRemaining = new ArrayList<>(remaining);
-    newRemaining.remove(0);
+    newRemaining.removeFirst();
 
     var newState = newRemaining.isEmpty() ? SessionState.COMPLETED : SessionState.AWAITING_INPUT;
     LOG.fine(
@@ -305,12 +354,14 @@ public final class PromptSession {
     return new PromptSession(
         userId,
         parsedCommand,
-        Collections.unmodifiableList(newAnswers),
-        Collections.unmodifiableList(newCounts),
-        Collections.unmodifiableList(newRemaining),
+        newAnswers,
+        newCounts,
+        newRemaining,
         pcmQueue,
         newState,
-        null);
+        null,
+        this.incarnation,
+        this.generation + 1);
   }
 
   /**
@@ -334,7 +385,9 @@ public final class PromptSession {
         remaining,
         pcmQueue,
         SessionState.CANCELLED,
-        reason);
+        reason,
+        this.incarnation,
+        this.generation + 1);
   }
 
   /**
@@ -351,71 +404,44 @@ public final class PromptSession {
     var command =
         ParsedCommand.buildPartialCommand(parsedCommand, answers, submittedAnswerCounts).trim();
 
-    List<PostCommandMeta> onComplete;
-    List<PostCommandMeta> onCancel;
-
-    if (state == SessionState.CANCELLED) {
-      onComplete = List.of();
-      onCancel = resolvePCMReferences(parsedCommand.onCancelPCMs());
-    } else {
-      onComplete = resolvePCMReferences(parsedCommand.onCompletePCMs());
-      onCancel = List.of();
-    }
+    var result =
+        switch (state) {
+          case COMPLETED ->
+              new SessionResult(command, answers, parsedCommand.onCompletePCMs(), List.of());
+          case CANCELLED ->
+              new SessionResult(command, answers, List.of(), parsedCommand.onCancelPCMs());
+          case AWAITING_INPUT ->
+              throw new IllegalStateException("Cannot finish session with unanswered prompts");
+        };
 
     LOG.fine(
         "Session finished for "
             + userId
-            + ": assembled="
-            + command
-            + " answers="
+            + " (inc="
+            + incarnation
+            + ", gen="
+            + generation
+            + "): answers="
             + answers.size()
             + " onComplete="
-            + onComplete.size()
+            + result.onCompleteCmds().size()
             + " onCancel="
-            + onCancel.size());
-    return new SessionResult(command, new java.util.ArrayList<>(answers), onComplete, onCancel);
+            + result.onCancelCmds().size());
+    return result;
   }
 
-  private List<PostCommandMeta> resolvePCMReferences(List<PostCommandMeta> pcms) {
-    return pcms.stream()
-        .map(
-            pcm -> {
-              // Match only against the original PCM template. appendReplacement prevents an answer
-              // containing "{1}" from being scanned again and substituted by a later answer.
-              var matcher = Pattern.compile("\\{(\\d+)}").matcher(pcm.command());
-              var resolved = new StringBuffer();
-              while (matcher.find()) {
-                int index;
-                try {
-                  index = Integer.parseInt(matcher.group(1));
-                } catch (NumberFormatException e) {
-                  index = -1;
-                }
-                String replacement = "";
-                if (index >= 0 && index < answers.size()) {
-                  replacement = answers.get(index);
-                } else {
-                  LOG.warning(
-                      "Unresolved PCM reference "
-                          + matcher.group()
-                          + " in command: "
-                          + pcm.command());
-                }
-                matcher.appendReplacement(
-                    resolved, java.util.regex.Matcher.quoteReplacement(replacement));
-              }
-              matcher.appendTail(resolved);
-              var resolvedCommand = resolved.toString();
-              resolvedCommand = resolvedCommand.replaceAll("\\s+", " ").trim();
-              return new PostCommandMeta(
-                  resolvedCommand,
-                  pcm.answerIndices(),
-                  pcm.delayTicks(),
-                  pcm.onCancel(),
-                  pcm.dispatchTarget(),
-                  pcm.preset());
-            })
-        .toList();
+  /**
+   * Cleans an answer string at ingestion: strips C0 control characters, validates length against
+   * the hard cap of 1024 characters, and optionally applies color/symbol sanitization.
+   */
+  private static String cleanAnswer(String raw, boolean sanitize) {
+    Objects.requireNonNull(raw, "answers must not contain null elements");
+    var noC0 = C0_CONTROLS.matcher(raw).replaceAll("");
+    if (noC0.length() > MAX_ANSWER_LENGTH) {
+      throw new IllegalArgumentException(
+          "Answer length (" + noC0.length() + ") exceeds maximum limit of " + MAX_ANSWER_LENGTH);
+    }
+    return sanitize ? sanitize(noC0) : noC0;
   }
 
   /**
@@ -427,7 +453,7 @@ public final class PromptSession {
    * @param input the raw input string
    * @return the sanitized string, or null/empty if input was null/empty
    */
-  static String sanitize(String input) {
+  public static String sanitize(String input) {
     if (input == null || input.isEmpty()) return input;
     // Strip color codes and decorative symbols
     var noColor = input.replaceAll("(?i)[§&][0-9a-fklmnor]", "");
@@ -437,9 +463,10 @@ public final class PromptSession {
   @Override
   public boolean equals(Object o) {
     if (this == o) return true;
-    if (o == null || getClass() != o.getClass()) return false;
-    PromptSession that = (PromptSession) o;
-    return Objects.equals(userId, that.userId)
+    if (!(o instanceof PromptSession that)) return false;
+    return incarnation == that.incarnation
+        && generation == that.generation
+        && Objects.equals(userId, that.userId)
         && Objects.equals(parsedCommand, that.parsedCommand)
         && Objects.equals(answers, that.answers)
         && Objects.equals(submittedAnswerCounts, that.submittedAnswerCounts)
@@ -459,7 +486,9 @@ public final class PromptSession {
         remaining,
         pcmQueue,
         state,
-        cancelReason);
+        cancelReason,
+        incarnation,
+        generation);
   }
 
   @Override
@@ -473,11 +502,15 @@ public final class PromptSession {
         + ", currentPrompt="
         + currentPrompt().map(PromptTag::key).orElse("none")
         + ", answers="
-        + answers
+        + answers.size()
         + ", counts="
         + submittedAnswerCounts
         + ", remaining="
         + remainingCount()
+        + ", incarnation="
+        + incarnation
+        + ", generation="
+        + generation
         + '}';
   }
 }

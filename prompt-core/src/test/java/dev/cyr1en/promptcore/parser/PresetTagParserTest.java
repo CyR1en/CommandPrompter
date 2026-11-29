@@ -6,9 +6,9 @@ import dev.cyr1en.promptcore.PromptTag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit coverage for the {@code <@id>} and {@code <!@id>} preset tag forms (Scope 4). The legacy
- * inline forms and the existing PCM/dialog tests live in {@link CommandLineParserTest}; this class
- * focuses on the new discriminator.
+ * Unit coverage for the {@code <@id>} and {@code <!@id>} preset tag forms. The legacy inline forms
+ * and the existing PCM/dialog tests live in {@link CommandLineParserTest}; this class focuses on
+ * the new discriminator.
  */
 class PresetTagParserTest {
 
@@ -55,13 +55,15 @@ class PresetTagParserTest {
   }
 
   @Test
-  void emptyPresetIdFallsThroughToLegacy() {
-    // Fallback to legacy chat prompt if ID is empty.
-    var result = parser.parse("/cmd <@>");
-    assertEquals(1, result.promptTags().size());
-    var tag = result.promptTags().get(0);
-    assertFalse(tag.isPreset());
-    assertEquals("@", tag.displayText());
+  void emptyPresetPromptIdFailsClosed() {
+    var error = assertThrows(IllegalArgumentException.class, () -> parser.parse("/cmd <@>"));
+    assertTrue(error.getMessage().contains("Blank preset prompt id"));
+  }
+
+  @Test
+  void emptyPresetPostCommandIdFailsClosed() {
+    var error = assertThrows(IllegalArgumentException.class, () -> parser.parse("/cmd <!@>"));
+    assertTrue(error.getMessage().contains("Blank preset post-command id"));
   }
 
   @Test

@@ -3,7 +3,6 @@ name: Java CI
 on:
   push:
     branches:
-      - development
       - release
 
   pull_request:
@@ -96,4 +95,5 @@ jobs:
           game-versions: |
             26.1
             26.2
+            26.3
           files: prompt-paper/build/libs/CommandPrompterPaper-${{ steps.verify-release.outputs.version }}.jar

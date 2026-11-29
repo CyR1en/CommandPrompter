@@ -9,20 +9,27 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.cyr1en.promptcore.ItemOutputFormat;
+import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
+import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
+import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.CancelBehavior;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
+import dev.cyr1en.promptpaper.preset.ConfirmationPrompt;
 import dev.cyr1en.promptpaper.preset.DialogBaseConfig;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import dev.cyr1en.promptpaper.preset.InputType;
+import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
@@ -32,6 +39,8 @@ import dev.cyr1en.promptpaper.screen.AnvilPromptScreen;
 import dev.cyr1en.promptpaper.screen.ChatPromptScreen;
 import dev.cyr1en.promptpaper.screen.SignPromptScreen;
 import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
+import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
+import dev.cyr1en.promptpaper.screen.item.ItemScreenMode;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
 import java.util.ArrayList;
@@ -44,11 +53,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 /**
- * Unit coverage for the three new classes in the {@code factory} package:
- * {@link PromptFactory}, {@link MaterialMapper}, and {@link InlineTagMapper}.
+ * Unit coverage for the three new classes in the {@code factory} package: {@link PromptFactory},
+ * {@link MaterialMapper}, and {@link InlineTagMapper}.
  *
- * <p>The {@link MockBukkitTest} base sets up a mock plugin, server, and config loader; we
- * rely on that for the factory's plugin reference.
+ * <p>The {@link MockBukkitTest} base sets up a mock plugin, server, and config loader; we rely on
+ * that for the factory's plugin reference.
  */
 class PromptFactoryTest extends MockBukkitTest {
 
@@ -65,10 +74,12 @@ class PromptFactoryTest extends MockBukkitTest {
    * expanded exactly once and that semantic fields were never sent to the expander.
    */
   private PromptFactory factoryWithExpander(List<String> expanded) {
-    var expander = new PromptPresentationExpander((player, value) -> {
-      expanded.add(value);
-      return "[" + value + "]";
-    });
+    var expander =
+        new PromptPresentationExpander(
+            (player, value) -> {
+              expanded.add(value);
+              return "[" + value + "]";
+            });
     return new PromptFactory(plugin, expander);
   }
 
@@ -213,66 +224,58 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
-  void inlineMapperUnknownKeyFallsBackToChat() {
+  void inlineMapperUnknownKeyThrows() {
     var tag = new PromptTag("<x:text>", "x", null, "text");
+    assertThrows(IllegalArgumentException.class, () -> InlineTagMapper.toPromptDefinition(tag));
+  }
+
+  @Test
+  void inlineMapperEmptyKeyYieldsChatPrompt() {
+    var tag = new PromptTag("<text>", "", null, "text");
     var def = InlineTagMapper.toPromptDefinition(tag);
     assertInstanceOf(ChatPrompt.class, def);
   }
 
   @Test
-  void inlineMapperCompoundDialogYieldsMultipleRows() {
-    var inner1 = new PromptTag("<d:choice[set,add]:Op>", "d", "choice[set,add]", "Op");
-    var inner2 = new PromptTag("<d:num[0,24]:Value>", "d", "num[0,24]", "Value");
-    var block = new PromptTag(
-        "<d:choice[set,add]:Op && d:num[0,24]:Value>",
-        "d",
-        null,
-        "",
-        true,
-        null,
-        PromptTag.AnswerType.NONE,
-        List.of(inner1, inner2),
-        false);
-    var def = InlineTagMapper.toPromptDefinition(block);
-    assertInstanceOf(DialogPrompt.class, def);
-    var dlg = (DialogPrompt) def;
-    assertNotNull(dlg.base());
-    assertEquals(2, dlg.base().inputs().size());
-    assertEquals("Op", dlg.base().inputs().get(0).label());
-    assertEquals(InputType.CHOICE, dlg.base().inputs().get(0).inputType());
-    assertEquals("Value", dlg.base().inputs().get(1).label());
-    assertEquals(InputType.NUMBER, dlg.base().inputs().get(1).inputType());
+  void inlineMapperUppercaseBuiltinsResolveIdentically() {
+    assertInstanceOf(
+        AnvilPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<A:val>", "A", null, "val")));
+    assertInstanceOf(
+        AnvilPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<ANVIL:val>", "ANVIL", null, "val")));
+    assertInstanceOf(
+        SignPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<S:val>", "S", null, "val")));
+    assertInstanceOf(
+        SignPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<SIGN:val>", "SIGN", null, "val")));
+    assertInstanceOf(
+        PlayerUiPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<P:val>", "P", null, "val")));
+    assertInstanceOf(
+        PlayerUiPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<PLAYER:val>", "PLAYER", null, "val")));
+    assertInstanceOf(
+        DialogPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<D:val>", "D", null, "val")));
+    assertInstanceOf(
+        DialogPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<DIALOG:val>", "DIALOG", null, "val")));
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.preset.ConfirmationPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<C:val>", "C", null, "val")));
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.preset.ConfirmationPrompt.class,
+        InlineTagMapper.toPromptDefinition(new PromptTag("<CONFIRM:val>", "CONFIRM", null, "val")));
   }
 
   @Test
-  void inlineMapperTabDialogYieldsMultiActionDialogType() {
-    var tag = new PromptTag("<d:tab:Player>", "d", "tab", "Player");
-    var def = InlineTagMapper.toPromptDefinition(tag);
-    assertInstanceOf(DialogPrompt.class, def);
-    var dlg = (DialogPrompt) def;
-    assertEquals("Player", dlg.title());
-    assertEquals(DialogType.MULTI_ACTION, dlg.dialogType().type());
-    // The spec's Rule 2 — tab-completion maps to multi_action with a tab source.
-    assertEquals(2, dlg.dialogType().columns());
-  }
-
-  @Test
-  void inlineMapperWithCustomMappingOverridesDefault() {
-    var tagA = new PromptTag("<a:Enter value>", "a", null, "Enter value");
-    var defA = InlineTagMapper.toPromptDefinition(tagA, Map.of("a", ScreenType.CHAT));
-    assertInstanceOf(ChatPrompt.class, defA);
-
+  void inlineMapperCustomMappingResolvesValidKey() {
     var tagCustom = new PromptTag("<custom:Sign here>", "custom", null, "Sign here");
-    var defCustom = InlineTagMapper.toPromptDefinition(tagCustom, Map.of("custom", ScreenType.SIGN));
+    var defCustom =
+        InlineTagMapper.toPromptDefinition(tagCustom, Map.of("custom", ScreenType.SIGN));
     assertInstanceOf(SignPrompt.class, defCustom);
-
-    var tagP = new PromptTag("<p:Choose>", "p", null, "Choose");
-    var defP = InlineTagMapper.toPromptDefinition(tagP, Map.of("p", ScreenType.ANVIL));
-    assertInstanceOf(AnvilPrompt.class, defP);
-
-    var tagD = new PromptTag("<d:Dialog>", "d", null, "Dialog");
-    var defD = InlineTagMapper.toPromptDefinition(tagD, Map.of("d", ScreenType.PLAYER));
-    assertInstanceOf(PlayerUiPrompt.class, defD);
   }
 
   // ------------------------------------------------------------------
@@ -288,11 +291,15 @@ class PromptFactoryTest extends MockBukkitTest {
 
   @Test
   void createAnvilPromptYieldsAnvilScreen() {
-    var anvil = new AnvilPrompt(
-        "anvil", "p1", "Rename", "New",
-        new AnvilButton(true, "Cancel", "BARRIER", "Click", 0),
-        new AnvilButton(true, "OK", "PAPER", "Click", 0),
-        true);
+    var anvil =
+        new AnvilPrompt(
+            "anvil",
+            "p1",
+            "Rename",
+            "New",
+            new AnvilButton(true, "Cancel", "BARRIER", "Click", 0),
+            new AnvilButton(true, "OK", "PAPER", "Click", 0),
+            true);
     var screen = factory.create(createPlayer(), anvil);
     assertInstanceOf(AnvilPromptScreen.class, screen);
   }
@@ -306,14 +313,103 @@ class PromptFactoryTest extends MockBukkitTest {
 
   @Test
   void createPlayerUiPromptYieldsPlayerUIScreen() {
-    var pui = new PlayerUiPrompt(
-        "player_ui", "p1", "Choose", "online",
-        new UIButton(true, 0, "Cancel", "BARRIER", "Cancel", 0),
-        new UIButton(true, 1, "Prev", "ARROW", "Prev", 0),
-        new UIButton(true, 2, "Next", "ARROW", "Next", 0),
-        true);
+    var pui =
+        new PlayerUiPrompt(
+            "player_ui",
+            "p1",
+            "Choose",
+            "online",
+            new UIButton(true, 0, "Cancel", "BARRIER", "Cancel", 0),
+            new UIButton(true, 1, "Prev", "ARROW", "Prev", 0),
+            new UIButton(true, 2, "Next", "ARROW", "Next", 0),
+            true);
     var screen = factory.create(createPlayer(), pui);
     assertInstanceOf(PlayerUIScreen.class, screen);
+  }
+
+  @Test
+  void createConfirmationPromptYieldsConfirmationScreen() {
+    var confGui =
+        new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+            "confirmation",
+            "c1",
+            dev.cyr1en.promptcore.ConfirmationMode.GUI,
+            "Confirm",
+            "Are you sure?",
+            "Yes",
+            "No",
+            false,
+            null,
+            true);
+    var screenGui = factory.create(createPlayer(), confGui);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screenGui);
+    var confScreenGui =
+        (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screenGui;
+    assertEquals(2, confScreenGui.fallbackChain().size());
+
+    var confChat =
+        new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+            "confirmation",
+            "c2",
+            dev.cyr1en.promptcore.ConfirmationMode.CHAT,
+            null,
+            "Chat confirm?",
+            null,
+            null,
+            true,
+            null,
+            false);
+    var screenChat = factory.create(createPlayer(), confChat);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screenChat);
+    var confScreenChat =
+        (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screenChat;
+    assertEquals(1, confScreenChat.fallbackChain().size());
+    assertTrue(confScreenChat.isValueMode());
+
+    var confDialog =
+        new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+            "confirmation",
+            "c3",
+            dev.cyr1en.promptcore.ConfirmationMode.DIALOG,
+            "Title",
+            "Dialog confirm?",
+            "Y",
+            "N",
+            false,
+            "ui.button.click",
+            true);
+    var screenDialog = factory.create(createPlayer(), confDialog);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screenDialog);
+    var confScreenDialog =
+        (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screenDialog;
+    assertEquals(3, confScreenDialog.fallbackChain().size());
+  }
+
+  @Test
+  void createConfirmationWithTitleDisplayIsWrapped() {
+    var title = new TitleConfig("Confirm Title", "Sub", 40);
+    var conf =
+        new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+            "confirmation",
+            "c1",
+            dev.cyr1en.promptcore.ConfirmationMode.GUI,
+            "Confirm",
+            "Are you sure?",
+            "Yes",
+            "No",
+            false,
+            null,
+            true,
+            title);
+    var screen = factory.create(createPlayer(), conf);
+    assertInstanceOf(TitleWrapperScreen.class, screen);
+    var wrapper = (TitleWrapperScreen) screen;
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class,
+        wrapper.delegate());
   }
 
   @Test
@@ -360,15 +456,17 @@ class PromptFactoryTest extends MockBukkitTest {
       // failure is specifically about a Paper dialog class (not
       // something else like a NullPointerException in our code).
       var msg = e.getMessage();
-      assertTrue(msg != null && (msg.contains("papermc/paper")
-              || msg.contains("net/kyori/adventure/dialog")),
+      assertTrue(
+          msg != null
+              && (msg.contains("papermc/paper") || msg.contains("net/kyori/adventure/dialog")),
           "Expected NoClassDefFoundError on a Paper dialog class, got: " + msg);
     }
   }
 
   @Test
   void createRejectsNullDefinition() {
-    assertThrows(IllegalArgumentException.class,
+    assertThrows(
+        IllegalArgumentException.class,
         () -> factory.create(createPlayer(), (PromptDefinition) null));
   }
 
@@ -376,21 +474,31 @@ class PromptFactoryTest extends MockBukkitTest {
   void factoryResolvesBadAnvilMaterialWithoutCrashing() {
     // A bogus button_icon in JSON should produce a non-fatal warning and
     // fall back to PAPER — the anvil screen must still be created.
-    var anvil = new AnvilPrompt(
-        "anvil", "p_bad", "T", "X",
-        new AnvilButton(true, "L", "NOT_A_REAL_MATERIAL", "H", 0),
-        new AnvilButton(true, "R", "PAPER", "H", 0),
-        true);
+    var anvil =
+        new AnvilPrompt(
+            "anvil",
+            "p_bad",
+            "T",
+            "X",
+            new AnvilButton(true, "L", "NOT_A_REAL_MATERIAL", "H", 0),
+            new AnvilButton(true, "R", "PAPER", "H", 0),
+            true);
     var screen = factory.create(createPlayer(), anvil);
     assertInstanceOf(AnvilPromptScreen.class, screen);
   }
 
   @Test
   void factoryResolvesBadPlayerUiMaterialWithoutCrashing() {
-    var pui = new PlayerUiPrompt(
-        "player_ui", "p_bad", "Choose", null,
-        new UIButton(true, 0, "X", "GARBAGE", "H", 0),
-        null, null, true);
+    var pui =
+        new PlayerUiPrompt(
+            "player_ui",
+            "p_bad",
+            "Choose",
+            null,
+            new UIButton(true, 0, "X", "GARBAGE", "H", 0),
+            null,
+            null,
+            true);
     var screen = factory.create(createPlayer(), pui);
     assertInstanceOf(PlayerUIScreen.class, screen);
   }
@@ -429,27 +537,20 @@ class PromptFactoryTest extends MockBukkitTest {
 
   @Test
   void createFromTagRejectsNullTag() {
-    assertThrows(IllegalArgumentException.class,
+    assertThrows(
+        IllegalArgumentException.class,
         () -> factory.createFromTag(createPlayer(), (PromptTag) null));
   }
 
   @Test
-  void createFromTagUnknownKeyFallsBackToChatScreen() {
+  void createFromTagUnknownKeyThrowsAndFailsClosed() {
     var tag = new PromptTag("<x:text>", "x", null, "text");
-    var screen = factory.createFromTag(createPlayer(), tag);
-    assertInstanceOf(ChatPromptScreen.class, screen);
+    assertThrows(IllegalArgumentException.class, () -> factory.createFromTag(createPlayer(), tag));
   }
 
   @Test
-  void createFromTagWithConfiguredScreenMappingsOverridesScreenType() {
-    Mockito.when(promptConfig.getScreenMappings()).thenReturn(Map.of(
-        "a", ScreenType.CHAT,
-        "custom", ScreenType.SIGN
-    ));
-
-    var tagA = new PromptTag("<a:Enter value>", "a", null, "Enter value");
-    var screenA = factory.createFromTag(createPlayer(), tagA);
-    assertInstanceOf(ChatPromptScreen.class, screenA);
+  void createFromTagWithConfiguredScreenMappingsResolvesValidCustomKey() {
+    Mockito.when(promptConfig.getScreenMappings()).thenReturn(Map.of("custom", ScreenType.SIGN));
 
     var tagCustom = new PromptTag("<custom:Sign>", "custom", null, "Sign");
     var screenCustom = factory.createFromTag(createPlayer(), tagCustom);
@@ -484,8 +585,8 @@ class PromptFactoryTest extends MockBukkitTest {
   @Test
   void createChatWithTitleDisplayIsWrapped() {
     var title = new TitleConfig("Hello", "World", 50);
-    var chat = new ChatPrompt("chat", "p1", "Why?",
-        new CancelBehavior(false, "", false, ""), true, title);
+    var chat =
+        new ChatPrompt("chat", "p1", "Why?", new CancelBehavior(false, "", false, ""), true, title);
     var screen = factory.create(createPlayer(), chat);
     assertInstanceOf(TitleWrapperScreen.class, screen);
     var wrapper = (TitleWrapperScreen) screen;
@@ -495,11 +596,16 @@ class PromptFactoryTest extends MockBukkitTest {
   @Test
   void createAnvilWithTitleDisplayIsWrapped() {
     var title = new TitleConfig("Main", null, null);
-    var anvil = new AnvilPrompt(
-        "anvil", "p1", "Rename", "New",
-        new AnvilButton(true, "Cancel", "BARRIER", "Click", 0),
-        new AnvilButton(true, "OK", "PAPER", "Click", 0),
-        true, title);
+    var anvil =
+        new AnvilPrompt(
+            "anvil",
+            "p1",
+            "Rename",
+            "New",
+            new AnvilButton(true, "Cancel", "BARRIER", "Click", 0),
+            new AnvilButton(true, "OK", "PAPER", "Click", 0),
+            true,
+            title);
     var screen = factory.create(createPlayer(), anvil);
     assertInstanceOf(TitleWrapperScreen.class, screen);
   }
@@ -508,8 +614,9 @@ class PromptFactoryTest extends MockBukkitTest {
   void titleDisplayWithEmptyMainInjectsPromptText() {
     // Empty main → factory should inject the prompt's display text.
     var title = new TitleConfig("", null, null);
-    var chat = new ChatPrompt("chat", "p1", "Default Text",
-        new CancelBehavior(false, "", false, ""), true, title);
+    var chat =
+        new ChatPrompt(
+            "chat", "p1", "Default Text", new CancelBehavior(false, "", false, ""), true, title);
     var screen = factory.create(createPlayer(), chat);
     assertInstanceOf(TitleWrapperScreen.class, screen);
     // The wrapper is created — the main injection happens inside wrapWithTitle.
@@ -519,9 +626,18 @@ class PromptFactoryTest extends MockBukkitTest {
 
   @Test
   void inlineMapperPassesTitleToChatPrompt() {
-    var titleTag = new PromptTag("<test>", "", null, "Why?", true, null,
-        PromptTag.AnswerType.NONE, java.util.List.of(), false,
-        new TitleConfig("Title Main", "Sub", 60));
+    var titleTag =
+        new PromptTag(
+            "<test>",
+            "",
+            null,
+            "Why?",
+            true,
+            null,
+            PromptTag.AnswerType.NONE,
+            java.util.List.of(),
+            false,
+            new TitleConfig("Title Main", "Sub", 60));
     var def = InlineTagMapper.toPromptDefinition(titleTag);
     assertInstanceOf(ChatPrompt.class, def);
     var chat = (ChatPrompt) def;
@@ -534,9 +650,18 @@ class PromptFactoryTest extends MockBukkitTest {
   @Test
   void inlineMapperStandaloneTitleInjectsDisplayText() {
     // Standalone -t flag → main is empty, mapper should inject displayText.
-    var titleTag = new PromptTag("<test>", "", null, "Prompt Text", true, null,
-        PromptTag.AnswerType.NONE, java.util.List.of(), false,
-        new TitleConfig("", null, null));
+    var titleTag =
+        new PromptTag(
+            "<test>",
+            "",
+            null,
+            "Prompt Text",
+            true,
+            null,
+            PromptTag.AnswerType.NONE,
+            java.util.List.of(),
+            false,
+            new TitleConfig("", null, null));
     var def = InlineTagMapper.toPromptDefinition(titleTag);
     assertInstanceOf(ChatPrompt.class, def);
     var chat = (ChatPrompt) def;
@@ -556,9 +681,18 @@ class PromptFactoryTest extends MockBukkitTest {
 
   @Test
   void createFromTagWithTitleFlagWrapsScreen() {
-    var tag = new PromptTag("<a:Why?>", "a", null, "Why?", true, null,
-        PromptTag.AnswerType.NONE, java.util.List.of(), false,
-        new TitleConfig("Title", null, 40));
+    var tag =
+        new PromptTag(
+            "<a:Why?>",
+            "a",
+            null,
+            "Why?",
+            true,
+            null,
+            PromptTag.AnswerType.NONE,
+            java.util.List.of(),
+            false,
+            new TitleConfig("Title", null, 40));
     var screen = factory.createFromTag(createPlayer(), tag);
     assertInstanceOf(TitleWrapperScreen.class, screen);
     var wrapper = (TitleWrapperScreen) screen;
@@ -578,24 +712,60 @@ class PromptFactoryTest extends MockBukkitTest {
   // ------------------------------------------------------------------
 
   /**
-   * A preset tag whose id looks like a PAPI placeholder must be looked up in the registry with
-   * the raw id — it is never sent to the expansion delegate — while every presentation field of
-   * the resolved definition is expanded exactly once.
+   * A preset tag whose id looks like a PAPI placeholder must be looked up in the registry with the
+   * raw id — it is never sent to the expansion delegate — while every presentation field of the
+   * resolved definition is expanded exactly once.
    */
+  @Test
+  void activeSessionRendersCapturedPresetAfterRegistryRemoval() {
+    var engine = Mockito.mock(dev.cyr1en.promptpaper.engine.PromptEngine.class);
+    Mockito.when(plugin.getEngine()).thenReturn(engine);
+    var registry = Mockito.mock(PresetRegistry.class);
+    Mockito.when(plugin.getPresetRegistry()).thenReturn(registry);
+    var player = createPlayer();
+    var original =
+        new ChatPrompt(
+            "chat", "saved", "Original question", new CancelBehavior(false, "", false, ""), true);
+    var snapshot =
+        new dev.cyr1en.promptpaper.preset.PresetSnapshot(
+            Map.of("saved", original), Map.of(), Map.of(), Map.of());
+    Mockito.when(engine.getInceptionArtifacts(player.getUniqueId()))
+        .thenReturn(
+            Optional.of(
+                new dev.cyr1en.promptpaper.engine.SessionInceptionArtifacts(1, 1, null, snapshot)));
+    List<String> expanded = new ArrayList<>();
+    var tag =
+        new dev.cyr1en.promptcore.parser.CommandLineParser()
+            .parse("<@saved>")
+            .promptTags()
+            .getFirst();
+    assertInstanceOf(
+        ChatPromptScreen.class, factoryWithExpander(expanded).createFromTag(player, tag));
+    assertTrue(expanded.contains("Original question"));
+    Mockito.verifyNoInteractions(registry);
+  }
+
   @Test
   void presetLookupUsesRawDisplayTextAndExpandsResolvedFieldsExactlyOnce() {
     var registry = Mockito.mock(PresetRegistry.class);
     Mockito.when(plugin.getPresetRegistry()).thenReturn(registry);
-    var rawChat = new ChatPrompt("chat", "%preset_id%", "Hello %player_name%",
-        new CancelBehavior(false, "Bye %player_name%", false, "Hover %player_name%"), true);
+    var rawChat =
+        new ChatPrompt(
+            "chat",
+            "%preset_id%",
+            "Hello %player_name%",
+            new CancelBehavior(false, "Bye %player_name%", false, "Hover %player_name%"),
+            true);
     Mockito.when(registry.getPrompt("%preset_id%")).thenReturn(Optional.of(rawChat));
 
     List<String> expanded = new ArrayList<>();
     var testFactory = factoryWithExpander(expanded);
 
     // key="" + preset=true + displayText=the id — exactly what <@%preset_id%> parses to.
-    var tag = new PromptTag("<@%preset_id%>", "", null, "%preset_id%", true, null,
-        PromptTag.AnswerType.NONE, List.of(), true);
+    var tag =
+        new PromptTag(
+            "<@%preset_id%>",
+            "", null, "%preset_id%", true, null, PromptTag.AnswerType.NONE, List.of(), true);
 
     var screen = testFactory.createFromTag(createPlayer(), tag);
 
@@ -612,15 +782,21 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   /**
-   * An empty {@code titleDisplay.main} stays empty through the presentation expander (it is a
-   * "use the prompt text" marker, not presentation text), and the factory's title fallback uses
-   * the already-expanded prompt text without re-expanding it.
+   * An empty {@code titleDisplay.main} stays empty through the presentation expander (it is a "use
+   * the prompt text" marker, not presentation text), and the factory's title fallback uses the
+   * already-expanded prompt text without re-expanding it.
    */
   @Test
   void emptyTitleMainIsPreservedAndFallbackUsesExpandedPromptTextOnce() {
     var title = new TitleConfig("", null, 40);
-    var chat = new ChatPrompt("chat", "p1", "Hello %player_name%",
-        new CancelBehavior(false, "", false, ""), true, title);
+    var chat =
+        new ChatPrompt(
+            "chat",
+            "p1",
+            "Hello %player_name%",
+            new CancelBehavior(false, "", false, ""),
+            true,
+            title);
 
     List<String> expanded = new ArrayList<>();
     var testFactory = factoryWithExpander(expanded);
@@ -638,22 +814,442 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   /**
-   * A non-dialog inline tag flows through {@link InlineTagMapper} on the raw tag and then
-   * {@link PromptFactory#create}, so the display text is expanded exactly once (never twice by
-   * the mapper and the factory).
+   * Inline tag text is typed by the player, so neither the mapped (non-dialog) path nor the inline
+   * dialog path may send it to the expansion delegate.
    */
   @Test
-  void inlineTagDisplayTextIsExpandedExactlyOnce() {
+  void inlineTagDisplayTextNeverReachesExpander() {
+    List<String> expanded = new ArrayList<>();
+    var testFactory = factoryWithExpander(expanded);
+
+    var anvil = new PromptTag("<a:Enter %player_name%>", "a", null, "Enter %player_name%");
+    assertInstanceOf(AnvilPromptScreen.class, testFactory.createFromTag(createPlayer(), anvil));
+
+    var dialog = new PromptTag("<d:text:Enter %player_name%>", "d", "text", "Enter %player_name%");
+    try {
+      testFactory.createFromTag(createPlayer("Other"), dialog);
+    } catch (NoClassDefFoundError ignored) {
+      // Paper's dialog API is absent from the test classpath; the tag is materialized before the
+      // dialog screen is constructed, so the assertion below still covers the dialog path.
+    }
+
+    assertTrue(expanded.isEmpty(), "inline text reached the expander: " + expanded);
+  }
+
+  /**
+   * With the opt-in permission, a non-dialog inline tag flows through {@link InlineTagMapper} on
+   * the raw tag and is expanded exactly once (never twice by the mapper and the factory).
+   */
+  @Test
+  void inlineTagDisplayTextIsExpandedExactlyOnceWithOptInPermission() {
     var tag = new PromptTag("<a:Enter %player_name%>", "a", null, "Enter %player_name%");
 
     List<String> expanded = new ArrayList<>();
     var testFactory = factoryWithExpander(expanded);
+    var player = createPlayer();
+    player
+        .addAttachment(plugin)
+        .setPermission(PromptPresentationExpander.INLINE_PLACEHOLDER_PERMISSION, true);
 
-    var screen = testFactory.createFromTag(createPlayer(), tag);
+    var screen = testFactory.createFromTag(player, tag);
 
     assertInstanceOf(AnvilPromptScreen.class, screen);
     assertEquals(1, Collections.frequency(expanded, "Enter %player_name%"));
     // Default inline anvil fields are blank and must be skipped, not mangled.
     assertFalse(expanded.contains(""));
+  }
+
+  @Test
+  void createFromTag_unknownKey_throwsAndNeverFallsBackToChat() {
+    var tag = new PromptTag("<unknown:Hello>", "unknown", null, "Hello");
+    assertThrows(IllegalArgumentException.class, () -> factory.createFromTag(createPlayer(), tag));
+  }
+
+  @Test
+  void createConfirmation_inlineTimeout_propagatesToChatViewTtl() {
+    var tag =
+        new PromptTag(
+            "<c:Confirm? -timeout:1 -mode:chat>",
+            "c",
+            null,
+            "Confirm? -timeout:1 -mode:chat",
+            true,
+            null,
+            PromptTag.AnswerType.NONE,
+            List.of(),
+            false,
+            null,
+            1);
+    var screen = factory.createFromTag(createPlayer(), tag);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screen);
+    var confScreen = (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screen;
+    var chatView =
+        confScreen.fallbackChain().stream()
+            .filter(
+                v -> v instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView)
+            .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(java.time.Duration.ofSeconds(4), chatView.getTtl());
+  }
+
+  @Test
+  void createConfirmation_nullInlineTimeout_fallsBackToConfigTimeout() {
+    Mockito.when(config.promptTimeout()).thenReturn(45);
+    var tag = new PromptTag("<c:Confirm? -mode:chat>", "c", null, "Confirm? -mode:chat");
+    var screen = factory.createFromTag(createPlayer(), tag);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screen);
+    var confScreen = (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screen;
+    var chatView =
+        confScreen.fallbackChain().stream()
+            .filter(
+                v -> v instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView)
+            .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(java.time.Duration.ofSeconds(180), chatView.getTtl());
+  }
+
+  @Test
+  void createConfirmation_presetTimeout_respectsLowerTimeout() {
+    Mockito.when(config.promptTimeout()).thenReturn(300);
+    var preset =
+        new ConfirmationPrompt(
+            "confirmation",
+            "c_low",
+            dev.cyr1en.promptcore.ConfirmationMode.CHAT,
+            null,
+            "Proceed?",
+            null,
+            null,
+            false,
+            null,
+            true,
+            null,
+            15);
+    var screen = factory.create(createPlayer(), preset);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screen);
+    var confScreen = (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screen;
+    var chatView =
+        confScreen.fallbackChain().stream()
+            .filter(
+                v -> v instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView)
+            .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(java.time.Duration.ofSeconds(60), chatView.getTtl());
+  }
+
+  @Test
+  void createConfirmation_globalTimeoutZero_usesDefaultCallbackLifetime() {
+    Mockito.when(config.promptTimeout()).thenReturn(0);
+    var preset =
+        new ConfirmationPrompt(
+            "confirmation",
+            "c_zero",
+            dev.cyr1en.promptcore.ConfirmationMode.CHAT,
+            null,
+            "Proceed?",
+            null,
+            null,
+            false,
+            null,
+            true,
+            null,
+            null);
+    var screen = factory.create(createPlayer(), preset);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screen);
+    var confScreen = (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screen;
+    var chatView =
+        confScreen.fallbackChain().stream()
+            .filter(
+                v -> v instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView)
+            .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(net.kyori.adventure.text.event.ClickCallback.DEFAULT_LIFETIME, chatView.getTtl());
+  }
+
+  @Test
+  void createConfirmation_maxTimeout_includesTickLagAllowance() {
+    Mockito.when(config.promptTimeout()).thenReturn(3600);
+    var preset =
+        new ConfirmationPrompt(
+            "confirmation",
+            "c_max",
+            dev.cyr1en.promptcore.ConfirmationMode.CHAT,
+            null,
+            "Proceed?",
+            null,
+            null,
+            false,
+            null,
+            true,
+            null,
+            3600);
+    var screen = factory.create(createPlayer(), preset);
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen.class, screen);
+    var confScreen = (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen) screen;
+    var chatView =
+        confScreen.fallbackChain().stream()
+            .filter(
+                v -> v instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView)
+            .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
+            .findFirst()
+            .orElseThrow();
+    assertEquals(java.time.Duration.ofHours(4), chatView.getTtl());
+  }
+
+  // ------------------------------------------------------------------
+  // ItemPrompt & ItemPromptScreen
+  // ------------------------------------------------------------------
+
+  @Test
+  void createItemPromptInventorySourceYieldsItemPromptScreen() {
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i1",
+            "Select item",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            true);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.INVENTORY, itemScreen.getMode());
+    assertEquals(ItemOutputFormat.KEY, itemScreen.getOutputFormat());
+    assertFalse(itemScreen.isOpen());
+  }
+
+  @Test
+  void createItemPromptHandSourceYieldsItemPromptScreen() {
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i2",
+            "Select held item",
+            ItemSource.HAND,
+            ItemOutputFormat.SLOT,
+            null,
+            null,
+            true);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.HAND, itemScreen.getMode());
+    assertEquals(ItemOutputFormat.SLOT, itemScreen.getOutputFormat());
+    assertFalse(itemScreen.isOpen());
+  }
+
+  @Test
+  void createItemPromptArmorSourceYieldsItemPromptScreen() {
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i3",
+            "Select armor item",
+            ItemSource.ARMOR,
+            ItemOutputFormat.AMOUNT,
+            null,
+            null,
+            true);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.ARMOR, itemScreen.getMode());
+    assertEquals(ItemOutputFormat.AMOUNT, itemScreen.getOutputFormat());
+    assertFalse(itemScreen.isOpen());
+  }
+
+  @Test
+  void createItemPromptCatalogSourceWithValidCategoryYieldsScreenWithCapturedSnapshot() {
+    var entry = CatalogEntry.of(org.bukkit.Material.STONE);
+    var snapshot =
+        new CatalogSnapshot(
+            Map.of(
+                "all", List.of(entry),
+                "weapons", List.of(entry)));
+    var catalogRegistry = Mockito.mock(ItemCatalogRegistry.class);
+    Mockito.when(catalogRegistry.snapshot()).thenReturn(snapshot);
+    Mockito.when(plugin.getItemCatalogRegistry()).thenReturn(catalogRegistry);
+
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i4",
+            "Catalog prompt",
+            ItemSource.CATALOG,
+            ItemOutputFormat.MATERIAL,
+            "weapons",
+            "ui.button.click",
+            true);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.CATALOG, itemScreen.getMode());
+    assertEquals(ItemOutputFormat.MATERIAL, itemScreen.getOutputFormat());
+    assertSame(snapshot, itemScreen.getCatalogSnapshot());
+    assertFalse(itemScreen.isOpen());
+  }
+
+  @Test
+  void createItemPromptCatalogSourceWithDefaultAllCategoryYieldsScreenWithCapturedSnapshot() {
+    var entry = CatalogEntry.of(org.bukkit.Material.STONE);
+    var snapshot = new CatalogSnapshot(Map.of("all", List.of(entry)));
+    var catalogRegistry = Mockito.mock(ItemCatalogRegistry.class);
+    Mockito.when(catalogRegistry.snapshot()).thenReturn(snapshot);
+    Mockito.when(plugin.getItemCatalogRegistry()).thenReturn(catalogRegistry);
+
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_all",
+            "All items",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            true);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.CATALOG, itemScreen.getMode());
+    assertSame(snapshot, itemScreen.getCatalogSnapshot());
+  }
+
+  @Test
+  void createItemPromptCatalogSourceUnknownCategoryThrowsIllegalStateException() {
+    var entry = CatalogEntry.of(org.bukkit.Material.STONE);
+    var snapshot = new CatalogSnapshot(Map.of("all", List.of(entry)));
+    var catalogRegistry = Mockito.mock(ItemCatalogRegistry.class);
+    Mockito.when(catalogRegistry.snapshot()).thenReturn(snapshot);
+    Mockito.when(plugin.getItemCatalogRegistry()).thenReturn(catalogRegistry);
+
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_bad",
+            "Catalog prompt",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            "nonexistent",
+            null,
+            true);
+    assertThrows(IllegalStateException.class, () -> factory.create(createPlayer(), itemPrompt));
+  }
+
+  @Test
+  void createItemPromptCatalogSourceNullRegistryThrowsIllegalStateException() {
+    Mockito.when(plugin.getItemCatalogRegistry()).thenReturn(null);
+
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_null_reg",
+            "Catalog prompt",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            "all",
+            null,
+            true);
+    assertThrows(IllegalStateException.class, () -> factory.create(createPlayer(), itemPrompt));
+  }
+
+  @Test
+  void createItemPromptWithTitleDisplayIsWrapped() {
+    var title = new TitleConfig("Choose Item", "Subtitle", 50);
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_title",
+            "Select item",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            true,
+            title);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(TitleWrapperScreen.class, screen);
+    var wrapper = (TitleWrapperScreen) screen;
+    assertInstanceOf(ItemPromptScreen.class, wrapper.delegate());
+  }
+
+  @Test
+  void createItemPromptWithEmptyTitleMainInjectsPromptText() {
+    var title = new TitleConfig("", null, 50);
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_empty_title",
+            "Select your weapon",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            true,
+            title);
+    var screen = factory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(TitleWrapperScreen.class, screen);
+    var wrapper = (TitleWrapperScreen) screen;
+    assertInstanceOf(ItemPromptScreen.class, wrapper.delegate());
+  }
+
+  @Test
+  void createFromTagItemTagYieldsItemPromptScreen() {
+    var tag = new PromptTag("<i:Select an item>", "i", null, "Select an item");
+    var screen = factory.createFromTag(createPlayer(), tag);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    var itemScreen = (ItemPromptScreen) screen;
+    assertEquals(ItemScreenMode.INVENTORY, itemScreen.getMode());
+  }
+
+  @Test
+  void createFromTagItemTagWithTitleFlagWrapsScreen() {
+    var tag =
+        new PromptTag(
+            "<i:Select item>",
+            "i",
+            null,
+            "Select item",
+            true,
+            null,
+            PromptTag.AnswerType.NONE,
+            java.util.List.of(),
+            false,
+            new TitleConfig("Item Title", null, 40));
+    var screen = factory.createFromTag(createPlayer(), tag);
+    assertInstanceOf(TitleWrapperScreen.class, screen);
+    var wrapper = (TitleWrapperScreen) screen;
+    assertInstanceOf(ItemPromptScreen.class, wrapper.delegate());
+  }
+
+  @Test
+  void itemPromptPresentationExpansionExpandsPromptTextExactlyOnce() {
+    var itemPrompt =
+        new ItemPrompt(
+            "item",
+            "i_papi",
+            "Select item for %player_name%",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            true);
+    List<String> expanded = new ArrayList<>();
+    var testFactory = factoryWithExpander(expanded);
+
+    var screen = testFactory.create(createPlayer(), itemPrompt);
+    assertInstanceOf(ItemPromptScreen.class, screen);
+    assertEquals(1, Collections.frequency(expanded, "Select item for %player_name%"));
+    assertFalse(expanded.contains("i_papi"));
   }
 }

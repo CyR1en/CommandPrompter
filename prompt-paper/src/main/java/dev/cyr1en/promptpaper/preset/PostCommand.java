@@ -9,7 +9,7 @@ import java.util.Objects;
  *
  * <p>Post-commands are referenced from command strings via {@code <!@id>}. The {@code command}
  * template supports session-scoped placeholders ({@code {player}}, {@code {input}}, {@code
- * {input:N}}, plus PAPI {@code %...%}) which are substituted at execution time (Scope 5).
+ * {input:N}}, plus PAPI {@code %...%}) which are substituted at execution time.
  *
  * @param id the unique identifier referenced by {@code <!@id>} tags
  * @param command the raw command template (without the leading slash)
@@ -24,14 +24,16 @@ public record PostCommand(
     @SerializedName("execute_as") ExecuteAs executeAs,
     @SerializedName("delay_ticks") int delayTicks) {
 
-  /** Canonical constructor. */
+  public static final int MAX_DELAY_TICKS = 72000;
+
   public PostCommand {
     Objects.requireNonNull(id, "id must not be null");
     Objects.requireNonNull(command, "command must not be null");
     Objects.requireNonNull(executionPolicy, "execution_policy must not be null");
     Objects.requireNonNull(executeAs, "execute_as must not be null");
-    if (delayTicks < 0) {
-      throw new IllegalArgumentException("delay_ticks must be >= 0, got: " + delayTicks);
+    if (delayTicks < 0 || delayTicks > MAX_DELAY_TICKS) {
+      throw new IllegalArgumentException(
+          "delay_ticks must be between 0 and " + MAX_DELAY_TICKS + ", got: " + delayTicks);
     }
   }
 }
