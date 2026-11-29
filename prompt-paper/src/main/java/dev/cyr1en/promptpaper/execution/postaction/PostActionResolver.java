@@ -1,6 +1,5 @@
 package dev.cyr1en.promptpaper.execution.postaction;
 
-import dev.cyr1en.promptcore.DispatchTarget;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
