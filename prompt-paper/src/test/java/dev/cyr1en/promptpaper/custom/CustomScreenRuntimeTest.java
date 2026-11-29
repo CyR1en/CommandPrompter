@@ -75,6 +75,66 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     return playerExecutors.computeIfAbsent(player.getUniqueId(), k -> new FakePlayerExecutor());
   }
 
+  private ScreenContext contextFor(String command) {
+    AtomicReference<ScreenContext> capturedContext = new AtomicReference<>();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "ecoitem",
+        (p, ctx) -> {
+          capturedContext.set(ctx);
+          return new MockCustomInputScreen();
+        });
+    Player player = createPlayer("FilterUser");
+    screenManager.startSession(player, command);
+    getExecutor(player).runAll();
+    // A title flag opens the provider's screen only after the title has shown.
+    performTicks(200);
+    getExecutor(player).runAll();
+    assertNotNull(capturedContext.get(), "ScreenContext must be passed to custom factory");
+    return capturedContext.get();
+  }
+
+  @Test
+  @DisplayName("A leading Word: on a custom tag reaches the provider as ScreenContext.filter()")
+  void customTagFilterReachesProvider() {
+    var context = contextFor("cmd <ecoitem:Note:pick one -glow>");
+    assertEquals("Note", context.filter());
+    assertEquals("pick one", context.displayText());
+    assertEquals(Map.of("glow", "true"), context.flags());
+  }
+
+  @Test
+  @DisplayName("A custom tag without a filter gives an empty ScreenContext.filter()")
+  void customTagWithoutFilterHasEmptyFilter() {
+    var context = contextFor("cmd <ecoitem:Pick weapon>");
+    assertEquals("", context.filter());
+    assertEquals("Pick weapon", context.displayText());
+  }
+
+  @Test
+  @DisplayName("An escaped colon keeps a leading Word: in the custom tag's display text")
+  void escapedColonKeepsWordPrefixInDisplayText() {
+    var context = contextFor("cmd <ecoitem:Note\\:pick one>");
+    assertEquals("", context.filter());
+    assertEquals("Note:pick one", context.displayText());
+  }
+
+  @Test
+  @DisplayName("Built-in flags are read by CommandPrompter and do not reach a custom tag's flags")
+  void builtInFlagsAreConsumedOnCustomTags() {
+    var context = contextFor("cmd <ecoitem:Pick -int -timeout:30 -tier:3>");
+    assertEquals(Map.of("tier", "3"), context.flags());
+    assertEquals("Pick", context.displayText());
+  }
+
+  @Test
+  @DisplayName("The title and -str flags are read by CommandPrompter on custom tags too")
+  void titleAndStrFlagsAreConsumedOnCustomTags() {
+    var context = contextFor("cmd <ecoitem:Pick -str -t:Title -tier:3>");
+    assertEquals(Map.of("tier", "3"), context.flags());
+    assertEquals("Pick", context.displayText());
+  }
+
   @Test
   @DisplayName(
       "API-04/05: Registered custom tag creates ScreenContext with exact display/flags/sanitize and factory called on player executor")

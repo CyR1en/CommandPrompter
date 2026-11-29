@@ -602,7 +602,7 @@ public class ScreenManager {
 
         var screenContext =
             new dev.cyr1en.promptui.api.ScreenContext(
-                customHandle.key(), tag.displayText(), tag.flags(), tag.sanitize());
+                customHandle.key(), tag.displayText(), tag.flags(), tag.sanitize(), tag.filter());
 
         var playerExecutor = playerExecutorFactory.apply(player);
         var customHandleRef = customHandle;
