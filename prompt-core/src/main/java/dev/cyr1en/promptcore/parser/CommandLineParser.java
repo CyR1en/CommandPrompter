@@ -1489,6 +1489,14 @@ public class CommandLineParser {
 
       if (remaining.endsWith("\"")) {
         int quoteEnd = remaining.length() - 1;
+        int trailingBackslashes = 0;
+        for (int j = quoteEnd - 1; j >= 0 && remaining.charAt(j) == '\\'; j--) {
+          trailingBackslashes++;
+        }
+        if (trailingBackslashes % 2 != 0) {
+          // An escaped quote is display text, not the end of a -flag:"value".
+          break;
+        }
         int quoteStart = -1;
         for (int i = quoteEnd - 1; i >= 0; i--) {
           if (remaining.charAt(i) == '"') {

@@ -128,6 +128,18 @@ class CustomFlagsParserTest {
   }
 
   @Test
+  @DisplayName("Display text ending in an escaped quote is not a quoted flag value")
+  void escapedTrailingQuoteIsDisplayText() {
+    var tag = parser.parse("/give <ecoitem:Name your \\\"legendary\\\">").promptTags().get(0);
+    assertEquals("Name your \\\"legendary\\\"", tag.displayText());
+    assertTrue(tag.flags().isEmpty());
+
+    var flagged = parser.parse("/give <ecoitem:Say \\\"hi\\\" -glow>").promptTags().get(0);
+    assertEquals("Say \\\"hi\\\"", flagged.displayText());
+    assertEquals(Map.of("glow", "true"), flagged.flags());
+  }
+
+  @Test
   @DisplayName("Fails closed on exceeding flag count limit (16)")
   void failsOnExcessiveFlagCount() {
     var sb = new StringBuilder("/give <custom:Pick");
