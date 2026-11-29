@@ -75,7 +75,7 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("PLAYER action: fires no command event because the player did not type it")
+  @DisplayName("PLAYER preset action: fires no command event because the player did not type it")
   void playerActionFiresNoCommandEvent() {
     var player = createPlayer("PlayerActionNoEvent");
     registerMockCommand("actnoevent", true);
@@ -91,13 +91,90 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
 
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     try {
-      dispatcher.dispatch(ImmediateActionRequest.player(player, "/actnoevent"), outcomeRef::set);
+      dispatcher.dispatch(
+          ImmediateActionRequest.trustedPreset(player, "/actnoevent", ExecuteAs.PLAYER, "preset1"),
+          outcomeRef::set);
     } finally {
       HandlerList.unregisterAll(listener);
     }
 
     assertTrue(outcomeRef.get().isSuccess());
     assertEquals(0, eventCount.get());
+  }
+
+  @Test
+  @DisplayName("PLAYER inline action: fires the command event, so a listener can cancel it")
+  void inlinePlayerActionFiresCancellableCommandEvent() {
+    var player = createPlayer("InlineActionEvent");
+    var executions = new AtomicInteger(0);
+    registerCountingCommand("actblocked", executions);
+    var seen = new java.util.ArrayList<String>();
+    Listener listener =
+        new Listener() {
+          @EventHandler
+          public void on(PlayerCommandPreprocessEvent e) {
+            seen.add(e.getMessage());
+            e.setCancelled(true);
+          }
+        };
+    server.getPluginManager().registerEvents(listener, plugin);
+
+    var outcomeRef = new AtomicReference<DispatchOutcome>();
+    try {
+      dispatcher.dispatch(
+          ImmediateActionRequest.player(player, "/actblocked now"), outcomeRef::set);
+    } finally {
+      HandlerList.unregisterAll(listener);
+    }
+
+    assertEquals(java.util.List.of("/actblocked now"), seen);
+    assertTrue(outcomeRef.get().isCancelledByListener());
+    assertEquals(0, executions.get(), "A cancelled inline post-command must not run");
+  }
+
+  @Test
+  @DisplayName("PLAYER inline action: runs the command a listener rewrote it to")
+  void inlinePlayerActionRunsRewrittenCommand() {
+    var player = createPlayer("InlineActionRewrite");
+    var original = new AtomicInteger(0);
+    var rewritten = new AtomicInteger(0);
+    registerCountingCommand("actoriginal", original);
+    registerCountingCommand("actrewritten", rewritten);
+    Listener listener =
+        new Listener() {
+          @EventHandler
+          public void on(PlayerCommandPreprocessEvent e) {
+            e.setMessage("/actrewritten");
+          }
+        };
+    server.getPluginManager().registerEvents(listener, plugin);
+
+    var outcomeRef = new AtomicReference<DispatchOutcome>();
+    try {
+      dispatcher.dispatch(ImmediateActionRequest.player(player, "/actoriginal"), outcomeRef::set);
+    } finally {
+      HandlerList.unregisterAll(listener);
+    }
+
+    assertTrue(outcomeRef.get().isSuccess());
+    assertEquals(0, original.get());
+    assertEquals(1, rewritten.get());
+  }
+
+  private void registerCountingCommand(String name, AtomicInteger counter) {
+    server
+        .getCommandMap()
+        .register(
+            name,
+            "promptpaper",
+            new Command(name) {
+              @Override
+              public boolean execute(
+                  @NotNull CommandSender sender, @NotNull String label, @NotNull String[] args) {
+                counter.incrementAndGet();
+                return true;
+              }
+            });
   }
 
   @Test
