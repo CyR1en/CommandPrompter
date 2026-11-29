@@ -61,9 +61,9 @@ import org.bukkit.entity.Player;
  * <h2>Never expanded</h2>
  *
  * <p>Preset ids, tag keys, {@code rawTag}, filters, validator aliases, answer types, {@code
- * sanitize}, title ticks, material / icon names, slots, custom-model-data, dialog constraints,
- * action {@code return} values, {@code actions_source}, dimensions, numeric limits, and submitted
- * answers all pass through byte-for-byte unchanged.
+ * sanitize}, the {@code inline} marker, title ticks, material / icon names, slots,
+ * custom-model-data, dialog constraints, action {@code return} values, {@code actions_source},
+ * dimensions, numeric limits, and submitted answers all pass through byte-for-byte unchanged.
  *
  * <p>Null and empty strings are never sent to the expansion delegate: null stays null and an empty
  * {@code titleDisplay.main} keeps its "use the prompt text" fallback meaning for {@link
@@ -177,7 +177,8 @@ final class PromptPresentationExpander {
         item.sanitize(),
         expandTitle(player, item.titleDisplay()),
         item.timeout(),
-        item.behavior());
+        item.behavior(),
+        item.inline());
   }
 
   private dev.cyr1en.promptpaper.preset.ConfirmationPrompt expandConfirmation(
@@ -195,7 +196,8 @@ final class PromptPresentationExpander {
         confirmation.sanitize(),
         expandTitle(player, confirmation.titleDisplay()),
         confirmation.timeout(),
-        confirmation.behavior());
+        confirmation.behavior(),
+        confirmation.inline());
   }
 
   /**
@@ -264,7 +266,8 @@ final class PromptPresentationExpander {
         expandCancel(player, chat.cancel()),
         chat.sanitize(),
         expandTitle(player, chat.titleDisplay()),
-        chat.behavior());
+        chat.behavior(),
+        chat.inline());
   }
 
   private CancelBehavior expandCancel(Player player, CancelBehavior cancel) {
@@ -286,7 +289,8 @@ final class PromptPresentationExpander {
         expandAnvilButton(player, anvil.rightButton()),
         anvil.sanitize(),
         expandTitle(player, anvil.titleDisplay()),
-        anvil.behavior());
+        anvil.behavior(),
+        anvil.inline());
   }
 
   private AnvilButton expandAnvilButton(Player player, AnvilButton button) {
@@ -308,7 +312,8 @@ final class PromptPresentationExpander {
         sign.defaultLines().stream().map(line -> expand(player, line)).toList(),
         sign.sanitize(),
         expandTitle(player, sign.titleDisplay()),
-        sign.behavior());
+        sign.behavior(),
+        sign.inline());
   }
 
   private PlayerUiPrompt expandPlayerUi(Player player, PlayerUiPrompt pui) {
@@ -322,7 +327,8 @@ final class PromptPresentationExpander {
         expandUiButton(player, pui.nextButton()),
         pui.sanitize(),
         expandTitle(player, pui.titleDisplay()),
-        pui.behavior());
+        pui.behavior(),
+        pui.inline());
   }
 
   private UIButton expandUiButton(Player player, UIButton button) {
@@ -345,7 +351,8 @@ final class PromptPresentationExpander {
         expandDialogType(player, dialog.dialogType()),
         dialog.sanitize(),
         expandTitle(player, dialog.titleDisplay()),
-        dialog.behavior());
+        dialog.behavior(),
+        dialog.inline());
   }
 
   private DialogBaseConfig expandBase(Player player, DialogBaseConfig base) {

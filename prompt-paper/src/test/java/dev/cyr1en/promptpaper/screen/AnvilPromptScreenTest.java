@@ -536,6 +536,33 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertEquals("&aPreset Title", config.get("customTitle"));
   }
 
+  /** The whole path from an inline tag to the screen, not a hand-built inline definition. */
+  @Test
+  void inlineTagBuiltByTheFactoryUsesPromptConfigDefaults() {
+    when(promptConfig.enableTitle()).thenReturn(false);
+    when(promptConfig.customTitle()).thenReturn("Config Title");
+    when(promptConfig.promptMessage()).thenReturn("Config Prompt");
+    when(promptConfig.enableCancelItem()).thenReturn(true);
+    when(promptConfig.anvilItem()).thenReturn("GOLD_INGOT");
+    when(promptConfig.anvilCancelItem()).thenReturn("REDSTONE");
+    when(promptConfig.cancelItemHoverText()).thenReturn("Config Cancel Hover");
+
+    var screen =
+        new dev.cyr1en.promptpaper.factory.PromptFactory(plugin)
+            .createFromTag(
+                createPlayer(),
+                new dev.cyr1en.promptcore.PromptTag("<a:Enter>", "a", null, "Enter"));
+    var configMap = assertInstanceOf(AnvilPromptScreen.class, screen).buildConfig(promptConfig);
+
+    assertEquals("false", configMap.get("enableTitle"));
+    assertEquals("Config Title", configMap.get("customTitle"));
+    assertEquals("Config Prompt", configMap.get("promptMessage"));
+    assertEquals("GOLD_INGOT", configMap.get("anvilItem"));
+    assertEquals("true", configMap.get("enableCancelItem"));
+    assertEquals("REDSTONE", configMap.get("anvilCancelItem"));
+    assertEquals("Config Cancel Hover", configMap.get("cancelItemHoverText"));
+  }
+
   @Test
   void buildConfigInlineUsesPromptConfigDefaults() {
     var player = createPlayer();
