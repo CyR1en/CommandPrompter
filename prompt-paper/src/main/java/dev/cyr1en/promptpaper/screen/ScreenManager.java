@@ -1067,7 +1067,7 @@ public class ScreenManager {
         decoded = List.of(result.answer());
       }
       if (decoded != null) {
-        var typed = typedAnswers(player, tag, screen, dialogScreen != null, decoded.size());
+        var typed = typedAnswers(player, tag, screen, dialogScreen, decoded.size());
         for (int i = 0; i < decoded.size(); i++) {
           if (!typed[i]) continue;
           var cleanAns = C0_CONTROLS.matcher(decoded.get(i)).replaceAll("");
@@ -1129,16 +1129,22 @@ public class ScreenManager {
    * screens have their own cancel or exit controls.
    */
   private boolean[] typedAnswers(
-      Player player, PromptTag tag, InputScreen screen, boolean dialog, int count) {
+      Player player, PromptTag tag, InputScreen screen, DialogScreen dialog, int count) {
     var typed = new boolean[count];
     var inner = screen instanceof TitleWrapperScreen wrapper ? wrapper.delegate() : screen;
     if (inner instanceof PlayerUIScreen
         || inner instanceof dev.cyr1en.promptpaper.screen.item.ItemPromptScreen) {
       return typed;
     }
-    if (!dialog) {
+    if (dialog == null) {
       java.util.Arrays.fill(typed, true);
       return typed;
+    }
+    // A tab-completion prompt that could not show buttons opened as a text field. Only the opened
+    // screen knows that, so it overrides what the tag or preset declares.
+    var opened = dialog.typedAnswers();
+    if (opened != null && opened.length == count) {
+      return opened.clone();
     }
     if (tag.isPreset()) {
       // Preset dialogs: only a confirmation layout reads its input rows; a multi-action layout

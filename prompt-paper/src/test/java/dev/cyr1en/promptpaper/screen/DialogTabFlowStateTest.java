@@ -1,12 +1,16 @@
 package dev.cyr1en.promptpaper.screen;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptpaper.preset.ActionsSource;
+import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.preset.InputType;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -85,6 +89,20 @@ class DialogTabFlowStateTest {
         3,
         state.multiActionArity(2),
         "fallback flow adds one injected answer to the configured inputs");
+  }
+
+  @Test
+  void fallbackLayoutReportsItsTextRowsAndInjectedInputAsTyped() {
+    var rows =
+        List.of(
+            new DialogRow("Reason", InputType.TEXT, List.of()),
+            new DialogRow("Amount", InputType.NUMBER, List.of()));
+
+    var fallback = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, List::of);
+    assertArrayEquals(new boolean[] {true, false, true}, fallback.typedAnswers(rows));
+
+    var buttons = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, () -> List.of("a", "b"));
+    assertNull(buttons.typedAnswers(rows), "completion buttons submit a value the dialog offered");
   }
 
   @Test

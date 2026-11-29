@@ -24,4 +24,17 @@ public interface DialogScreen extends InputScreen {
   default int effectiveAnswerCount() {
     return -1;
   }
+
+  /**
+   * Which answers of this dialog's result the player typed as free text, in result order, as
+   * opposed to values picked from options the dialog offered.
+   *
+   * <p>Like {@link #effectiveAnswerCount()}, this is decided when the concrete flow is opened: a
+   * tab-completion prompt that cannot show its completions as buttons falls back to a text field,
+   * which the tag or preset does not show. Returns {@code null} when the opened flow is the one the
+   * tag or preset declares, so the caller can go by that declaration.
+   */
+  default boolean[] typedAnswers() {
+    return null;
+  }
 }

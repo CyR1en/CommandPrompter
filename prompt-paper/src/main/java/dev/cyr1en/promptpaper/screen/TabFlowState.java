@@ -1,8 +1,10 @@
 package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.preset.ActionsSource;
+import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.preset.InputType;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -53,5 +55,20 @@ record TabFlowState(List<String> completions, boolean fallback) {
    */
   int multiActionArity(int configuredInputRows) {
     return fallback ? configuredInputRows + 1 : 1;
+  }
+
+  /**
+   * Which answers of the fallback layout the player typed: the configured text rows and the
+   * injected text input, which comes last. {@code null} when the flow did not fall back, because
+   * the buttons then submit a value the dialog offered.
+   */
+  boolean[] typedAnswers(List<DialogRow> configuredInputRows) {
+    if (!fallback) return null;
+    var typed = new boolean[configuredInputRows.size() + 1];
+    for (int i = 0; i < configuredInputRows.size(); i++) {
+      typed[i] = configuredInputRows.get(i).inputType() == InputType.TEXT;
+    }
+    typed[configuredInputRows.size()] = true;
+    return typed;
   }
 }

@@ -85,6 +85,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    */
   private TabFlowState tabFlowState;
 
+  /**
+   * Whether an inline {@code d:tab} prompt opened as a text field instead of completion buttons.
+   */
+  private boolean inlineTabFallback;
+
   /** Builds a dialog screen from a parsed inline {@link PromptTag}. */
   public DialogPromptScreen(
       CommandPrompter plugin,
@@ -232,6 +237,18 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     return effectiveAnswerCount;
   }
 
+  /**
+   * Reports the tab-completion fallbacks, where the player types into a text field although the tag
+   * or preset declares completion buttons. Every other flow is the declared one.
+   */
+  @Override
+  public boolean[] typedAnswers() {
+    if (dialogPrompt != null) {
+      return tabFlowState != null ? tabFlowState.typedAnswers(inputRows) : null;
+    }
+    return kind == DialogInputKind.TAB && inlineTabFallback ? new boolean[] {true} : null;
+  }
+
   /** One answer per answer-bearing inline row; TITLE/BODY layout rows never submit. */
   private int computeInlineAnswerCount() {
     int count = 0;
@@ -303,10 +320,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         .debug("d:tab resolved " + completions.size() + " completions (max=" + maxButtons + ")");
 
     // Fall back to text input if there are no options.
+    inlineTabFallback = completions.isEmpty() || completions.size() > maxButtons;
     Dialog dialog =
-        !completions.isEmpty() && completions.size() <= maxButtons
-            ? buildTabMultiActionDialog(completions)
-            : buildTabFallbackDialog(completions.size());
+        inlineTabFallback
+            ? buildTabFallbackDialog(completions.size())
+            : buildTabMultiActionDialog(completions);
 
     player.showDialog(dialog);
     lifecycle.opened();
