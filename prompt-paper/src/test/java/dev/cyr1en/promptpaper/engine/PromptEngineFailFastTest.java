@@ -459,7 +459,8 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     when(plugin.getPluginLogger()).thenReturn(logger);
     when(registry.getPrompt(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
 
-    String rawCommand = "/secret_cmd <@x\"<br><red>\n\u0000secret\"y> <@missing_preset>";
+    // A preset id ends at whitespace, so the control characters are ones that are not whitespace.
+    String rawCommand = "/secret_cmd <@x\"<br><red>\u001b\u0000secret\"y> <@missing_preset>";
     var result = engine.interceptResult(player, rawCommand);
 
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
@@ -478,6 +479,7 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertFalse(loggedMsg.contains("\n"), "Must not contain line break");
     assertFalse(loggedMsg.contains("\r"), "Must not contain carriage return");
     assertFalse(loggedMsg.contains("\u0000"), "Must not contain NUL control char");
+    assertFalse(loggedMsg.contains("\u001b"), "Must not contain ESC control char");
     assertFalse(loggedMsg.contains("/secret_cmd"), "Must not contain raw command");
   }
 
