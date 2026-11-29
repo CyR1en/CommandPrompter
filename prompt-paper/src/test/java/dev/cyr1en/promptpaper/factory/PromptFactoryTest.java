@@ -944,7 +944,7 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
-  void createConfirmation_globalTimeoutZero_usesDefaultCallbackLifetime() {
+  void createConfirmation_globalTimeoutZero_chatNonceNeverExpires() {
     Mockito.when(config.promptTimeout()).thenReturn(0);
     var preset =
         new ConfirmationPrompt(
@@ -971,7 +971,9 @@ class PromptFactoryTest extends MockBukkitTest {
             .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
             .findFirst()
             .orElseThrow();
-    assertEquals(net.kyori.adventure.text.event.ClickCallback.DEFAULT_LIFETIME, chatView.getTtl());
+    assertEquals(
+        dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry.NO_EXPIRY,
+        chatView.getTtl());
   }
 
   @Test
