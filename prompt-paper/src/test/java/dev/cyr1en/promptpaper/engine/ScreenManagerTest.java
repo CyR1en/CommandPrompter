@@ -840,6 +840,145 @@ class ScreenManagerTest extends MockBukkitTest {
     verify(i18n).get(eq("prompt.timed_out"), same(player));
   }
 
+  private static final long CALLBACK_LIFETIME_TICKS =
+      dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle.callbackLifetimeSeconds() * 20L;
+
+  private static InputScreen stubDialogScreen() {
+    var dialog = org.mockito.Mockito.mock(dev.cyr1en.promptui.DialogScreen.class);
+    when(dialog.isOpen()).thenReturn(true);
+    return dialog;
+  }
+
+  @Test
+  void dialogWithoutTimeoutEndsWhenItsCallbacksExpire() {
+    when(config.promptTimeout()).thenReturn(0);
+    when(config.showCancelled()).thenReturn(true);
+    var dialog = stubDialogScreen();
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
+    var player = createPlayer();
+    manager.startSession(player, "cmd <test> <!!cancel_pcm>");
+
+    performTicks(CALLBACK_LIFETIME_TICKS - 1);
+    assertTrue(engine.hasActiveSession(player));
+    org.mockito.Mockito.verify(dialog, org.mockito.Mockito.never()).close();
+
+    performTicks(1);
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+    org.mockito.Mockito.verify(dialog).close();
+    verify(i18n).get(eq("prompt.timed_out"), same(player));
+  }
+
+  @Test
+  void dialogWithATimeoutKeepsIt() {
+    when(config.promptTimeout()).thenReturn(0);
+    var dialog = stubDialogScreen();
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, tag, ctx) -> dialog);
+    var player = createPlayer();
+    manager.startSession(player, "cmd <test -timeout:1>");
+
+    performTicks(20);
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void confirmationDialogWithoutTimeoutEndsWhenItsCallbacksExpire() {
+    when(config.promptTimeout()).thenReturn(0);
+    var launcherClosed = new java.util.concurrent.atomic.AtomicBoolean();
+    var launcher =
+        new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationDialogView.DialogLauncher() {
+          @Override
+          public void show(Player p, Runnable onConfirm, Runnable onDecline) {}
+
+          @Override
+          public void close(Player p) {
+            launcherClosed.set(true);
+          }
+        };
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, tag, ctx) ->
+                new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen(
+                    new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationDialogView(
+                        plugin,
+                        p,
+                        net.kyori.adventure.text.Component.text("Confirm"),
+                        net.kyori.adventure.text.Component.text("Sure?"),
+                        net.kyori.adventure.text.Component.text("Yes"),
+                        null,
+                        net.kyori.adventure.text.Component.text("No"),
+                        null,
+                        launcher)));
+    var player = createPlayer();
+    manager.startSession(player, "cmd <test>");
+
+    performTicks(CALLBACK_LIFETIME_TICKS - 1);
+    assertTrue(engine.hasActiveSession(player));
+    assertFalse(launcherClosed.get());
+
+    performTicks(1);
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(launcherClosed.get(), "the client dialog must be closed");
+  }
+
+  @Test
+  void confirmationThatFellBackFromItsDialogKeepsNoTimeout() {
+    when(config.promptTimeout()).thenReturn(0);
+    var failingDialog =
+        new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationDialogView(
+            plugin,
+            createPlayer(),
+            net.kyori.adventure.text.Component.text("Confirm"),
+            net.kyori.adventure.text.Component.text("Sure?"),
+            net.kyori.adventure.text.Component.text("Yes"),
+            null,
+            net.kyori.adventure.text.Component.text("No"),
+            null,
+            new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationDialogView.DialogLauncher() {
+              @Override
+              public void show(Player p, Runnable onConfirm, Runnable onDecline) {
+                throw new IllegalStateException("no dialogs here");
+              }
+
+              @Override
+              public void close(Player p) {}
+            });
+    var fallback =
+        org.mockito.Mockito.mock(dev.cyr1en.promptpaper.screen.confirmation.ConfirmationView.class);
+    when(fallback.isOpen()).thenReturn(true);
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, tag, ctx) ->
+                new dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen(
+                    failingDialog, fallback));
+    var player = createPlayer();
+    manager.startSession(player, "cmd <test>");
+    performOneTick();
+    org.mockito.Mockito.verify(fallback).open(any());
+
+    performTicks(CALLBACK_LIFETIME_TICKS);
+    assertTrue(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void chatPromptWithoutTimeoutStaysOpenPastTheCallbackLifetime() {
+    when(config.promptTimeout()).thenReturn(0);
+    var player = createPlayer();
+    screenManager.startSession(player, "cmd <test>");
+
+    performTicks(CALLBACK_LIFETIME_TICKS + 20);
+    assertTrue(engine.hasActiveSession(player));
+    assertTrue(screenManager.hasActiveScreen(player));
+  }
+
   @Test
   void tagLevelTimeoutOverridesGlobalTimeout() {
     when(config.promptTimeout()).thenReturn(10);

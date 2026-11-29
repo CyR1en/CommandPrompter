@@ -28,6 +28,7 @@ import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
+import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptpaper.util.CancellableTask;
 import dev.cyr1en.promptpaper.util.Scheduler;
@@ -702,16 +703,25 @@ public class ScreenManager {
                   player, error, expectedIncarnation, expectedGeneration, attemptToken));
 
       var confirmation = unwrapConfirmationScreen(screen);
-      int timeoutSecs =
+      int configuredTimeout =
           confirmation != null && confirmation.timeoutSeconds() != null
               ? confirmation.timeoutSeconds()
               : tag.timeout() != null
                   ? tag.timeout()
                   : plugin.getConfigLoader().getConfig().promptTimeout();
+      // Without a timeout a dialog's click callbacks still expire, and then the player can neither
+      // answer nor close it. End the session when they do.
+      var shownScreen = screen;
+      boolean untilCallbacksExpire = configuredTimeout <= 0 && showsBuiltInDialog(shownScreen);
+      int timeoutSecs =
+          untilCallbacksExpire ? DialogLifecycle.callbackLifetimeSeconds() : configuredTimeout;
+      java.util.function.BooleanSupplier stillApplies =
+          untilCallbacksExpire ? () -> showsBuiltInDialog(shownScreen) : () -> true;
       if (screen instanceof TitleWrapperScreen titleWrapper) {
-        titleWrapper.setOnDelegateOpen(() -> scheduleTimeout(player, timeoutSecs, snapshot));
+        titleWrapper.setOnDelegateOpen(
+            () -> scheduleTimeout(player, timeoutSecs, snapshot, stillApplies));
       } else {
-        scheduleTimeout(player, timeoutSecs, snapshot);
+        scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
       }
       screen.open();
     } catch (Throwable e) {
@@ -1384,6 +1394,32 @@ public class ScreenManager {
   }
 
   /**
+   * Whether the screen is one of CommandPrompter's own dialogs: the dialog prompt screen, or a
+   * confirmation whose dialog view is shown (or, before it opens, comes first in its fallback
+   * chain). A custom provider's screen never counts: its callbacks are not ours.
+   */
+  private static boolean showsBuiltInDialog(InputScreen screen) {
+    if (screen instanceof TitleWrapperScreen wrapper) {
+      screen = wrapper.delegate();
+    }
+    if (screen instanceof DialogScreen) return true;
+    if (screen
+        instanceof
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation) {
+      var view =
+          confirmation
+              .activeView()
+              .orElseGet(
+                  () ->
+                      confirmation.fallbackChain().isEmpty()
+                          ? null
+                          : confirmation.fallbackChain().getFirst());
+      return view instanceof dev.cyr1en.promptpaper.screen.confirmation.ConfirmationDialogView;
+    }
+    return false;
+  }
+
+  /**
    * Unwraps a {@link TitleWrapperScreen} (if any) and returns the underlying screen when it is a
    * {@link DialogScreen}; otherwise {@code null}. Works through the loadable UI-API marker so the
    * Paper-bound dialog screen class is never referenced here.
@@ -1976,7 +2012,10 @@ public class ScreenManager {
    * configured duration.
    */
   private void scheduleTimeout(
-      Player player, int timeoutSecs, SessionVerificationSnapshot snapshot) {
+      Player player,
+      int timeoutSecs,
+      SessionVerificationSnapshot snapshot,
+      java.util.function.BooleanSupplier stillApplies) {
     if (!verifyAttempt(player, snapshot)) return;
     cancelTimeout(player);
     if (timeoutSecs <= 0) return;
@@ -1995,7 +2034,7 @@ public class ScreenManager {
                   scheduledTask -> {
                     if (!timeoutTokens.remove(uuid, token)) return;
                     timeoutTasks.remove(uuid);
-                    if (verifyAttempt(player, snapshot)) {
+                    if (verifyAttempt(player, snapshot) && stillApplies.getAsBoolean()) {
                       plugin.getPluginLogger().debug("Timeout triggered for " + player.getName());
                       teardown(player, CancelReason.TIMEOUT, true, false);
                       if (plugin.getConfigLoader().getConfig().showCancelled()) {
