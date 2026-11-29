@@ -223,7 +223,10 @@ public class SnakeYamlDocument implements YamlDocument {
       }
       return java.util.Collections.unmodifiableSet(keys);
     }
-    return Set.of();
+    // An absent section has no keys, but a list or scalar where a mapping belongs is a mistake
+    // that would otherwise read exactly like an empty section.
+    if (val == null) return Set.of();
+    throw valueError(nodeName, "a YAML mapping", val);
   }
 
   @Override

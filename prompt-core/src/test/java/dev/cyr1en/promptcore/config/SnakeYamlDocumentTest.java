@@ -155,4 +155,20 @@ class SnakeYamlDocumentTest {
     assertEquals(27, reloaded.getInt("PlayerUI.Size"));
     assertFalse(reloaded.getBoolean("PlayerUI.Enabled"));
   }
+
+  @Test
+  void keysOfAPresentNonMappingAreRejected() throws Exception {
+    Path file = tempDir.resolve("config.yml");
+    Files.writeString(
+        file, "screen-mappings:\n  - quick: DIALOG\nscalar: text\nempty:\n", StandardCharsets.UTF_8);
+    var document = new SnakeYamlDocument(file.toFile());
+
+    var failure =
+        assertThrows(ConfigurationException.class, () -> document.getKeys("screen-mappings"));
+    assertTrue(failure.getMessage().contains("screen-mappings"), failure.getMessage());
+    assertTrue(failure.getMessage().contains("mapping"), failure.getMessage());
+    assertThrows(ConfigurationException.class, () -> document.getKeys("scalar"));
+    assertEquals(java.util.Set.of(), document.getKeys("missing"));
+    assertEquals(java.util.Set.of(), document.getKeys("empty"));
+  }
 }
