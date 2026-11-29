@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.preset;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
@@ -44,5 +45,69 @@ class DialogPromptTest {
     assertThrows(
         RuntimeException.class,
         () -> PresetGson.presetGson().fromJson(json, PromptDefinition.class));
+  }
+
+  private static final List<DialogRow> ROWS =
+      List.of(
+          new DialogRow("Reason", InputType.TEXT, List.of()),
+          new DialogRow("Amount", InputType.NUMBER, List.of()));
+
+  private static DialogPrompt withInputs(DialogTypeConfig dialogType) {
+    return new DialogPrompt(
+        "dialog", "id", "Title", new DialogBaseConfig(List.of(), ROWS), dialogType, true);
+  }
+
+  @Test
+  void confirmationRendersItsInputRows() {
+    var prompt =
+        withInputs(
+            new DialogTypeConfig(DialogType.CONFIRMATION, null, List.of(), null, null, null, null));
+    assertEquals(ROWS, prompt.renderedInputs(), "one answer per input row");
+  }
+
+  @Test
+  void multiActionRendersNoInputRowsInEitherLayout() {
+    var staticButtons =
+        withInputs(
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                2,
+                List.of(new ActionButtonConfig("A", null, null)),
+                null,
+                null,
+                null,
+                null));
+    var tabCompletion =
+        withInputs(
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                2,
+                List.of(),
+                ActionsSource.TAB_COMPLETION,
+                null,
+                null,
+                null));
+
+    // The one answer is the clicked button or the fallback's typed text, never the rows.
+    assertEquals(List.of(), staticButtons.renderedInputs());
+    assertEquals(List.of(), tabCompletion.renderedInputs());
+  }
+
+  @Test
+  void aDialogWithoutABaseRendersNoInputRows() {
+    assertEquals(
+        List.of(),
+        multiAction(List.of(new ActionButtonConfig("A", null, null)), null).renderedInputs());
+    assertEquals(
+        List.of(),
+        new DialogPrompt(
+                "dialog",
+                "id",
+                "Title",
+                null,
+                new DialogTypeConfig(
+                    DialogType.CONFIRMATION, null, List.of(), null, null, null, null),
+                true)
+            .renderedInputs());
   }
 }

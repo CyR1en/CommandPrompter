@@ -268,6 +268,47 @@ class DialogResultRoutingTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player), "a typed cancel keyword must cancel the session");
   }
 
+  @Test
+  void multiActionPresetWithIgnoredInputsSubmitsOneAnswerInBothLayouts() throws Exception {
+    // base.inputs on a multi_action preset are not rendered, so neither the completion buttons nor
+    // the text-field fallback shift the answers that follow.
+    registerPreset(
+        "give",
+        new DialogPrompt(
+            "dialog",
+            "give",
+            "Title",
+            new DialogBaseConfig(
+                List.of(), List.of(new DialogRow("Amount", InputType.NUMBER, List.of()))),
+            new DialogTypeConfig(
+                DialogType.MULTI_ACTION,
+                2,
+                List.of(),
+                dev.cyr1en.promptpaper.preset.ActionsSource.TAB_COMPLETION,
+                null,
+                null,
+                null),
+            true));
+
+    var buttons = createPlayer();
+    engine.intercept(buttons, "/give <@give> <next>");
+    injectActiveScreen(buttons, new FakeDialogScreen(1));
+    invokeHandleResult(buttons, ScreenResult.answer("diamond"));
+    var buttonSession = engine.getSession(buttons).orElseThrow();
+    assertEquals(1, buttonSession.currentIndex());
+    assertEquals(List.of("diamond"), buttonSession.answers());
+
+    var fallback = createPlayer();
+    engine.intercept(fallback, "/give <@give> <next>");
+    injectActiveScreen(fallback, new FakeDialogScreen(1, new boolean[] {true}));
+    invokeHandleResult(fallback, ScreenResult.answer(AnswerEncoding.encode(List.of("diamond"))));
+    var fallbackSession = engine.getSession(fallback).orElseThrow();
+    assertEquals(1, fallbackSession.currentIndex());
+    assertEquals(List.of("diamond"), fallbackSession.answers());
+    assertEquals(
+        "/give diamond 32", engine.submit(fallback, "32").orElseThrow().assembledCommand());
+  }
+
   /**
    * A malformed payload (wrong framing for the effective arity) is rejected and the prompt is
    * re-shown. With a Paper-free fake dialog screen factory injected, the replacement screen opens

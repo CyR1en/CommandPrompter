@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.preset;
 
 import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.TitleConfig;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -61,6 +62,17 @@ public record DialogPrompt(
       throw new IllegalArgumentException(
           "DialogPrompt '" + id + "' with dialog_type 'multi_action' needs at least one action");
     }
+  }
+
+  /**
+   * The input rows the dialog renders and reads: the {@code base.inputs} of a {@code confirmation}
+   * dialog, one answer per row. A {@code multi_action} dialog submits exactly one answer, the
+   * clicked button's value or the text typed into its tab-completion fallback, so it renders no
+   * input rows and any {@code base.inputs} it declares are ignored.
+   */
+  public List<DialogRow> renderedInputs() {
+    if (dialogType.type() == DialogType.MULTI_ACTION || base == null) return List.of();
+    return base.inputs();
   }
 
   /**

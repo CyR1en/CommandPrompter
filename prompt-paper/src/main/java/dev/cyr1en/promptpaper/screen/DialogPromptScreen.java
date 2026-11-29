@@ -130,8 +130,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   /**
    * Builds a dialog screen from a preset {@link DialogPrompt}. The prompt's {@code base} block
-   * provides the body elements and input rows, and the {@code dialog_type} block describes the
-   * action layout (confirmation or multi-action).
+   * provides the body elements and, for a confirmation layout, the input rows; the {@code
+   * dialog_type} block describes the action layout (confirmation or multi-action). A multi-action
+   * layout renders no input rows: it submits exactly one answer (see {@link
+   * DialogPrompt#renderedInputs()}).
    *
    * <p>When the dialog type is {@code multi_action} with an {@code actions_source} of {@link
    * ActionsSource#TAB_COMPLETION}, the screen looks up completions via {@link TabCompletionService}
@@ -168,8 +170,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     this.materialMapper = new MaterialMapper(plugin.getPluginLogger());
     this.customTitle = dialogPrompt.title();
 
-    var base = dialogPrompt.base();
-    this.inputRows = base != null ? base.inputs() : List.of();
+    this.inputRows = dialogPrompt.renderedInputs();
     var dt = dialogPrompt.dialogType();
     this.staticActions = dt.actions() != null ? dt.actions() : List.of();
 
@@ -244,7 +245,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   @Override
   public boolean[] typedAnswers() {
     if (dialogPrompt != null) {
-      return tabFlowState != null ? tabFlowState.typedAnswers(inputRows) : null;
+      return tabFlowState != null ? tabFlowState.typedAnswers() : null;
     }
     return kind == DialogInputKind.TAB && inlineTabFallback ? new boolean[] {true} : null;
   }
@@ -264,17 +265,14 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    *
    * <ul>
    *   <li>confirmation → one answer per configured input row (zero allowed)
-   *   <li>multi_action (static or completion buttons) → exactly one returned answer
-   *   <li>multi_action tab-completion fallback → configured inputs + the injected text input
+   *   <li>multi_action (static buttons, completion buttons or the tab-completion fallback's text
+   *       input) → exactly one answer
    * </ul>
    */
   private int computePresetAnswerCount() {
     var dt = dialogPrompt.dialogType();
     if (dt.type() == DialogType.MULTI_ACTION) {
-      if (dt.actionsSource() == ActionsSource.TAB_COMPLETION) {
-        return tabFlowState.multiActionArity(inputRows.size());
-      }
-      return 1;
+      return tabFlowState.multiActionArity();
     }
     return inputRows.size();
   }
@@ -631,10 +629,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   /**
-   * Builds the {@link DialogInput} list for the new path. Each {@link DialogRow} is converted to a
-   * {@link DialogConstraints} record and handed to the existing {@link DialogInputBuilder}. For
-   * {@code tab_completion} dialogs that fall back to a confirmation layout, a single text input
-   * (under the reserved key {@code answer}) is appended so the user can type the value manually.
+   * Builds the {@link DialogInput} list for the new path. Each rendered {@link DialogRow} is
+   * converted to a {@link DialogConstraints} record and handed to the existing {@link
+   * DialogInputBuilder}; a multi-action dialog renders none. For {@code tab_completion} dialogs
+   * that fall back to a confirmation layout, the single text input (under the reserved key {@code
+   * answer}) is the only input, so the user can type the value manually.
    */
   private List<DialogInput> buildInputsFromDialogPrompt() {
     var inputs = new ArrayList<DialogInput>(inputRows.size() + 1);
@@ -955,7 +954,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
             Placeholder.of("count", String.valueOf(completions.size())));
   }
 
-  /** Reads the configured preset rows and the injected fallback input, when present. */
+  /**
+   * Reads the rendered preset rows of a confirmation layout, or the injected fallback input of a
+   * multi-action tab-completion fallback, which renders no rows and so submits exactly one answer.
+   */
   private void onMultiActionConfirm(DialogResponseView view) {
     var answers = new ArrayList<String>(inputRows.size() + 1);
     for (int i = 0; i < inputRows.size(); i++) {

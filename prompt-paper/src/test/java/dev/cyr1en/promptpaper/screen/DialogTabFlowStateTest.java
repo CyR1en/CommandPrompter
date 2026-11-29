@@ -7,10 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptpaper.preset.ActionsSource;
-import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
-import dev.cyr1en.promptpaper.preset.InputType;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -67,11 +65,11 @@ class DialogTabFlowStateTest {
         "downstream must see the single open-time snapshot, not a later lookup");
     // A second lookup would have returned empty and flipped the flow to
     // fallback — the frozen snapshot must prevent that from ever happening.
-    assertEquals(1, state.multiActionArity(2), "non-fallback multi-action arity is exactly one");
+    assertEquals(1, state.multiActionArity(), "non-fallback multi-action arity is exactly one");
   }
 
   @Test
-  void fallbackSnapshotDrivesArityFromTheSingleLookup() {
+  void fallbackSnapshotKeepsTheArityAtOneAnswer() {
     var calls = new AtomicInteger();
     var state =
         TabFlowState.resolveOnce(
@@ -86,23 +84,18 @@ class DialogTabFlowStateTest {
     assertTrue(state.fallback());
     assertEquals(6, state.completions().size());
     assertEquals(
-        3,
-        state.multiActionArity(2),
-        "fallback flow adds one injected answer to the configured inputs");
+        1,
+        state.multiActionArity(),
+        "the fallback submits only the injected text input, as the buttons submit one value");
   }
 
   @Test
-  void fallbackLayoutReportsItsTextRowsAndInjectedInputAsTyped() {
-    var rows =
-        List.of(
-            new DialogRow("Reason", InputType.TEXT, List.of()),
-            new DialogRow("Amount", InputType.NUMBER, List.of()));
-
+  void fallbackLayoutReportsItsOneInjectedInputAsTyped() {
     var fallback = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, List::of);
-    assertArrayEquals(new boolean[] {true, false, true}, fallback.typedAnswers(rows));
+    assertArrayEquals(new boolean[] {true}, fallback.typedAnswers());
 
     var buttons = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, () -> List.of("a", "b"));
-    assertNull(buttons.typedAnswers(rows), "completion buttons submit a value the dialog offered");
+    assertNull(buttons.typedAnswers(), "completion buttons submit a value the dialog offered");
   }
 
   @Test
@@ -111,7 +104,7 @@ class DialogTabFlowStateTest {
 
     assertTrue(state.fallback());
     assertTrue(state.completions().isEmpty());
-    assertEquals(1, state.multiActionArity(0), "zero configured inputs + injected input");
+    assertEquals(1, state.multiActionArity(), "only the injected input");
   }
 
   @Test
@@ -136,7 +129,7 @@ class DialogTabFlowStateTest {
     var staticFlow = TabFlowState.resolveOnce(multiActionStatic(), MAX_BUTTONS, exploding);
     assertFalse(staticFlow.fallback());
     assertTrue(staticFlow.completions().isEmpty());
-    assertEquals(1, staticFlow.multiActionArity(3));
+    assertEquals(1, staticFlow.multiActionArity());
 
     var confirmFlow = TabFlowState.resolveOnce(confirmation(), MAX_BUTTONS, exploding);
     assertFalse(confirmFlow.fallback());

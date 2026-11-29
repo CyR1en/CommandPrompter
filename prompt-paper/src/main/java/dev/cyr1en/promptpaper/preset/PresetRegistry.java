@@ -187,6 +187,7 @@ public class PresetRegistry {
         // Not reachable for JSON that parseDocument accepted.
       }
       warnUnusableIds(prepared);
+      warnIgnoredDialogSettings(prepared);
       return prepared;
     } catch (PresetLoadException e) {
       throw e;
@@ -651,6 +652,26 @@ public class PresetRegistry {
     }
     for (var id : prepared.getPostCommandIds()) {
       warnIfUnreferenceable("post-command", id);
+    }
+  }
+
+  /**
+   * Warns about dialog prompt settings that load but have no effect. They are not rejected, so the
+   * preset still loads and behaves as it would without them.
+   */
+  private void warnIgnoredDialogSettings(PresetSnapshot prepared) {
+    for (var id : prepared.getPromptIds()) {
+      if (!(prepared.getPrompt(id).orElse(null) instanceof DialogPrompt dialog)) continue;
+      if (dialog.dialogType().type() == DialogType.MULTI_ACTION
+          && dialog.base() != null
+          && !dialog.base().inputs().isEmpty()) {
+        warn(
+            "Dialog prompt preset '"
+                + id
+                + "' is a multi_action dialog with base.inputs; the inputs are ignored because a"
+                + " multi_action dialog submits only the clicked button's value. Use a"
+                + " confirmation dialog to collect inputs.");
+      }
     }
   }
 

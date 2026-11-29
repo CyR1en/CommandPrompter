@@ -597,6 +597,65 @@ class PresetRegistryTest extends MockBukkitTest {
   }
 
   @Test
+  void multiActionDialogWithInputsLoadsWithAWarning() throws IOException {
+    var warnings =
+        reloadCapturingWarnings(
+            """
+            {
+              "prompts": [
+                {"type": "dialog", "id": "give-item", "title": "Give", "sanitize": true,
+                 "base": {"inputs": [{"label": "Amount", "input_type": "number",
+                                      "constraints": [1, 64]}]},
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions_source": "tab_completion"}},
+                {"type": "dialog", "id": "collect", "title": "Collect", "sanitize": true,
+                 "base": {"inputs": [{"label": "Reason", "input_type": "text"}]},
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "OK"}}},
+                {"type": "dialog", "id": "pick", "title": "Pick", "sanitize": true,
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions": [{"label": "A", "return": "a"}]}}
+              ]
+            }
+            """,
+            3);
+
+    assertEquals(1, warnings.size(), warnings.toString());
+    assertTrue(warnings.get(0).contains("'give-item'"), warnings.toString());
+    assertTrue(warnings.get(0).contains("confirmation dialog"), warnings.toString());
+  }
+
+  /** Reloads the given presets file and returns the warnings it logged. */
+  private List<String> reloadCapturingWarnings(String json, int expectedPrompts)
+      throws IOException {
+    Files.writeString(promptsFile.toPath(), json, StandardCharsets.UTF_8);
+    var logger = java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
+    List<String> warnings = new ArrayList<>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      var registry = newRegistry(null);
+      registry.reload();
+      assertEquals(expectedPrompts, registry.promptCount());
+    } finally {
+      logger.removeHandler(handler);
+    }
+    return warnings;
+  }
+
+  @Test
   void missingIdIsRejected() throws IOException {
     Files.writeString(
         promptsFile.toPath(),
