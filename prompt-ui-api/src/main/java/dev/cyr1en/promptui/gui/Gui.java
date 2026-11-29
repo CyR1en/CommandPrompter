@@ -34,7 +34,10 @@ public abstract class Gui {
   private static final Set<Gui> ACTIVE_GUIS = ConcurrentHashMap.newKeySet();
 
   /** The singleton event listener, created lazily on first Gui construction. */
-  private static GuiListener listener;
+  private static volatile GuiListener listener;
+
+  /** Guards listener creation; on Folia the first GUIs can be built on several region threads. */
+  private static final Object LISTENER_LOCK = new Object();
 
   protected final JavaPlugin plugin;
   protected Inventory inventory;
@@ -58,7 +61,11 @@ public abstract class Gui {
     this.plugin = plugin;
     this.inventory = inventory;
     if (listener == null) {
-      listener = new GuiListener(plugin);
+      synchronized (LISTENER_LOCK) {
+        if (listener == null) {
+          listener = new GuiListener(plugin);
+        }
+      }
     }
   }
 
