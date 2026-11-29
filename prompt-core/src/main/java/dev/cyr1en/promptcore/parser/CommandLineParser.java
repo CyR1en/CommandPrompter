@@ -1072,6 +1072,9 @@ public class CommandLineParser {
   TitleConfig extractTitle(String content) {
     var matches = flagMatches(titleFlag, content);
     if (matches.isEmpty()) return null;
+    if (matches.size() > 1) {
+      throw new IllegalArgumentException("Duplicate -t flag in tag");
+    }
     var matched = matches.getFirst().group();
     if (matched.equals("-t")) {
       return new TitleConfig("", null, null);

@@ -639,6 +639,18 @@ class CommandLineParserTest {
   }
 
   @Test
+  void repeatedTitleFlagIsRejected() {
+    for (var command :
+        List.of(
+            "/kick <a:Reason -t:First -t:Second>",
+            "/kick <a:Reason -t -t:Second>",
+            "/give <ecoitem:Pick item -t:First -t:Second>",
+            "/ban <d:text:Reason -t:First && d:text:Days -t:Second>")) {
+      assertThrows(IllegalArgumentException.class, () -> parser.parse(command), command);
+    }
+  }
+
+  @Test
   void bareTitleFlagMustEndAtWhitespace() {
     var tag = parser.parse("/kick <a:Choose a -t-shirt size>").promptTags().get(0);
     assertNull(tag.title());
