@@ -28,7 +28,7 @@ class LegacyPromptMigratorTest {
         Arguments.of("<-exa say p:0 p:12 p:0>", "<! say {0} {12} {0}>"),
         Arguments.of("<-exac say Cancelled>", "<!! say Cancelled>"),
         Arguments.of("<-exa:20 say p:0>", "<!:20 say {0}>"),
-        Arguments.of("<-exac:20|c say p:0>", "<!!:20 say {0} @console>"),
+        Arguments.of("<-exac:20 say p:0>", "<!!:20 say {0}>"),
         Arguments.of("<-exa|p say p:0>", "<! say {0} @player>"),
         Arguments.of("<-exa othercommand -a value>", "<! othercommand -a value>"),
         Arguments.of("<-a Enter \"name\">", "<a:Enter \"name\">"),
@@ -86,7 +86,10 @@ class LegacyPromptMigratorTest {
           "<-exa say {0}>",
           "<-a Unclosed",
           "<-a \"bad > quote\">",
-          "<-a hi\\>there>"
+          "<-a hi\\>there>",
+          // V2 ignored |c for players; V3 refuses inline @console for them.
+          "<-exac:20|c say p:0>",
+          "<-exa|c say hi>"
         }) {
       var result = migrator.migrate(source);
       assertEquals(source, result.content(), source);

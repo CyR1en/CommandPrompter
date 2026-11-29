@@ -172,7 +172,13 @@ public final class LegacyPromptMigrator {
         diagnostics.add(new Diagnostic(line, "ambiguous"));
         return body;
       }
-      String target = key.endsWith("|c") ? " @console" : key.endsWith("|p") ? " @player" : "";
+      if (key.endsWith("|c")) {
+        // V2 ignored |c when a player ran the command, but V3 refuses an inline @console unless
+        // the session is console-delegated; the admin must choose which behaviour to keep.
+        diagnostics.add(new Diagnostic(line, "ambiguous"));
+        return body;
+      }
+      String target = key.endsWith("|p") ? " @player" : "";
       String marker = key.split("\\|", 2)[0];
       marker = marker.replace("exac", "!!").replace("exa", "!");
       if (text.contains("@console")
