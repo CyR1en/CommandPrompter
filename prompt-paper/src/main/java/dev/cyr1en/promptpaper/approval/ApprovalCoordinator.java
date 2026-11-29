@@ -793,10 +793,18 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    * @param nonce the raw nonce token
    * @param decisionStr the decision string (e.g. "confirm" / "decline")
    */
-  public synchronized void handleResponse(Player responder, String nonce, String decisionStr) {
+  public void handleResponse(Player responder, String nonce, String decisionStr) {
     Objects.requireNonNull(responder, "responder must not be null");
+    Runnable deferred;
+    synchronized (this) {
+      deferred = decideResponse(responder, nonce, decisionStr);
+    }
+    runDeferred(deferred);
+  }
+
+  private Runnable decideResponse(Player responder, String nonce, String decisionStr) {
     if (nonce == null || decisionStr == null) {
-      return;
+      return null;
     }
     UUID responderUuid = responder.getUniqueId();
     var rateLimiter = plugin != null ? plugin.getRateLimiter() : null;
@@ -817,7 +825,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                     + attempts
                     + "]");
       }
-      return;
+      return null;
     }
 
     ApprovalDecision decision = parsedDecisionOpt.get();
@@ -834,7 +842,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                     + attempts
                     + "]");
       }
-      return;
+      return null;
     }
 
     Optional<ApprovalCapability> consumedOpt = capabilityRegistry.consume(nonce, responderUuid);
@@ -851,12 +859,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                     + attempts
                     + "]");
       }
-      return;
+      return null;
     }
 
     ApprovalCapability capability = consumedOpt.get();
     ApprovalOutcome outcome = ApprovalOutcome.of(capability, decision, Instant.now());
-    handleOutcome(outcome);
+    return decideOutcome(outcome);
   }
 
   /**
@@ -864,8 +872,20 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    *
    * @param outcome the immutable approval outcome
    */
-  public synchronized void handleOutcome(ApprovalOutcome outcome) {
+  public void handleOutcome(ApprovalOutcome outcome) {
     Objects.requireNonNull(outcome, "outcome must not be null");
+    Runnable deferred;
+    synchronized (this) {
+      deferred = decideOutcome(outcome);
+    }
+    runDeferred(deferred);
+  }
+
+  /**
+   * Applies an outcome to the coordinator state. Must be called while holding this monitor; returns
+   * the gate callback to run after the monitor is released, or null.
+   */
+  private Runnable decideOutcome(ApprovalOutcome outcome) {
     ApprovalCapability capability = outcome.capability();
     ExecutionId executionId = capability.executionId();
 
@@ -873,12 +893,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     if (pending == null) {
       capabilityRegistry.invalidateNonce(capability.nonce());
       leaseRegistry.releaseIfExact(capability.target(), executionId);
-      return;
+      return null;
     }
 
     if (!pending.capability().equals(capability)) {
       capabilityRegistry.invalidateNonce(capability.nonce());
-      return;
+      return null;
     }
 
     pendingByExecution.remove(executionId, pending);
@@ -899,7 +919,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       capabilityRegistry.invalidateExecution(executionId);
 
       ApprovalDecision decision = outcome.decision();
-      switch (decision) {
+      PreDispatchGateCallback callback = pending.callback();
+      return switch (decision) {
         case APPROVED -> {
           int remaining =
               pending.boundPlan() != null
@@ -912,38 +933,36 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
               && pending.gateIndex() == pending.boundPlan().boundGates().size() - 1) {
             removeBoundPlanIfExact(executionId, pending.boundPlan());
           }
-          pending.callback().onResult(PreDispatchGateResult.approved());
+          yield () -> callback.onResult(PreDispatchGateResult.approved());
         }
         case DENIED -> {
           cleanupExecution(executionId, pending.boundPlan());
-          pending
-              .callback()
-              .onResult(PreDispatchGateResult.denied(pending.gateDefinition().onDenyAction()));
+          PreDispatchGateResult result =
+              PreDispatchGateResult.denied(pending.gateDefinition().onDenyAction());
+          yield () -> callback.onResult(result);
         }
         case TIMED_OUT -> {
           cleanupExecution(executionId, pending.boundPlan());
-          pending
-              .callback()
-              .onResult(PreDispatchGateResult.timedOut(pending.gateDefinition().onDenyAction()));
+          PreDispatchGateResult result =
+              PreDispatchGateResult.timedOut(pending.gateDefinition().onDenyAction());
+          yield () -> callback.onResult(result);
         }
         case TARGET_DISCONNECTED -> {
           cleanupExecution(executionId, pending.boundPlan());
-          if (capability.initiator().equals(capability.target())) {
-            pending.callback().onResult(PreDispatchGateResult.initiatorDisconnected());
-          } else {
-            pending
-                .callback()
-                .onResult(
-                    PreDispatchGateResult.targetDisconnected(
-                        pending.gateDefinition().onDenyAction()));
-          }
+          PreDispatchGateResult result =
+              capability.initiator().equals(capability.target())
+                  ? PreDispatchGateResult.initiatorDisconnected()
+                  : PreDispatchGateResult.targetDisconnected(
+                      pending.gateDefinition().onDenyAction());
+          yield () -> callback.onResult(result);
         }
         case INITIATOR_DISCONNECTED -> {
           cleanupExecution(executionId, pending.boundPlan());
-          pending.callback().onResult(PreDispatchGateResult.initiatorDisconnected());
+          yield () -> callback.onResult(PreDispatchGateResult.initiatorDisconnected());
         }
-      }
+      };
     }
+    return null;
   }
 
   /**
@@ -951,14 +970,22 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    *
    * @param targetUuid target player UUID
    */
-  public synchronized void onTargetQuit(UUID targetUuid) {
+  public void onTargetQuit(UUID targetUuid) {
     if (targetUuid == null) {
       return;
     }
-    PendingApproval pending = pendingByTarget.get(targetUuid);
-    if (pending == null) {
-      return;
+    Runnable deferred = null;
+    synchronized (this) {
+      PendingApproval pending = pendingByTarget.get(targetUuid);
+      if (pending != null) {
+        deferred = decideTargetQuit(pending, targetUuid);
+      }
     }
+    runDeferred(deferred);
+  }
+
+  private Runnable decideTargetQuit(PendingApproval pending, UUID targetUuid) {
+    PreDispatchGateCallback callback = pending.callback();
     if (pending.capability().initiator().equals(targetUuid)
         || (pending.instance() != null
             && targetUuid.equals(pending.instance().getInitiatorUuid()))) {
@@ -969,9 +996,9 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             pending.capability().gateId(),
             ApprovalDecision.INITIATOR_DISCONNECTED.name());
         cleanupExecution(pending.executionId(), pending.boundPlan());
-        pending.callback().onResult(PreDispatchGateResult.initiatorDisconnected());
+        return () -> callback.onResult(PreDispatchGateResult.initiatorDisconnected());
       }
-      return;
+      return null;
     }
     if (pending.outcomeReported().compareAndSet(false, true)) {
       logTerminalDecision(
@@ -980,11 +1007,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           pending.capability().gateId(),
           ApprovalDecision.TARGET_DISCONNECTED.name());
       cleanupExecution(pending.executionId(), pending.boundPlan());
-      pending
-          .callback()
-          .onResult(
-              PreDispatchGateResult.targetDisconnected(pending.gateDefinition().onDenyAction()));
+      PreDispatchGateResult result =
+          PreDispatchGateResult.targetDisconnected(pending.gateDefinition().onDenyAction());
+      return () -> callback.onResult(result);
     }
+    return null;
   }
 
   /**
@@ -992,24 +1019,36 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    *
    * @param initiatorUuid initiator player UUID
    */
-  public synchronized void onInitiatorQuit(UUID initiatorUuid) {
+  public void onInitiatorQuit(UUID initiatorUuid) {
     if (initiatorUuid == null) {
       return;
     }
-    List<ApprovalCapability> caps = capabilityRegistry.invalidateInitiator(initiatorUuid);
-    for (ApprovalCapability cap : caps) {
-      PendingApproval pending = pendingByExecution.get(cap.executionId());
-      if (pending != null && pending.capability().equals(cap)) {
-        if (pending.outcomeReported().compareAndSet(false, true)) {
-          logTerminalDecision(
-              pending.capability().initiator(),
-              pending.capability().target(),
-              pending.capability().gateId(),
-              ApprovalDecision.INITIATOR_DISCONNECTED.name());
-          cleanupExecution(cap.executionId(), pending.boundPlan());
-          pending.callback().onResult(PreDispatchGateResult.initiatorDisconnected());
+    List<Runnable> deferred = new ArrayList<>();
+    synchronized (this) {
+      List<ApprovalCapability> caps = capabilityRegistry.invalidateInitiator(initiatorUuid);
+      for (ApprovalCapability cap : caps) {
+        PendingApproval pending = pendingByExecution.get(cap.executionId());
+        if (pending != null && pending.capability().equals(cap)) {
+          if (pending.outcomeReported().compareAndSet(false, true)) {
+            logTerminalDecision(
+                pending.capability().initiator(),
+                pending.capability().target(),
+                pending.capability().gateId(),
+                ApprovalDecision.INITIATOR_DISCONNECTED.name());
+            cleanupExecution(cap.executionId(), pending.boundPlan());
+            PreDispatchGateCallback callback = pending.callback();
+            deferred.add(() -> callback.onResult(PreDispatchGateResult.initiatorDisconnected()));
+          }
         }
       }
+    }
+    deferred.forEach(ApprovalCoordinator::runDeferred);
+  }
+
+  /** Runs a gate callback chosen under the monitor, after the monitor has been released. */
+  private static void runDeferred(Runnable deferred) {
+    if (deferred != null) {
+      deferred.run();
     }
   }
 
