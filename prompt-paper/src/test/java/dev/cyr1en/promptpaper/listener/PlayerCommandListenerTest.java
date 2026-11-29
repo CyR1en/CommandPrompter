@@ -322,4 +322,100 @@ class PlayerCommandListenerTest extends MockBukkitTest {
         "Leased player running tagged command must cancel event to prevent raw tag leakage");
     verify(screenManager).startSession(eq(player), eq("cmd <a:prompt>"));
   }
+
+  @Test
+  void malformedTagThatMakesTheScanThrowFailsClosed() {
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.commandHasTagForm(anyString()))
+        .thenThrow(new IllegalArgumentException("Unclosed tag or unbalanced quotes"));
+    when(engine.hasPresetReferences(anyString()))
+        .thenThrow(new IllegalArgumentException("Unclosed tag or unbalanced quotes"));
+    when(engine.hasStructuralParseError(anyString()))
+        .thenThrow(new IllegalArgumentException("Unclosed tag or unbalanced quotes"));
+    var player = createPlayer();
+    var event = new PlayerCommandPreprocessEvent(player, "/say <c:\"Confirm? | Yes | No>");
+
+    assertDoesNotThrow(() -> listener.onPlayerCommand(event));
+
+    assertTrue(event.isCancelled(), "A malformed tag must not reach the command dispatcher");
+    verify(screenManager).startSession(eq(player), eq("say <c:\"Confirm? | Yes | No>"));
+  }
+
+  @Test
+  void malformedTagDuringReloadIsCancelled() {
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.isReloadInProgress()).thenReturn(true);
+    when(engine.commandHasTagForm(anyString()))
+        .thenThrow(new IllegalArgumentException("Unclosed tag or unbalanced quotes"));
+    var player = createPlayer();
+    var event = new PlayerCommandPreprocessEvent(player, "/say <i:unclosed");
+
+    assertDoesNotThrow(() -> listener.onPlayerCommand(event));
+
+    assertTrue(event.isCancelled());
+    verify(engine).rejectIfReloading(eq(player));
+  }
+
+  @Test
+  void ignoredCommandIsNotCancelledByTheReloadBarrier() {
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of("say"));
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.isReloadInProgress()).thenReturn(true);
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+    var player = createPlayer();
+    var event = new PlayerCommandPreprocessEvent(player, "/say <hello>");
+
+    listener.onPlayerCommand(event);
+
+    assertFalse(event.isCancelled());
+    verify(engine, org.mockito.Mockito.never()).rejectIfReloading(any());
+    verify(screenManager, org.mockito.Mockito.never()).startSession(any(), anyString());
+  }
+
+  @Test
+  void ignoredCommandIsStillBlockedWhileInPrompt() {
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of("spawn"));
+    when(plugin.getConfigLoader().getConfig().allowedWhileInPrompt())
+        .thenReturn(java.util.List.of("msg"));
+    var event = new PlayerCommandPreprocessEvent(createPlayer(), "/spawn");
+
+    listener.onPlayerCommand(event);
+
+    assertTrue(event.isCancelled());
+    verify(screenManager, org.mockito.Mockito.never()).startSession(any(), anyString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/essentials:msg Bob <3>", "/MSG Bob <3>", "/msg Bob <3>"})
+  void ignoredCommandMatchesNamespacedLabel(String command) {
+    when(plugin.getConfigLoader().getConfig().ignoredCommands())
+        .thenReturn(java.util.List.of("msg"));
+    when(screenManager.hasActiveScreen(any())).thenReturn(false);
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+    var event = new PlayerCommandPreprocessEvent(createPlayer(), command);
+
+    listener.onPlayerCommand(event);
+
+    assertFalse(event.isCancelled());
+    verify(screenManager, org.mockito.Mockito.never()).startSession(any(), anyString());
+  }
+
+  @Test
+  void earlierScreenDoesNotCancelAnAllowedCommandTheEngineLeavesAlone() {
+    when(plugin.getConfigLoader().getConfig().allowedWhileInPrompt())
+        .thenReturn(java.util.List.of("msg"));
+    when(engine.commandHasTagForm(anyString())).thenReturn(true);
+    var player = createPlayer();
+    when(engine.lastInterceptResult(eq(player)))
+        .thenReturn(
+            Optional.of(dev.cyr1en.promptpaper.engine.InterceptResult.NoPrompts.INSTANCE));
+    var event = new PlayerCommandPreprocessEvent(player, "/msg Bob <!hello>");
+
+    listener.onPlayerCommand(event);
+
+    assertFalse(event.isCancelled());
+    verify(screenManager).startSession(eq(player), eq("msg Bob <!hello>"));
+  }
 }
