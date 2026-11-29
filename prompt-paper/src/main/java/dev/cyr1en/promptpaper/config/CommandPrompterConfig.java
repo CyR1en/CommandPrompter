@@ -91,7 +91,7 @@ public record CommandPrompterConfig(
         @NodeName("Show-Complete-Command")
         @NodeDefault("true")
         @NodeComment({
-          "Should CommandPrompter send the completed command to the player before dispatching it?"
+          "Should CommandPrompter send the completed command to the player after it runs?"
         })
         boolean showCompleted,
     @ConfigNode
