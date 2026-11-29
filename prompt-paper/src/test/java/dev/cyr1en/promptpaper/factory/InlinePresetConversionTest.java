@@ -108,7 +108,8 @@ class InlinePresetConversionTest {
         assertInstanceOf(ConfirmationPrompt.class, convert("<approve:Proceed? -glow -value>"));
     assertTrue(confirmation.valueMode());
     assertEquals(Map.of("glow", "true"), confirmation.behavior().flags());
-    assertThrows(IllegalArgumentException.class, () -> convert("<approve:Proceed? -mode:sideways>"));
+    assertThrows(
+        IllegalArgumentException.class, () -> convert("<approve:Proceed? -mode:sideways>"));
     assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -source:\"a b\">"));
     assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -cat:Not_Valid>"));
   }
@@ -127,8 +128,7 @@ class InlinePresetConversionTest {
           assertInstanceOf(ItemPrompt.class, convert("<" + key + ":Pick an item -source:hand -t>"));
       assertEquals("Pick an item", item.titleDisplay().main(), key);
     }
-    var dialog =
-        assertInstanceOf(DialogPrompt.class, convert("<d:title:Form && d:text:Name -t>"));
+    var dialog = assertInstanceOf(DialogPrompt.class, convert("<d:title:Form && d:text:Name -t>"));
     assertEquals("Form", dialog.titleDisplay().main());
     var chat = assertInstanceOf(ChatPrompt.class, convert("<Your age? -t>"));
     assertEquals("Your age?", chat.titleDisplay().main());

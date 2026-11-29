@@ -247,8 +247,7 @@ class ItemCatalogParserTest extends MockBukkitTest {
                 """
             .formatted(category);
     ItemCatalogException ex =
-        assertThrows(
-            ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "dupcat.yml"));
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "dupcat.yml"));
     assertTrue(ex.getMessage().contains("Duplicate key"), ex.getMessage());
     assertTrue(ex.getMessage().contains(category), ex.getMessage());
     assertTrue(ex.getMessage().contains("dupcat.yml"), ex.getMessage());

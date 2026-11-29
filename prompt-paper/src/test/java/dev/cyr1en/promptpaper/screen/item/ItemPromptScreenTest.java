@@ -1140,7 +1140,8 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var item = new ItemStack(Material.PAPER);
     var meta = item.getItemMeta();
     var lore = new ArrayList<net.kyori.adventure.text.Component>();
-    for (int i = 0; i < 100; i++) lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    for (int i = 0; i < 100; i++)
+      lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
     meta.lore(lore);
     item.setItemMeta(meta);
     return item;
@@ -1153,7 +1154,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     AtomicReference<Throwable> failureRef = new AtomicReference<>();
     var prompt =
         new ItemPrompt(
-            "item", "hand-big", "Pick hand", ItemSource.HAND, ItemOutputFormat.KEY, null, null, false);
+            "item",
+            "hand-big",
+            "Pick hand",
+            ItemSource.HAND,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
     var screen = new ItemPromptScreen(plugin, player, prompt);
     attachCallback(screen);
     screen.onOpenFailure(failureRef::set);
@@ -1175,7 +1183,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     player.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET));
     var prompt =
         new ItemPrompt(
-            "item", "armor-big", "Pick armor", ItemSource.ARMOR, ItemOutputFormat.KEY, null, null, false);
+            "item",
+            "armor-big",
+            "Pick armor",
+            ItemSource.ARMOR,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
     var screen = new ItemPromptScreen(plugin, player, prompt);
     attachCallback(screen);
     AtomicReference<Throwable> failureRef = new AtomicReference<>();
@@ -1201,7 +1216,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
     var prompt =
         new ItemPrompt(
-            "item", "inv-big", "Pick", ItemSource.INVENTORY, ItemOutputFormat.KEY, null, null, false);
+            "item",
+            "inv-big",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
     var screen = new ItemPromptScreen(plugin, player, prompt);
     attachCallback(screen);
     screen.open();
@@ -1345,7 +1367,6 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertInstanceOf(IllegalStateException.class, failureRef.get());
     assertEquals(0, resultCount.get());
   }
-
 
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));

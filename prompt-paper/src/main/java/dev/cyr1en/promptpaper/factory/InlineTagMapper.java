@@ -318,8 +318,9 @@ public final class InlineTagMapper {
   /**
    * Returns the trailing grammar flags the parser extracted as custom flags. The parser only knows
    * the built-in keys, so on a {@code screen-mappings} alias such as {@code approve: CONFIRMATION}
-   * it moves {@code -value}, {@code -mode:gui} and the like out of {@link PromptTag#grammarSource()}
-   * into {@link PromptTag#flags()}. Built-in keys never carry them there.
+   * it moves {@code -value}, {@code -mode:gui} and the like out of {@link
+   * PromptTag#grammarSource()} into {@link PromptTag#flags()}. Built-in keys never carry them
+   * there.
    */
   private static Map<String, String> takeGrammarFlags(PromptTag tag, List<String> prefixes) {
     var taken = new LinkedHashMap<String, String>();

@@ -86,7 +86,8 @@ class ItemSnapshotTest extends MockBukkitTest {
     var big = new ItemStack(Material.PAPER);
     var meta = big.getItemMeta();
     var lore = new java.util.ArrayList<net.kyori.adventure.text.Component>();
-    for (int i = 0; i < 100; i++) lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    for (int i = 0; i < 100; i++)
+      lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
     meta.lore(lore);
     big.setItemMeta(meta);
     assertThrows(OversizedItemException.class, () -> ItemFingerprintEncoder.encode(big));
