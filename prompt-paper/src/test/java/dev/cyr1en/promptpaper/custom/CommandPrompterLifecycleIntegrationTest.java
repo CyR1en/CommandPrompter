@@ -422,47 +422,67 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
         "Concurrent reload validation and screen registration has one winner and no conflicting state")
     void testConcurrentReloadAndRegistrationTransaction() throws Exception {
       int threadCount = 8;
+      // The publish callback swaps what the registry's mapping supplier reads, as the real
+      // config loader does, so a registration can see a reload that won.
+      var publishedMappings = new AtomicReference<Map<String, ScreenType>>(Map.of());
+      var registry =
+          new CustomScreenRegistry(
+              () -> true,
+              publishedMappings::get,
+              PromptConfig.RESERVED_SCREEN_KEYS,
+              CustomScreenAuditLogger.noop());
       ExecutorService executor = Executors.newFixedThreadPool(threadCount);
       CountDownLatch startLatch = new CountDownLatch(1);
-      CountDownLatch doneLatch = new CountDownLatch(threadCount);
       AtomicInteger reloadSuccessCount = new AtomicInteger(0);
       AtomicInteger registerSuccessCount = new AtomicInteger(0);
 
       Map<String, ScreenType> candidate = Map.of("contested_key", ScreenType.ANVIL);
 
+      var futures = new ArrayList<java.util.concurrent.Future<?>>();
       for (int i = 0; i < threadCount; i++) {
         final int idx = i;
-        executor.submit(
-            () -> {
-              try {
-                startLatch.await();
-                if (idx % 2 == 0) {
-                  customRegistry.validateMappingsAndPublish(
-                      candidate, reloadSuccessCount::incrementAndGet);
-                } else {
-                  Plugin p = mock(Plugin.class);
-                  when(p.getName()).thenReturn("ContenderPlugin_" + idx);
-                  when(p.isEnabled()).thenReturn(true);
-                  customRegistry.registerScreen(p, "contested_key", (pl, ctx) -> null);
-                  registerSuccessCount.incrementAndGet();
-                }
-              } catch (IllegalStateException | IllegalArgumentException ignored) {
-              } catch (Exception e) {
-                fail("Unexpected exception: " + e.getMessage());
-              } finally {
-                doneLatch.countDown();
-              }
-            });
+        futures.add(
+            executor.submit(
+                () -> {
+                  startLatch.await();
+                  try {
+                    if (idx % 2 == 0) {
+                      registry.validateMappingsAndPublish(
+                          candidate,
+                          () -> {
+                            publishedMappings.set(candidate);
+                            reloadSuccessCount.incrementAndGet();
+                          });
+                    } else {
+                      Plugin p = mock(Plugin.class);
+                      when(p.getName()).thenReturn("ContenderPlugin_" + idx);
+                      when(p.isEnabled()).thenReturn(true);
+                      registry.registerScreen(p, "contested_key", (pl, ctx) -> null);
+                      registerSuccessCount.incrementAndGet();
+                    }
+                  } catch (IllegalStateException | IllegalArgumentException expectedLoser) {
+                    // The other side won the contested key.
+                  }
+                  return null;
+                }));
       }
 
       startLatch.countDown();
-      assertTrue(doneLatch.await(5, TimeUnit.SECONDS));
-      executor.shutdown();
-
-      assertTrue(reloadSuccessCount.get() + registerSuccessCount.get() >= 1);
-      if (registerSuccessCount.get() > 0) {
-        assertTrue(customRegistry.isRegistered("contested_key"));
+      try {
+        for (var future : futures) {
+          // Rethrows any unexpected exception or assertion from the worker thread.
+          future.get(5, TimeUnit.SECONDS);
+        }
+      } finally {
+        executor.shutdownNow();
       }
+
+      boolean mappingPublished = publishedMappings.get().containsKey("contested_key");
+      boolean screenRegistered = registry.isRegistered("contested_key");
+      assertNotEquals(
+          mappingPublished, screenRegistered, "Exactly one of reload or registration must win");
+      assertEquals(mappingPublished, reloadSuccessCount.get() > 0);
+      assertEquals(screenRegistered ? 1 : 0, registerSuccessCount.get());
     }
   }
 
