@@ -131,6 +131,26 @@ class ItemCatalogParserTest extends MockBukkitTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"on", "off", "yes", "no", "true", "010", "123", "1.5", "2024-01-01"})
+  @DisplayName("Category names YAML 1.1 would read as booleans, numbers or dates keep their text")
+  void testScalarLookingCategoryNamesKeepTheirText(String category) {
+    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - bow\n";
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "scalar_names.yml");
+    assertTrue(snapshot.hasCategory(category), () -> "categories: " + snapshot.categories());
+    assertEquals(2, snapshot.categoryCount());
+  }
+
+  @Test
+  @DisplayName("An empty category value is still reported as null")
+  void testEmptyCategoryValueStillNull() {
+    ItemCatalogException ex =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse("categories:\n  all:\n", "null_cat.yml"));
+    assertTrue(ex.getMessage().contains("must not be null"), ex.getMessage());
+  }
+
+  @ParameterizedTest
   @ValueSource(
       strings = {
         "All",

@@ -17,10 +17,14 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.representer.Representer;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 /**
  * Parser and validator for {@code item-catalogs.yml}.
@@ -142,7 +146,13 @@ public final class ItemCatalogParser {
     loaderOptions.setCodePointLimit((int) MAX_FILE_SIZE_BYTES);
     // A repeated category would otherwise silently replace the earlier one.
     loaderOptions.setAllowDuplicateKeys(false);
-    Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
+    Yaml yaml =
+        new Yaml(
+            new SafeConstructor(loaderOptions),
+            new Representer(new DumperOptions()),
+            new DumperOptions(),
+            loaderOptions,
+            new TextScalarResolver());
 
     Object loaded;
     try {
@@ -355,5 +365,20 @@ public final class ItemCatalogParser {
     }
     NamespacedKey key = mat.getKey();
     return new CatalogEntry(mat, key, key.toString());
+  }
+
+  /**
+   * Resolves plain scalars as the text written. The default YAML 1.1 resolver turns category names
+   * such as {@code on}, {@code no} or {@code 010} into {@code true}, {@code false} or {@code 8}
+   * before they are validated. Nulls and merge keys keep their meaning.
+   */
+  private static final class TextScalarResolver extends Resolver {
+    @Override
+    protected void addImplicitResolvers() {
+      addImplicitResolver(Tag.MERGE, MERGE, "<");
+      addImplicitResolver(Tag.NULL, NULL, "~nN\0");
+      addImplicitResolver(Tag.NULL, EMPTY, null);
+      addImplicitResolver(Tag.YAML, YAML, "!&*");
+    }
   }
 }
