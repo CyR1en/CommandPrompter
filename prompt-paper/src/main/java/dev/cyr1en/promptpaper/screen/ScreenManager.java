@@ -392,11 +392,7 @@ public class ScreenManager {
           plugin.getPluginLogger().debug("No prompts, dispatching directly");
           dispatchDirect(target, normalized, mode, permissionKey);
         } else {
-          plugin
-              .getPluginLogger()
-              .debug(
-                  "Command had tag form but intercept rejected it "
-                      + "(missing preset, no permission, or active session); not dispatching");
+          reportDelegatedRejection(target);
         }
         return;
       }
@@ -417,6 +413,32 @@ public class ScreenManager {
       plugin.getPluginLogger().err("Delegated session failed for " + uuid + ": " + t.getMessage());
       discardState(uuid);
     }
+  }
+
+  /**
+   * Tells the console, which ran the console-only delegate command, why no prompt started for the
+   * target. Without this a rejected delegated prompt did nothing visible at all.
+   */
+  private void reportDelegatedRejection(Player target) {
+    var result = engine.lastInterceptResult(target).orElse(null);
+    String reason;
+    if (result instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedPermission) {
+      reason = "the target lacks promptpaper.use (Enable-Permission is on)";
+    } else if (result
+        instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedActiveSession) {
+      reason = "the target already has an active prompt";
+    } else if (result
+        instanceof dev.cyr1en.promptpaper.engine.InterceptResult.RejectedFailClosed failClosed) {
+      reason = failClosed.reason();
+    } else {
+      reason = "the command has prompt syntax but no prompts";
+    }
+    plugin
+        .getPluginLogger()
+        .warn(
+            "Delegated prompt for %s was not started; nothing was dispatched: %s",
+            target.getName(),
+            net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().escapeTags(reason));
   }
 
   private void dispatchDirect(

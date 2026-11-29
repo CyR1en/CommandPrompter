@@ -187,6 +187,32 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
+  void delegatedPromptRejectedForMissingPermissionIsReportedToTheConsole() {
+    when(config.enablePermission()).thenReturn(true);
+    var logger = org.mockito.Mockito.spy(pluginLogger);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    assertFalse(player.hasPermission("promptpaper.use"));
+
+    screenManager.startDelegatedSession(
+        player, "/givegems <Amount?>", ScreenManager.DispatchMode.CONSOLE, null);
+
+    assertFalse(engine.hasActiveSession(player));
+    var warnings =
+        org.mockito.Mockito.mockingDetails(logger).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("warn"))
+            .map(
+                invocation ->
+                    dev.cyr1en.promptpaper.util.FormatUtil.safeFormat(
+                        (String) invocation.getRawArguments()[0],
+                        (Object[]) invocation.getRawArguments()[1]))
+            .toList();
+    assertEquals(1, warnings.size(), warnings.toString());
+    assertTrue(warnings.get(0).contains(player.getName()), warnings.get(0));
+    assertTrue(warnings.get(0).contains("promptpaper.use"), warnings.get(0));
+  }
+
+  @Test
   void handleChatInputProcessesAnswer() {
     var player = createPlayer();
     screenManager.startSession(player, "/cmd <test>");
