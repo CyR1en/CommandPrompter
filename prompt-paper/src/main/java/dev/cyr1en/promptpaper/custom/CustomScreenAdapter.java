@@ -40,7 +40,8 @@ public class CustomScreenAdapter implements InputScreen {
    * @param playerExecutor executor for scheduling work on the target player's region/thread
    * @param snapshot immutable session contract expected for this attempt
    * @param verifier post-hop callback reading authoritative live session state
-   * @param retirementCallback optional callback invoked when the scheduler is retired
+   * @param retirementCallback optional callback invoked when the scheduler is retired while this
+   *     attempt is still live
    */
   public CustomScreenAdapter(
       CustomScreenHandle handle,
@@ -98,7 +99,8 @@ public class CustomScreenAdapter implements InputScreen {
    * @param playerExecutor executor for scheduling work on the target player's region/thread
    * @param snapshot immutable session contract expected for this attempt
    * @param verifier post-hop callback reading authoritative live session state
-   * @param retirementCallback optional callback invoked when the scheduler is retired
+   * @param retirementCallback optional callback invoked when the scheduler is retired while this
+   *     attempt is still live
    * @return a new lazy CustomScreenAdapter instance
    */
   public static CustomScreenAdapter lazy(
@@ -421,11 +423,21 @@ public class CustomScreenAdapter implements InputScreen {
     openFailureCallbackRef.set(null);
 
     Runnable callback = retirementCallbackRef.getAndSet(null);
-    if (callback != null) {
+    // A stale adapter (e.g. from before a quit and rejoin) must not tear down the player's new
+    // attempt, so the callback only runs while this attempt is still the live one.
+    if (callback != null && isStillLiveAttempt()) {
       try {
         callback.run();
       } catch (Throwable ignored) {
       }
+    }
+  }
+
+  private boolean isStillLiveAttempt() {
+    try {
+      return verifier.verify(snapshot);
+    } catch (Throwable t) {
+      return false;
     }
   }
 }

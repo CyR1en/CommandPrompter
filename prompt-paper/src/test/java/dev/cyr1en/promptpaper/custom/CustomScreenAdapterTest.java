@@ -543,6 +543,28 @@ class CustomScreenAdapterTest {
       assertEquals(initialCloseCalls, delegate.closeCalls.get());
       assertEquals(initialIsOpenCalls, delegate.isOpenCalls.get());
     }
+
+    @Test
+    @DisplayName("Retirement of a stale attempt does not run the retirement callback")
+    void testStaleAttemptRetirementSkipsCallback() {
+      AtomicBoolean retiredCalled = new AtomicBoolean(false);
+      AtomicBoolean resultDelivered = new AtomicBoolean(false);
+      adapter.setRetirementCallback(() -> retiredCalled.set(true));
+      adapter.onResult(result -> resultDelivered.set(true));
+      adapter.open();
+      executor.runAll();
+
+      // The player quit and rejoined: a new session and screen attempt are now live.
+      verifier.setLiveState(new SessionVerificationSnapshot(playerUuid, 2L, 1L, 0, 101L));
+
+      // The old provider screen delivers a late result through the retired executor.
+      delegate.fireResult(ScreenResult.answer("late"));
+      executor.retireAll();
+
+      assertFalse(retiredCalled.get(), "Stale adapter must not discard the new attempt");
+      assertFalse(resultDelivered.get());
+      assertTrue(adapter.isDetached(), "Stale adapter should still detach itself");
+    }
   }
 
   // =========================================================================
