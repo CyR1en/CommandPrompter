@@ -1075,6 +1075,50 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  void completionDuringReloadIsReportedToThePlayer() {
+    var player = createPlayer("ReloadWindow");
+    var primaryCommands = new ArrayList<String>();
+    org.mockito.Mockito.when(plugin.getEngine()).thenReturn(engine);
+    var customCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (req, cb) -> {
+              primaryCommands.add(req.command());
+              cb.onComplete(DispatchOutcome.success());
+            },
+            (req, cb) -> cb.onComplete(DispatchOutcome.success()),
+            p -> (task, retired) -> task.run());
+    var completion =
+        new InputCompletion(
+            player.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "primary",
+            null,
+            PresetSnapshot.empty(),
+            DispatchContextSnapshot.player());
+
+    assertTrue(engine.beginReload());
+    try {
+      assertTrue(customCoordinator.coordinate(player, completion).isEmpty());
+    } finally {
+      engine.endReload();
+    }
+
+    assertTrue(primaryCommands.isEmpty());
+    assertFalse(registry.hasActiveExecution(player.getUniqueId()));
+    var message = player.nextComponentMessage();
+    assertNotNull(message, "The player must be told the command did not run");
+    assertEquals(
+        "Failed to reload.",
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(message));
+  }
+
+  @Test
   void gateErrorRunsCancelPostActionsAndEndsInError() {
     var player = createPlayer("TestGateErrorCancelPcm");
     var dispatchedActions = new ArrayList<String>();

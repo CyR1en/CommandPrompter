@@ -304,9 +304,13 @@ public class ExecutionCoordinator {
     Objects.requireNonNull(player, "player must not be null");
     Objects.requireNonNull(completion, "completion must not be null");
 
+    if (plugin != null && !plugin.isPluginActive()) {
+      return Optional.empty();
+    }
+    // The session is already consumed here, so tell the player why nothing ran.
     if (plugin != null
-        && (!plugin.isPluginActive()
-            || (plugin.getEngine() != null && plugin.getEngine().isReloadInProgress()))) {
+        && plugin.getEngine() != null
+        && plugin.getEngine().rejectIfReloading(player)) {
       return Optional.empty();
     }
 
