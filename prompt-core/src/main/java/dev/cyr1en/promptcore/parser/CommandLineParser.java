@@ -58,6 +58,7 @@ public class CommandLineParser {
   private static final Pattern TIMEOUT_FLAG = Pattern.compile("(?<!\\S)-timeout(?:\\S*)");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
+  private static final String DISPLAY_ESCAPABLE = "&";
   private static final Pattern GATE_KEYWORD =
       Pattern.compile("gate\\s*[:@]", Pattern.CASE_INSENSITIVE);
   private static final Pattern GATE_EXECUTOR_PREFIX =
@@ -260,8 +261,8 @@ public class CommandLineParser {
    * Whether a {@code !}-tag is evidently meant as an approval gate: after the {@code !}/{@code !!}
    * marker, an optional {@code :N} delay and an optional executor prefix, the body starts with
    * {@code gate:}, {@code gate@} or {@code gate :} in any case and spacing. Such a tag must never
-   * run as an ordinary post-command, so every spelling other than {@code <!gate:@id>} is rejected by
-   * {@link #parseGateTag}. A body such as {@code gate open} stays a post-command.
+   * run as an ordinary post-command, so every spelling other than {@code <!gate:@id>} is rejected
+   * by {@link #parseGateTag}. A body such as {@code gate open} stays a post-command.
    */
   private static boolean looksLikeGate(String content) {
     var body = (content.startsWith("!!") ? content.substring(2) : content.substring(1)).strip();
@@ -385,6 +386,8 @@ public class CommandLineParser {
           } else {
             i = nextIdx;
           }
+        } else if (backslashEscapeLength(rawCommand, i, inQuotes) > 0) {
+          i += backslashEscapeLength(rawCommand, i, inQuotes);
         } else {
           char current = rawCommand.charAt(i);
           if (current == '"') {
@@ -428,6 +431,26 @@ public class CommandLineParser {
   }
 
   private record TagMatch(int start, int end, String content, String rawText) {}
+
+  /**
+   * Length of the escape sequence starting at {@code i}, or 0 when there is none. The configured
+   * escape consumes itself and the character after it. Independently of that token, a backslash
+   * before a quote (and, inside quotes, before another backslash) is an escape too, because the
+   * condition, confirmation and item languages embedded in tags always escape with a backslash.
+   * With the default backslash escape the two rules coincide.
+   */
+  private static int escapeLength(String s, int i, String escape, boolean inQuotes) {
+    if (s.startsWith(escape, i)) {
+      return Math.min(escape.length() + 1, s.length() - i);
+    }
+    return backslashEscapeLength(s, i, inQuotes);
+  }
+
+  private static int backslashEscapeLength(String s, int i, boolean inQuotes) {
+    if (s.charAt(i) != '\\' || i + 1 >= s.length()) return 0;
+    char next = s.charAt(i + 1);
+    return next == '"' || (inQuotes && next == '\\') ? 2 : 0;
+  }
 
   private void parsePCM(String rawContent, String fullTag, List<PostCommandMeta> postCmds) {
     var content = rawContent;
@@ -593,7 +616,7 @@ public class CommandLineParser {
       flags = flagResult.flags();
     }
 
-    var displayText = unescape(remainder);
+    var displayText = unescapeDisplay(remainder);
     // Confirmation and item parse backslash escapes themselves.
     var grammarSource = config.escape().equals("\\") ? remainder : displayText;
     if (ConfirmationGrammar.isConfirmationKey(key)) {
@@ -648,8 +671,9 @@ public class CommandLineParser {
     int depth = 0;
     boolean inQuotes = false;
     for (int i = 0; i < content.length(); i++) {
-      if (content.startsWith(config.escape(), i)) {
-        i += config.escape().length();
+      int escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       char c = content.charAt(i);
@@ -678,8 +702,9 @@ public class CommandLineParser {
     var inQuotes = false;
     for (var i = 0; i < content.length() - 1; i++) {
       var c = content.charAt(i);
-      if (c == '\\') {
-        i++;
+      var escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       if (c == '"') {
@@ -694,7 +719,7 @@ public class CommandLineParser {
         } else if (depth == 0) {
           boolean atTokenStart = (i == 0 || Character.isWhitespace(content.charAt(i - 1)));
           if (atTokenStart && content.regionMatches(true, i, "-breakif:", 0, 9)) {
-            i = findBreakIfExpressionEnd(content, i + 9) - 1;
+            i = findBreakIfExpressionEnd(content, i + 9, config.escape()) - 1;
             continue;
           }
           if (c == '&' && content.charAt(i + 1) == '&') {
@@ -706,15 +731,16 @@ public class CommandLineParser {
     return false;
   }
 
-  private static List<String> splitCompound(String s) {
+  private List<String> splitCompound(String s) {
     var parts = new ArrayList<String>();
     var depth = 0;
     var inQuotes = false;
     var start = 0;
     for (var i = 0; i < s.length() - 1; i++) {
       var c = s.charAt(i);
-      if (c == '\\') {
-        i++;
+      var escapeLength = escapeLength(s, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       if (c == '"') {
@@ -729,7 +755,7 @@ public class CommandLineParser {
         } else if (depth == 0) {
           boolean atTokenStart = (i == 0 || Character.isWhitespace(s.charAt(i - 1)));
           if (atTokenStart && s.regionMatches(true, i, "-breakif:", 0, 9)) {
-            i = findBreakIfExpressionEnd(s, i + 9) - 1;
+            i = findBreakIfExpressionEnd(s, i + 9, config.escape()) - 1;
             continue;
           }
           if (c == '&' && s.charAt(i + 1) == '&') {
@@ -749,14 +775,15 @@ public class CommandLineParser {
    * expression until the end of the expression (next flag boundary, compound sub-tag delimiter, or
    * end of string).
    */
-  private static int findBreakIfExpressionEnd(String content, int exprStart) {
+  private static int findBreakIfExpressionEnd(String content, int exprStart, String escape) {
     int j = exprStart;
     boolean exprInQuotes = false;
     int exprParenDepth = 0;
     while (j < content.length()) {
       char ec = content.charAt(j);
-      if (ec == '\\') {
-        j += (j + 1 < content.length()) ? 2 : 1;
+      int escapeLength = escapeLength(content, j, escape, exprInQuotes);
+      if (escapeLength > 0) {
+        j += escapeLength;
         continue;
       }
       if (ec == '"') {
@@ -939,7 +966,7 @@ public class CommandLineParser {
       String validatorAlias,
       PromptTag.AnswerType type) {
     var content = splitTagContent(subContent, true);
-    var displayText = unescape(content.remainder());
+    var displayText = unescapeDisplay(content.remainder());
     return new PromptTag(
         fullTag,
         content.key(),
@@ -1087,8 +1114,9 @@ public class CommandLineParser {
     boolean inQuotes = false;
     while (matcher.find(searchFrom)) {
       while (cursor < matcher.start()) {
-        if (content.startsWith(config.escape(), cursor)) {
-          cursor += config.escape().length() + 1;
+        int escapeLength = escapeLength(content, cursor, config.escape(), inQuotes);
+        if (escapeLength > 0) {
+          cursor += escapeLength;
         } else {
           if (content.charAt(cursor) == '"') inQuotes = !inQuotes;
           cursor++;
@@ -1140,11 +1168,20 @@ public class CommandLineParser {
   }
 
   private String unescape(String input) {
-    return unescape(input, config, false);
+    return unescape(input, config, false, "");
+  }
+
+  /**
+   * Unescapes prompt display text. Besides the delimiters and the escape itself, the escape also
+   * protects the characters the tag grammar would otherwise treat as structure: {@code &} (the
+   * compound row separator {@code &&}).
+   */
+  private String unescapeDisplay(String input) {
+    return unescape(input, config, false, DISPLAY_ESCAPABLE);
   }
 
   private static String unescape(
-      String input, ParserConfig config, boolean preserveQuotedLiterals) {
+      String input, ParserConfig config, boolean preserveQuotedLiterals, String literals) {
     if (input == null || input.isEmpty()) return input;
     String escape = config.escape();
     String opening = config.opening();
@@ -1176,6 +1213,10 @@ public class CommandLineParser {
         } else if (input.startsWith(escape, nextIdx)) {
           result.append(escape);
           i = nextIdx + escape.length();
+          continue;
+        } else if (nextIdx < input.length() && literals.indexOf(input.charAt(nextIdx)) >= 0) {
+          result.append(input.charAt(nextIdx));
+          i = nextIdx + 1;
           continue;
         }
       }
@@ -1235,8 +1276,9 @@ public class CommandLineParser {
     boolean inQuotes = false;
     while (i < content.length()) {
       char c = content.charAt(i);
-      if (c == '\\') {
-        i += (i + 1 < content.length()) ? 2 : 1;
+      int escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength;
         continue;
       }
       if (c == '"') {
@@ -1263,7 +1305,7 @@ public class CommandLineParser {
           }
 
           // Scan expression
-          int exprEnd = findBreakIfExpressionEnd(content, exprStart);
+          int exprEnd = findBreakIfExpressionEnd(content, exprStart, config.escape());
           String rawExpr = content.substring(exprStart, exprEnd).trim();
           if (rawExpr.isEmpty()) {
             throw new IllegalArgumentException("Empty condition in -breakIf flag");
@@ -1293,7 +1335,7 @@ public class CommandLineParser {
     try {
       condition =
           ConditionCompiler.compile(
-              unescape(conditionSource, config, true), ConditionCompileOptions.forInline());
+              unescape(conditionSource, config, true, ""), ConditionCompileOptions.forInline());
     } catch (ConditionException e) {
       throw new IllegalArgumentException("Invalid -breakIf condition: " + e.getMessage(), e);
     }

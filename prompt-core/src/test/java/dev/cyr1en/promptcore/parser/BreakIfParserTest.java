@@ -175,6 +175,19 @@ class BreakIfParserTest {
   }
 
   @Test
+  void escapedConditionQuotesKeepTheirMeaningWithACustomEscape() {
+    var condition = "{0} equals \"kind \\\"a>b\\\"\"";
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("<", ">", escape));
+      var tag =
+          customParser.parse("/test <a:Value -breakIf:" + condition + ">").promptTags().getFirst();
+      assertEquals("Value", tag.displayText(), escape);
+      assertTrue(tag.breakIf().evaluate(ConditionBindings.ofAnswers("kind \"a>b\"")), escape);
+      assertFalse(tag.breakIf().evaluate(ConditionBindings.ofAnswers("kind a")), escape);
+    }
+  }
+
+  @Test
   void parsesEscapedMultiCharacterClosingDelimiter() {
     var customParser = new CommandLineParser(new ParserConfig("[[", ">=", "%%"));
     var tag = customParser.parse("/test [[a:Amount -breakIf:{0} %%>= 5>=").promptTags().getFirst();

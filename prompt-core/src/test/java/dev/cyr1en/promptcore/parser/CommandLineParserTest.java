@@ -1150,6 +1150,36 @@ class CommandLineParserTest {
   }
 
   @Test
+  void configuredEscapeProtectsCompoundSeparator() {
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("{{", "}}", escape));
+      var tag =
+          customParser.parse("/say {{d:text:A " + escape + "&& d:text:B}}").promptTags().getFirst();
+      assertFalse(tag.isCompound(), escape);
+      assertEquals("text", tag.filter(), escape);
+      assertEquals("A && d:text:B", tag.displayText(), escape);
+    }
+  }
+
+  @Test
+  void backslashQuoteInsideCompoundRowIsTreatedAlikeForEveryEscape() {
+    for (var escape : List.of("\\", "%%")) {
+      var customParser = new CommandLineParser(new ParserConfig("{{", "}}", escape));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> customParser.parse("/say {{d:text:Folder \"C:\\\" && d:text:Name}}"),
+          escape);
+      var tag =
+          customParser
+              .parse("/say {{d:text:Say \\\"hi\\\" && d:text:Name}}")
+              .promptTags()
+              .getFirst();
+      assertEquals(2, tag.subTags().size(), escape);
+      assertEquals("Name", tag.subTags().get(1).displayText(), escape);
+    }
+  }
+
+  @Test
   void escapedQuotesDoNotCloseQuotedTagContent() {
     var parsed = parser.parse("/cmd <c:\"A \\\" > B\"> <a:Next>");
     assertEquals(2, parsed.promptCount());
