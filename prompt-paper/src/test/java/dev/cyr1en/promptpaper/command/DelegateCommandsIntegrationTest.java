@@ -79,6 +79,27 @@ class DelegateCommandsIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  void failedDelegatedCommandLeavesTheTargetsOwnPromptAlone() {
+    var dispatched = captureDispatches("givegems");
+    var player = createPlayer();
+    screenManager.startSession(player, "givegems <amount>");
+    assertTrue(screenManager.hasChatScreen(player));
+    // Any failure while the delegated command is handled; here, the direct dispatch of a
+    // prompt-free command.
+    when(plugin.getPresetRegistry()).thenThrow(new IllegalStateException("boom"));
+
+    screenManager.startDelegatedSession(
+        player, "say no prompts", ScreenManager.DispatchMode.CONSOLE, null);
+    performTicks(1);
+
+    assertTrue(engine.hasActiveSession(player), "the target's own session must survive");
+    assertTrue(screenManager.hasChatScreen(player));
+    screenManager.handleChatInput(player, "64");
+    performTicks(5);
+    assertEquals(java.util.List.of(player.getName() + ":64"), dispatched);
+  }
+
+  @Test
   void delegatedSessionCompletesWithChatInput() {
     var player = createPlayer();
     screenManager.startDelegatedSession(

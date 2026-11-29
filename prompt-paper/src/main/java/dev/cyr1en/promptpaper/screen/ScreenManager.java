@@ -393,6 +393,10 @@ public class ScreenManager {
   private void startDelegatedSessionOnPlayer(
       Player target, String commandLine, DispatchMode mode, String permissionKey) {
     var uuid = target.getUniqueId();
+    // The target may already be answering a prompt or waiting on an execution of their own. A
+    // failure below must not take those with it.
+    boolean hadSession = engine.hasActiveSession(target);
+    boolean hadExecution = hasActiveExecution(uuid);
     try {
       plugin
           .getPluginLogger()
@@ -430,7 +434,25 @@ public class ScreenManager {
       }
     } catch (Throwable t) {
       plugin.getPluginLogger().err("Delegated session failed for " + uuid + ": " + t.getMessage());
-      discardState(uuid);
+      if (hadSession) return;
+      if (!hadExecution) {
+        discardState(uuid);
+        return;
+      }
+      // Drop only the session this attempt started; the earlier execution keeps running.
+      unlinkAndInvalidateScreen(uuid, true);
+      takeDispatchContext(uuid);
+      if (plugin.getNonceRegistry() != null) plugin.getNonceRegistry().invalidatePlayer(uuid);
+      engine.discard(uuid);
+    }
+  }
+
+  private boolean hasActiveExecution(UUID uuid) {
+    try {
+      var registry = plugin.getExecutionRegistry();
+      return registry != null && registry.hasActiveExecution(uuid);
+    } catch (RuntimeException e) {
+      return false;
     }
   }
 
