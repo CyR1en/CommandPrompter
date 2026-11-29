@@ -329,6 +329,7 @@ public final class ItemCatalogParser {
     return resolveMaterial(rawKey, categoryName, index, sourceHint);
   }
 
+  @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
   public static CatalogEntry resolveMaterial(
       String rawKey, String categoryName, int index, String sourceHint) {
     String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
@@ -348,6 +349,18 @@ public final class ItemCatalogParser {
               + " in category '"
               + categoryName
               + "' in "
+              + sourceHint);
+    }
+    // A LEGACY_* constant has no key; getKey() would throw a bare IllegalArgumentException.
+    if (mat.isLegacy()) {
+      throw new ItemCatalogException(
+          "Legacy material '"
+              + rawKey
+              + "' at index "
+              + index
+              + " in category '"
+              + categoryName
+              + "' is not supported; use its modern name in "
               + sourceHint);
     }
     if (!mat.isItem() || mat.isAir()) {

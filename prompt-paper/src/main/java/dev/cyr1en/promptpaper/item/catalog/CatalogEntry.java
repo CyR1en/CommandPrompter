@@ -47,6 +47,7 @@ public record CatalogEntry(Material material, NamespacedKey key, String canonica
    * @throws ItemCatalogException if the string cannot be resolved or does not represent a valid
    *     item
    */
+  @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
   public static CatalogEntry resolve(String rawKey) {
     if (rawKey == null || rawKey.isBlank()) {
       throw new ItemCatalogException("Material key cannot be null or blank");
@@ -61,6 +62,9 @@ public record CatalogEntry(Material material, NamespacedKey key, String canonica
     }
     if (mat == null) {
       throw new ItemCatalogException("Unknown item material: '" + rawKey + "'");
+    }
+    if (mat.isLegacy()) {
+      throw new ItemCatalogException("Legacy material '" + rawKey + "' is not supported");
     }
     if (!mat.isItem() || mat.isAir()) {
       throw new ItemCatalogException(

@@ -298,6 +298,20 @@ class ItemCatalogParserTest extends MockBukkitTest {
     assertTrue(ex.getMessage().contains("not a valid item"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"legacy_stone", "minecraft:legacy_stone", "LEGACY_DIAMOND"})
+  @DisplayName("A legacy material names the entry, category and file")
+  void testLegacyMaterialRejectedWithContext(String material) {
+    String yaml = "categories:\n  all:\n    - stone\n  blocks:\n    - " + material + "\n";
+    ItemCatalogException ex =
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "legacy.yml"));
+    assertTrue(ex.getMessage().contains(material), ex.getMessage());
+    assertTrue(ex.getMessage().contains("index 0"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("'blocks'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("legacy.yml"), ex.getMessage());
+    assertThrows(ItemCatalogException.class, () -> CatalogEntry.resolve(material));
+  }
+
   @Test
   @DisplayName("Preserves category and entry order exactly as in YAML")
   void testOrderPreservation() {
