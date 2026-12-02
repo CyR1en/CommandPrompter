@@ -218,4 +218,26 @@ class InlinePresetConversionTest {
     assertEquals(convert("<Hello -theme:dark>"), convert("<ask:Hello -theme:dark>"));
     assertEquals("{0} == 5", behavior.breakIf());
   }
+
+  @Test
+  void inlineDialogBodyItemModelSurvivesConversionAndJsonSerialization() {
+    var dialog =
+        assertInstanceOf(
+            DialogPrompt.class,
+            convert("<d:body[item,item_model=mypack:ui/badge]:PAPER && d:text:Name>"));
+    assertEquals(1, dialog.base().body().size());
+    var itemBody = dialog.base().body().getFirst();
+    assertEquals(DialogBodyType.ITEM, itemBody.type());
+    assertEquals("PAPER", itemBody.material());
+    assertEquals("mypack:ui/badge", itemBody.itemModel());
+    var json =
+        PresetGson.presetGson()
+            .toJsonTree(dialog)
+            .getAsJsonObject()
+            .getAsJsonObject("base")
+            .getAsJsonArray("body")
+            .get(0)
+            .getAsJsonObject();
+    assertEquals("mypack:ui/badge", json.get("item_model").getAsString());
+  }
 }

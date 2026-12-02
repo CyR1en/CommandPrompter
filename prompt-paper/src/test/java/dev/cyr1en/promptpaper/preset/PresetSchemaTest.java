@@ -338,4 +338,36 @@ class PresetSchemaTest {
     assertEquals(1, timeoutProp.get("minimum").getAsInt());
     assertEquals(3600, timeoutProp.get("maximum").getAsInt());
   }
+
+  @Test
+  void itemModelPropertyIsOptionalWithKeyPatternOnButtonsAndDialogBody() throws Exception {
+    String content = readResourceSchema();
+    JsonObject defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+
+    for (String defName : List.of("uiButton", "anvilButton")) {
+      JsonObject def = defs.getAsJsonObject(defName);
+      JsonObject prop = def.getAsJsonObject("properties").getAsJsonObject("item_model");
+      assertNotNull(prop, defName + " must define optional item_model");
+      assertEquals("string", prop.get("type").getAsString());
+      assertEquals("^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$", prop.get("pattern").getAsString());
+      assertEquals(256, prop.get("maxLength").getAsInt());
+      assertFalse(
+          def.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("item_model")),
+          defName + " must keep item_model optional");
+    }
+
+    JsonObject bodyItemProps =
+        defs.getAsJsonObject("dialogPrompt")
+            .getAsJsonObject("properties")
+            .getAsJsonObject("base")
+            .getAsJsonObject("properties")
+            .getAsJsonObject("body")
+            .getAsJsonObject("items")
+            .getAsJsonObject("properties");
+    JsonObject bodyModel = bodyItemProps.getAsJsonObject("item_model");
+    assertNotNull(bodyModel, "dialogPrompt base.body items must define optional item_model");
+    assertEquals("string", bodyModel.get("type").getAsString());
+    assertEquals("^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$", bodyModel.get("pattern").getAsString());
+    assertEquals(256, bodyModel.get("maxLength").getAsInt());
+  }
 }

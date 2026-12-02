@@ -337,4 +337,52 @@ class ItemCatalogParserTest extends MockBukkitTest {
         List.of(Material.COMPASS, Material.CLOCK),
         snapshot.getEntries("tools").stream().map(CatalogEntry::material).toList());
   }
+
+  @Test
+  @DisplayName("Mapping entries accept optional item_model and reject malformed keys")
+  void testCatalogMappingItemModel() {
+    String validYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:diamond_sword
+              item_model: mypack:weapons/epic_blade
+            - material: paper
+              item-model: mypack:icons/ticket
+            - stone
+        """;
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(validYaml, "models.yml");
+    var entries = snapshot.all();
+    assertEquals(3, entries.size());
+    assertEquals("mypack:weapons/epic_blade", entries.get(0).itemModel());
+    assertEquals("mypack:icons/ticket", entries.get(1).itemModel());
+    assertNull(entries.get(2).itemModel());
+
+    String invalidModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model: Bad:UpperCase
+        """;
+    ItemCatalogException badEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(invalidModelYaml, "bad_model.yml"));
+    assertTrue(badEx.getMessage().contains("Invalid item_model"));
+
+    String nonStringModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model:
+                - mypack:icons/a
+        """;
+    ItemCatalogException typeEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(nonStringModelYaml, "bad_type.yml"));
+    assertTrue(typeEx.getMessage().contains("Invalid item_model type"));
+  }
 }

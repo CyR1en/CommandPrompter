@@ -13,35 +13,46 @@ import org.junit.jupiter.api.Test;
 class PromptConfigTest extends MockBukkitTest {
 
   private PromptConfig makeDefaultCfg() {
+    return makeDefaultCfg(mock(YamlDocument.class));
+  }
+
+  private PromptConfig makeDefaultCfg(YamlDocument rawConfig) {
     return new PromptConfig(
-        mock(YamlDocument.class),
+        rawConfig,
         "%s",
         0,
+        "",
         54,
         256,
         1,
         "Feather",
         0,
+        "",
         3,
         "&7◀◀ Previous",
         "Feather",
         0,
+        "",
         7,
         "Next ▶▶",
         "Barrier",
         0,
+        "",
         5,
         "&7Cancel ✘",
         "Name_Tag",
         0,
+        "",
         9,
         "&6Search ⌕",
         "&6&lPlayer Search",
         "PAPER",
         0,
+        "",
         "&6Enter Player Name",
         false,
         "&cNo players found!",
+        "",
         "&6ᴀ %s",
         "&cᤣ %s",
         true,
@@ -53,15 +64,18 @@ class PromptConfigTest extends MockBukkitTest {
         "",
         false,
         0,
+        "",
         false,
         "Paper",
         false,
         0,
+        "",
         false,
         "Barrier",
         "&cCancel",
         false,
         0,
+        "",
         false,
         "&cClick to Cancel",
         true,
@@ -89,14 +103,25 @@ class PromptConfigTest extends MockBukkitTest {
         "LIME_CONCRETE",
         "&aConfirm",
         11,
+        "",
         "RED_CONCRETE",
         "&cCancel",
         15,
+        "",
         "PAPER",
         "&eInformation",
         13,
+        "",
+        "",
         "&aConfirm",
         "&cCancel",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
         "");
   }
 
@@ -105,92 +130,7 @@ class PromptConfigTest extends MockBukkitTest {
     var rawConfig = mock(YamlDocument.class);
     when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of());
 
-    var cfg =
-        new PromptConfig(
-            rawConfig,
-            "%s",
-            0,
-            54,
-            256,
-            1,
-            "Feather",
-            0,
-            3,
-            "&7◀◀ Previous",
-            "Feather",
-            0,
-            7,
-            "Next ▶▶",
-            "Barrier",
-            0,
-            5,
-            "&7Cancel ��",
-            "Name_Tag",
-            0,
-            9,
-            "&6Search ⌕",
-            "&6&lPlayer Search",
-            "PAPER",
-            0,
-            "&6Enter Player Name",
-            false,
-            "&cNo players found!",
-            "&6ᴀ %s",
-            "&cᤣ %s",
-            true,
-            "",
-            "",
-            false,
-            "Paper",
-            0,
-            "",
-            false,
-            0,
-            false,
-            "Paper",
-            false,
-            0,
-            false,
-            "Barrier",
-            "&cCancel",
-            false,
-            0,
-            false,
-            "&cClick to Cancel",
-            true,
-            "&7[&c&l✘&7]",
-            "&7Click here to cancel command completion",
-            "LOWEST",
-            "bottom",
-            "OAK_SIGN",
-            "Prompt",
-            "<green>Confirm</green>",
-            "Confirm this action",
-            "<red>Cancel</red>",
-            "Cancel this action",
-            256,
-            false,
-            4,
-            200,
-            "",
-            0.0f,
-            100.0f,
-            1.0f,
-            5,
-            "gui",
-            "&8Confirm Action",
-            "LIME_CONCRETE",
-            "&aConfirm",
-            11,
-            "RED_CONCRETE",
-            "&cCancel",
-            15,
-            "PAPER",
-            "&eInformation",
-            13,
-            "&aConfirm",
-            "&cCancel",
-            "");
+    var cfg = makeDefaultCfg(rawConfig);
 
     var mappings = cfg.getScreenMappings();
     assertFalse(mappings.isEmpty());
@@ -212,92 +152,7 @@ class PromptConfigTest extends MockBukkitTest {
     when(rawConfig.getString("screen-mappings.custom1")).thenReturn("ANVIL");
     when(rawConfig.getString("screen-mappings.custom2")).thenReturn("SIGN");
 
-    var cfg =
-        new PromptConfig(
-            rawConfig,
-            "%s",
-            0,
-            54,
-            256,
-            1,
-            "Feather",
-            0,
-            3,
-            "&7◀◀ Previous",
-            "Feather",
-            0,
-            7,
-            "Next ▶▶",
-            "Barrier",
-            0,
-            5,
-            "&7Cancel ✘",
-            "Name_Tag",
-            0,
-            9,
-            "&6Search ⌕",
-            "&6&lPlayer Search",
-            "PAPER",
-            0,
-            "&6Enter Player Name",
-            false,
-            "&cNo players found!",
-            "&6ᴀ %s",
-            "&cᤣ %s",
-            true,
-            "",
-            "",
-            false,
-            "Paper",
-            0,
-            "",
-            false,
-            0,
-            false,
-            "Paper",
-            false,
-            0,
-            false,
-            "Barrier",
-            "&cCancel",
-            false,
-            0,
-            false,
-            "&cClick to Cancel",
-            true,
-            "&7[&c&l✘&7]",
-            "&7Click here to cancel command completion",
-            "LOWEST",
-            "bottom",
-            "OAK_SIGN",
-            "Prompt",
-            "<green>Confirm</green>",
-            "Confirm this action",
-            "<red>Cancel</red>",
-            "Cancel this action",
-            256,
-            false,
-            4,
-            200,
-            "",
-            0.0f,
-            100.0f,
-            1.0f,
-            5,
-            "gui",
-            "&8Confirm Action",
-            "LIME_CONCRETE",
-            "&aConfirm",
-            11,
-            "RED_CONCRETE",
-            "&cCancel",
-            15,
-            "PAPER",
-            "&eInformation",
-            13,
-            "&aConfirm",
-            "&cCancel",
-            "");
+    var cfg = makeDefaultCfg(rawConfig);
 
     var mappings = cfg.getScreenMappings();
     assertEquals(ScreenType.ANVIL, mappings.get("custom1"));
@@ -325,94 +180,7 @@ class PromptConfigTest extends MockBukkitTest {
     when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of("CONFIRM"));
     when(rawConfig.getString("screen-mappings.CONFIRM")).thenReturn("CHAT");
 
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new PromptConfig(
-                rawConfig,
-                "%s",
-                0,
-                54,
-                256,
-                1,
-                "Feather",
-                0,
-                3,
-                "&7◀◀ Previous",
-                "Feather",
-                0,
-                7,
-                "Next ▶▶",
-                "Barrier",
-                0,
-                5,
-                "&7Cancel ✘",
-                "Name_Tag",
-                0,
-                9,
-                "&6Search ⌕",
-                "&6&lPlayer Search",
-                "PAPER",
-                0,
-                "&6Enter Player Name",
-                false,
-                "&cNo players found!",
-                "&6ᴀ %s",
-                "&cᤣ %s",
-                true,
-                "",
-                "",
-                false,
-                "Paper",
-                0,
-                "",
-                false,
-                0,
-                false,
-                "Paper",
-                false,
-                0,
-                false,
-                "Barrier",
-                "&cCancel",
-                false,
-                0,
-                false,
-                "&cClick to Cancel",
-                true,
-                "&7[&c&l✘&7]",
-                "&7Click here to cancel command completion",
-                "LOWEST",
-                "bottom",
-                "OAK_SIGN",
-                "Prompt",
-                "<green>Confirm</green>",
-                "Confirm this action",
-                "<red>Cancel</red>",
-                "Cancel this action",
-                256,
-                false,
-                4,
-                200,
-                "",
-                0.0f,
-                100.0f,
-                1.0f,
-                5,
-                "gui",
-                "&8Confirm Action",
-                "LIME_CONCRETE",
-                "&aConfirm",
-                11,
-                "RED_CONCRETE",
-                "&cCancel",
-                15,
-                "PAPER",
-                "&eInformation",
-                13,
-                "&aConfirm",
-                "&cCancel",
-                ""));
+    assertThrows(IllegalArgumentException.class, () -> makeDefaultCfg(rawConfig));
   }
 
   @Test
@@ -459,31 +227,38 @@ class PromptConfigTest extends MockBukkitTest {
             mock(YamlDocument.class),
             "%s",
             0,
+            "",
             54,
             256,
             1,
             "Feather",
             0,
+            "",
             3,
             "&7◀◀ Previous",
             "Feather",
             0,
+            "",
             7,
             "Next ▶▶",
             "Barrier",
             0,
+            "",
             5,
             "&7Cancel ✘",
             "Name_Tag",
             0,
+            "",
             9,
             "&6Search ⌕",
             "&6&lPlayer Search",
             "PAPER",
             0,
+            "",
             "&6Enter Player Name",
             false,
             "&cNo players found!",
+            "",
             "&6ᴀ %s",
             "&cᤣ %s",
             true,
@@ -495,15 +270,18 @@ class PromptConfigTest extends MockBukkitTest {
             "",
             false,
             0,
+            "",
             false,
             "Paper",
             false,
             0,
+            "",
             false,
             "Barrier",
             "&cCancel",
             false,
             0,
+            "",
             false,
             "&cClick to Cancel",
             true,
@@ -531,15 +309,26 @@ class PromptConfigTest extends MockBukkitTest {
             "EMERALD_BLOCK",
             "&aYes",
             10,
+            "",
             "REDSTONE_BLOCK",
             "&cNo",
             16,
+            "",
             "BOOK",
             "&6Details",
             12,
+            "",
+            "",
             "&aYes",
             "&cNo",
-            "minecraft:entity.experience_orb.pickup");
+            "minecraft:entity.experience_orb.pickup",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "");
 
     var dialog = cfg.dialogConfig();
     assertEquals("Custom Title", dialog.title());
@@ -584,31 +373,38 @@ class PromptConfigTest extends MockBukkitTest {
             mock(YamlDocument.class),
             "%s",
             0,
+            "",
             54,
             256,
             1,
             "Feather",
             0,
+            "",
             3,
             "&7◀◀ Previous",
             "Feather",
             0,
+            "",
             7,
             "Next ▶▶",
             "Barrier",
             0,
+            "",
             5,
             "&7Cancel ✘",
             "Name_Tag",
             0,
+            "",
             9,
             "&6Search ⌕",
             "&6&lPlayer Search",
             "PAPER",
             0,
+            "",
             "&6Enter Player Name",
             false,
             "&cNo players found!",
+            "",
             "&6ᴀ %s",
             "&cᤣ %s",
             true,
@@ -620,15 +416,18 @@ class PromptConfigTest extends MockBukkitTest {
             "",
             false,
             0,
+            "",
             false,
             "Paper",
             false,
             0,
+            "",
             false,
             "Barrier",
             "&cCancel",
             false,
             0,
+            "",
             false,
             "&cClick to Cancel",
             true,
@@ -656,25 +455,40 @@ class PromptConfigTest extends MockBukkitTest {
             "EMERALD_BLOCK",
             "&aYes",
             10,
+            "mypack:ui/confirm",
             "REDSTONE_BLOCK",
             "&cNo",
             16,
+            "mypack:ui/cancel",
             "BOOK",
             "&6Details",
             12,
+            "mypack:ui/info",
+            "mypack:ui/filler",
             "&aYes",
             "&cNo",
-            "minecraft:entity.experience_orb.pickup");
+            "minecraft:entity.experience_orb.pickup",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "");
 
     var customConfirm = customCfg.confirmationConfig();
     assertEquals(dev.cyr1en.promptcore.ConfirmationMode.DIALOG, customConfirm.defaultMode());
     assertEquals("&eAre you sure?", customConfirm.guiTitle());
     assertEquals("EMERALD_BLOCK", customConfirm.confirmItem().material());
     assertEquals(10, customConfirm.confirmItem().slot());
+    assertEquals("mypack:ui/confirm", customConfirm.confirmItem().itemModel());
     assertEquals("REDSTONE_BLOCK", customConfirm.cancelItem().material());
     assertEquals(16, customConfirm.cancelItem().slot());
+    assertEquals("mypack:ui/cancel", customConfirm.cancelItem().itemModel());
     assertEquals("BOOK", customConfirm.infoItem().material());
     assertEquals(12, customConfirm.infoItem().slot());
+    assertEquals("mypack:ui/info", customConfirm.infoItem().itemModel());
+    assertEquals("mypack:ui/filler", customConfirm.fillerItemModel());
     assertEquals("&aYes", customConfirm.defaultConfirmLabel());
     assertEquals("&cNo", customConfirm.defaultCancelLabel());
     assertEquals("minecraft:entity.experience_orb.pickup", customConfirm.sound());
@@ -685,92 +499,7 @@ class PromptConfigTest extends MockBukkitTest {
     var rawConfig = mock(YamlDocument.class);
     when(rawConfig.getKeys("PlayerUI.Filter-Format")).thenReturn(Set.of());
 
-    var cfg =
-        new PromptConfig(
-            rawConfig,
-            "%s",
-            0,
-            54,
-            256,
-            1,
-            "Feather",
-            0,
-            3,
-            "&7◀◀ Previous",
-            "Feather",
-            0,
-            7,
-            "Next ▶▶",
-            "Barrier",
-            0,
-            5,
-            "&7Cancel ✘",
-            "Name_Tag",
-            0,
-            9,
-            "&6Search ⌕",
-            "&6&lPlayer Search",
-            "PAPER",
-            0,
-            "&6Enter Player Name",
-            false,
-            "&cNo players found!",
-            "&6ᴀ %s",
-            "&cᤣ %s",
-            true,
-            "",
-            "",
-            false,
-            "Paper",
-            0,
-            "",
-            false,
-            0,
-            false,
-            "Paper",
-            false,
-            0,
-            false,
-            "Barrier",
-            "&cCancel",
-            false,
-            0,
-            false,
-            "&cClick to Cancel",
-            true,
-            "&7[&c&l✘&7]",
-            "&7Click here to cancel command completion",
-            "LOWEST",
-            "bottom",
-            "OAK_SIGN",
-            "Prompt",
-            "<green>Confirm</green>",
-            "Confirm this action",
-            "<red>Cancel</red>",
-            "Cancel this action",
-            256,
-            false,
-            4,
-            200,
-            "",
-            0.0f,
-            100.0f,
-            1.0f,
-            5,
-            "gui",
-            "&8Confirm Action",
-            "LIME_CONCRETE",
-            "&aConfirm",
-            11,
-            "RED_CONCRETE",
-            "&cCancel",
-            15,
-            "PAPER",
-            "&eInformation",
-            13,
-            "&aConfirm",
-            "&cCancel",
-            "");
+    var cfg = makeDefaultCfg(rawConfig);
 
     assertEquals("%s", cfg.getFilterFormat("World"));
   }
@@ -784,92 +513,7 @@ class PromptConfigTest extends MockBukkitTest {
     when(rawConfig.getString("Input-Validation.Integer-Sample.Alias")).thenReturn("is");
     when(rawConfig.getString("Input-Validation.Integer-Sample.Regex")).thenReturn("^\\d+");
 
-    var cfg =
-        new PromptConfig(
-            rawConfig,
-            "%s",
-            0,
-            54,
-            256,
-            1,
-            "Feather",
-            0,
-            3,
-            "&7◀◀ Previous",
-            "Feather",
-            0,
-            7,
-            "Next ▶▶",
-            "Barrier",
-            0,
-            5,
-            "&7Cancel ✘",
-            "Name_Tag",
-            0,
-            9,
-            "&6Search ⌕",
-            "&6&lPlayer Search",
-            "PAPER",
-            0,
-            "&6Enter Player Name",
-            false,
-            "&cNo players found!",
-            "&6ᴀ %s",
-            "&cᤣ %s",
-            true,
-            "",
-            "",
-            false,
-            "Paper",
-            0,
-            "",
-            false,
-            0,
-            false,
-            "Paper",
-            false,
-            0,
-            false,
-            "Barrier",
-            "&cCancel",
-            false,
-            0,
-            false,
-            "&cClick to Cancel",
-            true,
-            "&7[&c&l✘&7]",
-            "&7Click here to cancel command completion",
-            "LOWEST",
-            "bottom",
-            "OAK_SIGN",
-            "Prompt",
-            "<green>Confirm</green>",
-            "Confirm this action",
-            "<red>Cancel</red>",
-            "Cancel this action",
-            256,
-            false,
-            4,
-            200,
-            "",
-            0.0f,
-            100.0f,
-            1.0f,
-            5,
-            "gui",
-            "&8Confirm Action",
-            "LIME_CONCRETE",
-            "&aConfirm",
-            11,
-            "RED_CONCRETE",
-            "&cCancel",
-            15,
-            "PAPER",
-            "&eInformation",
-            13,
-            "&aConfirm",
-            "&cCancel",
-            "");
+    var cfg = makeDefaultCfg(rawConfig);
 
     assertTrue(cfg.hasValidator("is"));
     assertFalse(cfg.hasValidator("unknown"));
@@ -882,92 +526,7 @@ class PromptConfigTest extends MockBukkitTest {
     var rawConfig = mock(YamlDocument.class);
     when(rawConfig.getKeys("Input-Validation")).thenReturn(Set.of());
 
-    var cfg =
-        new PromptConfig(
-            rawConfig,
-            "%s",
-            0,
-            54,
-            256,
-            1,
-            "Feather",
-            0,
-            3,
-            "&7◀◀ Previous",
-            "Feather",
-            0,
-            7,
-            "Next ▶▶",
-            "Barrier",
-            0,
-            5,
-            "&7Cancel ✘",
-            "Name_Tag",
-            0,
-            9,
-            "&6Search ⌕",
-            "&6&lPlayer Search",
-            "PAPER",
-            0,
-            "&6Enter Player Name",
-            false,
-            "&cNo players found!",
-            "&6ᴀ %s",
-            "&cᤣ %s",
-            true,
-            "",
-            "",
-            false,
-            "Paper",
-            0,
-            "",
-            false,
-            0,
-            false,
-            "Paper",
-            false,
-            0,
-            false,
-            "Barrier",
-            "&cCancel",
-            false,
-            0,
-            false,
-            "&cClick to Cancel",
-            true,
-            "&7[&c&l✘&7]",
-            "&7Click here to cancel command completion",
-            "LOWEST",
-            "bottom",
-            "OAK_SIGN",
-            "Prompt",
-            "<green>Confirm</green>",
-            "Confirm this action",
-            "<red>Cancel</red>",
-            "Cancel this action",
-            256,
-            false,
-            4,
-            200,
-            "",
-            0.0f,
-            100.0f,
-            1.0f,
-            5,
-            "gui",
-            "&8Confirm Action",
-            "LIME_CONCRETE",
-            "&aConfirm",
-            11,
-            "RED_CONCRETE",
-            "&cCancel",
-            15,
-            "PAPER",
-            "&eInformation",
-            13,
-            "&aConfirm",
-            "&cCancel",
-            "");
+    var cfg = makeDefaultCfg(rawConfig);
 
     assertThrows(
         IllegalArgumentException.class, () -> cfg.getInputValidator("unknown", null, null));
@@ -1004,5 +563,106 @@ class PromptConfigTest extends MockBukkitTest {
 
     // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns
     // (PaperConfigLoaderTest.outOfRangeIntegersAreClampedAndWarnedOnEveryLoadWithoutRewritingTheFile).
+  }
+
+  @Test
+  void itemModelConfigNodesDefaultEmptyAndLoadFromYaml(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    var loader = new dev.cyr1en.promptcore.config.RecordConfigLoader(dir.toFile());
+    var defaults = loader.getConfig(PromptConfig.class);
+    assertEquals("", defaults.playerUi().skullItemModel());
+    assertEquals("", defaults.playerUi().previous().itemModel());
+    assertEquals("", defaults.playerUi().next().itemModel());
+    assertEquals("", defaults.playerUi().cancel().itemModel());
+    assertEquals("", defaults.playerUi().search().itemModel());
+    assertEquals("", defaults.playerUi().searchAnvil().itemModel());
+    assertEquals("", defaults.playerUi().emptyItemModel());
+    assertEquals("", defaults.anvilGui().itemItemModel());
+    assertEquals("", defaults.anvilGui().resultItemItemModel());
+    assertEquals("", defaults.anvilGui().cancelItemItemModel());
+    assertEquals("", defaults.confirmationConfig().confirmItem().itemModel());
+    assertEquals("", defaults.confirmationConfig().cancelItem().itemModel());
+    assertEquals("", defaults.confirmationConfig().infoItem().itemModel());
+    assertEquals("", defaults.confirmationConfig().fillerItemModel());
+    assertEquals("", defaults.itemUi().cancelItemModel());
+    assertEquals("", defaults.itemUi().previousItemModel());
+    assertEquals("", defaults.itemUi().nextItemModel());
+    assertEquals("", defaults.itemUi().infoItemModel());
+    assertEquals("", defaults.itemUi().pageInfoItemModel());
+    assertEquals("", defaults.itemUi().fillerItemModel());
+    assertEquals("", defaults.itemUi().emptyItemModel());
+
+    java.nio.file.Files.writeString(
+        dir.resolve("prompt-config.yml"),
+        """
+        PlayerUI:
+          Skull-Item-Model: mypack:pui/head
+          Empty-Item-Model: mypack:pui/empty
+          Previous:
+            Item-Model: mypack:pui/prev
+          Next:
+            Item-Model: mypack:pui/next
+          Cancel:
+            Item-Model: mypack:pui/cancel
+          Search:
+            Item-Model: mypack:pui/search
+            AnvilItem:
+              ItemModel: mypack:pui/search_anvil
+        AnvilGUI:
+          Item:
+            Item-Model: mypack:anvil/input
+          ResultItem:
+            Item-Model: mypack:anvil/result
+          CancelItem:
+            Item-Model: mypack:anvil/cancel
+        ConfirmationUI:
+          GUI:
+            Confirm-Item:
+              Item-Model: mypack:confirm/yes
+            Cancel-Item:
+              Item-Model: mypack:confirm/no
+            Info-Item:
+              Item-Model: mypack:confirm/info
+            Filler-Item:
+              Item-Model: mypack:confirm/filler
+        ItemUI:
+          Cancel:
+            Item-Model: mypack:item/cancel
+          Previous:
+            Item-Model: mypack:item/prev
+          Next:
+            Item-Model: mypack:item/next
+          Info:
+            Item-Model: mypack:item/info
+          Page-Info:
+            Item-Model: mypack:item/page_info
+          Filler:
+            Item-Model: mypack:item/filler
+          Empty:
+            Item-Model: mypack:item/empty
+        """);
+
+    var custom = loader.getConfig(PromptConfig.class);
+    assertEquals("mypack:pui/head", custom.playerUi().skullItemModel());
+    assertEquals("mypack:pui/prev", custom.playerUi().previous().itemModel());
+    assertEquals("mypack:pui/next", custom.playerUi().next().itemModel());
+    assertEquals("mypack:pui/cancel", custom.playerUi().cancel().itemModel());
+    assertEquals("mypack:pui/search", custom.playerUi().search().itemModel());
+    assertEquals("mypack:pui/search_anvil", custom.playerUi().searchAnvil().itemModel());
+    assertEquals("mypack:pui/empty", custom.playerUi().emptyItemModel());
+    assertEquals("mypack:anvil/input", custom.anvilGui().itemItemModel());
+    assertEquals("mypack:anvil/result", custom.anvilGui().resultItemItemModel());
+    assertEquals("mypack:anvil/cancel", custom.anvilGui().cancelItemItemModel());
+    assertEquals("mypack:confirm/yes", custom.confirmationConfig().confirmItem().itemModel());
+    assertEquals("mypack:confirm/no", custom.confirmationConfig().cancelItem().itemModel());
+    assertEquals("mypack:confirm/info", custom.confirmationConfig().infoItem().itemModel());
+    assertEquals("mypack:confirm/filler", custom.confirmationConfig().fillerItemModel());
+    assertEquals("mypack:item/cancel", custom.itemUi().cancelItemModel());
+    assertEquals("mypack:item/prev", custom.itemUi().previousItemModel());
+    assertEquals("mypack:item/next", custom.itemUi().nextItemModel());
+    assertEquals("mypack:item/info", custom.itemUi().infoItemModel());
+    assertEquals("mypack:item/page_info", custom.itemUi().pageInfoItemModel());
+    assertEquals("mypack:item/filler", custom.itemUi().fillerItemModel());
+    assertEquals("mypack:item/empty", custom.itemUi().emptyItemModel());
   }
 }

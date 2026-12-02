@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.item;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ItemOutputFormat;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
@@ -12,6 +13,7 @@ import dev.cyr1en.promptpaper.item.snapshot.VerificationResult;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.List;
 import java.util.Map;
@@ -223,7 +225,24 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
   }
 
+  private ItemUiConfig resolveItemUiConfig() {
+    if (plugin instanceof CommandPrompter cp
+        && cp.getConfigLoader() != null
+        && cp.getConfigLoader().getPromptConfig() != null
+        && cp.getConfigLoader().getPromptConfig().itemUi() != null) {
+      return cp.getConfigLoader().getPromptConfig().itemUi();
+    }
+    return ItemUiConfig.empty();
+  }
+
+  private void warn(String message) {
+    if (plugin instanceof CommandPrompter cp && cp.getPluginLogger() != null) {
+      cp.getPluginLogger().warn(message);
+    }
+  }
+
   private void populateInventory() {
+    var ui = resolveItemUiConfig();
     switch (mode) {
       case INVENTORY, ARMOR -> {
         this.snapshots = ItemSnapshot.captureInventory(player.getInventory());
@@ -248,7 +267,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
         // 36..44: divider row
         for (int gui = ItemScreenLayout.DIVIDER_START; gui <= ItemScreenLayout.DIVIDER_END; gui++) {
-          inventory.setItem(gui, ItemScreenLayout.dividerItem());
+          inventory.setItem(gui, ItemScreenLayout.dividerItem(ui.fillerItemModel(), this::warn));
         }
 
         // 45: offhand (player slot 40)
@@ -278,11 +297,14 @@ public class ItemPromptScreen implements InputScreen, Listener {
         // 50: info, 51..52: filler, 53: cancel
         Component promptComp = ComponentUtil.mini(promptText);
         inventory.setItem(
-            ItemScreenLayout.INFO_SLOT, ItemScreenLayout.infoItem("Information", promptComp));
+            ItemScreenLayout.INFO_SLOT,
+            ItemScreenLayout.infoItem("Information", promptComp, ui.infoItemModel(), this::warn));
         for (int gui = ItemScreenLayout.FILLER_START; gui <= ItemScreenLayout.FILLER_END; gui++) {
-          inventory.setItem(gui, ItemScreenLayout.fillerItem());
+          inventory.setItem(gui, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
         }
-        inventory.setItem(ItemScreenLayout.CANCEL_SLOT, ItemScreenLayout.cancelItem());
+        inventory.setItem(
+            ItemScreenLayout.CANCEL_SLOT,
+            ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
       }
       case HAND -> {
         // open() captured the held item.
@@ -292,9 +314,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
               inventory.setItem(i, capturedHandSnapshot.item());
             }
           } else if (i == ItemScreenLayout.HAND_CANCEL_SLOT) {
-            inventory.setItem(i, ItemScreenLayout.cancelItem());
+            inventory.setItem(i, ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
           } else {
-            inventory.setItem(i, ItemScreenLayout.fillerItem());
+            inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
           }
         }
       }
@@ -306,6 +328,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
   }
 
   private void renderCatalogPage() {
+    var ui = resolveItemUiConfig();
     int totalEntries = catalogSnapshot.entryCount(catalogCategory);
     int pageCount =
         catalogSnapshot.getPageCount(catalogCategory, ItemScreenLayout.CATALOG_PAGE_SIZE);
@@ -319,27 +342,42 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
 
     if (totalEntries == 0) {
-      inventory.setItem(ItemScreenLayout.CATALOG_EMPTY_SLOT, ItemScreenLayout.emptyCatalogItem());
+      inventory.setItem(
+          ItemScreenLayout.CATALOG_EMPTY_SLOT,
+          ItemScreenLayout.emptyCatalogItem(ui.emptyItemModel(), this::warn));
     } else {
       for (int i = 0; i < pageEntries.size(); i++) {
         CatalogEntry entry = pageEntries.get(i);
         int slot = ItemScreenLayout.CATALOG_CONTENT_START + i;
-        inventory.setItem(slot, new ItemStack(entry.material()));
+        var item = new ItemStack(entry.material());
+        ItemModelUtil.apply(
+            item,
+            entry.itemModel(),
+            "item catalog '" + catalogCategory + "' entry '" + entry.canonicalKey() + "'",
+            this::warn);
+        inventory.setItem(slot, item);
       }
     }
 
-    inventory.setItem(ItemScreenLayout.CATALOG_PREV_SLOT, ItemScreenLayout.previousPageItem());
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_PREV_SLOT,
+        ItemScreenLayout.previousPageItem(ui.previousItemModel(), this::warn));
     for (int i = 46; i <= 48; i++) {
-      inventory.setItem(i, ItemScreenLayout.fillerItem());
+      inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
     }
     inventory.setItem(
         ItemScreenLayout.CATALOG_PAGE_INFO_SLOT,
-        ItemScreenLayout.pageInfoItem(catalogPage, pageCount, totalEntries));
+        ItemScreenLayout.pageInfoItem(
+            catalogPage, pageCount, totalEntries, ui.pageInfoItemModel(), this::warn));
     for (int i = 50; i <= 51; i++) {
-      inventory.setItem(i, ItemScreenLayout.fillerItem());
+      inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
     }
-    inventory.setItem(ItemScreenLayout.CATALOG_NEXT_SLOT, ItemScreenLayout.nextPageItem());
-    inventory.setItem(ItemScreenLayout.CATALOG_CANCEL_SLOT, ItemScreenLayout.cancelItem());
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_NEXT_SLOT,
+        ItemScreenLayout.nextPageItem(ui.nextItemModel(), this::warn));
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_CANCEL_SLOT,
+        ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
   }
 
   private void playOpenSound() {

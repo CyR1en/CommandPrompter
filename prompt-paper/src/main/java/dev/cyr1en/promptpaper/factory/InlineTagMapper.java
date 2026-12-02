@@ -223,7 +223,8 @@ public final class InlineTagMapper {
         case BODY ->
             body.add(
                 c.rawFilter().equalsIgnoreCase("item")
-                    ? new DialogBodyConfig(DialogBodyType.ITEM, null, label, 1)
+                    ? new DialogBodyConfig(
+                        DialogBodyType.ITEM, null, label, 1, null, c.bodyItemModel())
                     : new DialogBodyConfig(
                         DialogBodyType.PLAIN_MESSAGE,
                         label,

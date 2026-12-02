@@ -251,6 +251,22 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
+  void getHeadForHandlesValidAndInvalidSkullItemModel() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptCfg.skullItemModel()).thenReturn("mypack:pui/head");
+    var validPlayer = createPlayer("ValidModelPlayer");
+    assertTrue(headCache.getHeadFor(validPlayer).isPresent());
+    org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
+        .warn(org.mockito.ArgumentMatchers.anyString());
+
+    when(promptCfg.skullItemModel()).thenReturn("Bad:HeadModel");
+    var badPlayer = createPlayer("BadModelPlayer");
+    assertTrue(headCache.getHeadFor(badPlayer).isPresent());
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:HeadModel"));
+  }
+
+  @Test
   void buildCacheWaitsForAllBatchedPlayerTasksBeforeCompletion() {
     for (int i = 0; i < 26; i++) createPlayer("Batch" + i);
     var callbackCount = new AtomicInteger();

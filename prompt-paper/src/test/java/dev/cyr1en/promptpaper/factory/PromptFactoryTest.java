@@ -512,6 +512,36 @@ class PromptFactoryTest extends MockBukkitTest {
     assertInstanceOf(PlayerUIScreen.class, screen);
   }
 
+  @Test
+  void factoryWarnsOnInvalidItemModelWithoutCrashing() {
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    var anvil =
+        new AnvilPrompt(
+            "anvil",
+            "p_bad_model",
+            "T",
+            "X",
+            new AnvilButton(true, "L", "PAPER", "H", 0, 0, "Bad:Left"),
+            new AnvilButton(true, "R", "BARRIER", "H", 0, 0, "mypack:ok"),
+            true);
+    assertInstanceOf(AnvilPromptScreen.class, factory.create(createPlayer(), anvil));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Left"));
+
+    var pui =
+        new PlayerUiPrompt(
+            "player_ui",
+            "pui_bad_model",
+            "Choose",
+            null,
+            new UIButton(true, 0, "X", "BARRIER", "H", 0, "Bad:Cancel"),
+            null,
+            null,
+            true);
+    assertInstanceOf(PlayerUIScreen.class, factory.create(createPlayer(), pui));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Cancel"));
+  }
+
   // ------------------------------------------------------------------
   // PromptFactory.createFromTag (legacy)
   // ------------------------------------------------------------------

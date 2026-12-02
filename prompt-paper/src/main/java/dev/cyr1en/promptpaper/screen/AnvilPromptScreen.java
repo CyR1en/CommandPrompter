@@ -186,11 +186,17 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         "itemCustomModelData",
         String.valueOf(
             isPreset ? anvilPrompt.leftButton().customModelData() : cfg.itemCustomModelData()));
+    config.put(
+        "itemItemModel",
+        java.util.Objects.requireNonNullElse(
+            isPreset ? anvilPrompt.leftButton().itemModel() : cfg.itemItemModel(), ""));
     config.put("itemAnvilEnchanted", String.valueOf(cfg.itemAnvilEnchanted()));
 
     config.put("anvilResultItem", cfg.anvilResultItem());
     config.put("resultItemHideTooltips", String.valueOf(cfg.resultItemHideTooltips()));
     config.put("resultItemCustomModelData", String.valueOf(cfg.resultItemCustomModelData()));
+    config.put(
+        "resultItemItemModel", java.util.Objects.requireNonNullElse(cfg.resultItemItemModel(), ""));
     config.put("resultItemAnvilEnchanted", String.valueOf(cfg.resultItemAnvilEnchanted()));
 
     config.put(
@@ -203,6 +209,10 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
             isPreset
                 ? anvilPrompt.rightButton().customModelData()
                 : cfg.cancelItemCustomModelData()));
+    config.put(
+        "cancelItemItemModel",
+        java.util.Objects.requireNonNullElse(
+            isPreset ? anvilPrompt.rightButton().itemModel() : cfg.cancelItemItemModel(), ""));
     config.put("cancelItemAnvilEnchanted", String.valueOf(cfg.cancelItemAnvilEnchanted()));
     config.put(
         "cancelItemMessage",
@@ -224,6 +234,7 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
       config.put("anvilItem", config.get("anvilResultItem"));
       config.put("itemHideTooltips", config.get("resultItemHideTooltips"));
       config.put("itemCustomModelData", config.get("resultItemCustomModelData"));
+      config.put("itemItemModel", config.get("resultItemItemModel"));
       config.put("itemAnvilEnchanted", config.get("resultItemAnvilEnchanted"));
       config.put("itemHoverText", "");
       config.put("itemDamage", "0");

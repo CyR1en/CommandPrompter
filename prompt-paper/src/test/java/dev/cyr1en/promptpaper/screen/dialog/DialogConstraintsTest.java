@@ -502,6 +502,25 @@ class DialogConstraintsTest {
     assertEquals(DialogInputKind.BODY, c.kind());
     assertEquals("item", c.rawFilter());
     assertEquals(250, c.width());
+    org.junit.jupiter.api.Assertions.assertNull(c.bodyItemModel());
+  }
+
+  @Test
+  void bodyItemParsesOptionalItemModel() {
+    var withType = DialogConstraints.from("body[item, item_model=mypack:ui/badge]", defaults);
+    assertEquals(DialogInputKind.BODY, withType.kind());
+    assertEquals("item", withType.rawFilter());
+    assertEquals("mypack:ui/badge", withType.bodyItemModel());
+
+    var withWidthAndModel =
+        DialogConstraints.from("body[item, width=250, item_model=mypack:ui/icon]", defaults);
+    assertEquals("item", withWidthAndModel.rawFilter());
+    assertEquals(250, withWidthAndModel.width());
+    assertEquals("mypack:ui/icon", withWidthAndModel.bodyItemModel());
+
+    var soleModel = DialogConstraints.from("body[item_model=diamond_sword]", defaults);
+    assertEquals("item", soleModel.rawFilter());
+    assertEquals("diamond_sword", soleModel.bodyItemModel());
   }
 
   @Test

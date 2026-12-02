@@ -108,7 +108,12 @@
         "button_icon": { "type": "string", "minLength": 1 },
         "button_hover_text": { "type": "string", "minLength": 1 },
         "custom_model_data": { "type": "integer", "minimum": 0 },
-        "damage": { "type": "integer", "minimum": 0, "default": 0 }
+        "damage": { "type": "integer", "minimum": 0, "default": 0 },
+        "item_model": {
+          "type": "string",
+          "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
+          "maxLength": 256
+        }
       }
     },
     "uiButton": {
@@ -121,7 +126,12 @@
         "button_text": { "type": "string", "minLength": 1 },
         "button_icon": { "type": "string", "minLength": 1 },
         "button_hover_text": { "type": "string", "minLength": 1 },
-        "custom_model_data": { "type": "integer", "minimum": 0 }
+        "custom_model_data": { "type": "integer", "minimum": 0 },
+        "item_model": {
+          "type": "string",
+          "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
+          "maxLength": 256
+        }
       }
     },
     "chatPrompt": {
@@ -449,7 +459,12 @@
                   "content": { "type": "string" },
                   "material": { "type": "string" },
                   "amount": { "type": "integer", "minimum": 1 },
-                  "width": { "type": "integer", "minimum": 1, "maximum": 1024 }
+                  "width": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                  "item_model": {
+                    "type": "string",
+                    "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
+                    "maxLength": 256
+                  }
                 }
               }
             },

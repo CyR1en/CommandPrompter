@@ -24,6 +24,7 @@ import dev.cyr1en.promptpaper.screen.dialog.TabCompletionService;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
@@ -448,7 +449,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         var text = ComponentUtil.mini(row.displayText());
         if ("item".equalsIgnoreCase(bracket)) {
           var mat = materialMapper.resolveOrDefault(row.displayText(), "inline body item");
-          bodies.add(DialogBody.item(new ItemStack(mat, 1)).build());
+          var stack = new ItemStack(mat, 1);
+          ItemModelUtil.apply(stack, constraints.bodyItemModel(), "inline body item", this::warn);
+          bodies.add(DialogBody.item(stack).build());
         } else {
           if (constraints.width() > 0) {
             bodies.add(DialogBody.plainMessage(text, constraints.width()));
@@ -605,9 +608,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         }
       }
       case ITEM -> {
-        var mat =
-            materialMapper.resolveOrDefault(
-                config.material(), "dialog prompt '" + dialogPrompt.id() + "' body item");
+        var ctx = "dialog prompt '" + dialogPrompt.id() + "' body item";
+        var mat = materialMapper.resolveOrDefault(config.material(), ctx);
         // Paper's item body rejects a stack larger than the item's max stack size.
         int amount = Math.min(config.amount(), Math.max(1, mat.getMaxStackSize()));
         if (amount < config.amount()) {
@@ -623,9 +625,17 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
                       + "; showing "
                       + amount);
         }
-        yield DialogBody.item(new ItemStack(mat, amount)).build();
+        var stack = new ItemStack(mat, amount);
+        ItemModelUtil.apply(stack, config.itemModel(), ctx, this::warn);
+        yield DialogBody.item(stack).build();
       }
     };
+  }
+
+  private void warn(String message) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin.getPluginLogger().warn(message);
+    }
   }
 
   /**

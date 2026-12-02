@@ -1397,4 +1397,44 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertTrue(event.isCancelled());
     assertEquals(Event.Result.DENY, event.getResult());
   }
+
+  @Test
+  @DisplayName(
+      "Catalog item_model renders cleanly, emits base key, and warns on invalid chrome model")
+  void testCatalogEntryAndChromeItemModels() {
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    org.mockito.Mockito.when(promptConfig.itemUi())
+        .thenReturn(
+            new dev.cyr1en.promptpaper.config.sub.ItemUiConfig(
+                "Bad:Cancel",
+                "mypack:item/prev",
+                "mypack:item/next",
+                "mypack:item/info",
+                "mypack:item/page_info",
+                "mypack:item/filler",
+                "mypack:item/empty"));
+    var entry = CatalogEntry.of(Material.PAPER, Material.PAPER.getKey(), "mypack:catalog/ticket");
+    var catalog = new CatalogSnapshot(Map.of("all", List.of(entry)));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cat_model",
+            "Catalog",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            "all",
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt, catalog);
+    attachCallback(screen);
+    screen.open();
+
+    assertEquals(Material.PAPER, screen.getInventory().getItem(0).getType());
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Cancel"));
+
+    screen.onInventoryClick(createTopClickEvent(screen, 0, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertEquals("minecraft:paper", resultRef.get().answer());
+  }
 }

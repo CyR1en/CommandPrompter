@@ -1077,6 +1077,64 @@ class PlayerUIScreenTest extends MockBukkitTest {
     return (StaticPane) method.invoke(puiScreen, promptConfig);
   }
 
+  @Test
+  void buildControlPaneAndEmptyItemWarnOnInvalidItemModel() throws Exception {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptConfig.previousItemModel()).thenReturn("Bad:Prev");
+    when(promptConfig.nextItemModel()).thenReturn("mypack:pui/next");
+    when(promptConfig.cancelItemModel()).thenReturn("");
+    when(promptConfig.searchItemModel()).thenReturn("Bad:Search");
+    when(promptConfig.emptyItemModel()).thenReturn("Bad:Empty");
+
+    var buildControl =
+        PlayerUIScreen.class.getDeclaredMethod("buildControlPane", PromptConfig.class);
+    buildControl.setAccessible(true);
+    buildControl.invoke(screen, promptConfig);
+
+    var buildEmpty =
+        PlayerUIScreen.class.getDeclaredMethod("buildEmptyStateItem", PromptConfig.class);
+    buildEmpty.setAccessible(true);
+    var emptyItem = (GuiItem) buildEmpty.invoke(screen, promptConfig);
+    assertEquals(Material.BARRIER, emptyItem.getItem().getType());
+
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Prev"));
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Search"));
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Empty"));
+  }
+
+  @Test
+  void searchAnvilForwardsItemModelsAndSyncsNativeBedrock() throws Exception {
+    lenient().when(promptConfig.searchAnvilItemModel()).thenReturn("mypack:pui/search_input");
+    lenient().when(promptConfig.cancelItemModel()).thenReturn("mypack:pui/cancel");
+    lenient().when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/result");
+    lenient().when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+
+    var javaAnvil = mock(AnvilInputScreen.class);
+    var javaScreen = screenWithAnvil(javaAnvil);
+    startSearch(javaScreen);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, String>> javaCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(javaAnvil).configure(javaCaptor.capture());
+    assertEquals("mypack:pui/search_input", javaCaptor.getValue().get("itemItemModel"));
+    assertEquals("mypack:pui/cancel", javaCaptor.getValue().get("cancelItemItemModel"));
+
+    var bedrockAnvil = mock(AnvilInputScreen.class);
+    var bedrockScreen = screenWithAnvil(bedrockAnvil);
+    BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
+    try {
+      startSearch(bedrockScreen);
+      @SuppressWarnings("unchecked")
+      ArgumentCaptor<Map<String, String>> bedrockCaptor = ArgumentCaptor.forClass(Map.class);
+      verify(bedrockAnvil).configure(bedrockCaptor.capture());
+      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("itemItemModel"));
+      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("resultItemItemModel"));
+    } finally {
+      BedrockUtil.reset();
+    }
+  }
+
   private static class NameMatchFilter extends CacheFilter {
     private final String name;
 

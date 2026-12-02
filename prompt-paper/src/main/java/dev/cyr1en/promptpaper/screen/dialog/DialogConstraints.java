@@ -22,9 +22,39 @@ public record DialogConstraints(
     float max,
     float step,
     float initial,
-    /* tab-only */ Integer maxButtons) {
+    /* tab-only */ Integer maxButtons,
+    /* body[item]-only */ String bodyItemModel) {
   /** Widest text input Paper's {@code TextDialogInput} builder accepts. */
   public static final int MAX_TEXT_WIDTH = 1024;
+
+  public DialogConstraints(
+      DialogInputKind kind,
+      String rawFilter,
+      int maxLength,
+      boolean multiline,
+      int multilineMaxLines,
+      int width,
+      List<String> options,
+      float min,
+      float max,
+      float step,
+      float initial,
+      Integer maxButtons) {
+    this(
+        kind,
+        rawFilter,
+        maxLength,
+        multiline,
+        multilineMaxLines,
+        width,
+        options,
+        min,
+        max,
+        step,
+        initial,
+        maxButtons,
+        null);
+  }
 
   List<String> choiceIds() {
     var ids = options.stream().map(String::trim).filter(id -> !id.isEmpty()).toList();
@@ -80,18 +110,27 @@ public record DialogConstraints(
   private static DialogConstraints parseBody(String bracket, DialogConfig d) {
     String type = bracket;
     int width = 0; // 0 = no explicit width; let the client auto-wrap.
+    String itemModel = null;
 
     if (bracket.contains(",")) {
-      var parts = bracket.split(",", 2);
+      var parts = bracket.split(",");
       type = parts[0].trim();
-      var widthPart = parts[1].trim();
-      try {
-        if (widthPart.startsWith("width=")) {
-          width = clampInt(Integer.parseInt(widthPart.substring(6).trim()), 1, 1024);
+      for (int i = 1; i < parts.length; i++) {
+        var part = parts[i].trim();
+        if (part.startsWith("width=")) {
+          try {
+            width = clampInt(Integer.parseInt(part.substring(6).trim()), 1, 1024);
+          } catch (NumberFormatException ignored) {
+          }
+        } else if (part.startsWith("item_model=")) {
+          var val = part.substring(11).trim();
+          if (!val.isEmpty()) itemModel = val;
         } else {
-          width = clampInt(Integer.parseInt(widthPart), 1, 1024);
+          try {
+            width = clampInt(Integer.parseInt(part), 1, 1024);
+          } catch (NumberFormatException ignored) {
+          }
         }
-      } catch (NumberFormatException ignored) {
       }
     } else if (bracket.startsWith("width=")) {
       type = "";
@@ -99,6 +138,10 @@ public record DialogConstraints(
         width = clampInt(Integer.parseInt(bracket.substring(6).trim()), 1, 1024);
       } catch (NumberFormatException ignored) {
       }
+    } else if (bracket.startsWith("item_model=")) {
+      type = "item";
+      var val = bracket.substring(11).trim();
+      if (!val.isEmpty()) itemModel = val;
     } else if (!bracket.equalsIgnoreCase("item")
         && !bracket.equalsIgnoreCase("plain")
         && !bracket.equalsIgnoreCase("text")
@@ -111,7 +154,7 @@ public record DialogConstraints(
     }
 
     return new DialogConstraints(
-        DialogInputKind.BODY, type, 0, false, 0, width, List.of(), 0f, 0f, 0f, 0f, null);
+        DialogInputKind.BODY, type, 0, false, 0, width, List.of(), 0f, 0f, 0f, 0f, null, itemModel);
   }
 
   private static DialogConstraints parseText(String bracket, DialogConfig d) {

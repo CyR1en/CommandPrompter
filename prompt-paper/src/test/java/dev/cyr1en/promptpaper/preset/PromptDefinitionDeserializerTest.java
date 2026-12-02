@@ -195,6 +195,87 @@ class PromptDefinitionDeserializerTest {
     assertEquals("online", pui.filter());
     assertNotNull(pui.cancelButton());
     assertEquals(0, pui.cancelButton().slot());
+    assertNull(pui.cancelButton().itemModel());
+  }
+
+  @Test
+  void buttonsAndDialogBodyDeserializeOptionalItemModel() {
+    String puiJson =
+        """
+        {
+          "type": "player_ui",
+          "id": "pui_model",
+          "prompt_text": "Pick",
+          "previous_button": {
+            "show": true,
+            "slot": 2,
+            "button_text": "Prev",
+            "button_icon": "PAPER",
+            "button_hover_text": "Back",
+            "custom_model_data": 0,
+            "item_model": "mypack:ui/prev"
+          }
+        }
+        """;
+    var pui =
+        assertInstanceOf(PlayerUiPrompt.class, gson.fromJson(puiJson, PromptDefinition.class));
+    assertEquals("mypack:ui/prev", pui.previousButton().itemModel());
+
+    String anvilJson =
+        """
+        {
+          "type": "anvil",
+          "id": "anvil_model",
+          "title": "Rename",
+          "prompt_text": "Name",
+          "left_button": {
+            "show": true,
+            "button_text": "Input",
+            "button_icon": "PAPER",
+            "button_hover_text": "Type",
+            "custom_model_data": 0,
+            "item_model": "mypack:anvil/left"
+          },
+          "right_button": {
+            "show": true,
+            "button_text": "Cancel",
+            "button_icon": "BARRIER",
+            "button_hover_text": "Abort",
+            "custom_model_data": 0,
+            "item_model": "mypack:anvil/right"
+          }
+        }
+        """;
+    var anvil =
+        assertInstanceOf(AnvilPrompt.class, gson.fromJson(anvilJson, PromptDefinition.class));
+    assertEquals("mypack:anvil/left", anvil.leftButton().itemModel());
+    assertEquals("mypack:anvil/right", anvil.rightButton().itemModel());
+
+    String dialogJson =
+        """
+        {
+          "type": "dialog",
+          "id": "dlg_model",
+          "title": "Preview",
+          "base": {
+            "body": [
+              {
+                "type": "item",
+                "material": "PAPER",
+                "amount": 2,
+                "item_model": "mypack:dialog/badge"
+              }
+            ]
+          },
+          "dialog_type": {
+            "type": "confirmation",
+            "confirm_action": { "label": "OK" }
+          }
+        }
+        """;
+    var dialog =
+        assertInstanceOf(DialogPrompt.class, gson.fromJson(dialogJson, PromptDefinition.class));
+    assertEquals("mypack:dialog/badge", dialog.base().body().getFirst().itemModel());
   }
 
   @Test

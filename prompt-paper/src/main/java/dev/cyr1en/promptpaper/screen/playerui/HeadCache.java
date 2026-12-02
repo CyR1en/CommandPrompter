@@ -8,6 +8,7 @@ import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
 import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IllegalFormatException;
@@ -288,10 +289,18 @@ public class HeadCache implements Listener {
       var promptConfig = plugin.getConfigLoader().getPromptConfig();
       var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
+      var itemModel = promptConfig.skullItemModel();
       meta.displayName(ComponentUtil.mini("<!italic>" + formatName(format, player.getName())));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
+      ItemModelUtil.apply(
+          meta,
+          itemModel,
+          "PlayerUI.Skull-Item-Model",
+          msg -> {
+            if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
+          });
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures);
