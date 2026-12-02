@@ -534,6 +534,18 @@ class DialogConstraintsTest {
     assertEquals("diamond_sword", spacedEq.bodyItemModel());
     assertTrue(spacedEq.warnings().isEmpty());
 
+    // Cleared value in body[item_model=] keeps item body type with no override and warns.
+    var clearedModel = DialogConstraints.from("body[item_model=]", defaults);
+    assertEquals("item", clearedModel.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(clearedModel.bodyItemModel());
+    assertFalse(clearedModel.warnings().isEmpty());
+
+    var clearedWithWidth = DialogConstraints.from("body[item_model=, width=200]", defaults);
+    assertEquals("item", clearedWithWidth.rawFilter());
+    assertEquals(200, clearedWithWidth.width());
+    org.junit.jupiter.api.Assertions.assertNull(clearedWithWidth.bodyItemModel());
+    assertFalse(clearedWithWidth.warnings().isEmpty());
+
     // Misspelled keys and plain+item_model emit warnings instead of failing silently.
     var hyphenated = DialogConstraints.from("body[item, item-model=mypack:ui/badge]", defaults);
     assertEquals("item", hyphenated.rawFilter());

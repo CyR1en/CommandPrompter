@@ -150,6 +150,7 @@ public record DialogConstraints(
     String explicitType = null;
     int width = 0; // 0 = no explicit width; let the client auto-wrap.
     String itemModel = null;
+    boolean hasItemModelOption = false;
     var warnings = new ArrayList<String>();
 
     if (!bracket.isBlank()) {
@@ -167,6 +168,7 @@ public record DialogConstraints(
               warnings.add("Invalid body[...] width '" + val + "', ignoring");
             }
           } else if (key.equals("item_model")) {
+            hasItemModelOption = true;
             if (!val.isEmpty()) {
               itemModel = val;
             } else {
@@ -203,11 +205,11 @@ public record DialogConstraints(
     String type;
     if (explicitType != null) {
       type = explicitType;
-      if (itemModel != null && !"item".equals(type)) {
+      if (hasItemModelOption && !"item".equals(type)) {
         warnings.add("item_model is only supported on body[item], ignoring");
         itemModel = null;
       }
-    } else if (itemModel != null) {
+    } else if (hasItemModelOption) {
       type = "item";
     } else {
       type = "";

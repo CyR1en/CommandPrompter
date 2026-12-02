@@ -415,17 +415,35 @@ class ItemCatalogParserTest extends MockBukkitTest {
       assertTrue(conflictEx.getMessage().contains("Conflicting"));
     }
 
-    // Unknown mapping keys (like prompt-config spelling Item-Model:) fail closed.
-    for (String unknownKey : List.of("Item-Model", "itemModel", "model")) {
-      String unknownYaml =
+    // Unrelated metadata keys in existing catalog entries remain backwards compatible.
+    String metadataYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              note: Trade ticket
+            - material: diamond_sword
+              label: Starter blade
+              item_model: mypack:weapons/starter
+        """;
+    CatalogSnapshot metadataSnapshot = ItemCatalogParser.parse(metadataYaml, "metadata.yml");
+    assertEquals(2, metadataSnapshot.all().size());
+    assertNull(metadataSnapshot.all().get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/starter"),
+        metadataSnapshot.all().get(1).itemModel());
+
+    // Misspelled item_model keys (like prompt-config spelling Item-Model:) fail closed.
+    for (String misspelledKey : List.of("Item-Model", "itemModel", "ITEM_MODEL")) {
+      String misspelledYaml =
           "categories:\n  all:\n    - item: minecraft:paper\n      "
-              + unknownKey
+              + misspelledKey
               + ": mypack:icons/x\n";
-      ItemCatalogException unknownEx =
+      ItemCatalogException misspelledEx =
           assertThrows(
               ItemCatalogException.class,
-              () -> ItemCatalogParser.parse(unknownYaml, "unknown.yml"));
-      assertTrue(unknownEx.getMessage().contains("Unknown mapping key"));
+              () -> ItemCatalogParser.parse(misspelledYaml, "misspelled.yml"));
+      assertTrue(misspelledEx.getMessage().contains("Unsupported item_model key"));
     }
   }
 }

@@ -50,8 +50,6 @@ public final class ItemCatalogParser {
   public static final int MAX_CATEGORIES = 256;
   public static final int MAX_ENTRIES_PER_CATEGORY = 1024;
   public static final long MAX_FILE_SIZE_BYTES = 1024 * 1024; // 1 MiB
-  private static final Set<String> ALLOWED_MAPPING_KEYS =
-      Set.of("item", "material", "key", "id", "item_model", "item-model");
 
   private ItemCatalogParser() {}
 
@@ -294,16 +292,26 @@ public final class ItemCatalogParser {
     if (itemObj instanceof String str) {
       rawKey = str.trim();
     } else if (itemObj instanceof Map<?, ?> map) {
+      // Preserve backwards compatibility with unrelated metadata keys (e.g. "note"), while failing
+      // closed on misspelled item_model keys (e.g. "Item-Model" or "itemModel") and conflicting
+      // aliases.
       for (Object k : map.keySet()) {
-        if (!(k instanceof String keyStr) || !ALLOWED_MAPPING_KEYS.contains(keyStr)) {
+        if (k instanceof String keyStr
+            && !keyStr.equals("item_model")
+            && !keyStr.equals("item-model")
+            && keyStr
+                .toLowerCase(Locale.ROOT)
+                .replace("_", "")
+                .replace("-", "")
+                .equals("itemmodel")) {
           throw new ItemCatalogException(
-              "Unknown mapping key '"
-                  + k
+              "Unsupported item_model key '"
+                  + keyStr
                   + "' at index "
                   + index
                   + " in category '"
                   + categoryName
-                  + "' in "
+                  + "'; use 'item_model' in "
                   + sourceHint);
         }
       }
