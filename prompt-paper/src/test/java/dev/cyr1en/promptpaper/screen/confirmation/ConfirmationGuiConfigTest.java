@@ -112,4 +112,77 @@ class ConfirmationGuiConfigTest extends MockBukkitTest {
         IllegalArgumentException.class,
         () -> ConfirmationGuiConfig.builder().infoSlot(13).declineSlot(13).build());
   }
+
+  @Test
+  void builderItemModelOverloadsApplyValidKeysAndWarnOnInvalid() {
+    installItemModelCapture();
+    var warnings = new java.util.ArrayList<String>();
+    var config =
+        ConfirmationGuiConfig.builder()
+            .confirmItem(
+                Material.LIME_CONCRETE, Component.text("Yes"), "mypack:c/yes", warnings::add)
+            .declineItem(Material.RED_CONCRETE, Component.text("No"), "Bad:Cancel", warnings::add)
+            .infoItem(
+                Material.PAPER,
+                Component.text("Info"),
+                List.of(Component.text("Detail")),
+                "mypack:c/info",
+                warnings::add)
+            .fillerMaterial(Material.GRAY_STAINED_GLASS_PANE, "mypack:c/filler", warnings::add)
+            .build();
+
+    assertEquals(Material.LIME_CONCRETE, config.confirmItem().getType());
+    assertEquals("mypack:c/yes", capturedItemModel(config.confirmItem()));
+    assertEquals(Material.RED_CONCRETE, config.declineItem().getType());
+    assertNull(capturedItemModel(config.declineItem()));
+    assertEquals(Material.PAPER, config.infoItem().getType());
+    assertEquals("mypack:c/info", capturedItemModel(config.infoItem()));
+    assertEquals(Material.GRAY_STAINED_GLASS_PANE, config.fillerItem().getType());
+    assertEquals("mypack:c/filler", capturedItemModel(config.fillerItem()));
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.getFirst().contains("Bad:Cancel"));
+  }
+
+  @Test
+  void confirmationScreenFactoryForwardsConfiguredItemModelsAndWarnsOnInvalid() {
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    var screenConfig =
+        new dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig(
+            dev.cyr1en.promptcore.ConfirmationMode.GUI,
+            "&8Confirm",
+            new dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig.ConfirmationItem(
+                "LIME_CONCRETE", "&aYes", 11, "Bad:Confirm"),
+            new dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig.ConfirmationItem(
+                "RED_CONCRETE", "&cNo", 15, "mypack:c/no"),
+            new dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig.ConfirmationItem(
+                "PAPER", "&eInfo", 13, "Bad:Info"),
+            "&aYes",
+            "&cNo",
+            "",
+            "Bad:Filler");
+    org.mockito.Mockito.when(promptConfig.confirmationConfig()).thenReturn(screenConfig);
+    var prompt =
+        new dev.cyr1en.promptpaper.preset.ConfirmationPrompt(
+            "confirmation",
+            "conf_model",
+            dev.cyr1en.promptcore.ConfirmationMode.GUI,
+            null,
+            "Proceed?",
+            null,
+            null,
+            false,
+            null,
+            true);
+    var screen =
+        ConfirmationScreenFactory.create(
+            plugin,
+            new dev.cyr1en.promptpaper.factory.MaterialMapper(logger),
+            createPlayer("ConfPlayer"),
+            prompt);
+    assertNotNull(screen);
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Confirm"));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Info"));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Filler"));
+  }
 }

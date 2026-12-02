@@ -96,26 +96,60 @@ class PresetCommandTest extends MockBukkitTest {
     when(promptConfig.itemHoverText()).thenReturn("Type a name");
     when(promptConfig.itemCustomModelData()).thenReturn(7);
     when(promptConfig.itemDamage()).thenReturn(1);
+    when(promptConfig.itemItemModel()).thenReturn("mypack:anvil/input");
     when(promptConfig.enableCancelItem()).thenReturn(true);
     when(promptConfig.anvilCancelItem()).thenReturn("BARRIER");
     when(promptConfig.cancelItemName()).thenReturn("&cCancel");
     when(promptConfig.cancelItemHoverText()).thenReturn("Click to cancel");
     when(promptConfig.cancelItemCustomModelData()).thenReturn(9);
+    when(promptConfig.cancelItemItemModel()).thenReturn("mypack:anvil/cancel");
 
     assertEquals(1, run("add rename <a:Enter your new name>"));
     registry.reload();
     var saved = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
     assertEquals("&cRename item", saved.title());
-    assertEquals(new AnvilButton(true, "", "NAME_TAG", "Type a name", 7, 1), saved.leftButton());
     assertEquals(
-        new AnvilButton(true, "&cCancel", "BARRIER", "Click to cancel", 9, 0), saved.rightButton());
+        new AnvilButton(true, "", "NAME_TAG", "Type a name", 7, 1, "mypack:anvil/input"),
+        saved.leftButton());
+    assertEquals(
+        new AnvilButton(
+            true, "&cCancel", "BARRIER", "Click to cancel", 9, 0, "mypack:anvil/cancel"),
+        saved.rightButton());
 
-    // A disabled title must not turn into a visible placeholder title.
+    // Blank or invalid YAML item models are omitted (saved as null) on preset update.
+    when(promptConfig.itemItemModel()).thenReturn("");
+    when(promptConfig.cancelItemItemModel()).thenReturn("Bad:Model");
     when(promptConfig.enableTitle()).thenReturn(false);
     assertEquals(1, run("update rename <a:Enter your new name>"));
     var untitled = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
     assertTrue(untitled.title().isBlank());
     assertFalse(untitled.title().isEmpty());
+    assertNull(untitled.leftButton().itemModel());
+    assertNull(untitled.rightButton().itemModel());
+  }
+
+  @Test
+  void rejectsInvalidInlineDialogItemModelAndPreservesValidOne() throws Exception {
+    var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
+    var snapshot = registry.getSnapshot();
+
+    assertEquals(0, run("add badmodel <d:body[item,item_model=Bad:Model]:PAPER && d:text:Name>"));
+    assertArrayEquals(bytes, Files.readAllBytes(registry.getPromptsFile().toPath()));
+    assertSame(snapshot, registry.getSnapshot());
+
+    assertEquals(
+        1,
+        run(
+            "add goodmodel <d:body[item_model=mypack:ui/badge,width=200]:PAPER &&"
+                + " d:text:Name>"));
+    registry.reload();
+    var saved =
+        assertInstanceOf(
+            dev.cyr1en.promptpaper.preset.DialogPrompt.class,
+            registry.getPrompt("goodmodel").orElseThrow());
+    assertEquals(
+        dev.cyr1en.promptpaper.preset.DialogBodyType.ITEM, saved.base().body().getFirst().type());
+    assertEquals("mypack:ui/badge", saved.base().body().getFirst().itemModel());
   }
 
   @Test

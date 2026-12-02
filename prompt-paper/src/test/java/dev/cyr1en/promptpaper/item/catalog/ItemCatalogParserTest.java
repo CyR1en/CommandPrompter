@@ -337,4 +337,113 @@ class ItemCatalogParserTest extends MockBukkitTest {
         List.of(Material.COMPASS, Material.CLOCK),
         snapshot.getEntries("tools").stream().map(CatalogEntry::material).toList());
   }
+
+  @Test
+  @DisplayName(
+      "Mapping entries accept optional item_model, trim whitespace, and fail closed on bad keys")
+  void testCatalogMappingItemModel() {
+    String validYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:diamond_sword
+              item_model: mypack:weapons/epic_blade
+            - material: paper
+              item-model: "  mypack:icons/ticket  "
+            - item: oak_log
+              item_model: "   "
+            - stone
+        """;
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(validYaml, "models.yml");
+    var entries = snapshot.all();
+    assertEquals(4, entries.size());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/epic_blade"), entries.get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "icons/ticket"), entries.get(1).itemModel());
+    assertNull(entries.get(2).itemModel());
+    assertNull(entries.get(3).itemModel());
+
+    String invalidModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model: Bad:UpperCase
+        """;
+    ItemCatalogException badEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(invalidModelYaml, "bad_model.yml"));
+    assertTrue(badEx.getMessage().contains("Invalid item_model"));
+
+    String nonStringModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model:
+                - mypack:icons/a
+        """;
+    ItemCatalogException typeEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(nonStringModelYaml, "bad_type.yml"));
+    assertTrue(typeEx.getMessage().contains("Invalid item_model type"));
+
+    // Conflicting aliases fail closed (even when one is null).
+    for (String conflictingYaml :
+        List.of(
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: mypack:a
+                  item-model: mypack:b
+            """,
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: ~
+                  item-model: mypack:b
+            """)) {
+      ItemCatalogException conflictEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(conflictingYaml, "conflict.yml"));
+      assertTrue(conflictEx.getMessage().contains("Conflicting"));
+    }
+
+    // Unrelated metadata keys in existing catalog entries remain backwards compatible.
+    String metadataYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              note: Trade ticket
+            - material: diamond_sword
+              label: Starter blade
+              item_model: mypack:weapons/starter
+        """;
+    CatalogSnapshot metadataSnapshot = ItemCatalogParser.parse(metadataYaml, "metadata.yml");
+    assertEquals(2, metadataSnapshot.all().size());
+    assertNull(metadataSnapshot.all().get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/starter"),
+        metadataSnapshot.all().get(1).itemModel());
+
+    // Misspelled item_model keys (like prompt-config spelling Item-Model:) fail closed.
+    for (String misspelledKey : List.of("Item-Model", "itemModel", "ITEM_MODEL")) {
+      String misspelledYaml =
+          "categories:\n  all:\n    - item: minecraft:paper\n      "
+              + misspelledKey
+              + ": mypack:icons/x\n";
+      ItemCatalogException misspelledEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(misspelledYaml, "misspelled.yml"));
+      assertTrue(misspelledEx.getMessage().contains("Unsupported item_model key"));
+    }
+  }
 }

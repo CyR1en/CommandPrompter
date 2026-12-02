@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.item.catalog;
 
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -287,9 +288,43 @@ public final class ItemCatalogParser {
           "Null entry at index " + index + " in category '" + categoryName + "' in " + sourceHint);
     }
     String rawKey;
+    NamespacedKey itemModel = null;
     if (itemObj instanceof String str) {
       rawKey = str.trim();
     } else if (itemObj instanceof Map<?, ?> map) {
+      // Preserve backwards compatibility with unrelated metadata keys (e.g. "note"), while failing
+      // closed on misspelled item_model keys (e.g. "Item-Model" or "itemModel") and conflicting
+      // aliases.
+      for (Object k : map.keySet()) {
+        if (k instanceof String keyStr
+            && !keyStr.equals("item_model")
+            && !keyStr.equals("item-model")
+            && keyStr
+                .toLowerCase(Locale.ROOT)
+                .replace("_", "")
+                .replace("-", "")
+                .equals("itemmodel")) {
+          throw new ItemCatalogException(
+              "Unsupported item_model key '"
+                  + keyStr
+                  + "' at index "
+                  + index
+                  + " in category '"
+                  + categoryName
+                  + "'; use 'item_model' in "
+                  + sourceHint);
+        }
+      }
+      if (map.containsKey("item_model") && map.containsKey("item-model")) {
+        throw new ItemCatalogException(
+            "Conflicting 'item_model' and 'item-model' keys at index "
+                + index
+                + " in category '"
+                + categoryName
+                + "' in "
+                + sourceHint);
+      }
+
       Object idVal = map.get("item");
       if (idVal == null) idVal = map.get("material");
       if (idVal == null) idVal = map.get("key");
@@ -304,6 +339,36 @@ public final class ItemCatalogParser {
                 + sourceHint);
       }
       rawKey = idVal.toString().trim();
+
+      Object rawModel =
+          map.containsKey("item_model") ? map.get("item_model") : map.get("item-model");
+      if (rawModel != null) {
+        if (!(rawModel instanceof String modelStr)) {
+          throw new ItemCatalogException(
+              "Invalid item_model type at index "
+                  + index
+                  + " in category '"
+                  + categoryName
+                  + "': expected string in "
+                  + sourceHint);
+        }
+        String trimmed = modelStr.trim();
+        if (!trimmed.isEmpty()) {
+          itemModel =
+              ItemModelUtil.parse(trimmed)
+                  .orElseThrow(
+                      () ->
+                          new ItemCatalogException(
+                              "Invalid item_model '"
+                                  + ItemModelUtil.summarize(trimmed)
+                                  + "' at index "
+                                  + index
+                                  + " in category '"
+                                  + categoryName
+                                  + "' in "
+                                  + sourceHint));
+        }
+      }
     } else {
       throw new ItemCatalogException(
           "Unsupported entry type at index "
@@ -326,12 +391,17 @@ public final class ItemCatalogParser {
               + sourceHint);
     }
 
-    return resolveMaterial(rawKey, categoryName, index, sourceHint);
+    return resolveMaterial(rawKey, itemModel, categoryName, index, sourceHint);
+  }
+
+  public static CatalogEntry resolveMaterial(
+      String rawKey, String categoryName, int index, String sourceHint) {
+    return resolveMaterial(rawKey, (NamespacedKey) null, categoryName, index, sourceHint);
   }
 
   @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
   public static CatalogEntry resolveMaterial(
-      String rawKey, String categoryName, int index, String sourceHint) {
+      String rawKey, NamespacedKey itemModel, String categoryName, int index, String sourceHint) {
     String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
     Material mat = Material.matchMaterial(normalized);
     if (mat == null && !normalized.contains(":")) {
@@ -377,7 +447,7 @@ public final class ItemCatalogParser {
               + sourceHint);
     }
     NamespacedKey key = mat.getKey();
-    return new CatalogEntry(mat, key, key.toString());
+    return new CatalogEntry(mat, key, key.toString(), itemModel);
   }
 
   /**

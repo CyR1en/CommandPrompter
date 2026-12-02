@@ -18,6 +18,7 @@ import dev.cyr1en.promptpaper.config.sub.AnvilGuiConfig;
 import dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig;
 import dev.cyr1en.promptpaper.config.sub.ControlItem;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
@@ -28,8 +29,10 @@ import dev.cyr1en.promptpaper.validation.JSExprValidator;
 import dev.cyr1en.promptpaper.validation.NoopValidator;
 import dev.cyr1en.promptpaper.validation.OnlinePlayerValidator;
 import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -114,7 +117,10 @@ import org.bukkit.entity.Player;
       comments = {"submit / dismiss button label+tooltip."}),
   @SectionComment(
       path = "ConfirmationUI",
-      comments = {"Confirmation UI Settings"})
+      comments = {"Confirmation UI Settings"}),
+  @SectionComment(
+      path = "ItemUI",
+      comments = {"Item Selector UI Settings"})
 })
 public record PromptConfig(
     YamlDocument rawConfig,
@@ -127,6 +133,14 @@ public record PromptConfig(
         String skullNameFormat,
     @ConfigNode @NodeName("PlayerUI.Skull-Custom-Model-Data") @NodeDefault("0")
         int skullCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Skull-Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/head); leave empty to disable (do not use '0').",
+          "Overrides player skin rendering unless the custom model delegates to minecraft:head."
+        })
+        String skullItemModel,
     @ConfigNode
         @NodeName("PlayerUI.Size")
         @NodeDefault("54")
@@ -146,22 +160,53 @@ public record PromptConfig(
     @ConfigNode @NodeName("PlayerUI.Previous.Item") @NodeDefault("Feather") String previousItem,
     @ConfigNode @NodeName("PlayerUI.Previous.Custom-Model-Data") @NodeDefault("0")
         int previousCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Previous.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/prev); leave empty to disable (do not use '0')."
+        })
+        String previousItemModel,
     @ConfigNode @NodeName("PlayerUI.Previous.Column") @NodeDefault("3") int previousColumn,
     @ConfigNode @NodeName("PlayerUI.Previous.Text") @NodeDefault("&7◀◀ Previous")
         String previousText,
     @ConfigNode @NodeName("PlayerUI.Next.Item") @NodeDefault("Feather") String nextItem,
     @ConfigNode @NodeName("PlayerUI.Next.Custom-Model-Data") @NodeDefault("0")
         int nextCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Next.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/next); leave empty to disable (do not use '0')."
+        })
+        String nextItemModel,
     @ConfigNode @NodeName("PlayerUI.Next.Column") @NodeDefault("7") int nextColumn,
     @ConfigNode @NodeName("PlayerUI.Next.Text") @NodeDefault("Next ▶▶") String nextText,
     @ConfigNode @NodeName("PlayerUI.Cancel.Item") @NodeDefault("Barrier") String cancelItem,
     @ConfigNode @NodeName("PlayerUI.Cancel.Custom-Model-Data") @NodeDefault("0")
         int cancelCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Cancel.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/cancel); leave empty to disable (do not use"
+              + " '0').",
+          "Also styles the Player UI search anvil cancel item."
+        })
+        String cancelItemModel,
     @ConfigNode @NodeName("PlayerUI.Cancel.Column") @NodeDefault("5") int cancelColumn,
     @ConfigNode @NodeName("PlayerUI.Cancel.Text") @NodeDefault("&7Cancel ✘") String cancelText,
     @ConfigNode @NodeName("PlayerUI.Search.Item") @NodeDefault("Name_Tag") String searchItem,
     @ConfigNode @NodeName("PlayerUI.Search.Custom-Model-Data") @NodeDefault("0")
         int searchCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String searchItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.Column") @NodeDefault("9") int searchColumn,
     @ConfigNode @NodeName("PlayerUI.Search.Text") @NodeDefault("&6Search ⌕") String searchText,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Title") @NodeDefault("&6&lPlayer Search")
@@ -170,6 +215,15 @@ public record PromptConfig(
         String searchAnvilItem,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.CustomModelData") @NodeDefault("0")
         int searchAnvilItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.AnvilItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_input); leave empty to disable (do not"
+              + " use '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String searchAnvilItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Text") @NodeDefault("&6Enter Player Name")
         String searchAnvilItemText,
     @ConfigNode
@@ -182,6 +236,14 @@ public record PromptConfig(
         @NodeDefault("&cNo players found!")
         @NodeComment({"Message to be displayed when the head cache is empty"})
         String emptyMessage,
+    @ConfigNode
+        @NodeName("PlayerUI.Empty-Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the empty-state item; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String emptyItemModel,
     @ConfigNode @NodeName("PlayerUI.Filter-Format.World") @NodeDefault("&6\uD804\uDC4D %s")
         String worldFilterFormat,
     @ConfigNode @NodeName("PlayerUI.Filter-Format.Radial") @NodeDefault("&cᯤ %s")
@@ -230,6 +292,15 @@ public record PromptConfig(
     @ConfigNode @NodeName("AnvilGUI.Item.Custom-Model-Data") @NodeDefault("0")
         int itemCustomModelData,
     @ConfigNode
+        @NodeName("AnvilGUI.Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/input); leave empty to disable (do not use"
+              + " '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String itemItemModel,
+    @ConfigNode
         @NodeName("AnvilGUI.Item.Enchanted")
         @NodeDefault("false")
         @NodeComment({"Do you want the item enchanted?"})
@@ -243,6 +314,15 @@ public record PromptConfig(
         boolean resultItemHideTooltips,
     @ConfigNode @NodeName("AnvilGUI.ResultItem.Custom-Model-Data") @NodeDefault("0")
         int resultItemCustomModelData,
+    @ConfigNode
+        @NodeName("AnvilGUI.ResultItem.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/result); leave empty to disable (do not use"
+              + " '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String resultItemItemModel,
     @ConfigNode
         @NodeName("AnvilGUI.ResultItem.Enchanted")
         @NodeDefault("false")
@@ -259,6 +339,15 @@ public record PromptConfig(
         boolean cancelItemHideTooltips,
     @ConfigNode @NodeName("AnvilGUI.CancelItem.Custom-Model-Data") @NodeDefault("0")
         int cancelItemCustomModelData,
+    @ConfigNode
+        @NodeName("AnvilGUI.CancelItem.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/cancel); leave empty to disable (do not use"
+              + " '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String cancelItemItemModel,
     @ConfigNode
         @NodeName("AnvilGUI.CancelItem.Enchanted")
         @NodeDefault("false")
@@ -396,6 +485,14 @@ public record PromptConfig(
         @NodeDefault("11")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationConfirmItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Confirm-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/yes); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationConfirmItemModel,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Cancel-Item.Material") @NodeDefault("RED_CONCRETE")
         String confirmationCancelItemMaterial,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Cancel-Item.Name") @NodeDefault("&cCancel")
@@ -405,6 +502,14 @@ public record PromptConfig(
         @NodeDefault("15")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationCancelItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Cancel-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/no); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationCancelItemModel,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Info-Item.Material") @NodeDefault("PAPER")
         String confirmationInfoItemMaterial,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Info-Item.Name") @NodeDefault("&eInformation")
@@ -414,16 +519,135 @@ public record PromptConfig(
         @NodeDefault("13")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationInfoItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Info-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/info); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationInfoItemModel,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Filler-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for filler panes; leave empty to disable (do not use '0')."
+        })
+        String confirmationFillerItemModel,
     @ConfigNode @NodeName("ConfirmationUI.Default-Confirm-Label") @NodeDefault("&aConfirm")
         String confirmationDefaultConfirmLabel,
     @ConfigNode @NodeName("ConfirmationUI.Default-Cancel-Label") @NodeDefault("&cCancel")
         String confirmationDefaultCancelLabel,
-    @ConfigNode @NodeName("ConfirmationUI.Sound") @NodeDefault("") String confirmationSound)
+    @ConfigNode @NodeName("ConfirmationUI.Sound") @NodeDefault("") String confirmationSound,
+
+    // ============================== Item Selector UI ==============================
+    @ConfigNode
+        @NodeName("ItemUI.Cancel.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the cancel button; leave empty to disable (do not use '0')."
+        })
+        String itemUiCancelItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Previous.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the previous-page button; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiPreviousItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Next.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the next-page button; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiNextItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Info.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the info item; leave empty to disable (do not use '0')."
+        })
+        String itemUiInfoItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Page-Info.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the page-info item; leave empty to disable (do not use '0')."
+        })
+        String itemUiPageInfoItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Filler.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for filler and divider panes; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiFillerItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Empty.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the empty-catalog item; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiEmptyItemModel)
     implements AliasedSection {
+
+  private static final List<String> ITEM_MODEL_NODES =
+      List.of(
+          "PlayerUI.Skull-Item-Model",
+          "PlayerUI.Previous.Item-Model",
+          "PlayerUI.Next.Item-Model",
+          "PlayerUI.Cancel.Item-Model",
+          "PlayerUI.Search.Item-Model",
+          "PlayerUI.Search.AnvilItem.ItemModel",
+          "PlayerUI.Empty-Item-Model",
+          "AnvilGUI.Item.Item-Model",
+          "AnvilGUI.ResultItem.Item-Model",
+          "AnvilGUI.CancelItem.Item-Model",
+          "ConfirmationUI.GUI.Confirm-Item.Item-Model",
+          "ConfirmationUI.GUI.Cancel-Item.Item-Model",
+          "ConfirmationUI.GUI.Info-Item.Item-Model",
+          "ConfirmationUI.GUI.Filler-Item.Item-Model",
+          "ItemUI.Cancel.Item-Model",
+          "ItemUI.Previous.Item-Model",
+          "ItemUI.Next.Item-Model",
+          "ItemUI.Info.Item-Model",
+          "ItemUI.Page-Info.Item-Model",
+          "ItemUI.Filler.Item-Model",
+          "ItemUI.Empty.Item-Model");
+
+  private static String sanitizeItemModel(String raw) {
+    return ItemModelUtil.isValid(raw) ? raw : "";
+  }
 
   /** Validate values that are consumed by UI builders before a new config can be published. */
   public PromptConfig {
     Objects.requireNonNull(rawConfig, "rawConfig");
+    skullItemModel = sanitizeItemModel(skullItemModel);
+    previousItemModel = sanitizeItemModel(previousItemModel);
+    nextItemModel = sanitizeItemModel(nextItemModel);
+    cancelItemModel = sanitizeItemModel(cancelItemModel);
+    searchItemModel = sanitizeItemModel(searchItemModel);
+    searchAnvilItemModel = sanitizeItemModel(searchAnvilItemModel);
+    emptyItemModel = sanitizeItemModel(emptyItemModel);
+    itemItemModel = sanitizeItemModel(itemItemModel);
+    resultItemItemModel = sanitizeItemModel(resultItemItemModel);
+    cancelItemItemModel = sanitizeItemModel(cancelItemItemModel);
+    confirmationConfirmItemModel = sanitizeItemModel(confirmationConfirmItemModel);
+    confirmationCancelItemModel = sanitizeItemModel(confirmationCancelItemModel);
+    confirmationInfoItemModel = sanitizeItemModel(confirmationInfoItemModel);
+    confirmationFillerItemModel = sanitizeItemModel(confirmationFillerItemModel);
+    itemUiCancelItemModel = sanitizeItemModel(itemUiCancelItemModel);
+    itemUiPreviousItemModel = sanitizeItemModel(itemUiPreviousItemModel);
+    itemUiNextItemModel = sanitizeItemModel(itemUiNextItemModel);
+    itemUiInfoItemModel = sanitizeItemModel(itemUiInfoItemModel);
+    itemUiPageInfoItemModel = sanitizeItemModel(itemUiPageInfoItemModel);
+    itemUiFillerItemModel = sanitizeItemModel(itemUiFillerItemModel);
+    itemUiEmptyItemModel = sanitizeItemModel(itemUiEmptyItemModel);
     if (playerUISize != 18
         && playerUISize != 27
         && playerUISize != 36
@@ -636,19 +860,25 @@ public record PromptConfig(
         playerUISize,
         cacheSize,
         cacheDelay,
-        new ControlItem(previousItem, previousCustomModelData, previousColumn, previousText),
-        new ControlItem(nextItem, nextCustomModelData, nextColumn, nextText),
-        new ControlItem(cancelItem, cancelCustomModelData, cancelColumn, cancelText),
-        new ControlItem(searchItem, searchCustomModelData, searchColumn, searchText),
+        new ControlItem(
+            previousItem, previousCustomModelData, previousColumn, previousText, previousItemModel),
+        new ControlItem(nextItem, nextCustomModelData, nextColumn, nextText, nextItemModel),
+        new ControlItem(
+            cancelItem, cancelCustomModelData, cancelColumn, cancelText, cancelItemModel),
+        new ControlItem(
+            searchItem, searchCustomModelData, searchColumn, searchText, searchItemModel),
         new SearchAnvilItem(
             searchAnvilItemTitle,
             searchAnvilItem,
             searchAnvilItemCustomModelData,
-            searchAnvilItemText),
+            searchAnvilItemText,
+            searchAnvilItemModel),
         sorted,
         emptyMessage,
         worldFilterFormat,
-        radialFilterFormat);
+        radialFilterFormat,
+        skullItemModel,
+        emptyItemModel);
   }
 
   /** Grouped Anvil GUI configuration. */
@@ -674,7 +904,10 @@ public record PromptConfig(
         cancelItemCustomModelData,
         cancelItemAnvilEnchanted,
         cancelItemHoverText,
-        null);
+        null,
+        itemItemModel,
+        resultItemItemModel,
+        cancelItemItemModel);
   }
 
   /** Grouped Sign UI configuration. */
@@ -716,19 +949,63 @@ public record PromptConfig(
         new ConfirmationScreenConfig.ConfirmationItem(
             confirmationConfirmItemMaterial,
             confirmationConfirmItemName,
-            confirmationConfirmItemSlot),
+            confirmationConfirmItemSlot,
+            confirmationConfirmItemModel),
         new ConfirmationScreenConfig.ConfirmationItem(
-            confirmationCancelItemMaterial, confirmationCancelItemName, confirmationCancelItemSlot),
+            confirmationCancelItemMaterial,
+            confirmationCancelItemName,
+            confirmationCancelItemSlot,
+            confirmationCancelItemModel),
         new ConfirmationScreenConfig.ConfirmationItem(
-            confirmationInfoItemMaterial, confirmationInfoItemName, confirmationInfoItemSlot),
+            confirmationInfoItemMaterial,
+            confirmationInfoItemName,
+            confirmationInfoItemSlot,
+            confirmationInfoItemModel),
         confirmationDefaultConfirmLabel,
         confirmationDefaultCancelLabel,
-        confirmationSound);
+        confirmationSound,
+        confirmationFillerItemModel);
   }
 
   /** Alias for {@link #confirmationConfig()}. */
   public ConfirmationScreenConfig confirmationScreenConfig() {
     return confirmationConfig();
+  }
+
+  /** Grouped item selector UI chrome configuration. Reads from the {@code ItemUI:} section. */
+  public ItemUiConfig itemUi() {
+    return new ItemUiConfig(
+        itemUiCancelItemModel,
+        itemUiPreviousItemModel,
+        itemUiNextItemModel,
+        itemUiInfoItemModel,
+        itemUiPageInfoItemModel,
+        itemUiFillerItemModel,
+        itemUiEmptyItemModel);
+  }
+
+  /**
+   * Returns one warning per configured {@code Item-Model} node in {@code prompt-config.yml} whose
+   * raw value is non-blank and syntactically invalid. Invalid values are normalized to {@code ""}
+   * in memory without rewriting the file, so the warning repeats on every load and never spams
+   * during GUI rendering.
+   */
+  public List<String> itemModelWarnings() {
+    var warnings = new ArrayList<String>();
+    for (var node : ITEM_MODEL_NODES) {
+      var rawObj = rawConfig.get(node);
+      if (rawObj == null) continue;
+      String raw = rawObj instanceof String s ? s : String.valueOf(rawObj);
+      if (!raw.isBlank() && !ItemModelUtil.isValid(raw)) {
+        warnings.add(
+            "prompt-config.yml: '"
+                + node
+                + "' has invalid item_model '"
+                + ItemModelUtil.summarize(raw)
+                + "'; ignoring.");
+      }
+    }
+    return List.copyOf(warnings);
   }
 
   // ============================== Dialog Settings (legacy) ==============================

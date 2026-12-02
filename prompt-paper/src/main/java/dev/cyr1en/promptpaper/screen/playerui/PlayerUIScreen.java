@@ -8,6 +8,7 @@ import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.ChestGui;
@@ -209,6 +210,7 @@ public class PlayerUIScreen implements InputScreen {
     var meta = item.getItemMeta();
     if (meta != null) {
       meta.displayName(ComponentUtil.mini("<!italic>" + cfg.emptyMessage()));
+      ItemModelUtil.apply(meta, cfg.emptyItemModel(), null, null);
       item.setItemMeta(meta);
     }
     return new GuiItem(item);
@@ -385,6 +387,7 @@ public class PlayerUIScreen implements InputScreen {
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
+                btn.itemModel(),
                 btn.buttonText(),
                 btn.buttonHoverText(),
                 event -> {
@@ -403,6 +406,7 @@ public class PlayerUIScreen implements InputScreen {
           buildItem(
               cfg.previousItem(),
               cfg.previousCustomModelData(),
+              cfg.previousItemModel(),
               cfg.previousText(),
               null,
               event -> {
@@ -424,6 +428,7 @@ public class PlayerUIScreen implements InputScreen {
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
+                btn.itemModel(),
                 btn.buttonText(),
                 btn.buttonHoverText(),
                 event -> {
@@ -442,6 +447,7 @@ public class PlayerUIScreen implements InputScreen {
           buildItem(
               cfg.nextItem(),
               cfg.nextCustomModelData(),
+              cfg.nextItemModel(),
               cfg.nextText(),
               null,
               event -> {
@@ -463,6 +469,7 @@ public class PlayerUIScreen implements InputScreen {
             buildItem(
                 btn.buttonIcon(),
                 btn.customModelData(),
+                btn.itemModel(),
                 btn.buttonText(),
                 btn.buttonHoverText(),
                 event -> {
@@ -483,6 +490,7 @@ public class PlayerUIScreen implements InputScreen {
           buildItem(
               cfg.cancelItem(),
               cfg.cancelCustomModelData(),
+              cfg.cancelItemModel(),
               cfg.cancelText(),
               null,
               event -> {
@@ -503,6 +511,7 @@ public class PlayerUIScreen implements InputScreen {
         buildItem(
             cfg.searchItem(),
             cfg.searchCustomModelData(),
+            cfg.searchItemModel(),
             cfg.searchText(),
             null,
             event -> startSearch()),
@@ -558,14 +567,17 @@ public class PlayerUIScreen implements InputScreen {
         config.put("promptMessage", cfg.searchAnvilItemText());
         config.put("anvilItem", cfg.searchAnvilItem());
         config.put("itemCustomModelData", String.valueOf(cfg.searchAnvilItemCustomModelData()));
+        config.put("itemItemModel", validItemModelOrEmpty(cfg.searchAnvilItemModel()));
         config.put("displayText", cfg.searchAnvilItemText());
         config.put("geyserAnvilPatch", String.valueOf(presentation.isPresent()));
         config.put("enableCancelItem", String.valueOf(!nativeBedrock));
         config.put("anvilCancelItem", cfg.cancelItem());
+        config.put("cancelItemItemModel", validItemModelOrEmpty(cfg.cancelItemModel()));
         if (nativeBedrock) {
           // Bedrock predicts a rename recipe with matching input and result items.
           var material = cfg.anvilResultItem();
           var modelData = String.valueOf(cfg.resultItemCustomModelData());
+          var itemModel = validItemModelOrEmpty(cfg.resultItemItemModel());
           var hideTooltips = String.valueOf(cfg.resultItemHideTooltips());
           var enchanted = String.valueOf(cfg.resultItemAnvilEnchanted());
           config.put("enableFirstItem", "true");
@@ -573,6 +585,8 @@ public class PlayerUIScreen implements InputScreen {
           config.put("anvilResultItem", material);
           config.put("itemCustomModelData", modelData);
           config.put("resultItemCustomModelData", modelData);
+          config.put("itemItemModel", itemModel);
+          config.put("resultItemItemModel", itemModel);
           config.put("itemHideTooltips", hideTooltips);
           config.put("resultItemHideTooltips", hideTooltips);
           config.put("itemAnvilEnchanted", enchanted);
@@ -764,6 +778,7 @@ public class PlayerUIScreen implements InputScreen {
   private GuiItem buildItem(
       String materialName,
       int cmd,
+      String itemModel,
       String displayName,
       String hoverText,
       Consumer<InventoryClickEvent> action) {
@@ -780,9 +795,14 @@ public class PlayerUIScreen implements InputScreen {
         meta.lore(loreComponents);
       }
       if (cmd != 0) applyCustomModelData(meta, cmd);
+      ItemModelUtil.apply(meta, itemModel, null, null);
       item.setItemMeta(meta);
     }
     return new GuiItem(item, action);
+  }
+
+  private static String validItemModelOrEmpty(String raw) {
+    return raw != null && ItemModelUtil.isValid(raw) ? raw : "";
   }
 
   @Override

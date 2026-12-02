@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,13 +17,17 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.Logger;
 
 class FrameworkAnvilScreenTest {
 
@@ -89,5 +95,31 @@ class FrameworkAnvilScreenTest {
 
     verify(inventory).clearCallbacks();
     verify(inventory).close();
+  }
+
+  @Test
+  void buildConfiguredItemAppliesValidItemModelAndSkipsInvalidSilently() {
+    var plugin = mock(JavaPlugin.class);
+    var logger = mock(Logger.class);
+    when(plugin.getSLF4JLogger()).thenReturn(logger);
+    var player = mock(Player.class);
+    var screen = new FrameworkAnvilScreen(plugin, player, "Prompt");
+
+    var validMeta = mock(ItemMeta.class);
+    var invalidMeta = mock(ItemMeta.class);
+    var metas = new java.util.ArrayDeque<>(List.of(validMeta, invalidMeta));
+
+    try (var constructed =
+        mockConstruction(
+            ItemStack.class,
+            (mockItem, ctx) -> when(mockItem.getItemMeta()).thenReturn(metas.removeFirst()))) {
+      screen.buildConfiguredItem("PAPER", "false", "0", "mypack:anvil/input", "false");
+      verify(validMeta).setItemModel(new NamespacedKey("mypack", "anvil/input"));
+      verify(constructed.constructed().get(0)).setItemMeta(validMeta);
+
+      screen.buildConfiguredItem("BARRIER", "false", "0", "Bad:Model", "false");
+      verify(invalidMeta, never()).setItemModel(any());
+      verify(logger, never()).warn(any(String.class));
+    }
   }
 }

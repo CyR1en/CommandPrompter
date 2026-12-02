@@ -627,4 +627,75 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertEquals("", configMap.get("cancelItemMessage"));
     assertEquals("Config Cancel Hover", configMap.get("cancelItemHoverText"));
   }
+
+  @Test
+  void buildConfigPropagatesItemModelsForPresetInlineAndNativeBedrock() {
+    var player = createPlayer();
+    when(promptConfig.itemItemModel()).thenReturn("mypack:anvil/yaml_input");
+    when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/yaml_result");
+    when(promptConfig.cancelItemItemModel()).thenReturn("mypack:anvil/yaml_cancel");
+    when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+
+    var inlinePreset =
+        new AnvilPrompt(
+            "anvil",
+            "inline-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "", "PAPER", "", 0),
+            new AnvilButton(true, "", "BARRIER", "", 0),
+            true,
+            null,
+            null,
+            true);
+    var inlineMap =
+        new AnvilPromptScreen(plugin, player, inlinePreset, emptyProviders)
+            .buildConfig(promptConfig);
+    assertEquals("mypack:anvil/yaml_input", inlineMap.get("itemItemModel"));
+    assertEquals("mypack:anvil/yaml_result", inlineMap.get("resultItemItemModel"));
+    assertEquals("mypack:anvil/yaml_cancel", inlineMap.get("cancelItemItemModel"));
+
+    var jsonPreset =
+        new AnvilPrompt(
+            "anvil",
+            "preset-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "In", "PAPER", "H", 0, 0, "mypack:anvil/preset_left"),
+            new AnvilButton(true, "Out", "BARRIER", "H", 0, 0, "mypack:anvil/preset_right"),
+            true);
+    var presetMap =
+        new AnvilPromptScreen(plugin, player, jsonPreset, emptyProviders).buildConfig(promptConfig);
+    assertEquals("mypack:anvil/preset_left", presetMap.get("itemItemModel"));
+    assertEquals("mypack:anvil/yaml_result", presetMap.get("resultItemItemModel"));
+    assertEquals("mypack:anvil/preset_right", presetMap.get("cancelItemItemModel"));
+
+    // Invalid preset item_model is stripped before reaching FrameworkAnvilScreen (already warned in
+    // PromptFactory).
+    var invalidPreset =
+        new AnvilPrompt(
+            "anvil",
+            "preset-bad-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "In", "PAPER", "H", 0, 0, "Bad:Left"),
+            new AnvilButton(true, "Out", "BARRIER", "H", 0, 0, "Bad:Right"),
+            true);
+    var invalidMap =
+        new AnvilPromptScreen(plugin, player, invalidPreset, emptyProviders)
+            .buildConfig(promptConfig);
+    assertEquals("", invalidMap.get("itemItemModel"));
+    assertEquals("", invalidMap.get("cancelItemItemModel"));
+
+    dev.cyr1en.promptui.util.BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
+    try {
+      var bedrockMap =
+          new AnvilPromptScreen(plugin, player, jsonPreset, emptyProviders)
+              .buildConfig(promptConfig);
+      assertEquals("mypack:anvil/yaml_result", bedrockMap.get("itemItemModel"));
+      assertEquals("mypack:anvil/yaml_result", bedrockMap.get("resultItemItemModel"));
+    } finally {
+      dev.cyr1en.promptui.util.BedrockUtil.reset();
+    }
+  }
 }

@@ -301,7 +301,8 @@ final class PromptPresentationExpander {
         button.buttonIcon(),
         expand(player, button.buttonHoverText()),
         button.customModelData(),
-        button.damage());
+        button.damage(),
+        button.itemModel());
   }
 
   private SignPrompt expandSign(Player player, SignPrompt sign) {
@@ -339,7 +340,8 @@ final class PromptPresentationExpander {
         expand(player, button.buttonText()),
         button.buttonIcon(),
         expand(player, button.buttonHoverText()),
-        button.customModelData());
+        button.customModelData(),
+        button.itemModel());
   }
 
   private DialogPrompt expandDialog(Player player, DialogPrompt dialog) {
@@ -368,7 +370,8 @@ final class PromptPresentationExpander {
         body.content() == null ? null : expand(player, body.content()),
         body.material(),
         body.amount(),
-        body.width());
+        body.width(),
+        body.itemModel());
   }
 
   private DialogRow expandRow(Player player, DialogRow row) {

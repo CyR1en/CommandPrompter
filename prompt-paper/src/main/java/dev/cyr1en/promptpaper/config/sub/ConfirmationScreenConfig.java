@@ -11,7 +11,34 @@ public record ConfirmationScreenConfig(
     ConfirmationItem infoItem,
     String defaultConfirmLabel,
     String defaultCancelLabel,
-    String sound) {
+    String sound,
+    String fillerItemModel) {
 
-  public record ConfirmationItem(String material, String name, int slot) {}
+  public ConfirmationScreenConfig(
+      ConfirmationMode defaultMode,
+      String guiTitle,
+      ConfirmationItem confirmItem,
+      ConfirmationItem cancelItem,
+      ConfirmationItem infoItem,
+      String defaultConfirmLabel,
+      String defaultCancelLabel,
+      String sound) {
+    this(
+        defaultMode,
+        guiTitle,
+        confirmItem,
+        cancelItem,
+        infoItem,
+        defaultConfirmLabel,
+        defaultCancelLabel,
+        sound,
+        "");
+  }
+
+  public record ConfirmationItem(String material, String name, int slot, String itemModel) {
+
+    public ConfirmationItem(String material, String name, int slot) {
+      this(material, name, slot, "");
+    }
+  }
 }

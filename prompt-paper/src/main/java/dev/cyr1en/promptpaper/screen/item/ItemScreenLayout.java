@@ -2,7 +2,9 @@ package dev.cyr1en.promptpaper.screen.item;
 
 import dev.cyr1en.promptpaper.item.snapshot.ItemSlotMapping;
 import dev.cyr1en.promptui.ComponentUtil;
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.List;
+import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -86,33 +88,92 @@ public final class ItemScreenLayout {
   }
 
   public static ItemStack dividerItem() {
-    return named(Material.GRAY_STAINED_GLASS_PANE, ComponentUtil.mini("<!italic> "));
+    return dividerItem(null, null);
+  }
+
+  public static ItemStack dividerItem(String itemModel, Consumer<String> warn) {
+    return named(
+        Material.GRAY_STAINED_GLASS_PANE,
+        ComponentUtil.mini("<!italic> "),
+        itemModel,
+        "ItemUI.Filler.Item-Model",
+        warn);
   }
 
   public static ItemStack fillerItem() {
     return dividerItem();
   }
 
+  public static ItemStack fillerItem(String itemModel, Consumer<String> warn) {
+    return dividerItem(itemModel, warn);
+  }
+
   public static ItemStack cancelItem() {
-    return named(Material.BARRIER, ComponentUtil.mini("<!italic><red>Cancel</red>"));
+    return cancelItem(null, null);
+  }
+
+  public static ItemStack cancelItem(String itemModel, Consumer<String> warn) {
+    return named(
+        Material.BARRIER,
+        ComponentUtil.mini("<!italic><red>Cancel</red>"),
+        itemModel,
+        "ItemUI.Cancel.Item-Model",
+        warn);
   }
 
   public static ItemStack previousPageItem() {
-    return named(Material.ARROW, ComponentUtil.mini("<!italic><yellow>Previous Page</yellow>"));
+    return previousPageItem(null, null);
+  }
+
+  public static ItemStack previousPageItem(String itemModel, Consumer<String> warn) {
+    return named(
+        Material.ARROW,
+        ComponentUtil.mini("<!italic><yellow>Previous Page</yellow>"),
+        itemModel,
+        "ItemUI.Previous.Item-Model",
+        warn);
   }
 
   public static ItemStack nextPageItem() {
-    return named(Material.ARROW, ComponentUtil.mini("<!italic><yellow>Next Page</yellow>"));
+    return nextPageItem(null, null);
+  }
+
+  public static ItemStack nextPageItem(String itemModel, Consumer<String> warn) {
+    return named(
+        Material.ARROW,
+        ComponentUtil.mini("<!italic><yellow>Next Page</yellow>"),
+        itemModel,
+        "ItemUI.Next.Item-Model",
+        warn);
   }
 
   public static ItemStack emptyCatalogItem() {
-    return named(Material.GRAY_DYE, ComponentUtil.mini("<!italic><gray>No items available</gray>"));
+    return emptyCatalogItem(null, null);
+  }
+
+  public static ItemStack emptyCatalogItem(String itemModel, Consumer<String> warn) {
+    return named(
+        Material.GRAY_DYE,
+        ComponentUtil.mini("<!italic><gray>No items available</gray>"),
+        itemModel,
+        "ItemUI.Empty.Item-Model",
+        warn);
   }
 
   /** Info item for physical modes: a short header with the prompt text as lore. */
   public static ItemStack infoItem(String header, Component promptText) {
+    return infoItem(header, promptText, null, null);
+  }
+
+  public static ItemStack infoItem(
+      String header, Component promptText, String itemModel, Consumer<String> warn) {
     var item =
-        named(Material.PAPER, ComponentUtil.mini("<!italic><yellow>" + header + "</yellow>"));
+        named(
+            Material.PAPER,
+            ComponentUtil.mini("<!italic><yellow>" + header + "</yellow>"),
+            itemModel,
+            "ItemUI.Info.Item-Model",
+            warn);
     if (promptText != null && !Component.empty().equals(promptText)) {
       var meta = item.getItemMeta();
       if (meta != null) {
@@ -125,14 +186,27 @@ public final class ItemScreenLayout {
 
   /** Page indicator for catalog mode; degrades to "No items" when the category is empty. */
   public static ItemStack pageInfoItem(int page, int pageCount, int totalEntries) {
+    return pageInfoItem(page, pageCount, totalEntries, null, null);
+  }
+
+  public static ItemStack pageInfoItem(
+      int page, int pageCount, int totalEntries, String itemModel, Consumer<String> warn) {
     if (pageCount <= 0) {
-      return named(Material.PAPER, ComponentUtil.mini("<!italic><gray>No items</gray>"));
+      return named(
+          Material.PAPER,
+          ComponentUtil.mini("<!italic><gray>No items</gray>"),
+          itemModel,
+          "ItemUI.Page-Info.Item-Model",
+          warn);
     }
     var item =
         named(
             Material.PAPER,
             ComponentUtil.mini(
-                "<!italic><aqua>Page " + (page + 1) + " of " + pageCount + "</aqua>"));
+                "<!italic><aqua>Page " + (page + 1) + " of " + pageCount + "</aqua>"),
+            itemModel,
+            "ItemUI.Page-Info.Item-Model",
+            warn);
     var meta = item.getItemMeta();
     if (meta != null) {
       meta.lore(List.of(ComponentUtil.mini("<!italic><gray>" + totalEntries + " items</gray>")));
@@ -141,11 +215,17 @@ public final class ItemScreenLayout {
     return item;
   }
 
-  private static ItemStack named(Material material, Component name) {
+  private static ItemStack named(
+      Material material,
+      Component name,
+      String itemModel,
+      String itemModelContext,
+      Consumer<String> warn) {
     var item = new ItemStack(material);
     var meta = item.getItemMeta();
     if (meta != null) {
       meta.displayName(name);
+      ItemModelUtil.apply(meta, itemModel, itemModelContext, warn);
       item.setItemMeta(meta);
     }
     return item;

@@ -1397,4 +1397,58 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertTrue(event.isCancelled());
     assertEquals(Event.Result.DENY, event.getResult());
   }
+
+  @Test
+  @DisplayName(
+      "Catalog and chrome item_models write exact keys onto slots while emitting base material key")
+  void testCatalogEntryAndChromeItemModels() {
+    installItemModelCapture();
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    org.mockito.Mockito.when(promptConfig.itemUi())
+        .thenReturn(
+            new dev.cyr1en.promptpaper.config.sub.ItemUiConfig(
+                "mypack:item/cancel",
+                "mypack:item/prev",
+                "mypack:item/next",
+                "mypack:item/info",
+                "mypack:item/page_info",
+                "mypack:item/filler",
+                "mypack:item/empty"));
+    var entry = CatalogEntry.of(Material.PAPER, Material.PAPER.getKey(), "mypack:catalog/ticket");
+    var catalog = new CatalogSnapshot(Map.of("all", List.of(entry)));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cat_model",
+            "Catalog",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            "all",
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt, catalog);
+    attachCallback(screen);
+    screen.open();
+
+    var inv = screen.getInventory();
+    assertEquals(Material.PAPER, inv.getItem(0).getType());
+    assertEquals("mypack:catalog/ticket", capturedItemModel(inv.getItem(0)));
+    assertEquals(
+        "mypack:item/prev", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PREV_SLOT)));
+    assertEquals("mypack:item/filler", capturedItemModel(inv.getItem(46)));
+    assertEquals(
+        "mypack:item/page_info",
+        capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PAGE_INFO_SLOT)));
+    assertEquals(
+        "mypack:item/next", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_NEXT_SLOT)));
+    assertEquals(
+        "mypack:item/cancel", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_CANCEL_SLOT)));
+    org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
+        .warn(org.mockito.ArgumentMatchers.anyString());
+
+    screen.onInventoryClick(createTopClickEvent(screen, 0, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertEquals("minecraft:paper", resultRef.get().answer());
+  }
 }

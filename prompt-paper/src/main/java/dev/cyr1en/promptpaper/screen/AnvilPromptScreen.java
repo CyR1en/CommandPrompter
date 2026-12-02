@@ -7,6 +7,7 @@ import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.util.BedrockUtil;
@@ -186,11 +187,16 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         "itemCustomModelData",
         String.valueOf(
             isPreset ? anvilPrompt.leftButton().customModelData() : cfg.itemCustomModelData()));
+    config.put(
+        "itemItemModel",
+        validItemModelOrEmpty(
+            isPreset ? anvilPrompt.leftButton().itemModel() : cfg.itemItemModel()));
     config.put("itemAnvilEnchanted", String.valueOf(cfg.itemAnvilEnchanted()));
 
     config.put("anvilResultItem", cfg.anvilResultItem());
     config.put("resultItemHideTooltips", String.valueOf(cfg.resultItemHideTooltips()));
     config.put("resultItemCustomModelData", String.valueOf(cfg.resultItemCustomModelData()));
+    config.put("resultItemItemModel", validItemModelOrEmpty(cfg.resultItemItemModel()));
     config.put("resultItemAnvilEnchanted", String.valueOf(cfg.resultItemAnvilEnchanted()));
 
     config.put(
@@ -203,6 +209,10 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
             isPreset
                 ? anvilPrompt.rightButton().customModelData()
                 : cfg.cancelItemCustomModelData()));
+    config.put(
+        "cancelItemItemModel",
+        validItemModelOrEmpty(
+            isPreset ? anvilPrompt.rightButton().itemModel() : cfg.cancelItemItemModel()));
     config.put("cancelItemAnvilEnchanted", String.valueOf(cfg.cancelItemAnvilEnchanted()));
     config.put(
         "cancelItemMessage",
@@ -224,6 +234,7 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
       config.put("anvilItem", config.get("anvilResultItem"));
       config.put("itemHideTooltips", config.get("resultItemHideTooltips"));
       config.put("itemCustomModelData", config.get("resultItemCustomModelData"));
+      config.put("itemItemModel", config.get("resultItemItemModel"));
       config.put("itemAnvilEnchanted", config.get("resultItemAnvilEnchanted"));
       config.put("itemHoverText", "");
       config.put("itemDamage", "0");
@@ -231,6 +242,10 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
 
     config.put("displayText", displayText);
     return config;
+  }
+
+  private static String validItemModelOrEmpty(String raw) {
+    return raw != null && ItemModelUtil.isValid(raw) ? raw : "";
   }
 
   /**

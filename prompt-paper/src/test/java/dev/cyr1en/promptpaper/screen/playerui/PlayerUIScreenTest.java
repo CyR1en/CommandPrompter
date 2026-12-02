@@ -1077,6 +1077,82 @@ class PlayerUIScreenTest extends MockBukkitTest {
     return (StaticPane) method.invoke(puiScreen, promptConfig);
   }
 
+  @Test
+  void buildControlPaneAndEmptyItemApplyItemModelsWithoutDuplicateWarnings() throws Exception {
+    installItemModelCapture();
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptConfig.previousItemModel()).thenReturn("mypack:pui/prev");
+    when(promptConfig.nextItemModel()).thenReturn("mypack:pui/next");
+    when(promptConfig.cancelItemModel()).thenReturn("Bad:Cancel");
+    when(promptConfig.searchItemModel()).thenReturn("mypack:pui/search");
+    when(promptConfig.emptyItemModel()).thenReturn("mypack:pui/empty");
+
+    var display = controlPane(screen).display();
+    assertEquals("mypack:pui/prev", capturedItemModel(display.getItem(2, 0).getItem()));
+    assertEquals("mypack:pui/next", capturedItemModel(display.getItem(6, 0).getItem()));
+    assertNull(capturedItemModel(display.getItem(4, 0).getItem()));
+    assertEquals("mypack:pui/search", capturedItemModel(display.getItem(8, 0).getItem()));
+
+    var buildEmpty =
+        PlayerUIScreen.class.getDeclaredMethod("buildEmptyStateItem", PromptConfig.class);
+    buildEmpty.setAccessible(true);
+    var emptyItem = (GuiItem) buildEmpty.invoke(screen, promptConfig);
+    assertEquals(Material.BARRIER, emptyItem.getItem().getType());
+    assertEquals("mypack:pui/empty", capturedItemModel(emptyItem.getItem()));
+
+    // Preset buttons also apply their configured item models cleanly without re-warning.
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "pui_models",
+            "Pick",
+            null,
+            new UIButton(true, 4, "Cancel", "BARRIER", "H", 0, "Bad:PresetCancel"),
+            new UIButton(true, 1, "Prev", "ARROW", "H", 0, "mypack:preset/prev"),
+            new UIButton(true, 7, "Next", "ARROW", "H", 0, "mypack:preset/next"),
+            true);
+    var presetDisplay =
+        controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    assertEquals("mypack:preset/prev", capturedItemModel(presetDisplay.getItem(1, 0).getItem()));
+    assertEquals("mypack:preset/next", capturedItemModel(presetDisplay.getItem(7, 0).getItem()));
+    assertNull(capturedItemModel(presetDisplay.getItem(4, 0).getItem()));
+    // Warnings belong to PaperConfigLoader (YAML) and PromptFactory (presets), not per render.
+    verify(logger, org.mockito.Mockito.never()).warn(org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void searchAnvilForwardsItemModelsAndSyncsNativeBedrock() throws Exception {
+    lenient().when(promptConfig.searchAnvilItemModel()).thenReturn("mypack:pui/search_input");
+    lenient().when(promptConfig.cancelItemModel()).thenReturn("mypack:pui/cancel");
+    lenient().when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/result");
+    lenient().when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+
+    var javaAnvil = mock(AnvilInputScreen.class);
+    var javaScreen = screenWithAnvil(javaAnvil);
+    startSearch(javaScreen);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, String>> javaCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(javaAnvil).configure(javaCaptor.capture());
+    assertEquals("mypack:pui/search_input", javaCaptor.getValue().get("itemItemModel"));
+    assertEquals("mypack:pui/cancel", javaCaptor.getValue().get("cancelItemItemModel"));
+
+    var bedrockAnvil = mock(AnvilInputScreen.class);
+    var bedrockScreen = screenWithAnvil(bedrockAnvil);
+    BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
+    try {
+      startSearch(bedrockScreen);
+      @SuppressWarnings("unchecked")
+      ArgumentCaptor<Map<String, String>> bedrockCaptor = ArgumentCaptor.forClass(Map.class);
+      verify(bedrockAnvil).configure(bedrockCaptor.capture());
+      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("itemItemModel"));
+      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("resultItemItemModel"));
+    } finally {
+      BedrockUtil.reset();
+    }
+  }
+
   private static class NameMatchFilter extends CacheFilter {
     private final String name;
 

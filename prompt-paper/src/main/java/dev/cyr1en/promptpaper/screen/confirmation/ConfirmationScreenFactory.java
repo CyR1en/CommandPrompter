@@ -10,6 +10,8 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.util.BedrockUtil;
 import java.util.List;
+import java.util.function.Consumer;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 
 /** Builds confirmation screens and their ordered dialog/GUI/chat fallback views. */
@@ -149,16 +151,24 @@ public final class ConfirmationScreenFactory {
               ? List.of(ComponentUtil.mini(confirmation.promptText()))
               : List.<net.kyori.adventure.text.Component>of();
 
-      guiConfig =
+      Consumer<String> warn =
+          msg -> {
+            if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
+          };
+      var builder =
           ConfirmationGuiConfig.builder()
               .title(guiTitle)
               .confirmSlot(screenConfig.confirmItem().slot())
-              .confirmItem(confirmMat, confirmName)
+              .confirmItem(confirmMat, confirmName, screenConfig.confirmItem().itemModel(), warn)
               .declineSlot(screenConfig.cancelItem().slot())
-              .declineItem(cancelMat, cancelName)
+              .declineItem(cancelMat, cancelName, screenConfig.cancelItem().itemModel(), warn)
               .infoSlot(screenConfig.infoItem().slot())
-              .infoItem(infoMat, infoName, infoLore)
-              .build();
+              .infoItem(infoMat, infoName, infoLore, screenConfig.infoItem().itemModel(), warn);
+      if (screenConfig.fillerItemModel() != null && !screenConfig.fillerItemModel().isBlank()) {
+        builder.fillerMaterial(
+            Material.GRAY_STAINED_GLASS_PANE, screenConfig.fillerItemModel(), warn);
+      }
+      guiConfig = builder.build();
     } else {
       guiConfig =
           ConfirmationGuiConfig.builder()

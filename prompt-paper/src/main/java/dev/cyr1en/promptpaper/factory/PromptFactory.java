@@ -28,6 +28,7 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import java.util.ArrayList;
 import java.util.List;
@@ -323,10 +324,12 @@ public class PromptFactory {
 
   private AnvilPromptScreen createAnvil(Player player, AnvilPrompt anvil) {
     // Resolve icons through material mapper to warn about invalid names.
-    materialMapper.resolveOrDefault(
-        anvil.leftButton().buttonIcon(), "anvil prompt '" + anvil.id() + "' left_button");
-    materialMapper.resolveOrDefault(
-        anvil.rightButton().buttonIcon(), "anvil prompt '" + anvil.id() + "' right_button");
+    var leftCtx = "anvil prompt '" + anvil.id() + "' left_button";
+    var rightCtx = "anvil prompt '" + anvil.id() + "' right_button";
+    materialMapper.resolveOrDefault(anvil.leftButton().buttonIcon(), leftCtx);
+    materialMapper.resolveOrDefault(anvil.rightButton().buttonIcon(), rightCtx);
+    ItemModelUtil.resolve(anvil.leftButton().itemModel(), leftCtx, this::warn);
+    ItemModelUtil.resolve(anvil.rightButton().itemModel(), rightCtx, this::warn);
     return new AnvilPromptScreen(plugin, player, anvil, providers);
   }
 
@@ -364,8 +367,15 @@ public class PromptFactory {
 
   private void resolveUiButton(UIButton button, String promptId, String which) {
     if (button == null) return;
-    materialMapper.resolveOrDefault(
-        button.buttonIcon(), "player_ui prompt '" + promptId + "' " + which);
+    var ctx = "player_ui prompt '" + promptId + "' " + which;
+    materialMapper.resolveOrDefault(button.buttonIcon(), ctx);
+    ItemModelUtil.resolve(button.itemModel(), ctx, this::warn);
+  }
+
+  private void warn(String message) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin.getPluginLogger().warn(message);
+    }
   }
 
   /**

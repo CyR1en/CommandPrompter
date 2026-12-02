@@ -20,7 +20,43 @@ public record PlayerUiConfig(
     boolean sorted,
     String emptyMessage,
     String worldFilterFormat,
-    String radialFilterFormat) {
+    String radialFilterFormat,
+    String skullItemModel,
+    String emptyItemModel) {
+
+  public PlayerUiConfig(
+      String skullNameFormat,
+      int skullCustomModelData,
+      int size,
+      int cacheSize,
+      int cacheDelay,
+      ControlItem previous,
+      ControlItem next,
+      ControlItem cancel,
+      ControlItem search,
+      SearchAnvilItem searchAnvil,
+      boolean sorted,
+      String emptyMessage,
+      String worldFilterFormat,
+      String radialFilterFormat) {
+    this(
+        skullNameFormat,
+        skullCustomModelData,
+        size,
+        cacheSize,
+        cacheDelay,
+        previous,
+        next,
+        cancel,
+        search,
+        searchAnvil,
+        sorted,
+        emptyMessage,
+        worldFilterFormat,
+        radialFilterFormat,
+        "",
+        "");
+  }
 
   public PlayerUiConfig {
     if (size != 18 && size != 27 && size != 36 && size != 45 && size != 54) {

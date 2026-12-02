@@ -15,6 +15,7 @@ import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import dev.cyr1en.promptpaper.screen.dialog.ActionButtonAnswers;
+import dev.cyr1en.promptpaper.screen.dialog.DialogBodyItems;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
@@ -444,11 +445,17 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     for (var row : rows) {
       var constraints = DialogConstraints.from(row.filter(), dialogConfig);
       if (constraints.kind() == DialogInputKind.BODY) {
+        for (var warning : constraints.warnings()) {
+          warn("[Dialog] " + warning);
+        }
         var bracket = constraints.rawFilter();
         var text = ComponentUtil.mini(row.displayText());
         if ("item".equalsIgnoreCase(bracket)) {
           var mat = materialMapper.resolveOrDefault(row.displayText(), "inline body item");
-          bodies.add(DialogBody.item(new ItemStack(mat, 1)).build());
+          var stack =
+              DialogBodyItems.build(
+                  mat, 1, constraints.bodyItemModel(), "inline body item", this::warn);
+          bodies.add(DialogBody.item(stack).build());
         } else {
           if (constraints.width() > 0) {
             bodies.add(DialogBody.plainMessage(text, constraints.width()));
@@ -605,9 +612,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         }
       }
       case ITEM -> {
-        var mat =
-            materialMapper.resolveOrDefault(
-                config.material(), "dialog prompt '" + dialogPrompt.id() + "' body item");
+        var ctx = "dialog prompt '" + dialogPrompt.id() + "' body item";
+        var mat = materialMapper.resolveOrDefault(config.material(), ctx);
         // Paper's item body rejects a stack larger than the item's max stack size.
         int amount = Math.min(config.amount(), Math.max(1, mat.getMaxStackSize()));
         if (amount < config.amount()) {
@@ -623,9 +629,16 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
                       + "; showing "
                       + amount);
         }
-        yield DialogBody.item(new ItemStack(mat, amount)).build();
+        var stack = DialogBodyItems.build(mat, amount, config.itemModel(), ctx, this::warn);
+        yield DialogBody.item(stack).build();
       }
     };
+  }
+
+  private void warn(String message) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin.getPluginLogger().warn(message);
+    }
   }
 
   /**

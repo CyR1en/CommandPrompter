@@ -4,6 +4,7 @@ import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.AnvilItemPresentation.Slot;
 import dev.cyr1en.promptui.AnvilItemUtil;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.AnvilGui;
 import dev.cyr1en.promptui.gui.Gui;
@@ -191,6 +192,7 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
               config.getOrDefault("anvilItem", "Paper"),
               config.getOrDefault("itemHideTooltips", "false"),
               config.getOrDefault("itemCustomModelData", "0"),
+              config.getOrDefault("itemItemModel", ""),
               config.getOrDefault("itemAnvilEnchanted", "false"));
 
       AnvilItemUtil.apply(
@@ -212,6 +214,7 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
             config.getOrDefault("anvilResultItem", "Paper"),
             config.getOrDefault("resultItemHideTooltips", "false"),
             config.getOrDefault("resultItemCustomModelData", "0"),
+            config.getOrDefault("resultItemItemModel", ""),
             config.getOrDefault("resultItemAnvilEnchanted", "false"));
 
     GuiItem resultGuiItem = new GuiItem(itemPresentation.present(Slot.RESULT, resultItem));
@@ -224,6 +227,7 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
               config.getOrDefault("anvilCancelItem", "Barrier"),
               config.getOrDefault("cancelItemHideTooltips", "false"),
               config.getOrDefault("cancelItemCustomModelData", "0"),
+              config.getOrDefault("cancelItemItemModel", ""),
               config.getOrDefault("cancelItemAnvilEnchanted", "false"));
 
       AnvilItemUtil.apply(
@@ -249,10 +253,14 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
 
   /**
    * Builds an {@link ItemStack} from config strings for material, tooltip visibility, custom model
-   * data, and enchant-glint, falling back to {@link Material#PAPER}.
+   * data, item model, and enchant-glint, falling back to {@link Material#PAPER}.
    */
-  private ItemStack buildConfiguredItem(
-      String materialName, String hideTooltips, String customModelData, String enchanted) {
+  ItemStack buildConfiguredItem(
+      String materialName,
+      String hideTooltips,
+      String customModelData,
+      String itemModel,
+      String enchanted) {
     boolean hide = Boolean.parseBoolean(hideTooltips);
     int cmd = Integer.parseInt(customModelData);
     boolean isEnchanted = Boolean.parseBoolean(enchanted);
@@ -264,6 +272,7 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
     var meta = item.getItemMeta();
     if (meta != null) {
       if (cmd != 0) meta.setCustomModelData(cmd);
+      ItemModelUtil.apply(meta, itemModel, null, null);
       if (isEnchanted) {
         meta.addEnchant(Enchantment.FLAME, 1, true);
         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);

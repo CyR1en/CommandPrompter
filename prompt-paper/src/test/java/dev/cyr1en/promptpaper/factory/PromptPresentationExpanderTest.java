@@ -122,8 +122,9 @@ class PromptPresentationExpanderTest {
             "anvil_id",
             "anvil %a%",
             "prompt %b%",
-            new AnvilButton(true, "left %c%", "STONE", "left hover %d%", 7, 1),
-            new AnvilButton(true, "right %e%", "minecraft:DIAMOND", "right hover %f%", 9),
+            new AnvilButton(true, "left %c%", "STONE", "left hover %d%", 7, 1, "mypack:%keep_l%"),
+            new AnvilButton(
+                true, "right %e%", "minecraft:DIAMOND", "right hover %f%", 9, 0, "mypack:%keep_r%"),
             false,
             new TitleConfig("main %g%", null, 50));
 
@@ -148,6 +149,8 @@ class PromptPresentationExpanderTest {
     assertEquals(1, out.leftButton().damage());
     assertEquals(0, out.rightButton().damage());
     assertEquals(9, out.rightButton().customModelData());
+    assertEquals("mypack:%keep_l%", out.leftButton().itemModel());
+    assertEquals("mypack:%keep_r%", out.rightButton().itemModel());
     assertEquals(50, out.titleDisplay().ticks());
   }
 
@@ -200,8 +203,9 @@ class PromptPresentationExpanderTest {
             "pui_id",
             "prompt %a%",
             "world %filter%",
-            new UIButton(true, 3, "cancel %b%", "BARRIER", "cancel hover %c%", 5),
-            new UIButton(true, 4, "prev %d%", "ARROW", "prev hover %e%", 6),
+            new UIButton(
+                true, 3, "cancel %b%", "BARRIER", "cancel hover %c%", 5, "mypack:%keep_c%"),
+            new UIButton(true, 4, "prev %d%", "ARROW", "prev hover %e%", 6, "mypack:%keep_p%"),
             null,
             false,
             new TitleConfig("main %f%", null, 20));
@@ -223,6 +227,8 @@ class PromptPresentationExpanderTest {
     assertEquals("ARROW", out.previousButton().buttonIcon());
     assertEquals(4, out.previousButton().slot());
     assertEquals(6, out.previousButton().customModelData());
+    assertEquals("mypack:%keep_c%", out.cancelButton().itemModel());
+    assertEquals("mypack:%keep_p%", out.previousButton().itemModel());
     // Null buttons stay null.
     assertNull(out.nextButton());
     assertTrue(!out.sanitize());
@@ -236,7 +242,7 @@ class PromptPresentationExpanderTest {
   @Test
   void dialogExpandsPresentationFieldsButNeverConstraintsOrReturnValues() {
     var body = new DialogBodyConfig(DialogBodyType.PLAIN_MESSAGE, "body %a%", null, 1);
-    var item = new DialogBodyConfig(DialogBodyType.ITEM, null, "STONE", 3, 64);
+    var item = new DialogBodyConfig(DialogBodyType.ITEM, null, "STONE", 3, 64, "mypack:%keep_b%");
     var textRow = new DialogRow("label %b%", InputType.TEXT, null);
     var numRow =
         new DialogRow(
@@ -261,6 +267,7 @@ class PromptPresentationExpanderTest {
     assertEquals("[title %z%]", out.title());
     assertEquals("[body %a%]", out.base().body().get(0).content());
     assertNull(out.base().body().get(1).content());
+    assertEquals("mypack:%keep_b%", out.base().body().get(1).itemModel());
     assertEquals("STONE", out.base().body().get(1).material());
     assertEquals(3, out.base().body().get(1).amount());
     assertEquals(64, out.base().body().get(1).width());
