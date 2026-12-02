@@ -162,21 +162,6 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
-  void reloadClearsHeadCacheOnPublishAndNotOnFailure() {
-    var headCache = mock(dev.cyr1en.promptpaper.screen.playerui.HeadCache.class);
-    when(plugin.getHeadCache()).thenReturn(headCache);
-    var sender = mock(CommandSender.class);
-    when(sender.getName()).thenReturn("TestUser");
-
-    cmd.executeReload(sender);
-    verify(headCache, times(1)).reBuildCache();
-
-    doThrow(new RuntimeException("boom")).when(loader).prepareReload();
-    cmd.executeReload(sender);
-    verify(headCache, times(1)).reBuildCache();
-  }
-
-  @Test
   void reloadCancelsActiveSessionsBeforeReloading() {
     var player = createPlayer("OnlinePlayer");
 

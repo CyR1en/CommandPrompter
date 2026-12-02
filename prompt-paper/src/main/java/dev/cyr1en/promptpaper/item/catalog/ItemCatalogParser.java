@@ -50,6 +50,8 @@ public final class ItemCatalogParser {
   public static final int MAX_CATEGORIES = 256;
   public static final int MAX_ENTRIES_PER_CATEGORY = 1024;
   public static final long MAX_FILE_SIZE_BYTES = 1024 * 1024; // 1 MiB
+  private static final Set<String> ALLOWED_MAPPING_KEYS =
+      Set.of("item", "material", "key", "id", "item_model", "item-model");
 
   private ItemCatalogParser() {}
 
@@ -288,10 +290,33 @@ public final class ItemCatalogParser {
           "Null entry at index " + index + " in category '" + categoryName + "' in " + sourceHint);
     }
     String rawKey;
-    String itemModel = null;
+    NamespacedKey itemModel = null;
     if (itemObj instanceof String str) {
       rawKey = str.trim();
     } else if (itemObj instanceof Map<?, ?> map) {
+      for (Object k : map.keySet()) {
+        if (!(k instanceof String keyStr) || !ALLOWED_MAPPING_KEYS.contains(keyStr)) {
+          throw new ItemCatalogException(
+              "Unknown mapping key '"
+                  + k
+                  + "' at index "
+                  + index
+                  + " in category '"
+                  + categoryName
+                  + "' in "
+                  + sourceHint);
+        }
+      }
+      if (map.containsKey("item_model") && map.containsKey("item-model")) {
+        throw new ItemCatalogException(
+            "Conflicting 'item_model' and 'item-model' keys at index "
+                + index
+                + " in category '"
+                + categoryName
+                + "' in "
+                + sourceHint);
+      }
+
       Object idVal = map.get("item");
       if (idVal == null) idVal = map.get("material");
       if (idVal == null) idVal = map.get("key");
@@ -319,19 +344,21 @@ public final class ItemCatalogParser {
                   + "': expected string in "
                   + sourceHint);
         }
-        if (!modelStr.isEmpty()) {
-          if (!ItemModelUtil.isValid(modelStr)) {
-            throw new ItemCatalogException(
-                "Invalid item_model '"
-                    + modelStr
-                    + "' at index "
-                    + index
-                    + " in category '"
-                    + categoryName
-                    + "' in "
-                    + sourceHint);
-          }
-          itemModel = modelStr;
+        String trimmed = modelStr.trim();
+        if (!trimmed.isEmpty()) {
+          itemModel =
+              ItemModelUtil.parse(trimmed)
+                  .orElseThrow(
+                      () ->
+                          new ItemCatalogException(
+                              "Invalid item_model '"
+                                  + ItemModelUtil.summarize(trimmed)
+                                  + "' at index "
+                                  + index
+                                  + " in category '"
+                                  + categoryName
+                                  + "' in "
+                                  + sourceHint));
         }
       }
     } else {
@@ -361,12 +388,12 @@ public final class ItemCatalogParser {
 
   public static CatalogEntry resolveMaterial(
       String rawKey, String categoryName, int index, String sourceHint) {
-    return resolveMaterial(rawKey, null, categoryName, index, sourceHint);
+    return resolveMaterial(rawKey, (NamespacedKey) null, categoryName, index, sourceHint);
   }
 
   @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
   public static CatalogEntry resolveMaterial(
-      String rawKey, String itemModel, String categoryName, int index, String sourceHint) {
+      String rawKey, NamespacedKey itemModel, String categoryName, int index, String sourceHint) {
     String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
     Material mat = Material.matchMaterial(normalized);
     if (mat == null && !normalized.contains(":")) {

@@ -9,8 +9,10 @@ import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.CancelBehavior;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
+import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PresetGson;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptui.ItemModelUtil;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
@@ -114,9 +116,16 @@ public final class PresetCommand extends PromptCommand {
           var definition =
               InlineTagMapper.toPromptDefinition(
                   tag, config.getScreenMappings(), id, config.dialogConfig());
-          if (tag.isCompound()
-              && !(definition instanceof dev.cyr1en.promptpaper.preset.DialogPrompt)) {
+          if (tag.isCompound() && !(definition instanceof DialogPrompt)) {
             throw new IllegalArgumentException("Compound presets must use a dialog prompt type");
+          }
+          if (definition instanceof DialogPrompt dialog && dialog.base() != null) {
+            for (var body : dialog.base().body()) {
+              if (body.itemModel() != null && !ItemModelUtil.isValid(body.itemModel())) {
+                throw new IllegalArgumentException(
+                    "Invalid item_model: " + ItemModelUtil.summarize(body.itemModel()));
+              }
+            }
           }
           var gson = PresetGson.presetGson(plugin.getConfigLoader().getConfig().templateSyntax());
           json = gson.toJsonTree(definition).getAsJsonObject();
@@ -132,6 +141,8 @@ public final class PresetCommand extends PromptCommand {
           } else if (definition instanceof AnvilPrompt) {
             // Presets take every anvil cosmetic from the JSON, so save the configured look the
             // inline prompt was using instead of the mapper's placeholders.
+            var leftItemModel = validItemModelOrNull(config.itemItemModel());
+            var rightItemModel = validItemModelOrNull(config.cancelItemItemModel());
             json.addProperty(
                 "title",
                 config.enableTitle() ? Objects.requireNonNullElse(config.customTitle(), "") : " ");
@@ -144,7 +155,8 @@ public final class PresetCommand extends PromptCommand {
                         Objects.requireNonNullElse(config.anvilItem(), "PAPER"),
                         Objects.requireNonNullElse(config.itemHoverText(), ""),
                         config.itemCustomModelData(),
-                        config.itemDamage())));
+                        config.itemDamage(),
+                        leftItemModel)));
             json.add(
                 "right_button",
                 gson.toJsonTree(
@@ -154,7 +166,8 @@ public final class PresetCommand extends PromptCommand {
                         Objects.requireNonNullElse(config.anvilCancelItem(), "BARRIER"),
                         Objects.requireNonNullElse(config.cancelItemHoverText(), ""),
                         config.cancelItemCustomModelData(),
-                        0)));
+                        0,
+                        rightItemModel)));
           }
         }
         registry.editPrompt(edit, id, json);
@@ -172,6 +185,10 @@ public final class PresetCommand extends PromptCommand {
           Component.text(e.getMessage() == null ? "Unable to edit preset" : e.getMessage()));
       return 0;
     }
+  }
+
+  private static String validItemModelOrNull(String raw) {
+    return raw != null && ItemModelUtil.isValid(raw) ? raw : null;
   }
 
   private void message(CommandSender sender, String key, Placeholder... placeholders) {

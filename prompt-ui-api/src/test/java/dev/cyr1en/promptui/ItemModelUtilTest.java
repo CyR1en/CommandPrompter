@@ -12,11 +12,17 @@ import java.util.ArrayList;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ItemModelUtilTest {
+
+  @AfterEach
+  void tearDown() {
+    ItemModelUtil.reset();
+  }
 
   @Test
   void parseAcceptsNamespacedAndBareKeys() {
@@ -53,26 +59,45 @@ class ItemModelUtilTest {
   }
 
   @Test
-  void parseRejectsNullAndOversizedKeys() {
+  void parseRejectsNullAndOversizedKeysIncludingDefaultNamespacePrefix() {
     assertTrue(ItemModelUtil.parse(null).isEmpty());
     var maxLen = "a:" + "b".repeat(ItemModelUtil.MAX_KEY_LENGTH - 2);
     assertTrue(ItemModelUtil.parse(maxLen).isPresent());
     var tooLong = "a:" + "b".repeat(ItemModelUtil.MAX_KEY_LENGTH - 1);
     assertTrue(ItemModelUtil.parse(tooLong).isEmpty());
+
+    // Bare paths receive "minecraft:" (10 chars); canonical form must still stay <= 256 chars.
+    var maxBare = "b".repeat(ItemModelUtil.MAX_KEY_LENGTH - "minecraft:".length());
+    assertTrue(ItemModelUtil.parse(maxBare).isPresent());
+    var tooLongBare = "b".repeat(ItemModelUtil.MAX_KEY_LENGTH - "minecraft:".length() + 1);
+    assertTrue(ItemModelUtil.parse(tooLongBare).isEmpty());
   }
 
   @Test
-  void resolveIsSilentOnNullOrBlankAndWarnsOnMalformed() {
+  void summarizeTruncatesLongValuesAndSanitizesControlChars() {
+    var longVal = "BAD_" + "X".repeat(120);
+    var summarized = ItemModelUtil.summarize(longVal);
+    assertEquals(ItemModelUtil.MAX_LOG_VALUE_LENGTH + 3, summarized.length());
+    assertTrue(summarized.endsWith("..."));
+
+    assertEquals("bad?line?end", ItemModelUtil.summarize("bad\nline\rend"));
+    assertEquals("null", ItemModelUtil.summarize(null));
+  }
+
+  @Test
+  void resolveIsSilentOnNullOrBlankAndWarnsWithTruncatedRawOnMalformed() {
     var warnings = new ArrayList<String>();
     assertTrue(ItemModelUtil.resolve(null, "ctx", warnings::add).isEmpty());
     assertTrue(ItemModelUtil.resolve("", "ctx", warnings::add).isEmpty());
     assertTrue(ItemModelUtil.resolve("   ", "ctx", warnings::add).isEmpty());
     assertTrue(warnings.isEmpty());
 
-    assertTrue(ItemModelUtil.resolve("Bad:Model", "test slot", warnings::add).isEmpty());
+    var hugeBad = "Bad:" + "A".repeat(200);
+    assertTrue(ItemModelUtil.resolve(hugeBad, "test slot", warnings::add).isEmpty());
     assertEquals(1, warnings.size());
-    assertTrue(warnings.getFirst().contains("Bad:Model"));
+    assertTrue(warnings.getFirst().contains("..."));
     assertTrue(warnings.getFirst().contains("test slot"));
+    assertFalse(warnings.getFirst().contains(hugeBad));
   }
 
   @Test
@@ -83,6 +108,21 @@ class ItemModelUtilTest {
     assertTrue(ItemModelUtil.apply(meta, "mypack:ui/arrow", "prev button", warnings::add));
     verify(meta).setItemModel(new NamespacedKey("mypack", "ui/arrow"));
     assertTrue(warnings.isEmpty());
+  }
+
+  @Test
+  void applyPreParsedKeyWritesToMetaAndItemStack() {
+    var stack = mock(ItemStack.class);
+    var meta = mock(ItemMeta.class);
+    when(stack.getItemMeta()).thenReturn(meta);
+    var key = new NamespacedKey("mypack", "catalog/blade");
+
+    assertTrue(ItemModelUtil.apply(stack, key));
+    verify(meta).setItemModel(key);
+    verify(stack).setItemMeta(meta);
+
+    assertFalse(ItemModelUtil.apply(stack, (NamespacedKey) null));
+    assertFalse(ItemModelUtil.apply((ItemMeta) null, key));
   }
 
   @Test
@@ -97,11 +137,42 @@ class ItemModelUtilTest {
   }
 
   @Test
-  void applyHandlesPre1214LinkageErrorGracefully() {
-    var meta = mock(ItemMeta.class);
-    doThrow(new NoSuchMethodError("setItemModel")).when(meta).setItemModel(any());
+  void applyHandlesPre1214LinkageErrorsGracefullyAndWarnsOnce() {
+    var warnings = new ArrayList<String>();
+    var metaNoSuch = mock(ItemMeta.class);
+    doThrow(new NoSuchMethodError("setItemModel")).when(metaNoSuch).setItemModel(any());
 
-    assertFalse(ItemModelUtil.apply(meta, "mypack:ui/arrow", "ctx", null));
+    assertFalse(ItemModelUtil.apply(metaNoSuch, "mypack:ui/arrow", "ctx", warnings::add));
+    assertFalse(ItemModelUtil.apply(metaNoSuch, "mypack:ui/arrow", "ctx", warnings::add));
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.getFirst().contains("unavailable"));
+
+    ItemModelUtil.reset();
+    warnings.clear();
+    var metaAbstract = mock(ItemMeta.class);
+    doThrow(new AbstractMethodError("setItemModel")).when(metaAbstract).setItemModel(any());
+    assertFalse(ItemModelUtil.apply(metaAbstract, "mypack:ui/arrow", "ctx", warnings::add));
+    assertEquals(1, warnings.size());
+  }
+
+  @Test
+  void customApplierSeamReceivesResolvedKeyAndRestoresOnReset() {
+    var seen = new ArrayList<NamespacedKey>();
+    var meta = mock(ItemMeta.class);
+    ItemModelUtil.setApplier(
+        (m, k) -> {
+          seen.add(k);
+          return true;
+        });
+
+    assertTrue(ItemModelUtil.apply(meta, "mypack:ui/custom", "ctx", null));
+    assertEquals(1, seen.size());
+    assertEquals(new NamespacedKey("mypack", "ui/custom"), seen.getFirst());
+    verify(meta, never()).setItemModel(any());
+
+    ItemModelUtil.reset();
+    assertTrue(ItemModelUtil.apply(meta, "mypack:ui/native", "ctx", null));
+    verify(meta).setItemModel(new NamespacedKey("mypack", "ui/native"));
   }
 
   @Test

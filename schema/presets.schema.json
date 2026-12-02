@@ -98,6 +98,12 @@
         "hover_message": { "type": "string", "minLength": 1 }
       }
     },
+    "itemModel": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
+      "maxLength": 256,
+      "description": "Optional Minecraft item_model resource location ([namespace:]path). Omit to use the base item model; do not use '0'."
+    },
     "anvilButton": {
       "type": "object",
       "additionalProperties": false,
@@ -109,11 +115,7 @@
         "button_hover_text": { "type": "string", "minLength": 1 },
         "custom_model_data": { "type": "integer", "minimum": 0 },
         "damage": { "type": "integer", "minimum": 0, "default": 0 },
-        "item_model": {
-          "type": "string",
-          "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
-          "maxLength": 256
-        }
+        "item_model": { "$ref": "#/$defs/itemModel" }
       }
     },
     "uiButton": {
@@ -127,11 +129,7 @@
         "button_icon": { "type": "string", "minLength": 1 },
         "button_hover_text": { "type": "string", "minLength": 1 },
         "custom_model_data": { "type": "integer", "minimum": 0 },
-        "item_model": {
-          "type": "string",
-          "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
-          "maxLength": 256
-        }
+        "item_model": { "$ref": "#/$defs/itemModel" }
       }
     },
     "chatPrompt": {
@@ -460,11 +458,7 @@
                   "material": { "type": "string" },
                   "amount": { "type": "integer", "minimum": 1 },
                   "width": { "type": "integer", "minimum": 1, "maximum": 1024 },
-                  "item_model": {
-                    "type": "string",
-                    "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
-                    "maxLength": 256
-                  }
+                  "item_model": { "$ref": "#/$defs/itemModel" }
                 }
               }
             },

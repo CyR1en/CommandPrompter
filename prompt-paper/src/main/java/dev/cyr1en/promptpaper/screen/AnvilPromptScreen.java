@@ -7,6 +7,7 @@ import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.util.BedrockUtil;
@@ -188,15 +189,14 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
             isPreset ? anvilPrompt.leftButton().customModelData() : cfg.itemCustomModelData()));
     config.put(
         "itemItemModel",
-        java.util.Objects.requireNonNullElse(
-            isPreset ? anvilPrompt.leftButton().itemModel() : cfg.itemItemModel(), ""));
+        validItemModelOrEmpty(
+            isPreset ? anvilPrompt.leftButton().itemModel() : cfg.itemItemModel()));
     config.put("itemAnvilEnchanted", String.valueOf(cfg.itemAnvilEnchanted()));
 
     config.put("anvilResultItem", cfg.anvilResultItem());
     config.put("resultItemHideTooltips", String.valueOf(cfg.resultItemHideTooltips()));
     config.put("resultItemCustomModelData", String.valueOf(cfg.resultItemCustomModelData()));
-    config.put(
-        "resultItemItemModel", java.util.Objects.requireNonNullElse(cfg.resultItemItemModel(), ""));
+    config.put("resultItemItemModel", validItemModelOrEmpty(cfg.resultItemItemModel()));
     config.put("resultItemAnvilEnchanted", String.valueOf(cfg.resultItemAnvilEnchanted()));
 
     config.put(
@@ -211,8 +211,8 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
                 : cfg.cancelItemCustomModelData()));
     config.put(
         "cancelItemItemModel",
-        java.util.Objects.requireNonNullElse(
-            isPreset ? anvilPrompt.rightButton().itemModel() : cfg.cancelItemItemModel(), ""));
+        validItemModelOrEmpty(
+            isPreset ? anvilPrompt.rightButton().itemModel() : cfg.cancelItemItemModel()));
     config.put("cancelItemAnvilEnchanted", String.valueOf(cfg.cancelItemAnvilEnchanted()));
     config.put(
         "cancelItemMessage",
@@ -242,6 +242,10 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
 
     config.put("displayText", displayText);
     return config;
+  }
+
+  private static String validItemModelOrEmpty(String raw) {
+    return raw != null && ItemModelUtil.isValid(raw) ? raw : "";
   }
 
   /**

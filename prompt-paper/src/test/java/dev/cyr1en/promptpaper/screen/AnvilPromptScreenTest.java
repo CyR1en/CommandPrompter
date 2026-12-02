@@ -670,6 +670,23 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertEquals("mypack:anvil/yaml_result", presetMap.get("resultItemItemModel"));
     assertEquals("mypack:anvil/preset_right", presetMap.get("cancelItemItemModel"));
 
+    // Invalid preset item_model is stripped before reaching FrameworkAnvilScreen (already warned in
+    // PromptFactory).
+    var invalidPreset =
+        new AnvilPrompt(
+            "anvil",
+            "preset-bad-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "In", "PAPER", "H", 0, 0, "Bad:Left"),
+            new AnvilButton(true, "Out", "BARRIER", "H", 0, 0, "Bad:Right"),
+            true);
+    var invalidMap =
+        new AnvilPromptScreen(plugin, player, invalidPreset, emptyProviders)
+            .buildConfig(promptConfig);
+    assertEquals("", invalidMap.get("itemItemModel"));
+    assertEquals("", invalidMap.get("cancelItemItemModel"));
+
     dev.cyr1en.promptui.util.BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
     try {
       var bedrockMap =

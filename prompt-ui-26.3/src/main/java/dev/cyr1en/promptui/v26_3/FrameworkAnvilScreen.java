@@ -193,7 +193,6 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
               config.getOrDefault("itemHideTooltips", "false"),
               config.getOrDefault("itemCustomModelData", "0"),
               config.getOrDefault("itemItemModel", ""),
-              "anvil input item",
               config.getOrDefault("itemAnvilEnchanted", "false"));
 
       AnvilItemUtil.apply(
@@ -216,7 +215,6 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
             config.getOrDefault("resultItemHideTooltips", "false"),
             config.getOrDefault("resultItemCustomModelData", "0"),
             config.getOrDefault("resultItemItemModel", ""),
-            "anvil result item",
             config.getOrDefault("resultItemAnvilEnchanted", "false"));
 
     GuiItem resultGuiItem = new GuiItem(itemPresentation.present(Slot.RESULT, resultItem));
@@ -230,7 +228,6 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
               config.getOrDefault("cancelItemHideTooltips", "false"),
               config.getOrDefault("cancelItemCustomModelData", "0"),
               config.getOrDefault("cancelItemItemModel", ""),
-              "anvil cancel item",
               config.getOrDefault("cancelItemAnvilEnchanted", "false"));
 
       AnvilItemUtil.apply(
@@ -258,12 +255,11 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
    * Builds an {@link ItemStack} from config strings for material, tooltip visibility, custom model
    * data, item model, and enchant-glint, falling back to {@link Material#PAPER}.
    */
-  private ItemStack buildConfiguredItem(
+  ItemStack buildConfiguredItem(
       String materialName,
       String hideTooltips,
       String customModelData,
       String itemModel,
-      String itemModelContext,
       String enchanted) {
     boolean hide = Boolean.parseBoolean(hideTooltips);
     int cmd = Integer.parseInt(customModelData);
@@ -276,14 +272,7 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
     var meta = item.getItemMeta();
     if (meta != null) {
       if (cmd != 0) meta.setCustomModelData(cmd);
-      ItemModelUtil.apply(
-          meta,
-          itemModel,
-          itemModelContext,
-          msg -> {
-            var logger = plugin.getSLF4JLogger();
-            if (logger != null) logger.warn(msg);
-          });
+      ItemModelUtil.apply(meta, itemModel, null, null);
       if (isEnchanted) {
         meta.addEnchant(Enchantment.FLAME, 1, true);
         meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);

@@ -1078,29 +1078,47 @@ class PlayerUIScreenTest extends MockBukkitTest {
   }
 
   @Test
-  void buildControlPaneAndEmptyItemWarnOnInvalidItemModel() throws Exception {
+  void buildControlPaneAndEmptyItemApplyItemModelsWithoutDuplicateWarnings() throws Exception {
+    installItemModelCapture();
     var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(logger);
-    when(promptConfig.previousItemModel()).thenReturn("Bad:Prev");
+    when(promptConfig.previousItemModel()).thenReturn("mypack:pui/prev");
     when(promptConfig.nextItemModel()).thenReturn("mypack:pui/next");
-    when(promptConfig.cancelItemModel()).thenReturn("");
-    when(promptConfig.searchItemModel()).thenReturn("Bad:Search");
-    when(promptConfig.emptyItemModel()).thenReturn("Bad:Empty");
+    when(promptConfig.cancelItemModel()).thenReturn("Bad:Cancel");
+    when(promptConfig.searchItemModel()).thenReturn("mypack:pui/search");
+    when(promptConfig.emptyItemModel()).thenReturn("mypack:pui/empty");
 
-    var buildControl =
-        PlayerUIScreen.class.getDeclaredMethod("buildControlPane", PromptConfig.class);
-    buildControl.setAccessible(true);
-    buildControl.invoke(screen, promptConfig);
+    var display = controlPane(screen).display();
+    assertEquals("mypack:pui/prev", capturedItemModel(display.getItem(2, 0).getItem()));
+    assertEquals("mypack:pui/next", capturedItemModel(display.getItem(6, 0).getItem()));
+    assertNull(capturedItemModel(display.getItem(4, 0).getItem()));
+    assertEquals("mypack:pui/search", capturedItemModel(display.getItem(8, 0).getItem()));
 
     var buildEmpty =
         PlayerUIScreen.class.getDeclaredMethod("buildEmptyStateItem", PromptConfig.class);
     buildEmpty.setAccessible(true);
     var emptyItem = (GuiItem) buildEmpty.invoke(screen, promptConfig);
     assertEquals(Material.BARRIER, emptyItem.getItem().getType());
+    assertEquals("mypack:pui/empty", capturedItemModel(emptyItem.getItem()));
 
-    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Prev"));
-    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Search"));
-    verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Empty"));
+    // Preset buttons also apply their configured item models cleanly without re-warning.
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "pui_models",
+            "Pick",
+            null,
+            new UIButton(true, 4, "Cancel", "BARRIER", "H", 0, "Bad:PresetCancel"),
+            new UIButton(true, 1, "Prev", "ARROW", "H", 0, "mypack:preset/prev"),
+            new UIButton(true, 7, "Next", "ARROW", "H", 0, "mypack:preset/next"),
+            true);
+    var presetDisplay =
+        controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    assertEquals("mypack:preset/prev", capturedItemModel(presetDisplay.getItem(1, 0).getItem()));
+    assertEquals("mypack:preset/next", capturedItemModel(presetDisplay.getItem(7, 0).getItem()));
+    assertNull(capturedItemModel(presetDisplay.getItem(4, 0).getItem()));
+    // Warnings belong to PaperConfigLoader (YAML) and PromptFactory (presets), not per render.
+    verify(logger, org.mockito.Mockito.never()).warn(org.mockito.ArgumentMatchers.anyString());
   }
 
   @Test

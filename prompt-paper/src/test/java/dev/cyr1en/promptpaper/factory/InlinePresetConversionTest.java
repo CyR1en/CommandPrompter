@@ -239,5 +239,13 @@ class InlinePresetConversionTest {
             .get(0)
             .getAsJsonObject();
     assertEquals("mypack:ui/badge", json.get("item_model").getAsString());
+
+    // Order-independent: item_model before width still infers ITEM body type.
+    var reordered =
+        assertInstanceOf(
+            DialogPrompt.class,
+            convert("<d:body[item_model=mypack:ui/badge,width=200]:PAPER && d:text:Name>"));
+    assertEquals(DialogBodyType.ITEM, reordered.base().body().getFirst().type());
+    assertEquals("mypack:ui/badge", reordered.base().body().getFirst().itemModel());
   }
 }

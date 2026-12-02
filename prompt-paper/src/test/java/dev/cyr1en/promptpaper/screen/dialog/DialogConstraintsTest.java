@@ -506,21 +506,49 @@ class DialogConstraintsTest {
   }
 
   @Test
-  void bodyItemParsesOptionalItemModel() {
+  void bodyItemParsesOptionalItemModelInAnyOrderAndWarnsOnUnknownOptions() {
     var withType = DialogConstraints.from("body[item, item_model=mypack:ui/badge]", defaults);
     assertEquals(DialogInputKind.BODY, withType.kind());
     assertEquals("item", withType.rawFilter());
     assertEquals("mypack:ui/badge", withType.bodyItemModel());
+    assertTrue(withType.warnings().isEmpty());
 
     var withWidthAndModel =
         DialogConstraints.from("body[item, width=250, item_model=mypack:ui/icon]", defaults);
     assertEquals("item", withWidthAndModel.rawFilter());
     assertEquals(250, withWidthAndModel.width());
     assertEquals("mypack:ui/icon", withWidthAndModel.bodyItemModel());
+    assertTrue(withWidthAndModel.warnings().isEmpty());
 
-    var soleModel = DialogConstraints.from("body[item_model=diamond_sword]", defaults);
-    assertEquals("item", soleModel.rawFilter());
-    assertEquals("diamond_sword", soleModel.bodyItemModel());
+    // Order-independent: item_model first followed by width still infers item body type.
+    var modelFirstWithWidth =
+        DialogConstraints.from("body[item_model=mypack:ui/badge, width=200]", defaults);
+    assertEquals("item", modelFirstWithWidth.rawFilter());
+    assertEquals(200, modelFirstWithWidth.width());
+    assertEquals("mypack:ui/badge", modelFirstWithWidth.bodyItemModel());
+    assertTrue(modelFirstWithWidth.warnings().isEmpty());
+
+    // Whitespace around '=' is tolerated.
+    var spacedEq = DialogConstraints.from("body[item_model = diamond_sword]", defaults);
+    assertEquals("item", spacedEq.rawFilter());
+    assertEquals("diamond_sword", spacedEq.bodyItemModel());
+    assertTrue(spacedEq.warnings().isEmpty());
+
+    // Misspelled keys and plain+item_model emit warnings instead of failing silently.
+    var hyphenated = DialogConstraints.from("body[item, item-model=mypack:ui/badge]", defaults);
+    assertEquals("item", hyphenated.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(hyphenated.bodyItemModel());
+    assertFalse(hyphenated.warnings().isEmpty());
+
+    var upperKey = DialogConstraints.from("body[item, ITEM_MODEL=mypack:ui/badge]", defaults);
+    org.junit.jupiter.api.Assertions.assertNull(upperKey.bodyItemModel());
+    assertFalse(upperKey.warnings().isEmpty());
+
+    var plainWithModel =
+        DialogConstraints.from("body[plain, item_model=mypack:ui/badge]", defaults);
+    assertEquals("plain", plainWithModel.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(plainWithModel.bodyItemModel());
+    assertFalse(plainWithModel.warnings().isEmpty());
   }
 
   @Test

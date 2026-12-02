@@ -339,7 +339,8 @@ class ItemCatalogParserTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("Mapping entries accept optional item_model and reject malformed keys")
+  @DisplayName(
+      "Mapping entries accept optional item_model, trim whitespace, and fail closed on bad keys")
   void testCatalogMappingItemModel() {
     String validYaml =
         """
@@ -348,15 +349,20 @@ class ItemCatalogParserTest extends MockBukkitTest {
             - item: minecraft:diamond_sword
               item_model: mypack:weapons/epic_blade
             - material: paper
-              item-model: mypack:icons/ticket
+              item-model: "  mypack:icons/ticket  "
+            - item: oak_log
+              item_model: "   "
             - stone
         """;
     CatalogSnapshot snapshot = ItemCatalogParser.parse(validYaml, "models.yml");
     var entries = snapshot.all();
-    assertEquals(3, entries.size());
-    assertEquals("mypack:weapons/epic_blade", entries.get(0).itemModel());
-    assertEquals("mypack:icons/ticket", entries.get(1).itemModel());
+    assertEquals(4, entries.size());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/epic_blade"), entries.get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "icons/ticket"), entries.get(1).itemModel());
     assertNull(entries.get(2).itemModel());
+    assertNull(entries.get(3).itemModel());
 
     String invalidModelYaml =
         """
@@ -384,5 +390,42 @@ class ItemCatalogParserTest extends MockBukkitTest {
             ItemCatalogException.class,
             () -> ItemCatalogParser.parse(nonStringModelYaml, "bad_type.yml"));
     assertTrue(typeEx.getMessage().contains("Invalid item_model type"));
+
+    // Conflicting aliases fail closed (even when one is null).
+    for (String conflictingYaml :
+        List.of(
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: mypack:a
+                  item-model: mypack:b
+            """,
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: ~
+                  item-model: mypack:b
+            """)) {
+      ItemCatalogException conflictEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(conflictingYaml, "conflict.yml"));
+      assertTrue(conflictEx.getMessage().contains("Conflicting"));
+    }
+
+    // Unknown mapping keys (like prompt-config spelling Item-Model:) fail closed.
+    for (String unknownKey : List.of("Item-Model", "itemModel", "model")) {
+      String unknownYaml =
+          "categories:\n  all:\n    - item: minecraft:paper\n      "
+              + unknownKey
+              + ": mypack:icons/x\n";
+      ItemCatalogException unknownEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(unknownYaml, "unknown.yml"));
+      assertTrue(unknownEx.getMessage().contains("Unknown mapping key"));
+    }
   }
 }

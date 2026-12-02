@@ -113,6 +113,9 @@ public class PaperConfigLoader {
       plugin.getLogger().warning(warning);
     }
     var newPromptConfig = load(PromptConfig.class, PROMPT_CONFIG_SAMPLES);
+    for (var warning : newPromptConfig.itemModelWarnings()) {
+      plugin.getLogger().warning(warning);
+    }
     plugin
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());

@@ -350,11 +350,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
         CatalogEntry entry = pageEntries.get(i);
         int slot = ItemScreenLayout.CATALOG_CONTENT_START + i;
         var item = new ItemStack(entry.material());
-        ItemModelUtil.apply(
-            item,
-            entry.itemModel(),
-            "item catalog '" + catalogCategory + "' entry '" + entry.canonicalKey() + "'",
-            this::warn);
+        if (entry.itemModel() != null) {
+          ItemModelUtil.apply(item, entry.itemModel());
+        }
         inventory.setItem(slot, item);
       }
     }

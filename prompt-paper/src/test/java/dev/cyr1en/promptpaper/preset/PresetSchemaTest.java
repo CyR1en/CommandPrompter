@@ -340,17 +340,24 @@ class PresetSchemaTest {
   }
 
   @Test
-  void itemModelPropertyIsOptionalWithKeyPatternOnButtonsAndDialogBody() throws Exception {
+  void itemModelPropertyIsOptionalWithSharedDefOnButtonsAndDialogBody() throws Exception {
     String content = readResourceSchema();
     JsonObject defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+
+    JsonObject itemModelDef = defs.getAsJsonObject("itemModel");
+    assertNotNull(itemModelDef, "$defs must define shared 'itemModel'");
+    assertEquals("string", itemModelDef.get("type").getAsString());
+    assertEquals(
+        dev.cyr1en.promptui.ItemModelUtil.KEY_PATTERN.pattern(),
+        itemModelDef.get("pattern").getAsString());
+    assertEquals(
+        dev.cyr1en.promptui.ItemModelUtil.MAX_KEY_LENGTH, itemModelDef.get("maxLength").getAsInt());
 
     for (String defName : List.of("uiButton", "anvilButton")) {
       JsonObject def = defs.getAsJsonObject(defName);
       JsonObject prop = def.getAsJsonObject("properties").getAsJsonObject("item_model");
       assertNotNull(prop, defName + " must define optional item_model");
-      assertEquals("string", prop.get("type").getAsString());
-      assertEquals("^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$", prop.get("pattern").getAsString());
-      assertEquals(256, prop.get("maxLength").getAsInt());
+      assertEquals("#/$defs/itemModel", prop.get("$ref").getAsString());
       assertFalse(
           def.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("item_model")),
           defName + " must keep item_model optional");
@@ -366,8 +373,6 @@ class PresetSchemaTest {
             .getAsJsonObject("properties");
     JsonObject bodyModel = bodyItemProps.getAsJsonObject("item_model");
     assertNotNull(bodyModel, "dialogPrompt base.body items must define optional item_model");
-    assertEquals("string", bodyModel.get("type").getAsString());
-    assertEquals("^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$", bodyModel.get("pattern").getAsString());
-    assertEquals(256, bodyModel.get("maxLength").getAsInt());
+    assertEquals("#/$defs/itemModel", bodyModel.get("$ref").getAsString());
   }
 }

@@ -253,7 +253,6 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
               if (registry != null) registry.publishReload(preparedPresets);
               if (catalogRegistry != null) catalogRegistry.publishReload(preparedCatalog);
               if (engine != null) engine.publishParser(preparedParser);
-              if (plugin.getHeadCache() != null) plugin.getHeadCache().reBuildCache();
             });
 
         plugin.refreshChatListenerPriority();

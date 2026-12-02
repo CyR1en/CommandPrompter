@@ -3,7 +3,6 @@ package dev.cyr1en.promptui.v26_3;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -99,23 +98,12 @@ class FrameworkAnvilScreenTest {
   }
 
   @Test
-  void buildConfiguredItemAppliesValidItemModelAndWarnsOnInvalid() throws Exception {
+  void buildConfiguredItemAppliesValidItemModelAndSkipsInvalidSilently() {
     var plugin = mock(JavaPlugin.class);
     var logger = mock(Logger.class);
     when(plugin.getSLF4JLogger()).thenReturn(logger);
     var player = mock(Player.class);
     var screen = new FrameworkAnvilScreen(plugin, player, "Prompt");
-
-    var buildMethod =
-        FrameworkAnvilScreen.class.getDeclaredMethod(
-            "buildConfiguredItem",
-            String.class,
-            String.class,
-            String.class,
-            String.class,
-            String.class,
-            String.class);
-    buildMethod.setAccessible(true);
 
     var validMeta = mock(ItemMeta.class);
     var invalidMeta = mock(ItemMeta.class);
@@ -125,16 +113,13 @@ class FrameworkAnvilScreenTest {
         mockConstruction(
             ItemStack.class,
             (mockItem, ctx) -> when(mockItem.getItemMeta()).thenReturn(metas.removeFirst()))) {
-      buildMethod.invoke(
-          screen, "PAPER", "false", "0", "mypack:anvil/input", "anvil input item", "false");
+      screen.buildConfiguredItem("PAPER", "false", "0", "mypack:anvil/input", "false");
       verify(validMeta).setItemModel(new NamespacedKey("mypack", "anvil/input"));
       verify(constructed.constructed().get(0)).setItemMeta(validMeta);
-      verify(logger, never()).warn(any(String.class));
 
-      buildMethod.invoke(
-          screen, "BARRIER", "false", "0", "Bad:Model", "anvil cancel item", "false");
+      screen.buildConfiguredItem("BARRIER", "false", "0", "Bad:Model", "false");
       verify(invalidMeta, never()).setItemModel(any());
-      verify(logger).warn(contains("Bad:Model"));
+      verify(logger, never()).warn(any(String.class));
     }
   }
 }

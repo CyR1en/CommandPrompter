@@ -15,6 +15,7 @@ import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import dev.cyr1en.promptpaper.screen.dialog.ActionButtonAnswers;
+import dev.cyr1en.promptpaper.screen.dialog.DialogBodyItems;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
@@ -24,7 +25,6 @@ import dev.cyr1en.promptpaper.screen.dialog.TabCompletionService;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
-import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
@@ -445,12 +445,16 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     for (var row : rows) {
       var constraints = DialogConstraints.from(row.filter(), dialogConfig);
       if (constraints.kind() == DialogInputKind.BODY) {
+        for (var warning : constraints.warnings()) {
+          warn("[Dialog] " + warning);
+        }
         var bracket = constraints.rawFilter();
         var text = ComponentUtil.mini(row.displayText());
         if ("item".equalsIgnoreCase(bracket)) {
           var mat = materialMapper.resolveOrDefault(row.displayText(), "inline body item");
-          var stack = new ItemStack(mat, 1);
-          ItemModelUtil.apply(stack, constraints.bodyItemModel(), "inline body item", this::warn);
+          var stack =
+              DialogBodyItems.build(
+                  mat, 1, constraints.bodyItemModel(), "inline body item", this::warn);
           bodies.add(DialogBody.item(stack).build());
         } else {
           if (constraints.width() > 0) {
@@ -625,8 +629,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
                       + "; showing "
                       + amount);
         }
-        var stack = new ItemStack(mat, amount);
-        ItemModelUtil.apply(stack, config.itemModel(), ctx, this::warn);
+        var stack = DialogBodyItems.build(mat, amount, config.itemModel(), ctx, this::warn);
         yield DialogBody.item(stack).build();
       }
     };

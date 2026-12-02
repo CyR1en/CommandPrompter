@@ -251,18 +251,36 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
-  void getHeadForHandlesValidAndInvalidSkullItemModel() {
+  void getHeadForAppliesSkullItemModelAndRebuildsWhenConfigSwaps() {
+    installItemModelCapture();
     var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(logger);
     when(promptCfg.skullItemModel()).thenReturn("mypack:pui/head");
     var validPlayer = createPlayer("ValidModelPlayer");
-    assertTrue(headCache.getHeadFor(validPlayer).isPresent());
+
+    var firstHead = headCache.getHeadFor(validPlayer).orElseThrow();
+    assertEquals("mypack:pui/head", capturedItemModel(firstHead));
     org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
         .warn(org.mockito.ArgumentMatchers.anyString());
 
-    when(promptCfg.skullItemModel()).thenReturn("Bad:HeadModel");
+    // Simulate reload publishing a new PromptConfig instance: dropHeadsFromOldConfig() must rebuild
+    // with the updated Skull-Item-Model.
+    var reloadedCfg = mock(PromptConfig.class);
+    when(reloadedCfg.cacheSize()).thenReturn(256);
+    when(reloadedCfg.cacheDelay()).thenReturn(1);
+    when(reloadedCfg.skullNameFormat()).thenReturn("&6%s");
+    when(reloadedCfg.skullCustomModelData()).thenReturn(0);
+    when(reloadedCfg.skullItemModel()).thenReturn("mypack:pui/head_v2");
+    when(configLoader.getPromptConfig()).thenReturn(reloadedCfg);
+
+    var reloadedHead = headCache.getHeadFor(validPlayer).orElseThrow();
+    assertEquals("mypack:pui/head_v2", capturedItemModel(reloadedHead));
+
+    // Invalid model on a mocked config still warns and leaves the item model unset.
+    when(reloadedCfg.skullItemModel()).thenReturn("Bad:HeadModel");
     var badPlayer = createPlayer("BadModelPlayer");
-    assertTrue(headCache.getHeadFor(badPlayer).isPresent());
+    var badHead = headCache.getHeadFor(badPlayer).orElseThrow();
+    assertNull(capturedItemModel(badHead));
     org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:HeadModel"));
   }
 

@@ -14,14 +14,14 @@ import org.bukkit.NamespacedKey;
  * @param key the canonical {@link NamespacedKey} for the material
  * @param canonicalKey the string form of the namespaced key (e.g., {@code
  *     "minecraft:diamond_sword"})
- * @param itemModel optional {@code minecraft:item_model} visual display override; {@code null} when
- *     unset
+ * @param itemModel optional pre-validated {@code minecraft:item_model} visual display override;
+ *     {@code null} when unset
  */
 public record CatalogEntry(
-    Material material, NamespacedKey key, String canonicalKey, String itemModel) {
+    Material material, NamespacedKey key, String canonicalKey, NamespacedKey itemModel) {
 
   public CatalogEntry(Material material, NamespacedKey key, String canonicalKey) {
-    this(material, key, canonicalKey, null);
+    this(material, key, canonicalKey, (NamespacedKey) null);
   }
 
   public CatalogEntry {
@@ -32,13 +32,6 @@ public record CatalogEntry(
       throw new IllegalArgumentException(
           "Material '" + material + "' is not a valid item (isItem() == false or isAir() == true)");
     }
-    if (itemModel != null) {
-      if (itemModel.isBlank()) {
-        itemModel = null;
-      } else if (!ItemModelUtil.isValid(itemModel)) {
-        throw new IllegalArgumentException("Invalid item_model '" + itemModel + "'");
-      }
-    }
   }
 
   public static CatalogEntry of(Material material) {
@@ -48,13 +41,29 @@ public record CatalogEntry(
   }
 
   public static CatalogEntry of(Material material, NamespacedKey key) {
-    return of(material, key, null);
+    return of(material, key, (NamespacedKey) null);
+  }
+
+  public static CatalogEntry of(Material material, NamespacedKey key, NamespacedKey itemModel) {
+    Objects.requireNonNull(material, "material must not be null");
+    Objects.requireNonNull(key, "key must not be null");
+    return new CatalogEntry(material, key, key.toString(), itemModel);
   }
 
   public static CatalogEntry of(Material material, NamespacedKey key, String itemModel) {
     Objects.requireNonNull(material, "material must not be null");
     Objects.requireNonNull(key, "key must not be null");
-    return new CatalogEntry(material, key, key.toString(), itemModel);
+    NamespacedKey parsed = null;
+    if (itemModel != null && !itemModel.isBlank()) {
+      var trimmed = itemModel.trim();
+      parsed =
+          ItemModelUtil.parse(trimmed)
+              .orElseThrow(
+                  () ->
+                      new IllegalArgumentException(
+                          "Invalid item_model '" + ItemModelUtil.summarize(trimmed) + "'"));
+    }
+    return new CatalogEntry(material, key, key.toString(), parsed);
   }
 
   /**

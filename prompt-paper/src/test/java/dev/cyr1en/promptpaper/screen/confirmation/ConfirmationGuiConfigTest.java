@@ -114,7 +114,8 @@ class ConfirmationGuiConfigTest extends MockBukkitTest {
   }
 
   @Test
-  void builderItemModelOverloadsWarnOnInvalidAndAcceptValidKeys() {
+  void builderItemModelOverloadsApplyValidKeysAndWarnOnInvalid() {
+    installItemModelCapture();
     var warnings = new java.util.ArrayList<String>();
     var config =
         ConfirmationGuiConfig.builder()
@@ -127,16 +128,19 @@ class ConfirmationGuiConfigTest extends MockBukkitTest {
                 List.of(Component.text("Detail")),
                 "mypack:c/info",
                 warnings::add)
-            .fillerMaterial(Material.GRAY_STAINED_GLASS_PANE, "Bad:Filler", warnings::add)
+            .fillerMaterial(Material.GRAY_STAINED_GLASS_PANE, "mypack:c/filler", warnings::add)
             .build();
 
     assertEquals(Material.LIME_CONCRETE, config.confirmItem().getType());
+    assertEquals("mypack:c/yes", capturedItemModel(config.confirmItem()));
     assertEquals(Material.RED_CONCRETE, config.declineItem().getType());
+    assertNull(capturedItemModel(config.declineItem()));
     assertEquals(Material.PAPER, config.infoItem().getType());
+    assertEquals("mypack:c/info", capturedItemModel(config.infoItem()));
     assertEquals(Material.GRAY_STAINED_GLASS_PANE, config.fillerItem().getType());
-    assertEquals(2, warnings.size());
-    assertTrue(warnings.get(0).contains("Bad:Cancel"));
-    assertTrue(warnings.get(1).contains("Bad:Filler"));
+    assertEquals("mypack:c/filler", capturedItemModel(config.fillerItem()));
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.getFirst().contains("Bad:Cancel"));
   }
 
   @Test

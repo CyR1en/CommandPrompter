@@ -213,7 +213,35 @@ public class MockBukkitTest {
 
   @AfterEach
   void tearDown() {
+    dev.cyr1en.promptui.ItemModelUtil.reset();
     MockBukkit.unmock();
+  }
+
+  protected static final org.bukkit.NamespacedKey TEST_ITEM_MODEL_KEY =
+      new org.bukkit.NamespacedKey("test", "captured_item_model");
+
+  /**
+   * Routes {@link dev.cyr1en.promptui.ItemModelUtil} writes into the target {@code ItemMeta}'s PDC
+   * so tests on MockBukkit 1.21 observe exact applied keys and catch missing {@code setItemMeta}
+   * calls.
+   */
+  protected void installItemModelCapture() {
+    dev.cyr1en.promptui.ItemModelUtil.setApplier(
+        (meta, key) -> {
+          meta.getPersistentDataContainer()
+              .set(
+                  TEST_ITEM_MODEL_KEY,
+                  org.bukkit.persistence.PersistentDataType.STRING,
+                  key.toString());
+          return true;
+        });
+  }
+
+  protected String capturedItemModel(org.bukkit.inventory.ItemStack item) {
+    if (item == null || !item.hasItemMeta()) return null;
+    return item.getItemMeta()
+        .getPersistentDataContainer()
+        .get(TEST_ITEM_MODEL_KEY, org.bukkit.persistence.PersistentDataType.STRING);
   }
 
   protected PlayerMock createPlayer() {

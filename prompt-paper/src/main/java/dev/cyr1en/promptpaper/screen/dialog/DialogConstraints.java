@@ -3,7 +3,9 @@ package dev.cyr1en.promptpaper.screen.dialog;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Per-tag input constraints parsed from a {@code PromptTag} filter slot, merged with {@link
@@ -23,9 +25,14 @@ public record DialogConstraints(
     float step,
     float initial,
     /* tab-only */ Integer maxButtons,
-    /* body[item]-only */ String bodyItemModel) {
+    /* body[item]-only */ String bodyItemModel,
+    /* parse diagnostics */ List<String> warnings) {
   /** Widest text input Paper's {@code TextDialogInput} builder accepts. */
   public static final int MAX_TEXT_WIDTH = 1024;
+
+  public DialogConstraints {
+    warnings = warnings == null ? List.of() : List.copyOf(warnings);
+  }
 
   public DialogConstraints(
       DialogInputKind kind,
@@ -53,7 +60,39 @@ public record DialogConstraints(
         step,
         initial,
         maxButtons,
-        null);
+        null,
+        List.of());
+  }
+
+  public DialogConstraints(
+      DialogInputKind kind,
+      String rawFilter,
+      int maxLength,
+      boolean multiline,
+      int multilineMaxLines,
+      int width,
+      List<String> options,
+      float min,
+      float max,
+      float step,
+      float initial,
+      Integer maxButtons,
+      String bodyItemModel) {
+    this(
+        kind,
+        rawFilter,
+        maxLength,
+        multiline,
+        multilineMaxLines,
+        width,
+        options,
+        min,
+        max,
+        step,
+        initial,
+        maxButtons,
+        bodyItemModel,
+        List.of());
   }
 
   List<String> choiceIds() {
@@ -108,53 +147,87 @@ public record DialogConstraints(
   }
 
   private static DialogConstraints parseBody(String bracket, DialogConfig d) {
-    String type = bracket;
+    String explicitType = null;
     int width = 0; // 0 = no explicit width; let the client auto-wrap.
     String itemModel = null;
+    var warnings = new ArrayList<String>();
 
-    if (bracket.contains(",")) {
-      var parts = bracket.split(",");
-      type = parts[0].trim();
-      for (int i = 1; i < parts.length; i++) {
-        var part = parts[i].trim();
-        if (part.startsWith("width=")) {
-          try {
-            width = clampInt(Integer.parseInt(part.substring(6).trim()), 1, 1024);
-          } catch (NumberFormatException ignored) {
+    if (!bracket.isBlank()) {
+      for (var rawPart : bracket.split(",")) {
+        var part = rawPart.trim();
+        if (part.isEmpty()) continue;
+        int eq = part.indexOf('=');
+        if (eq >= 0) {
+          var key = part.substring(0, eq).trim();
+          var val = part.substring(eq + 1).trim();
+          if (key.equals("width")) {
+            try {
+              width = clampInt(Integer.parseInt(val), 1, 1024);
+            } catch (NumberFormatException e) {
+              warnings.add("Invalid body[...] width '" + val + "', ignoring");
+            }
+          } else if (key.equals("item_model")) {
+            if (!val.isEmpty()) {
+              itemModel = val;
+            } else {
+              warnings.add("Empty item_model in body[...], ignoring");
+            }
+          } else {
+            warnings.add(
+                "Unknown body[...] option '" + key + "' (supported: width, item_model), ignoring");
           }
-        } else if (part.startsWith("item_model=")) {
-          var val = part.substring(11).trim();
-          if (!val.isEmpty()) itemModel = val;
+        } else if (part.equalsIgnoreCase("item")
+            || part.equalsIgnoreCase("plain")
+            || part.equalsIgnoreCase("text")) {
+          var normalized = part.toLowerCase(Locale.ROOT);
+          if (explicitType == null) {
+            explicitType = normalized;
+          } else if (!explicitType.equals(normalized)) {
+            warnings.add(
+                "Conflicting body[...] type '"
+                    + part
+                    + "' (already '"
+                    + explicitType
+                    + "'), ignoring");
+          }
         } else {
           try {
             width = clampInt(Integer.parseInt(part), 1, 1024);
-          } catch (NumberFormatException ignored) {
+          } catch (NumberFormatException e) {
+            warnings.add("Unknown body[...] option '" + part + "', ignoring");
           }
         }
       }
-    } else if (bracket.startsWith("width=")) {
-      type = "";
-      try {
-        width = clampInt(Integer.parseInt(bracket.substring(6).trim()), 1, 1024);
-      } catch (NumberFormatException ignored) {
+    }
+
+    String type;
+    if (explicitType != null) {
+      type = explicitType;
+      if (itemModel != null && !"item".equals(type)) {
+        warnings.add("item_model is only supported on body[item], ignoring");
+        itemModel = null;
       }
-    } else if (bracket.startsWith("item_model=")) {
+    } else if (itemModel != null) {
       type = "item";
-      var val = bracket.substring(11).trim();
-      if (!val.isEmpty()) itemModel = val;
-    } else if (!bracket.equalsIgnoreCase("item")
-        && !bracket.equalsIgnoreCase("plain")
-        && !bracket.equalsIgnoreCase("text")
-        && !bracket.isBlank()) {
-      try {
-        width = clampInt(Integer.parseInt(bracket.trim()), 1, 1024);
-        type = "";
-      } catch (NumberFormatException ignored) {
-      }
+    } else {
+      type = "";
     }
 
     return new DialogConstraints(
-        DialogInputKind.BODY, type, 0, false, 0, width, List.of(), 0f, 0f, 0f, 0f, null, itemModel);
+        DialogInputKind.BODY,
+        type,
+        0,
+        false,
+        0,
+        width,
+        List.of(),
+        0f,
+        0f,
+        0f,
+        0f,
+        null,
+        itemModel,
+        warnings);
   }
 
   private static DialogConstraints parseText(String bracket, DialogConfig d) {

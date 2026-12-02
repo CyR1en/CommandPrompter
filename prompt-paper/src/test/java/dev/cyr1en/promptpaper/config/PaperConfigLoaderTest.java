@@ -456,4 +456,40 @@ class PaperConfigLoaderTest extends MockBukkitTest {
     assertNotSame(initialPromptConfig, loader.getPromptConfig());
     assertEquals(ScreenType.ANVIL, loader.getPromptConfig().getScreenMappings().get("ecoitem"));
   }
+
+  @Test
+  void invalidItemModelsAreWarnedOnEveryLoadAndNormalizedWithoutRewritingFile() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(List.of(), warnings);
+
+    var file = tempDir.resolve("prompt-config.yml");
+    replaceInFile(file, "Empty-Item-Model: ''", "Empty-Item-Model: MyPack:Empty");
+    replaceInFile(file, "Skull-Item-Model: ''", "Skull-Item-Model: Bad:Head");
+    var written = Files.readString(file);
+    var modified = FileTime.fromMillis(1_000_000_000_000L);
+    Files.setLastModifiedTime(file, modified);
+
+    loader.reload();
+
+    // Invalid YAML values normalize to "" in memory so rendering never spams warnings.
+    assertEquals("", loader.getPromptConfig().skullItemModel());
+    assertEquals("", loader.getPromptConfig().emptyItemModel());
+    var expected =
+        List.of(
+            "prompt-config.yml: 'PlayerUI.Skull-Item-Model' has invalid item_model 'Bad:Head';"
+                + " ignoring.",
+            "prompt-config.yml: 'PlayerUI.Empty-Item-Model' has invalid item_model 'MyPack:Empty';"
+                + " ignoring.");
+    assertEquals(expected, warnings);
+    assertEquals(written, Files.readString(file));
+    assertEquals(modified, Files.getLastModifiedTime(file));
+
+    // Warning repeats cleanly on subsequent reloads.
+    warnings.clear();
+    loader.reload();
+    assertEquals(expected, warnings);
+    assertEquals(written, Files.readString(file));
+  }
 }

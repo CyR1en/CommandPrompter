@@ -1400,14 +1400,15 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
   @Test
   @DisplayName(
-      "Catalog item_model renders cleanly, emits base key, and warns on invalid chrome model")
+      "Catalog and chrome item_models write exact keys onto slots while emitting base material key")
   void testCatalogEntryAndChromeItemModels() {
+    installItemModelCapture();
     var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
     org.mockito.Mockito.when(promptConfig.itemUi())
         .thenReturn(
             new dev.cyr1en.promptpaper.config.sub.ItemUiConfig(
-                "Bad:Cancel",
+                "mypack:item/cancel",
                 "mypack:item/prev",
                 "mypack:item/next",
                 "mypack:item/info",
@@ -1430,8 +1431,21 @@ class ItemPromptScreenTest extends MockBukkitTest {
     attachCallback(screen);
     screen.open();
 
-    assertEquals(Material.PAPER, screen.getInventory().getItem(0).getType());
-    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Cancel"));
+    var inv = screen.getInventory();
+    assertEquals(Material.PAPER, inv.getItem(0).getType());
+    assertEquals("mypack:catalog/ticket", capturedItemModel(inv.getItem(0)));
+    assertEquals(
+        "mypack:item/prev", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PREV_SLOT)));
+    assertEquals("mypack:item/filler", capturedItemModel(inv.getItem(46)));
+    assertEquals(
+        "mypack:item/page_info",
+        capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PAGE_INFO_SLOT)));
+    assertEquals(
+        "mypack:item/next", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_NEXT_SLOT)));
+    assertEquals(
+        "mypack:item/cancel", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_CANCEL_SLOT)));
+    org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
+        .warn(org.mockito.ArgumentMatchers.anyString());
 
     screen.onInventoryClick(createTopClickEvent(screen, 0, ClickType.LEFT));
     assertNotNull(resultRef.get());
