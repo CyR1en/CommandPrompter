@@ -492,4 +492,37 @@ class PaperConfigLoaderTest extends MockBukkitTest {
     assertEquals(expected, warnings);
     assertEquals(written, Files.readString(file));
   }
+
+  @Test
+  void invalidSearchResultAndCancelItemModelsAreWarnedAndNormalized() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(List.of(), warnings);
+
+    var file = tempDir.resolve("prompt-config.yml");
+    Files.writeString(
+        file,
+        """
+        PlayerUI:
+          Search:
+            ResultItem:
+              ItemModel: Bad:SearchResult
+            CancelItem:
+              ItemModel: Bad:SearchCancel
+        """,
+        StandardCharsets.UTF_8);
+
+    loader.reload();
+
+    assertEquals("", loader.getPromptConfig().searchResultItemModel());
+    assertEquals("", loader.getPromptConfig().searchCancelItemModel());
+    assertEquals(
+        List.of(
+            "prompt-config.yml: 'PlayerUI.Search.ResultItem.ItemModel' has invalid item_model"
+                + " 'Bad:SearchResult'; ignoring.",
+            "prompt-config.yml: 'PlayerUI.Search.CancelItem.ItemModel' has invalid item_model"
+                + " 'Bad:SearchCancel'; ignoring."),
+        warnings);
+  }
 }

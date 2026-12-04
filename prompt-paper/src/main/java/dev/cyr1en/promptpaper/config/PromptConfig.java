@@ -190,8 +190,7 @@ public record PromptConfig(
         @NodeDefault("")
         @NodeComment({
           "Optional item_model key (e.g. mypack:ui/cancel); leave empty to disable (do not use"
-              + " '0').",
-          "Also styles the Player UI search anvil cancel item."
+              + " '0')."
         })
         String cancelItemModel,
     @ConfigNode @NodeName("PlayerUI.Cancel.Column") @NodeDefault("5") int cancelColumn,
@@ -226,6 +225,56 @@ public record PromptConfig(
         String searchAnvilItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Text") @NodeDefault("&6Enter Player Name")
         String searchAnvilItemText,
+    @ConfigNode @NodeName("PlayerUI.Search.ResultItem.Material") @NodeDefault("PAPER")
+        String searchResultItem,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.HideTooltips")
+        @NodeDefault("false")
+        @NodeComment({"Hide tooltips of item (1.21.2 OR ABOVE)"})
+        boolean searchResultItemHideTooltips,
+    @ConfigNode @NodeName("PlayerUI.Search.ResultItem.CustomModelData") @NodeDefault("0")
+        int searchResultItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_result); leave empty to disable (do not"
+              + " use '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String searchResultItemModel,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.Enchanted")
+        @NodeDefault("false")
+        @NodeComment({"Do you want the item enchanted?"})
+        boolean searchResultItemEnchanted,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.Material") @NodeDefault("BARRIER")
+        String searchCancelItem,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.Text") @NodeDefault("&cCancel")
+        String searchCancelItemText,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.HideTooltips")
+        @NodeDefault("false")
+        @NodeComment({"Hide tooltips of item (1.21.2 OR ABOVE)"})
+        boolean searchCancelItemHideTooltips,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.CustomModelData") @NodeDefault("0")
+        int searchCancelItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_cancel); leave empty to disable (do not"
+              + " use '0').",
+          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
+        })
+        String searchCancelItemModel,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.Enchanted")
+        @NodeDefault("false")
+        @NodeComment({"Do you want the item enchanted?"})
+        boolean searchCancelItemEnchanted,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.HoverText") @NodeDefault("&cClick to Cancel")
+        String searchCancelItemHoverText,
     @ConfigNode
         @NodeName("PlayerUI.Sorted")
         @NodeDefault("false")
@@ -604,6 +653,8 @@ public record PromptConfig(
           "PlayerUI.Cancel.Item-Model",
           "PlayerUI.Search.Item-Model",
           "PlayerUI.Search.AnvilItem.ItemModel",
+          "PlayerUI.Search.ResultItem.ItemModel",
+          "PlayerUI.Search.CancelItem.ItemModel",
           "PlayerUI.Empty-Item-Model",
           "AnvilGUI.Item.Item-Model",
           "AnvilGUI.ResultItem.Item-Model",
@@ -633,6 +684,8 @@ public record PromptConfig(
     cancelItemModel = sanitizeItemModel(cancelItemModel);
     searchItemModel = sanitizeItemModel(searchItemModel);
     searchAnvilItemModel = sanitizeItemModel(searchAnvilItemModel);
+    searchResultItemModel = sanitizeItemModel(searchResultItemModel);
+    searchCancelItemModel = sanitizeItemModel(searchCancelItemModel);
     emptyItemModel = sanitizeItemModel(emptyItemModel);
     itemItemModel = sanitizeItemModel(itemItemModel);
     resultItemItemModel = sanitizeItemModel(resultItemItemModel);
@@ -878,7 +931,21 @@ public record PromptConfig(
         worldFilterFormat,
         radialFilterFormat,
         skullItemModel,
-        emptyItemModel);
+        emptyItemModel,
+        new PlayerUiConfig.SearchResultItem(
+            searchResultItem,
+            searchResultItemHideTooltips,
+            searchResultItemCustomModelData,
+            searchResultItemModel,
+            searchResultItemEnchanted),
+        new PlayerUiConfig.SearchCancelItem(
+            searchCancelItem,
+            searchCancelItemText,
+            searchCancelItemHideTooltips,
+            searchCancelItemCustomModelData,
+            searchCancelItemModel,
+            searchCancelItemEnchanted,
+            searchCancelItemHoverText));
   }
 
   /** Grouped Anvil GUI configuration. */

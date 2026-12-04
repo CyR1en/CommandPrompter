@@ -126,7 +126,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
     lenient().when(promptConfig.searchAnvilItem()).thenReturn("NAME_TAG");
     lenient().when(promptConfig.searchAnvilItemCustomModelData()).thenReturn(42);
     lenient().when(promptConfig.searchAnvilItemText()).thenReturn("&7Type here");
-    lenient().when(promptConfig.cancelItem()).thenReturn("BARRIER");
+    lenient().when(promptConfig.searchResultItem()).thenReturn("PAPER");
+    lenient().when(promptConfig.searchCancelItem()).thenReturn("BARRIER");
+    lenient().when(promptConfig.searchCancelItemText()).thenReturn("&cCancel");
+    lenient().when(promptConfig.searchCancelItemHoverText()).thenReturn("&cClick to Cancel");
 
     screen = new PlayerUIScreen(plugin, player, tag, null, List.of());
     resultRef = new AtomicReference<>();
@@ -391,8 +394,11 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals("42", config.get("itemCustomModelData"));
     assertEquals("&7Type here", config.get("promptMessage"));
     assertEquals("true", config.get("enableTitle"));
+    assertEquals("PAPER", config.get("anvilResultItem"));
     assertEquals("true", config.get("enableCancelItem"));
     assertEquals("BARRIER", config.get("anvilCancelItem"));
+    assertEquals("&cCancel", config.get("cancelItemMessage"));
+    assertEquals("&cClick to Cancel", config.get("cancelItemHoverText"));
 
     verify(anvilScreen).onResult(resultCaptor.capture());
     var onResult = resultCaptor.getValue();
@@ -565,7 +571,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     when(hooks.getHook(GeyserHook.class)).thenReturn(Optional.of(geyser));
     when(geyser.isAnvilPatchEnabled()).thenReturn(patched);
     lenient().when(geyser.itemPresentation()).thenReturn(presentation);
-    lenient().when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+    lenient().when(promptConfig.searchResultItem()).thenReturn("EMERALD");
     var anvil = mock(AnvilInputScreen.class);
     var searchScreen = screenWithAnvil(anvil);
     BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
@@ -577,12 +583,12 @@ class PlayerUIScreenTest extends MockBukkitTest {
       verify(anvil).configure(config.capture());
       assertEquals(Boolean.toString(patched), config.getValue().get("geyserAnvilPatch"));
       assertEquals(Boolean.toString(patched), config.getValue().get("enableCancelItem"));
+      assertEquals("EMERALD", config.getValue().get("anvilResultItem"));
       if (patched) {
         assertEquals("NAME_TAG", config.getValue().get("anvilItem"));
         verify(anvil).setItemPresentation(presentation);
       } else {
-        assertEquals("PAPER", config.getValue().get("anvilItem"));
-        assertEquals("PAPER", config.getValue().get("anvilResultItem"));
+        assertEquals("EMERALD", config.getValue().get("anvilItem"));
       }
       verify(anvil).open();
     } finally {
@@ -1122,11 +1128,25 @@ class PlayerUIScreenTest extends MockBukkitTest {
   }
 
   @Test
-  void searchAnvilForwardsItemModelsAndSyncsNativeBedrock() throws Exception {
+  void searchAnvilForwardsDedicatedResultAndCancelSettingsAndSyncsNativeBedrock() throws Exception {
     lenient().when(promptConfig.searchAnvilItemModel()).thenReturn("mypack:pui/search_input");
-    lenient().when(promptConfig.cancelItemModel()).thenReturn("mypack:pui/cancel");
-    lenient().when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/result");
+    lenient().when(promptConfig.searchResultItem()).thenReturn("EMERALD");
+    lenient().when(promptConfig.searchResultItemHideTooltips()).thenReturn(true);
+    lenient().when(promptConfig.searchResultItemCustomModelData()).thenReturn(101);
+    lenient().when(promptConfig.searchResultItemModel()).thenReturn("mypack:pui/search_result");
+    lenient().when(promptConfig.searchResultItemEnchanted()).thenReturn(true);
+    lenient().when(promptConfig.searchCancelItem()).thenReturn("RED_DYE");
+    lenient().when(promptConfig.searchCancelItemText()).thenReturn("&cBack");
+    lenient().when(promptConfig.searchCancelItemHideTooltips()).thenReturn(true);
+    lenient().when(promptConfig.searchCancelItemCustomModelData()).thenReturn(202);
+    lenient().when(promptConfig.searchCancelItemModel()).thenReturn("mypack:pui/search_cancel");
+    lenient().when(promptConfig.searchCancelItemEnchanted()).thenReturn(true);
+    lenient().when(promptConfig.searchCancelItemHoverText()).thenReturn("&7Return");
+    // Unrelated sections must not override the dedicated search anvil settings.
+    lenient().when(promptConfig.cancelItem()).thenReturn("BARRIER");
+    lenient().when(promptConfig.cancelItemModel()).thenReturn("mypack:pui/chest_cancel");
     lenient().when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+    lenient().when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/result");
 
     var javaAnvil = mock(AnvilInputScreen.class);
     var javaScreen = screenWithAnvil(javaAnvil);
@@ -1135,8 +1155,20 @@ class PlayerUIScreenTest extends MockBukkitTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, String>> javaCaptor = ArgumentCaptor.forClass(Map.class);
     verify(javaAnvil).configure(javaCaptor.capture());
-    assertEquals("mypack:pui/search_input", javaCaptor.getValue().get("itemItemModel"));
-    assertEquals("mypack:pui/cancel", javaCaptor.getValue().get("cancelItemItemModel"));
+    var javaConfig = javaCaptor.getValue();
+    assertEquals("mypack:pui/search_input", javaConfig.get("itemItemModel"));
+    assertEquals("EMERALD", javaConfig.get("anvilResultItem"));
+    assertEquals("true", javaConfig.get("resultItemHideTooltips"));
+    assertEquals("101", javaConfig.get("resultItemCustomModelData"));
+    assertEquals("mypack:pui/search_result", javaConfig.get("resultItemItemModel"));
+    assertEquals("true", javaConfig.get("resultItemAnvilEnchanted"));
+    assertEquals("RED_DYE", javaConfig.get("anvilCancelItem"));
+    assertEquals("&cBack", javaConfig.get("cancelItemMessage"));
+    assertEquals("true", javaConfig.get("cancelItemHideTooltips"));
+    assertEquals("202", javaConfig.get("cancelItemCustomModelData"));
+    assertEquals("mypack:pui/search_cancel", javaConfig.get("cancelItemItemModel"));
+    assertEquals("true", javaConfig.get("cancelItemAnvilEnchanted"));
+    assertEquals("&7Return", javaConfig.get("cancelItemHoverText"));
 
     var bedrockAnvil = mock(AnvilInputScreen.class);
     var bedrockScreen = screenWithAnvil(bedrockAnvil);
@@ -1146,8 +1178,18 @@ class PlayerUIScreenTest extends MockBukkitTest {
       @SuppressWarnings("unchecked")
       ArgumentCaptor<Map<String, String>> bedrockCaptor = ArgumentCaptor.forClass(Map.class);
       verify(bedrockAnvil).configure(bedrockCaptor.capture());
-      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("itemItemModel"));
-      assertEquals("mypack:anvil/result", bedrockCaptor.getValue().get("resultItemItemModel"));
+      var bedrockConfig = bedrockCaptor.getValue();
+      assertEquals("EMERALD", bedrockConfig.get("anvilItem"));
+      assertEquals("EMERALD", bedrockConfig.get("anvilResultItem"));
+      assertEquals("101", bedrockConfig.get("itemCustomModelData"));
+      assertEquals("101", bedrockConfig.get("resultItemCustomModelData"));
+      assertEquals("mypack:pui/search_result", bedrockConfig.get("itemItemModel"));
+      assertEquals("mypack:pui/search_result", bedrockConfig.get("resultItemItemModel"));
+      assertEquals("true", bedrockConfig.get("itemHideTooltips"));
+      assertEquals("true", bedrockConfig.get("resultItemHideTooltips"));
+      assertEquals("true", bedrockConfig.get("itemAnvilEnchanted"));
+      assertEquals("true", bedrockConfig.get("resultItemAnvilEnchanted"));
+      assertEquals("false", bedrockConfig.get("enableCancelItem"));
     } finally {
       BedrockUtil.reset();
     }

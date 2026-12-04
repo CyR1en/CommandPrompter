@@ -36,7 +36,7 @@ class GeyserStandaloneSupportTest extends MockBukkitTest {
     when(promptConfig.anvilItem()).thenReturn("PAPER");
     when(promptConfig.anvilCancelItem()).thenReturn("BARRIER");
     when(promptConfig.searchAnvilItem()).thenReturn("NAME_TAG");
-    when(promptConfig.cancelItem()).thenReturn("REDSTONE");
+    when(promptConfig.searchCancelItem()).thenReturn("REDSTONE");
     var presets = mock(PresetRegistry.class);
     when(plugin.getPresetRegistry()).thenReturn(presets);
     when(presets.snapshot()).thenReturn(PresetSnapshot.empty());
