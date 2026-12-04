@@ -52,7 +52,7 @@ record BedrockAnvilAppearance(Kind kind, String value) {
   }
 
   private static void addMaterial(Set<Material> materials, String name) {
-    Material material = name == null ? null : Material.matchMaterial(name);
+    Material material = name == null ? null : Material.matchMaterial(name.trim());
     if (material != null && (material.isAir() || !material.isItem())) return;
     materials.add(material == null ? Material.PAPER : material);
   }

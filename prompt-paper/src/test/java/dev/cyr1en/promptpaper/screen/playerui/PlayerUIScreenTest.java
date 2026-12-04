@@ -1195,6 +1195,37 @@ class PlayerUIScreenTest extends MockBukkitTest {
     }
   }
 
+  @Test
+  void searchAnvilNormalizesAirAndNonItemMaterialsToPaper() throws Exception {
+    lenient().when(promptConfig.searchAnvilItem()).thenReturn("AIR");
+    lenient().when(promptConfig.searchResultItem()).thenReturn("AIR");
+    lenient().when(promptConfig.searchCancelItem()).thenReturn("WATER");
+
+    var javaAnvil = mock(AnvilInputScreen.class);
+    startSearch(screenWithAnvil(javaAnvil));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, String>> javaCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(javaAnvil).configure(javaCaptor.capture());
+    assertEquals("PAPER", javaCaptor.getValue().get("anvilItem"));
+    assertEquals("PAPER", javaCaptor.getValue().get("anvilResultItem"));
+    assertEquals("PAPER", javaCaptor.getValue().get("anvilCancelItem"));
+
+    var bedrockAnvil = mock(AnvilInputScreen.class);
+    BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
+    try {
+      startSearch(screenWithAnvil(bedrockAnvil));
+      @SuppressWarnings("unchecked")
+      ArgumentCaptor<Map<String, String>> bedrockCaptor = ArgumentCaptor.forClass(Map.class);
+      verify(bedrockAnvil).configure(bedrockCaptor.capture());
+      assertEquals("PAPER", bedrockCaptor.getValue().get("anvilItem"));
+      assertEquals("PAPER", bedrockCaptor.getValue().get("anvilResultItem"));
+      assertEquals("false", bedrockCaptor.getValue().get("enableCancelItem"));
+    } finally {
+      BedrockUtil.reset();
+    }
+  }
+
   private static class NameMatchFilter extends CacheFilter {
     private final String name;
 

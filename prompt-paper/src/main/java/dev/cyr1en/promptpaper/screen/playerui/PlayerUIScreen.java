@@ -566,13 +566,13 @@ public class PlayerUIScreen implements InputScreen {
         config.put("enableTitle", "true");
         config.put("customTitle", cfg.searchAnvilItemTitle());
         config.put("promptMessage", cfg.searchAnvilItemText());
-        config.put("anvilItem", cfg.searchAnvilItem());
+        config.put("anvilItem", resolveAnvilMaterial(cfg.searchAnvilItem()));
         config.put("itemCustomModelData", String.valueOf(cfg.searchAnvilItemCustomModelData()));
         config.put("itemItemModel", validItemModelOrEmpty(cfg.searchAnvilItemModel()));
         config.put("displayText", cfg.searchAnvilItemText());
         config.put("geyserAnvilPatch", String.valueOf(presentation.isPresent()));
 
-        var resultMaterial = Objects.requireNonNullElse(cfg.searchResultItem(), "PAPER");
+        var resultMaterial = resolveAnvilMaterial(cfg.searchResultItem());
         var resultModelData = String.valueOf(cfg.searchResultItemCustomModelData());
         var resultItemModel = validItemModelOrEmpty(cfg.searchResultItemModel());
         var resultHideTooltips = String.valueOf(cfg.searchResultItemHideTooltips());
@@ -584,8 +584,7 @@ public class PlayerUIScreen implements InputScreen {
         config.put("resultItemAnvilEnchanted", resultEnchanted);
 
         config.put("enableCancelItem", String.valueOf(!nativeBedrock));
-        config.put(
-            "anvilCancelItem", Objects.requireNonNullElse(cfg.searchCancelItem(), "BARRIER"));
+        config.put("anvilCancelItem", resolveAnvilMaterial(cfg.searchCancelItem()));
         config.put("cancelItemMessage", Objects.requireNonNullElse(cfg.searchCancelItemText(), ""));
         config.put(
             "cancelItemHoverText", Objects.requireNonNullElse(cfg.searchCancelItemHoverText(), ""));
@@ -815,6 +814,14 @@ public class PlayerUIScreen implements InputScreen {
 
   private static String validItemModelOrEmpty(String raw) {
     return raw != null && ItemModelUtil.isValid(raw) ? raw : "";
+  }
+
+  private static String resolveAnvilMaterial(String raw) {
+    if (raw == null || raw.isBlank()) return "PAPER";
+    var trimmed = raw.trim();
+    var mat = Material.matchMaterial(trimmed);
+    if (mat == null || mat.isAir() || !mat.isItem()) return "PAPER";
+    return trimmed;
   }
 
   @Override
