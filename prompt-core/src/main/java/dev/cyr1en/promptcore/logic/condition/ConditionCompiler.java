@@ -386,6 +386,10 @@ public final class ConditionCompiler {
   }
 
   private static final class Parser {
+    private static final int PREC_OR = 0;
+    private static final int PREC_AND = 1;
+    private static final int PREC_UNARY = 2;
+
     private final String source;
     private final List<Token> tokens;
     private int cursor = 0;
@@ -397,7 +401,7 @@ public final class ConditionCompiler {
     }
 
     ConditionNode parse() {
-      ConditionNode root = parseOr();
+      ConditionNode root = parseExpression(PREC_OR);
       if (!isAtEnd()) {
         Token trailing = peek();
         throw new ConditionParseException(
@@ -407,60 +411,59 @@ public final class ConditionCompiler {
       return root;
     }
 
-    private ConditionNode parseOr() {
-      ConditionNode node = parseAnd();
-      while (match(TokenType.OR)) {
-        ConditionNode right = parseAnd();
-        node = new OrNode(node, right);
-        enforceBounds(node);
-      }
-      return node;
-    }
-
-    private ConditionNode parseAnd() {
-      ConditionNode node = parseUnary();
-      while (match(TokenType.AND)) {
-        ConditionNode right = parseUnary();
-        node = new AndNode(node, right);
-        enforceBounds(node);
-      }
-      return node;
-    }
-
-    private ConditionNode parseUnary() {
-      if (match(TokenType.NOT)) {
+    private ConditionNode parseExpression(int minPrecedence) {
+      int notCount = 0;
+      while (match(TokenType.NOT)) {
         enterNesting();
-        ConditionNode child = parseUnary();
-        nesting--;
-        ConditionNode node = new NotNode(child);
-        enforceBounds(node);
-        return node;
+        notCount++;
       }
-      return parsePrimary();
-    }
 
-    private ConditionNode parsePrimary() {
+      ConditionNode node;
       if (match(TokenType.LPAREN)) {
         int pos = previous().position;
         if (match(TokenType.RPAREN)) {
           throw new ConditionParseException("Empty parentheses '()' at position " + pos);
         }
         enterNesting();
-        ConditionNode expr = parseOr();
+        node = parseExpression(PREC_OR);
         nesting--;
         consume(TokenType.RPAREN, "Expected closing ')' after parenthesized expression");
-        return expr;
+      } else {
+        node = parseComparison();
       }
-      return parseComparison();
+
+      nesting -= notCount;
+      for (int i = 0; i < notCount; i++) {
+        node = new NotNode(node);
+        enforceBounds(node);
+      }
+
+      while (true) {
+        if (minPrecedence <= PREC_AND && match(TokenType.AND)) {
+          ConditionNode right = parseExpression(PREC_UNARY);
+          node = new AndNode(node, right);
+          enforceBounds(node);
+        } else if (minPrecedence <= PREC_OR && match(TokenType.OR)) {
+          ConditionNode right = parseExpression(PREC_AND);
+          node = new OrNode(node, right);
+          enforceBounds(node);
+        } else {
+          break;
+        }
+      }
+      return node;
     }
 
     private void enterNesting() {
       if (++nesting > MAX_PARSE_NESTING) {
+        // Explicit StringBuilder avoids invokedynamic StringConcatFactory bootstrap frames at max
+        // parser recursion depth.
         throw new ConditionDepthException(
-            "Condition expression exceeds maximum nesting of "
-                + MAX_PARSE_NESTING
-                + " at position "
-                + previous().position);
+            new StringBuilder("Condition expression exceeds maximum nesting of ")
+                .append(MAX_PARSE_NESTING)
+                .append(" at position ")
+                .append(previous().position)
+                .toString());
       }
     }
 
