@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -565,32 +566,42 @@ public class PlayerUIScreen implements InputScreen {
         config.put("enableTitle", "true");
         config.put("customTitle", cfg.searchAnvilItemTitle());
         config.put("promptMessage", cfg.searchAnvilItemText());
-        config.put("anvilItem", cfg.searchAnvilItem());
+        config.put("anvilItem", resolveAnvilMaterial(cfg.searchAnvilItem()));
         config.put("itemCustomModelData", String.valueOf(cfg.searchAnvilItemCustomModelData()));
         config.put("itemItemModel", validItemModelOrEmpty(cfg.searchAnvilItemModel()));
         config.put("displayText", cfg.searchAnvilItemText());
         config.put("geyserAnvilPatch", String.valueOf(presentation.isPresent()));
+
+        var resultMaterial = resolveAnvilMaterial(cfg.searchResultItem());
+        var resultModelData = String.valueOf(cfg.searchResultItemCustomModelData());
+        var resultItemModel = validItemModelOrEmpty(cfg.searchResultItemModel());
+        var resultHideTooltips = String.valueOf(cfg.searchResultItemHideTooltips());
+        var resultEnchanted = String.valueOf(cfg.searchResultItemEnchanted());
+        config.put("anvilResultItem", resultMaterial);
+        config.put("resultItemCustomModelData", resultModelData);
+        config.put("resultItemItemModel", resultItemModel);
+        config.put("resultItemHideTooltips", resultHideTooltips);
+        config.put("resultItemAnvilEnchanted", resultEnchanted);
+
         config.put("enableCancelItem", String.valueOf(!nativeBedrock));
-        config.put("anvilCancelItem", cfg.cancelItem());
-        config.put("cancelItemItemModel", validItemModelOrEmpty(cfg.cancelItemModel()));
+        config.put("anvilCancelItem", resolveAnvilMaterial(cfg.searchCancelItem()));
+        config.put("cancelItemMessage", Objects.requireNonNullElse(cfg.searchCancelItemText(), ""));
+        config.put(
+            "cancelItemHoverText", Objects.requireNonNullElse(cfg.searchCancelItemHoverText(), ""));
+        config.put("cancelItemHideTooltips", String.valueOf(cfg.searchCancelItemHideTooltips()));
+        config.put(
+            "cancelItemCustomModelData", String.valueOf(cfg.searchCancelItemCustomModelData()));
+        config.put("cancelItemItemModel", validItemModelOrEmpty(cfg.searchCancelItemModel()));
+        config.put("cancelItemAnvilEnchanted", String.valueOf(cfg.searchCancelItemEnchanted()));
+
         if (nativeBedrock) {
           // Bedrock predicts a rename recipe with matching input and result items.
-          var material = cfg.anvilResultItem();
-          var modelData = String.valueOf(cfg.resultItemCustomModelData());
-          var itemModel = validItemModelOrEmpty(cfg.resultItemItemModel());
-          var hideTooltips = String.valueOf(cfg.resultItemHideTooltips());
-          var enchanted = String.valueOf(cfg.resultItemAnvilEnchanted());
           config.put("enableFirstItem", "true");
-          config.put("anvilItem", material);
-          config.put("anvilResultItem", material);
-          config.put("itemCustomModelData", modelData);
-          config.put("resultItemCustomModelData", modelData);
-          config.put("itemItemModel", itemModel);
-          config.put("resultItemItemModel", itemModel);
-          config.put("itemHideTooltips", hideTooltips);
-          config.put("resultItemHideTooltips", hideTooltips);
-          config.put("itemAnvilEnchanted", enchanted);
-          config.put("resultItemAnvilEnchanted", enchanted);
+          config.put("anvilItem", resultMaterial);
+          config.put("itemCustomModelData", resultModelData);
+          config.put("itemItemModel", resultItemModel);
+          config.put("itemHideTooltips", resultHideTooltips);
+          config.put("itemAnvilEnchanted", resultEnchanted);
         }
         anvilScreen.configure(config);
         presentation.ifPresent(anvilScreen::setItemPresentation);
@@ -803,6 +814,14 @@ public class PlayerUIScreen implements InputScreen {
 
   private static String validItemModelOrEmpty(String raw) {
     return raw != null && ItemModelUtil.isValid(raw) ? raw : "";
+  }
+
+  private static String resolveAnvilMaterial(String raw) {
+    if (raw == null || raw.isBlank()) return "PAPER";
+    var trimmed = raw.trim();
+    var mat = Material.matchMaterial(trimmed);
+    if (mat == null || mat.isAir() || !mat.isItem()) return "PAPER";
+    return trimmed;
   }
 
   @Override

@@ -34,7 +34,7 @@ record BedrockAnvilAppearance(Kind kind, String value) {
     addMaterial(materials, config.anvilItem());
     addMaterial(materials, config.anvilCancelItem());
     addMaterial(materials, config.searchAnvilItem());
-    addMaterial(materials, config.cancelItem());
+    addMaterial(materials, config.searchCancelItem());
     for (var prompt : plugin.getPresetRegistry().snapshot().prompts().values()) {
       if (prompt instanceof AnvilPrompt anvil) {
         addMaterial(materials, anvil.leftButton().buttonIcon());
@@ -52,7 +52,7 @@ record BedrockAnvilAppearance(Kind kind, String value) {
   }
 
   private static void addMaterial(Set<Material> materials, String name) {
-    Material material = Material.matchMaterial(name);
+    Material material = name == null ? null : Material.matchMaterial(name.trim());
     if (material != null && (material.isAir() || !material.isItem())) return;
     materials.add(material == null ? Material.PAPER : material);
   }

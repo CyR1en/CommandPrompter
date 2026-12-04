@@ -265,8 +265,8 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
     int cmd = Integer.parseInt(customModelData);
     boolean isEnchanted = Boolean.parseBoolean(enchanted);
 
-    Material mat = Material.matchMaterial(materialName);
-    if (mat == null) mat = Material.PAPER;
+    Material mat = materialName == null ? null : Material.matchMaterial(materialName.trim());
+    if (mat == null || mat.isAir() || !mat.isItem()) mat = Material.PAPER;
 
     ItemStack item = new ItemStack(mat);
     var meta = item.getItemMeta();

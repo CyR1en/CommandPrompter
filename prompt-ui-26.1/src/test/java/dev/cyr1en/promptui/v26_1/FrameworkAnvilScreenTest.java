@@ -17,6 +17,7 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -121,5 +122,31 @@ class FrameworkAnvilScreenTest {
       verify(invalidMeta, never()).setItemModel(any());
       verify(logger, never()).warn(any(String.class));
     }
+  }
+
+  @Test
+  void buildConfiguredItemFallsBackToPaperForAirAndNonItemMaterials() {
+    var plugin = mock(JavaPlugin.class);
+    var player = mock(Player.class);
+    var screen = new FrameworkAnvilScreen(plugin, player, "Prompt");
+    var seenMaterials = new ArrayList<Material>();
+
+    try (var ignored =
+        mockConstruction(
+            ItemStack.class,
+            (mockItem, ctx) -> {
+              seenMaterials.add((Material) ctx.arguments().get(0));
+              when(mockItem.getItemMeta()).thenReturn(mock(ItemMeta.class));
+            })) {
+      screen.buildConfiguredItem("AIR", "false", "0", "", "false");
+      screen.buildConfiguredItem("CAVE_AIR", "false", "0", "", "false");
+      screen.buildConfiguredItem("WATER", "false", "0", "", "false");
+      screen.buildConfiguredItem("NOT_A_MATERIAL", "false", "0", "", "false");
+      screen.buildConfiguredItem(null, "false", "0", "", "false");
+    }
+
+    assertEquals(
+        List.of(Material.PAPER, Material.PAPER, Material.PAPER, Material.PAPER, Material.PAPER),
+        seenMaterials);
   }
 }

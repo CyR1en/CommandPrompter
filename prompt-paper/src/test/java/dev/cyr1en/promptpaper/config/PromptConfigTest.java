@@ -50,6 +50,18 @@ class PromptConfigTest extends MockBukkitTest {
         0,
         "",
         "&6Enter Player Name",
+        "PAPER",
+        false,
+        0,
+        "",
+        false,
+        "BARRIER",
+        "&cCancel",
+        false,
+        0,
+        "",
+        false,
+        "&cClick to Cancel",
         false,
         "&cNo players found!",
         "",
@@ -256,6 +268,18 @@ class PromptConfigTest extends MockBukkitTest {
             0,
             "",
             "&6Enter Player Name",
+            "PAPER",
+            false,
+            0,
+            "",
+            false,
+            "BARRIER",
+            "&cCancel",
+            false,
+            0,
+            "",
+            false,
+            "&cClick to Cancel",
             false,
             "&cNo players found!",
             "",
@@ -402,6 +426,18 @@ class PromptConfigTest extends MockBukkitTest {
             0,
             "",
             "&6Enter Player Name",
+            "PAPER",
+            false,
+            0,
+            "",
+            false,
+            "BARRIER",
+            "&cCancel",
+            false,
+            0,
+            "",
+            false,
+            "&cClick to Cancel",
             false,
             "&cNo players found!",
             "",
@@ -576,6 +612,18 @@ class PromptConfigTest extends MockBukkitTest {
     assertEquals("", defaults.playerUi().cancel().itemModel());
     assertEquals("", defaults.playerUi().search().itemModel());
     assertEquals("", defaults.playerUi().searchAnvil().itemModel());
+    assertEquals("PAPER", defaults.playerUi().searchResult().material());
+    assertFalse(defaults.playerUi().searchResult().hideTooltips());
+    assertEquals(0, defaults.playerUi().searchResult().customModelData());
+    assertEquals("", defaults.playerUi().searchResult().itemModel());
+    assertFalse(defaults.playerUi().searchResult().enchanted());
+    assertEquals("BARRIER", defaults.playerUi().searchCancel().material());
+    assertEquals("&cCancel", defaults.playerUi().searchCancel().text());
+    assertFalse(defaults.playerUi().searchCancel().hideTooltips());
+    assertEquals(0, defaults.playerUi().searchCancel().customModelData());
+    assertEquals("", defaults.playerUi().searchCancel().itemModel());
+    assertFalse(defaults.playerUi().searchCancel().enchanted());
+    assertEquals("&cClick to Cancel", defaults.playerUi().searchCancel().hoverText());
     assertEquals("", defaults.playerUi().emptyItemModel());
     assertEquals("", defaults.anvilGui().itemItemModel());
     assertEquals("", defaults.anvilGui().resultItemItemModel());
@@ -608,6 +656,20 @@ class PromptConfigTest extends MockBukkitTest {
             Item-Model: mypack:pui/search
             AnvilItem:
               ItemModel: mypack:pui/search_anvil
+            ResultItem:
+              Material: EMERALD
+              HideTooltips: true
+              CustomModelData: 101
+              ItemModel: mypack:pui/search_result
+              Enchanted: true
+            CancelItem:
+              Material: RED_DYE
+              Text: '&cBack'
+              HideTooltips: true
+              CustomModelData: 202
+              ItemModel: mypack:pui/search_cancel
+              Enchanted: true
+              HoverText: '&7Return to list'
         AnvilGUI:
           Item:
             Item-Model: mypack:anvil/input
@@ -649,6 +711,18 @@ class PromptConfigTest extends MockBukkitTest {
     assertEquals("mypack:pui/cancel", custom.playerUi().cancel().itemModel());
     assertEquals("mypack:pui/search", custom.playerUi().search().itemModel());
     assertEquals("mypack:pui/search_anvil", custom.playerUi().searchAnvil().itemModel());
+    assertEquals("EMERALD", custom.playerUi().searchResult().material());
+    assertTrue(custom.playerUi().searchResult().hideTooltips());
+    assertEquals(101, custom.playerUi().searchResult().customModelData());
+    assertEquals("mypack:pui/search_result", custom.playerUi().searchResult().itemModel());
+    assertTrue(custom.playerUi().searchResult().enchanted());
+    assertEquals("RED_DYE", custom.playerUi().searchCancel().material());
+    assertEquals("&cBack", custom.playerUi().searchCancel().text());
+    assertTrue(custom.playerUi().searchCancel().hideTooltips());
+    assertEquals(202, custom.playerUi().searchCancel().customModelData());
+    assertEquals("mypack:pui/search_cancel", custom.playerUi().searchCancel().itemModel());
+    assertTrue(custom.playerUi().searchCancel().enchanted());
+    assertEquals("&7Return to list", custom.playerUi().searchCancel().hoverText());
     assertEquals("mypack:pui/empty", custom.playerUi().emptyItemModel());
     assertEquals("mypack:anvil/input", custom.anvilGui().itemItemModel());
     assertEquals("mypack:anvil/result", custom.anvilGui().resultItemItemModel());
