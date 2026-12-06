@@ -22,7 +22,7 @@ public final class MockEntityScheduler implements EntityScheduler {
     if (delay <= 0) {
       task.run();
     } else {
-      Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, task, delay);
+      Bukkit.getScheduler().runTaskLater(plugin, task, delay);
     }
     return true;
   }
@@ -30,7 +30,7 @@ public final class MockEntityScheduler implements EntityScheduler {
   @Override
   public ScheduledTask run(Plugin plugin, Consumer<ScheduledTask> task, Runnable retired) {
     requireEnabled(plugin);
-    var scheduled = new MockScheduledTask(plugin);
+    var scheduled = new MockScheduledTask(plugin, false);
     scheduled.state = ScheduledTask.ExecutionState.RUNNING;
     task.accept(scheduled);
     scheduled.state = ScheduledTask.ExecutionState.FINISHED;
@@ -41,10 +41,10 @@ public final class MockEntityScheduler implements EntityScheduler {
   public ScheduledTask runDelayed(
       Plugin plugin, Consumer<ScheduledTask> task, Runnable retired, long delay) {
     requireEnabled(plugin);
-    var scheduled = new MockScheduledTask(plugin);
-    scheduled.taskId =
+    var scheduled = new MockScheduledTask(plugin, false);
+    scheduled.bukkitTask =
         Bukkit.getScheduler()
-            .scheduleSyncDelayedTask(
+            .runTaskLater(
                 plugin,
                 () -> {
                   if (scheduled.cancelled) return;
@@ -64,10 +64,10 @@ public final class MockEntityScheduler implements EntityScheduler {
       long initialDelay,
       long period) {
     requireEnabled(plugin);
-    var scheduled = new MockScheduledTask(plugin);
-    scheduled.taskId =
+    var scheduled = new MockScheduledTask(plugin, true);
+    scheduled.bukkitTask =
         Bukkit.getScheduler()
-            .scheduleSyncRepeatingTask(
+            .runTaskTimer(
                 plugin,
                 () -> {
                   if (!scheduled.cancelled) {
@@ -89,12 +89,14 @@ public final class MockEntityScheduler implements EntityScheduler {
 
   private static final class MockScheduledTask implements ScheduledTask {
     private final Plugin plugin;
-    private int taskId = -1;
+    private final boolean repeating;
+    private org.bukkit.scheduler.BukkitTask bukkitTask;
     private boolean cancelled;
     private ExecutionState state = ExecutionState.IDLE;
 
-    private MockScheduledTask(Plugin plugin) {
+    private MockScheduledTask(Plugin plugin, boolean repeating) {
       this.plugin = plugin;
+      this.repeating = repeating;
     }
 
     @Override
@@ -104,14 +106,14 @@ public final class MockEntityScheduler implements EntityScheduler {
 
     @Override
     public boolean isRepeatingTask() {
-      return false;
+      return repeating;
     }
 
     @Override
     public CancelledState cancel() {
       if (cancelled) return CancelledState.CANCELLED_ALREADY;
       cancelled = true;
-      if (taskId >= 0) Bukkit.getScheduler().cancelTask(taskId);
+      if (bukkitTask != null) bukkitTask.cancel();
       state = ExecutionState.CANCELLED;
       return CancelledState.CANCELLED_BY_CALLER;
     }

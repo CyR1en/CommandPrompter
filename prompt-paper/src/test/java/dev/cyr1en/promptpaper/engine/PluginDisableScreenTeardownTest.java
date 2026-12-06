@@ -11,9 +11,11 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.approval.ApprovalCoordinator;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -101,7 +103,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
 
   @AfterEach
   void closeStatic() {
-    bukkit.close();
+    if (bukkit != null) bukkit.close();
   }
 
   /** What Paper's {@code disablePlugin} does around {@code onDisable}. */
@@ -170,5 +172,15 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
 
     assertNull(top(player), "confirmation GUI left open");
     assertFalse(screenManager.hasActiveScreen(player));
+  }
+
+  @Test
+  void disableShutsDownApprovalCoordinatorThroughGetter() {
+    var approvalCoordinator = mock(ApprovalCoordinator.class);
+    when(plugin.getApprovalCoordinator()).thenReturn(approvalCoordinator);
+
+    disablePlugin();
+
+    verify(approvalCoordinator).shutdown();
   }
 }

@@ -2,17 +2,37 @@ package dev.cyr1en.promptpaper.command;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
+import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-class PromptRootCommandTest extends MockBukkitTest {
+class PromptRootCommandTest {
+
+  private CommandPrompter plugin;
+  private PaperConfigLoader configLoader;
+
+  @BeforeEach
+  void setUp() {
+    plugin = mock(CommandPrompter.class);
+    configLoader = mock(PaperConfigLoader.class);
+    var i18n = mock(PaperI18n.class);
+    when(i18n.get(anyString())).thenReturn(Component.empty());
+    when(i18n.get(anyString(), nullable(Player.class))).thenReturn(Component.empty());
+    when(configLoader.getI18n()).thenReturn(i18n);
+    when(plugin.getConfigLoader()).thenReturn(configLoader);
+  }
 
   @Test
   void buildReturnsLiteralWithSubcommands() {

@@ -72,6 +72,8 @@ dependencies {
     compileOnly("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
     compileOnly("org.geysermc:geyser-spigot-compat:2.11.3")
     compileOnly("io.netty:netty-buffer:4.2.15.Final") // Supplied by Paper.
+    testImplementation("net.luckperms:api:5.4")
+    testImplementation("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
     testImplementation("org.geysermc:geyser-spigot-compat:2.11.3")
     testImplementation("io.netty:netty-handler:4.2.15.Final")
 

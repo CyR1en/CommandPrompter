@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -26,7 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Direct unit coverage for {@link PresetRegistry} and atomic snapshot lifecycle. */
-class PresetRegistryTest extends MockBukkitTest {
+class PresetRegistryTest {
 
   private static final String SAMPLE_JSON =
       """
@@ -1074,17 +1073,21 @@ class PresetRegistryTest extends MockBukkitTest {
     var registry = newRegistry(null);
     registry.reload();
 
-    var executor = Executors.newFixedThreadPool(4);
+    var executor = Executors.newFixedThreadPool(3);
     var stopSignal = new AtomicBoolean(false);
-    var latch = new CountDownLatch(1);
+    var startLatch = new CountDownLatch(1);
+    var observedGen1 = new CountDownLatch(3);
+    var observedGen2 = new CountDownLatch(3);
     List<Future<?>> readerFutures = new ArrayList<>();
 
     for (int i = 0; i < 3; i++) {
       readerFutures.add(
           executor.submit(
               () -> {
+                boolean sawGen1 = false;
+                boolean sawGen2 = false;
                 try {
-                  latch.await();
+                  startLatch.await();
                   while (!stopSignal.get()) {
                     var snap = registry.getSnapshot();
                     long gen = snap.generation();
@@ -1093,26 +1096,37 @@ class PresetRegistryTest extends MockBukkitTest {
                       assertTrue(snap.getPostCommand("c_gen1").isPresent());
                       assertFalse(snap.getPrompt("p_gen2").isPresent());
                       assertFalse(snap.getPostCommand("c_gen2").isPresent());
+                      if (!sawGen1) {
+                        sawGen1 = true;
+                        observedGen1.countDown();
+                      }
                     } else if (gen == 2L) {
                       assertTrue(snap.getPrompt("p_gen2").isPresent());
                       assertTrue(snap.getPostCommand("c_gen2").isPresent());
                       assertFalse(snap.getPrompt("p_gen1").isPresent());
                       assertFalse(snap.getPostCommand("c_gen1").isPresent());
+                      if (!sawGen2) {
+                        sawGen2 = true;
+                        observedGen2.countDown();
+                      }
                     }
                   }
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
                 }
               }));
     }
 
-    latch.countDown();
-    Thread.sleep(20);
-    Files.writeString(promptsFile.toPath(), jsonGen2, StandardCharsets.UTF_8);
-    registry.reload();
-    Thread.sleep(20);
-
-    stopSignal.set(true);
-    executor.shutdown();
+    try {
+      startLatch.countDown();
+      assertTrue(observedGen1.await(5, TimeUnit.SECONDS), "readers must observe generation 1");
+      Files.writeString(promptsFile.toPath(), jsonGen2, StandardCharsets.UTF_8);
+      registry.reload();
+      assertTrue(observedGen2.await(5, TimeUnit.SECONDS), "readers must observe generation 2");
+    } finally {
+      stopSignal.set(true);
+      executor.shutdown();
+    }
     assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
 
     for (var f : readerFutures) {

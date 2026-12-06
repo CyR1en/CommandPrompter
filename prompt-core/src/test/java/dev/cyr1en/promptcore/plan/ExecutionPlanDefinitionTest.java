@@ -142,4 +142,19 @@ class ExecutionPlanDefinitionTest {
     assertEquals(32, plan.postActionCount());
     assertEquals(64, plan.totalPostActionNodes());
   }
+
+  @Test
+  void testLifecycleStagesAndActionTriggers() {
+    assertFalse(PlanLifecycleStage.INPUT_COLLECTION.isTerminal());
+    assertFalse(PlanLifecycleStage.PRE_DISPATCH_GATES.isTerminal());
+    assertFalse(PlanLifecycleStage.PRIMARY_DISPATCH.isTerminal());
+    assertFalse(PlanLifecycleStage.POST_ACTIONS.isTerminal());
+    assertTrue(PlanLifecycleStage.CANCEL_ABORT.isTerminal());
+    assertTrue(PlanLifecycleStage.TERMINATED.isTerminal());
+
+    assertTrue(ActionTrigger.ON_SUCCESS.isOnSuccess());
+    assertFalse(ActionTrigger.ON_SUCCESS.isOnCancel());
+    assertTrue(ActionTrigger.ON_CANCEL.isOnCancel());
+    assertFalse(ActionTrigger.ON_CANCEL.isOnSuccess());
+  }
 }

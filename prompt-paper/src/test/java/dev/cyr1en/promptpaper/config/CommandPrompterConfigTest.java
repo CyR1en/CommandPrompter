@@ -5,12 +5,21 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.YamlDocument;
-import dev.cyr1en.promptpaper.MockBukkitTest;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
-class CommandPrompterConfigTest extends MockBukkitTest {
+class CommandPrompterConfigTest {
+
+  private static ConfigBuilder config() {
+    return new ConfigBuilder();
+  }
 
   @Test
   void getPermissionAttachmentReturnsConfiguredKeys() {
@@ -20,179 +29,35 @@ class CommandPrompterConfigTest extends MockBukkitTest {
         .when(rawConfig)
         .getList("Permission-Attachment.Permissions.GAMEMODE");
 
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
+    var cfg = config().rawConfig(rawConfig).build();
 
-    var perms = cfg.getPermissionAttachment("GAMEMODE");
     assertArrayEquals(
-        new String[] {"bukkit.command.gamemode", "essentials.gamemode.survival"}, perms);
+        new String[] {"bukkit.command.gamemode", "essentials.gamemode.survival"},
+        cfg.getPermissionAttachment("GAMEMODE"));
   }
 
   @Test
-  void getPermissionKeysReturnsAvailableKeys() {
-    var rawConfig = mock(YamlDocument.class);
-    when(rawConfig.getKeys("Permission-Attachment.Permissions"))
+  void getPermissionKeysHandlesPresentEmptyAndNullSections() {
+    var populated = mock(YamlDocument.class);
+    when(populated.getKeys("Permission-Attachment.Permissions"))
         .thenReturn(Set.of("GAMEMODE", "FLY"));
+    var keys = Arrays.asList(config().rawConfig(populated).build().getPermissionKeys());
+    assertEquals(2, keys.size());
+    assertTrue(keys.containsAll(List.of("GAMEMODE", "FLY")));
+    assertFalse(keys.contains("NONE"));
 
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
+    var empty = mock(YamlDocument.class);
+    when(empty.getKeys("Permission-Attachment.Permissions")).thenReturn(Set.of());
+    assertArrayEquals(new String[0], config().rawConfig(empty).build().getPermissionKeys());
 
-    var keys = cfg.getPermissionKeys();
-    assertEquals(2, keys.length);
-    assertTrue(java.util.Arrays.asList(keys).contains("GAMEMODE"));
-    assertTrue(java.util.Arrays.asList(keys).contains("FLY"));
-    assertFalse(java.util.Arrays.asList(keys).contains("NONE"));
-  }
-
-  @Test
-  void getPermissionKeysReturnsEmptyArrayWhenSectionMissing() {
-    var rawConfig = mock(YamlDocument.class);
-    when(rawConfig.getKeys("Permission-Attachment.Permissions")).thenReturn(Set.of());
-
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
-
-    var keys = cfg.getPermissionKeys();
-    assertArrayEquals(new String[0], keys);
-  }
-
-  @Test
-  void getPermissionKeysReturnsEmptyArrayWhenSectionNull() {
-    var rawConfig = mock(YamlDocument.class);
-    when(rawConfig.getKeys("Permission-Attachment.Permissions")).thenReturn(null);
-
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
-
-    var keys = cfg.getPermissionKeys();
-    assertArrayEquals(new String[0], keys);
+    var missing = mock(YamlDocument.class);
+    when(missing.getKeys("Permission-Attachment.Permissions")).thenReturn(null);
+    assertArrayEquals(new String[0], config().rawConfig(missing).build().getPermissionKeys());
   }
 
   @Test
   void defaultSyntaxBuildsExpectedParserConfigAndTemplateSyntax() {
-    var rawConfig = mock(YamlDocument.class);
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
+    var cfg = config().build();
 
     assertEquals("<", cfg.parserConfig().opening());
     assertEquals(">", cfg.parserConfig().closing());
@@ -206,33 +71,7 @@ class CommandPrompterConfigTest extends MockBukkitTest {
 
   @Test
   void legacyArgumentRegexDerivesPromptDelimitersWhenSyntaxPromptIsDefault() {
-    var rawConfig = mock(YamlDocument.class);
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "[.*?]",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
+    var cfg = config().argumentRegex("[.*?]").build();
 
     assertEquals("[", cfg.parserConfig().opening());
     assertEquals("]", cfg.parserConfig().closing());
@@ -242,33 +81,7 @@ class CommandPrompterConfigTest extends MockBukkitTest {
 
   @Test
   void explicitSyntaxPromptWinsAndReportsDisagreementWhenArgumentRegexDiffers() {
-    var rawConfig = mock(YamlDocument.class);
-    var cfg =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "[.*?]",
-            "(",
-            ")",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
+    var cfg = config().argumentRegex("[.*?]").promptDelimiters("(", ")").build();
 
     assertEquals("(", cfg.parserConfig().opening());
     assertEquals(")", cfg.parserConfig().closing());
@@ -276,367 +89,103 @@ class CommandPrompterConfigTest extends MockBukkitTest {
     assertTrue(cfg.hasArgumentRegexDisagreement());
   }
 
-  @Test
-  void crossSyntaxValidationRejectsOverlapAndInvalidTokens() {
-    var rawConfig = mock(YamlDocument.class);
-
-    // Prompt Open overlaps with Template Open
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "{",
-                "}",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
-
-    // Prefix overlap: Prompt Open "{" and Template Open "{{"
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "{{",
-                "}}",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
-
-    // Whitespace in delimiter
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "< ",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
-
-    // Quote in delimiter
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "\"",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
-
-    // Control char in delimiter
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "\u0000",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
-
-    // Empty delimiter
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                256,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
+  static Stream<Arguments> invalidSyntaxCases() {
+    return Stream.of(
+        Arguments.of("{", "}", "{", "}"),
+        Arguments.of("{{", "}}", "{", "}"),
+        Arguments.of("< ", ">", "{", "}"),
+        Arguments.of("\"", ">", "{", "}"),
+        Arguments.of("\u0000", ">", "{", "}"),
+        Arguments.of("", ">", "{", "}"));
   }
 
-  @Test
-  void maxAnswerLengthBoundsValidation() {
-    var rawConfig = mock(YamlDocument.class);
-
-    // Valid bounds: 1, 256, 1024
-    var cfg1 =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            1,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
-    assertEquals(1, cfg1.maxAnswerLength());
-
-    var cfg256 =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            256,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
-    assertEquals(256, cfg256.maxAnswerLength());
-
-    var cfg1024 =
-        new CommandPrompterConfig(
-            rawConfig,
-            "[Prompter] ",
-            300,
-            "cancel",
-            1024,
-            false,
-            false,
-            true,
-            true,
-            true,
-            "<.*?>",
-            "<",
-            ">",
-            "{",
-            "}",
-            ":",
-            "\\",
-            true,
-            List.of(),
-            List.of(),
-            true,
-            1,
-            "en_US",
-            false);
-    assertEquals(1024, cfg1024.maxAnswerLength());
-
-    // Invalid: 0 and negative
+  @ParameterizedTest
+  @MethodSource("invalidSyntaxCases")
+  void crossSyntaxValidationRejectsOverlapAndInvalidTokens(
+      String promptOpen, String promptClose, String templateOpen, String templateClose) {
     assertThrows(
         IllegalArgumentException.class,
         () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                0,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "<",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
+            config()
+                .promptDelimiters(promptOpen, promptClose)
+                .templateDelimiters(templateOpen, templateClose)
+                .build());
+  }
 
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                -5,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "<",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
+  @ParameterizedTest
+  @ValueSource(ints = {1, 256, 1024})
+  void maxAnswerLengthAcceptsValidBounds(int valid) {
+    assertEquals(valid, config().maxAnswerLength(valid).build().maxAnswerLength());
+  }
 
-    // Invalid: > 1024
-    assertThrows(
-        IllegalArgumentException.class,
-        () ->
-            new CommandPrompterConfig(
-                rawConfig,
-                "[Prompter] ",
-                300,
-                "cancel",
-                1025,
-                false,
-                false,
-                true,
-                true,
-                true,
-                "<.*?>",
-                "<",
-                ">",
-                "{",
-                "}",
-                ":",
-                "\\",
-                true,
-                List.of(),
-                List.of(),
-                true,
-                1,
-                "en_US",
-                false));
+  @ParameterizedTest
+  @ValueSource(ints = {0, -5, 1025})
+  void maxAnswerLengthRejectsOutOfBoundsValues(int invalid) {
+    assertThrows(IllegalArgumentException.class, () -> config().maxAnswerLength(invalid).build());
+  }
+
+  private static final class ConfigBuilder {
+    private YamlDocument rawConfig = mock(YamlDocument.class);
+    private int maxAnswerLength = 256;
+    private String argumentRegex = "<.*?>";
+    private String promptOpen = "<";
+    private String promptClose = ">";
+    private String templateOpen = "{";
+    private String templateClose = "}";
+
+    ConfigBuilder rawConfig(YamlDocument rawConfig) {
+      this.rawConfig = rawConfig;
+      return this;
+    }
+
+    ConfigBuilder maxAnswerLength(int maxAnswerLength) {
+      this.maxAnswerLength = maxAnswerLength;
+      return this;
+    }
+
+    ConfigBuilder argumentRegex(String argumentRegex) {
+      this.argumentRegex = argumentRegex;
+      return this;
+    }
+
+    ConfigBuilder promptDelimiters(String open, String close) {
+      this.promptOpen = open;
+      this.promptClose = close;
+      return this;
+    }
+
+    ConfigBuilder templateDelimiters(String open, String close) {
+      this.templateOpen = open;
+      this.templateClose = close;
+      return this;
+    }
+
+    CommandPrompterConfig build() {
+      return new CommandPrompterConfig(
+          rawConfig,
+          "[Prompter] ",
+          300,
+          "cancel",
+          maxAnswerLength,
+          false,
+          false,
+          true,
+          true,
+          true,
+          argumentRegex,
+          promptOpen,
+          promptClose,
+          templateOpen,
+          templateClose,
+          ":",
+          "\\",
+          true,
+          List.of(),
+          List.of(),
+          true,
+          1,
+          "en_US",
+          false);
+    }
   }
 }

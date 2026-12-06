@@ -30,6 +30,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1065,7 +1067,7 @@ class PostActionRunnerTest extends MockBukkitTest {
       dispatcher.setAsyncCallback(true);
 
       var resultRef = new AtomicReference<PostActionResult>();
-      var completedSignal = new AtomicBoolean(false);
+      var completedLatch = new CountDownLatch(1);
 
       PostActionRunner.execute(
           player,
@@ -1077,14 +1079,10 @@ class PostActionRunnerTest extends MockBukkitTest {
           PapiReferenceResolver.empty(),
           res -> {
             resultRef.set(res);
-            completedSignal.set(true);
+            completedLatch.countDown();
           });
 
-      // Wait up to 2 seconds for async completion
-      long start = System.currentTimeMillis();
-      while (!completedSignal.get() && (System.currentTimeMillis() - start) < 2000) {
-        Thread.sleep(20);
-      }
+      assertTrue(completedLatch.await(2, TimeUnit.SECONDS), "async completion timed out");
 
       assertNotNull(resultRef.get());
       assertTrue(resultRef.get().isSuccess());

@@ -1245,4 +1245,26 @@ class ScreenManagerTest extends MockBukkitTest {
                         && !msg.contains("\n")
                         && !msg.contains("\u001F")));
   }
+
+  @Test
+  void multiPromptSessionCyclesThroughAllPromptsAndSupportsMidSessionCancel() {
+    var player = createPlayer("MultiFlow");
+    screenManager.startSession(player, "cmd <First> <Second> <Third>");
+    assertTrue(screenManager.hasChatScreen(player));
+
+    screenManager.handleChatInput(player, "one");
+    assertTrue(screenManager.hasChatScreen(player));
+    screenManager.handleChatInput(player, "two");
+    assertTrue(screenManager.hasChatScreen(player));
+    screenManager.handleChatInput(player, "three");
+    assertFalse(screenManager.hasActiveScreen(player));
+    assertFalse(engine.hasActiveSession(player));
+
+    screenManager.startSession(player, "cmd <First> <Second> <Third>");
+    screenManager.handleChatInput(player, "first");
+    assertTrue(screenManager.hasActiveScreen(player));
+    screenManager.handleChatInput(player, "cancel");
+    assertFalse(screenManager.hasActiveScreen(player));
+    assertFalse(engine.hasActiveSession(player));
+  }
 }

@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
+import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,13 +25,25 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.bukkit.plugin.Plugin;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class PaperConfigLoaderTest extends MockBukkitTest {
+class PaperConfigLoaderTest {
 
+  private CommandPrompter plugin;
   @TempDir Path tempDir;
+
+  @BeforeEach
+  void setUpPlugin() {
+    plugin = mock(CommandPrompter.class);
+    when(plugin.getName()).thenReturn("CommandPrompterPaper");
+    when(plugin.getLogger()).thenReturn(Logger.getLogger("CommandPrompterPaper"));
+    when(plugin.getComponentLogger()).thenReturn(ComponentLogger.logger("CommandPrompterPaper"));
+    when(plugin.getPluginLogger()).thenReturn(new PluginLogger(plugin));
+  }
 
   /** Routes the plugin logger to a list of the warning messages it receives. */
   private List<String> captureWarnings() {
@@ -524,5 +538,34 @@ class PaperConfigLoaderTest extends MockBukkitTest {
             "prompt-config.yml: 'PlayerUI.Search.CancelItem.ItemModel' has invalid item_model"
                 + " 'Bad:SearchCancel'; ignoring."),
         warnings);
+  }
+
+  @Test
+  void dottedPermissionGroupAndValidatorKeysCanBeRead() throws Exception {
+    Files.writeString(
+        tempDir.resolve("config.yml"),
+        """
+        Permission-Attachment:
+          Permissions:
+            build.tools: [example.build]
+        """);
+    var cfg = new RecordConfigLoader(tempDir.toFile()).getConfig(CommandPrompterConfig.class);
+    assertTrue(List.of(cfg.getPermissionKeys()).contains("build.tools"));
+    org.junit.jupiter.api.Assertions.assertArrayEquals(
+        new String[] {"example.build"}, cfg.getPermissionAttachment("build.tools"));
+
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        """
+        Input-Validation:
+          project.words:
+            Alias: words
+            Regex: '[A-Za-z]+'
+        """);
+    var promptCfg = new RecordConfigLoader(tempDir.toFile()).getConfig(PromptConfig.class);
+    assertTrue(promptCfg.hasValidator("words"));
+    assertEquals(
+        "[A-Za-z]+",
+        promptCfg.getInputValidationValue("Input-Validation", "Alias", "words", "Regex"));
   }
 }

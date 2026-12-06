@@ -2,10 +2,12 @@ package dev.cyr1en.promptcore.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
+import dev.cyr1en.promptcore.config.annotations.field.Match;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
@@ -250,5 +252,67 @@ class RecordConfigLoaderTest {
     assertEquals(3600, config.promptTimeout());
     assertEquals(11, config.confirmSlot());
     assertEquals(List.of(), warnings);
+  }
+
+  @Test
+  void getConfigThrowsOnNonAnnotatedClass() {
+    var loader = new RecordConfigLoader(tempDir.toFile());
+    assertThrows(IllegalArgumentException.class, () -> loader.getConfig(String.class));
+  }
+
+  @Configuration
+  @ConfigPath("typed.yml")
+  record TypedConfig(
+      YamlDocument rawConfig,
+      @ConfigNode @NodeName("Flag") @NodeDefault("true") boolean flag,
+      @ConfigNode @NodeName("Scale") @NodeDefault("1.5") float scale,
+      @ConfigNode @NodeName("Ratio") @NodeDefault("2.25") double ratio,
+      @ConfigNode @NodeName("Patterned") @NodeDefault("abc") @Match(regex = "^[a-z]+$")
+          String patterned,
+      @ConfigNode @NodeName("Items") @NodeDefault("one, two") List<String> items) {}
+
+  @Configuration
+  @ConfigPath("bad-regex.yml")
+  record BadRegexConfig(
+      YamlDocument rawConfig,
+      @ConfigNode @NodeName("Broken") @NodeDefault("x") @Match(regex = "[unclosed")
+          String broken) {}
+
+  @Test
+  void typedHandlersAndMatchAnnotationLoadAndValidateValues() throws Exception {
+    var loader = new RecordConfigLoader(tempDir.toFile());
+    var defaults = loader.getConfig(TypedConfig.class);
+    assertTrue(defaults.flag());
+    assertEquals(1.5f, defaults.scale());
+    assertEquals(2.25, defaults.ratio());
+    assertEquals("abc", defaults.patterned());
+    assertEquals(List.of("one", "two"), defaults.items());
+
+    Path file = tempDir.resolve("typed.yml");
+
+    // @Match violation throws IllegalArgumentException
+    Files.writeString(file, "Patterned: 12345\n", StandardCharsets.UTF_8);
+    assertThrows(IllegalArgumentException.class, () -> loader.getConfig(TypedConfig.class));
+
+    // Invalid @Match regex throws ConfigurationException
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(BadRegexConfig.class));
+
+    // Float overflow (> Float.MAX_VALUE) throws ConfigurationException
+    Files.writeString(file, "Scale: 1.0e308\nPatterned: ok\n", StandardCharsets.UTF_8);
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+
+    // Invalid boolean value throws ConfigurationException
+    Files.writeString(file, "Flag: not_a_bool\nPatterned: ok\n", StandardCharsets.UTF_8);
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+
+    // Invalid double value throws ConfigurationException
+    Files.writeString(file, "Ratio: not_a_number\nPatterned: ok\n", StandardCharsets.UTF_8);
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+
+    // ListHandler rejects null elements and nested structures
+    Files.writeString(file, "Items:\n  - valid\n  - null\nPatterned: ok\n", StandardCharsets.UTF_8);
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    Files.writeString(file, "Items:\n  - [nested]\nPatterned: ok\n", StandardCharsets.UTF_8);
+    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
   }
 }

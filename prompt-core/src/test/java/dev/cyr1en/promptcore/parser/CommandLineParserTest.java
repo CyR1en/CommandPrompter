@@ -1467,4 +1467,38 @@ class CommandLineParserTest {
     assertEquals(display, compound.subTags().getFirst().displayText());
     assertEquals(30, compound.timeout());
   }
+
+  @Test
+  void tabKindIsCapturedInFilterSlotWithOptionalMaxAndCaseInsensitively() {
+    var plain = parser.parse("/cmd <d:tab:Player?>").promptTags().getFirst();
+    assertEquals("d", plain.key());
+    assertEquals("tab", plain.filter());
+    assertEquals("Player?", plain.displayText());
+    assertFalse(plain.isCompound());
+
+    var withMax = parser.parse("/cmd <d:tab[5]:Player?>").promptTags().getFirst();
+    assertEquals("tab[5]", withMax.filter());
+
+    var upper = parser.parse("/cmd <d:TAB:Foo>").promptTags().getFirst();
+    var mixed = parser.parse("/cmd <d:Tab[10]:Foo>").promptTags().getFirst();
+    assertEquals("TAB", upper.filter());
+    assertEquals("Tab[10]", mixed.filter());
+    assertTrue(CommandLineParser.isTabFilter(upper.filter()));
+    assertTrue(CommandLineParser.isTabFilter(mixed.filter()));
+  }
+
+  @Test
+  void tabInCompoundIsHardParserError() {
+    var ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> parser.parse("/cmd <d:choice[a,b]:Sub && d:tab:Value>"));
+    assertTrue(
+        ex.getMessage().contains("d:tab"),
+        "Error message must identify the offending feature: " + ex.getMessage());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> parser.parse("/cmd <d:choice[a,b]:Sub && d:tab[3]:Value>"));
+  }
 }

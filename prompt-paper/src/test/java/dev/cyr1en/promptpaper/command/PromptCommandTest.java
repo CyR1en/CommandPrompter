@@ -6,7 +6,6 @@ import static org.mockito.Mockito.when;
 
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
@@ -14,7 +13,9 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.junit.jupiter.api.Test;
 
-class PromptCommandTest extends MockBukkitTest {
+class PromptCommandTest {
+
+  private final CommandPrompter plugin = mock(CommandPrompter.class);
 
   @Test
   void allowedPassesWithNoPermissionAndNoFilter() {

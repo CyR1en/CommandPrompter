@@ -2,14 +2,13 @@ package dev.cyr1en.promptpaper.config;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.lang.reflect.Constructor;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-class ConfigValidationTest extends MockBukkitTest {
+class ConfigValidationTest {
 
   @Test
   void playerUiSizeMustBeAValidChestSize() {

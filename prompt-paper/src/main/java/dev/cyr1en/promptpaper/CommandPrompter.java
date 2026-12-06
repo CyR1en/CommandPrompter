@@ -258,7 +258,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void cleanupEnableFailure() {
     activeLifecycle = false;
-    if (geyserStandaloneSupport != null) geyserStandaloneSupport.close();
+    var standaloneSupport = getGeyserStandaloneSupport();
+    if (standaloneSupport != null) standaloneSupport.close();
     if (customScreenRegistry != null) {
       customScreenRegistry.freeze();
     }
@@ -384,8 +385,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
     var eng = getEngine();
     if (eng != null) eng.cancelAll(CancellationMode.DISCARD_ONLY);
-    if (approvalCoordinator != null) {
-      approvalCoordinator.shutdown();
+    var appCoord = getApprovalCoordinator();
+    if (appCoord != null) {
+      appCoord.shutdown();
     }
     var execCoord = getExecutionCoordinator();
     if (execCoord != null) execCoord.cancelAll();
@@ -405,7 +407,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     } catch (Throwable t) {
       if (logger != null) logger.debug("Unable to close GUIs on disable: " + t.getMessage());
     }
-    if (geyserStandaloneSupport != null) geyserStandaloneSupport.close();
+    var standaloneSupport = getGeyserStandaloneSupport();
+    if (standaloneSupport != null) standaloneSupport.close();
 
     if (logger != null) {
       logger.info("CommandPrompterPaper disabled.");

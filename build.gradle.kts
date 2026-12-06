@@ -1,5 +1,8 @@
 import com.diffplug.gradle.spotless.SpotlessExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
 
 plugins {
     id("com.diffplug.spotless") version "7.0.2" apply false
@@ -19,16 +22,40 @@ subprojects {
     apply(plugin = "maven-publish")
 
     plugins.withId("java") {
+        apply(plugin = "jacoco")
+        configurations.configureEach {
+            resolutionStrategy {
+                force(
+                    "net.bytebuddy:byte-buddy:1.18.8",
+                    "net.bytebuddy:byte-buddy-agent:1.18.8",
+                )
+            }
+        }
         configure<JavaPluginExtension> {
             toolchain.languageVersion.set(JavaLanguageVersion.of(25))
         }
+        configure<JacocoPluginExtension> {
+            toolVersion = "0.8.14"
+        }
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
+            extensions.configure<JacocoTaskExtension> {
+                includes = listOf("dev.cyr1en.*")
+            }
             testLogging {
                 exceptionFormat = TestExceptionFormat.FULL
                 showExceptions = true
                 showCauses = true
                 showStackTraces = true
+            }
+        }
+        tasks.withType<JacocoReport>().configureEach {
+            classDirectories.setFrom(
+                project.extensions.getByType<SourceSetContainer>().named("main").map { it.output.classesDirs }
+            )
+            reports {
+                xml.required.set(true)
+                html.required.set(true)
             }
         }
 

@@ -143,7 +143,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   void clearPlayerUiTestState() {
     if (openCanceller != null) org.bukkit.event.HandlerList.unregisterAll(openCanceller);
     Gui.clearRegistry();
-    bukkit.close();
+    if (bukkit != null) bukkit.close();
   }
 
   @Test

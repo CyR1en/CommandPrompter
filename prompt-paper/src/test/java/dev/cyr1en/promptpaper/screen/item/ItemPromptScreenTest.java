@@ -57,7 +57,11 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
   private InventoryClickEvent createTopClickEvent(
       ItemPromptScreen screen, int slot, ClickType clickType) {
-    InventoryView view = player.getOpenInventory();
+    return createTopClickEvent(player.getOpenInventory(), slot, clickType);
+  }
+
+  private InventoryClickEvent createTopClickEvent(
+      InventoryView view, int slot, ClickType clickType) {
     return new InventoryClickEvent(
         view, InventoryType.SlotType.CONTAINER, slot, clickType, InventoryAction.PICKUP_ALL);
   }
@@ -875,14 +879,15 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var screen = new ItemPromptScreen(plugin, player, prompt);
     attachCallback(screen);
     screen.open();
+    InventoryView screenView = player.getOpenInventory();
 
     // 1st click delivers answer
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
+    screen.onInventoryClick(createTopClickEvent(screenView, 27, ClickType.LEFT));
     assertEquals(1, resultCount.get());
 
-    // Trailing events do not deliver additional results
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
-    screen.onInventoryClose(new InventoryCloseEvent(player.getOpenInventory()));
+    // Trailing events arriving with the screen's closed view do not deliver additional results
+    screen.onInventoryClick(createTopClickEvent(screenView, 27, ClickType.LEFT));
+    screen.onInventoryClose(new InventoryCloseEvent(screenView));
     screen.onPlayerQuit(
         new PlayerQuitEvent(player, net.kyori.adventure.text.Component.text("quit")));
 
@@ -1385,13 +1390,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var screen = new ItemPromptScreen(plugin, player, prompt);
     screen.open();
     assertTrue(screen.isOpen());
+    InventoryView screenView = player.getOpenInventory();
 
     // Close screen
     screen.close();
     assertFalse(screen.isOpen());
 
     // A click event arriving with the screen's inventory view must still be cancelled and denied
-    var event = createTopClickEvent(screen, 27, ClickType.LEFT);
+    var event = createTopClickEvent(screenView, 27, ClickType.LEFT);
     screen.onInventoryClick(event);
 
     assertTrue(event.isCancelled());
