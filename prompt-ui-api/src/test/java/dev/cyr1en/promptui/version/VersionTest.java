@@ -50,7 +50,17 @@ class VersionTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", "   ", "garbage", "1.21.0", ">=1.21.0 garbage", "!=1.21.0"})
+  @ValueSource(
+      strings = {
+        "",
+        "   ",
+        "garbage",
+        "1.21.0",
+        ">=1.21.0 garbage",
+        ">=99.0.0 garbage",
+        ">=99.0.0 <1.2.3.4",
+        "!=1.21.0"
+      })
   void versionMatcherRejectsUnparseableExpressions(String expr) {
     var version = Version.of("26.1.2");
     assertThrows(IllegalArgumentException.class, () -> new VersionMatcher(expr).matches(version));

@@ -38,6 +38,7 @@ public final class VersionMatcher {
     Matcher matcher = CONDITION_PATTERN.matcher(expression);
     int cursor = 0;
     int conditions = 0;
+    boolean matched = true;
     while (matcher.find()) {
       if (!expression.substring(cursor, matcher.start()).isBlank()) {
         throw new IllegalArgumentException("Invalid version range expression: " + expression);
@@ -46,14 +47,14 @@ public final class VersionMatcher {
       cursor = matcher.end();
       String operator = matcher.group(1);
       Version target = Version.of(matcher.group(2));
-      if (!evaluate(operator, version, target)) {
-        return false;
+      if (matched && !evaluate(operator, version, target)) {
+        matched = false;
       }
     }
     if (conditions == 0 || !expression.substring(cursor).isBlank()) {
       throw new IllegalArgumentException("Invalid version range expression: " + expression);
     }
-    return true;
+    return matched;
   }
 
   /** Evaluates a single operator condition against two versions. */

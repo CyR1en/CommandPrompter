@@ -1,7 +1,6 @@
 package dev.cyr1en.promptpaper.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -45,7 +44,7 @@ class PapiTextUtilTest {
 
     when(papi.setPlaceholder(player, "Hello %name%")).thenReturn("Hello Alex");
     assertEquals("Hello Alex", PapiTextUtil.expandForPlayer(plugin, player, "Hello %name%"));
-    verify(logger, never()).warn(anyString(), any());
+    verifyNoInteractions(logger);
 
     var huge = "A".repeat(PapiTextUtil.MAX_DISPLAY_LENGTH + 50);
     when(papi.setPlaceholder(player, "%huge%")).thenReturn(huge);
