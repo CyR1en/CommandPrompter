@@ -343,9 +343,9 @@ public class HeadCache implements Listener {
   /**
    * Returns the index of the closing {@code %} when {@code format} starts a PlaceholderAPI token
    * ({@code %<identifier>_<params>%}) at {@code open}, or {@code -1} otherwise. Requiring an
-   * identifier + underscore + non-empty params (and rejecting the single-letter {@code s_} prefix
-   * used as {@code %s} + {@code _}) keeps format directives like {@code %s-%player_health%}, {@code
-   * %s-%%}, and {@code %s_%player_health%} from being mistaken for a single placeholder token.
+   * identifier + underscore + non-empty params keeps format directives like {@code
+   * %s-%player_health%}, {@code %s-%%}, and {@code %s_%player_health%} from being mistaken for a
+   * single placeholder token while preserving complete tokens such as {@code %s_rank%}.
    */
   private static int papiTokenEnd(String format, int open) {
     int n = format.length();
@@ -355,7 +355,6 @@ public class HeadCache implements Listener {
     if (i >= n || format.charAt(i) != '_') return -1;
     int idLen = i - (open + 1);
     if (idLen == 0 || format.charAt(i - 1) == '-') return -1;
-    if (idLen == 1 && format.charAt(open + 1) == 's') return -1;
     int paramsStart = i + 1;
     int end = paramsStart;
     while (end < n && isPapiParamChar(format.charAt(end))) end++;

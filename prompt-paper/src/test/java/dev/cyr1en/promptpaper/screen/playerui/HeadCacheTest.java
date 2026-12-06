@@ -83,6 +83,7 @@ class HeadCacheTest extends MockBukkitTest {
         HeadCache.formatName("%vault_prefix%%s%vault_suffix%", "Bob"));
     assertEquals(
         "%statistic_time_played% Bob", HeadCache.formatName("%statistic_time_played% %s", "Bob"));
+    assertEquals("%s_rank% Bob", HeadCache.formatName("%s_rank% %s", "Bob"));
     assertEquals("Bob-%player_health%", HeadCache.formatName("%s-%player_health%", "Bob"));
     assertEquals("Bob-%", HeadCache.formatName("%s-%%", "Bob"));
     assertEquals("Bob_%player_health%", HeadCache.formatName("%s_%player_health%", "Bob"));
