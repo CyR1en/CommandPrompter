@@ -4,7 +4,6 @@ import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
 import dev.cyr1en.promptcore.logic.transform.RenderResult;
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
-import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.CommandPrompter;
@@ -16,7 +15,6 @@ import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateHandler;
 import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateResult;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
-import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateError;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateException;
@@ -798,26 +796,21 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   private ActionTemplateResult renderApprovalMessage(
       ApprovalGateDefinition gate, Player initiator, List<String> answers) {
     var message = gate.message();
+    var bindings = ExecutionCoordinator.createTemplateBindings(initiator, answers);
     if (message.source().indexOf('%') >= 0) {
       try {
-        var template =
-            ActionTemplateCompiler.compile(
-                message.source(), TemplateSyntax.DEFAULT, ActionTrustLevel.TRUSTED_PRESET);
+        var template = ActionTemplateCompiler.compile(message, ActionTrustLevel.TRUSTED_PRESET);
         if (!template.papiTokens().isEmpty()) {
-          var bindings =
-              ActionTemplateBindings.of(
-                  answers,
-                  initiator != null ? initiator.getName() : "",
-                  ExecutionCoordinator.defaultPapiResolver(plugin, initiator));
-          return template.render(bindings, MathMode.STRICT);
+          return template.render(
+              bindings,
+              ExecutionCoordinator.defaultPapiResolver(plugin, initiator),
+              MathMode.STRICT);
         }
       } catch (ActionTemplateException e) {
         return ActionTemplateResult.failure(e.error());
       }
     }
-    var rendered =
-        message.render(
-            ExecutionCoordinator.createTemplateBindings(initiator, answers), MathMode.STRICT);
+    var rendered = message.render(bindings, MathMode.STRICT);
     return rendered.isFailure()
         ? ActionTemplateResult.failure(ActionTemplateError.fromCore(rendered.error()))
         : ActionTemplateResult.success(rendered.renderedText(), rendered.notices());

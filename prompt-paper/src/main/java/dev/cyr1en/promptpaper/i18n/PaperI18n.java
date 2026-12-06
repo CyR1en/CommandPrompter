@@ -57,7 +57,8 @@ public class PaperI18n extends AbstractI18n<Component, Player> {
   }
 
   /**
-   * Parses the fully substituted string with MiniMessage and returns a {@link Component}.
+   * Parses the fully substituted string with MiniMessage (plus legacy {@code §} codes from
+   * PlaceholderAPI) and returns a {@link Component}. Literal {@code &} characters are preserved.
    *
    * @param text the substituted message string (MiniMessage-formatted)
    * @param context unused for this implementation
@@ -65,6 +66,6 @@ public class PaperI18n extends AbstractI18n<Component, Player> {
    */
   @Override
   protected Component postFormat(String text, Player context) {
-    return ComponentUtil.mini(text);
+    return ComponentUtil.miniSection(text);
   }
 }

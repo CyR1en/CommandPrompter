@@ -319,11 +319,10 @@ public class HeadCache implements Listener {
         result.append(current);
         continue;
       }
-      int end = i + 1;
-      while (end < format.length() && isPapiTokenChar(format.charAt(end))) end++;
-      if (end - i > 2 && end < format.length() && format.charAt(end) == '%') {
-        result.append(format, i, end + 1);
-        i = end;
+      int tokenEnd = papiTokenEnd(format, i);
+      if (tokenEnd > 0) {
+        result.append(format, i, tokenEnd + 1);
+        i = tokenEnd;
       } else {
         switch (format.charAt(i + 1)) {
           case 's' -> {
@@ -341,14 +340,35 @@ public class HeadCache implements Listener {
     return result.toString();
   }
 
-  private static boolean isPapiTokenChar(char c) {
-    return (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9')
-        || c == '_'
-        || c == '.'
-        || c == ':'
-        || c == '-';
+  /**
+   * Returns the index of the closing {@code %} when {@code format} starts a PlaceholderAPI token
+   * ({@code %<identifier>_<params>%}) at {@code open}, or {@code -1} otherwise. Requiring an
+   * identifier + underscore + non-empty params (and rejecting the single-letter {@code s_} prefix
+   * used as {@code %s} + {@code _}) keeps format directives like {@code %s-%player_health%}, {@code
+   * %s-%%}, and {@code %s_%player_health%} from being mistaken for a single placeholder token.
+   */
+  private static int papiTokenEnd(String format, int open) {
+    int n = format.length();
+    int i = open + 1;
+    if (i >= n || !isAsciiAlphaNum(format.charAt(i))) return -1;
+    while (i < n && (isAsciiAlphaNum(format.charAt(i)) || format.charAt(i) == '-')) i++;
+    if (i >= n || format.charAt(i) != '_') return -1;
+    int idLen = i - (open + 1);
+    if (idLen == 0 || format.charAt(i - 1) == '-') return -1;
+    if (idLen == 1 && format.charAt(open + 1) == 's') return -1;
+    int paramsStart = i + 1;
+    int end = paramsStart;
+    while (end < n && isPapiParamChar(format.charAt(end))) end++;
+    if (end == paramsStart || end >= n || format.charAt(end) != '%') return -1;
+    return end;
+  }
+
+  private static boolean isAsciiAlphaNum(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+  }
+
+  private static boolean isPapiParamChar(char c) {
+    return isAsciiAlphaNum(c) || c == '_' || c == '.' || c == ':' || c == '-';
   }
 
   /**

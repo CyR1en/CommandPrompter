@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.MockBukkitTest;
@@ -1698,6 +1699,69 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
       verify(papi).setPlaceholder(initiator, "%player_rank%");
       verifyNoMoreInteractions(papi);
     }
+  }
+
+  @Test
+  void gateMessagePreservesCustomSyntaxAndCaseInsensitivePlayerWithPapi() {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = mockPapi();
+    when(papi.setPlaceholder(initiator, "%player_rank%")).thenReturn("Admin");
+
+    var customSyntax = new TemplateSyntax("[[", "]]", ":", "\\");
+    var customGate =
+        ApprovalGateDefinition.of(
+            "custom_trade",
+            "Bob",
+            "[[PLAYER]] requests [[0]] (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            customSyntax);
+    var upperGate =
+        ApprovalGateDefinition.of(
+            "upper_trade",
+            "Bob",
+            "{PLAYER} requests {0} (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
+
+    for (var gate : List.of(customGate, upperGate)) {
+      var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of(gate.id(), gate), Map.of(), 1L);
+      var request = new PreDispatchGateSpec.Approval(gate.id());
+      var plan =
+          new ExecutionPlanDefinition(
+              TemplateCompiler.compile("say trade"), List.of(request), List.of());
+      var completion =
+          new InputCompletion(
+              initiator.getUniqueId(),
+              1L,
+              1L,
+              List.of("%answer_token%"),
+              "say trade",
+              plan,
+              snapshot,
+              DispatchContextSnapshot.player());
+      var instance =
+          new ExecutionPlanInstance(
+              ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+      registry.register(instance);
+      var results = new ArrayList<PreDispatchGateResult>();
+
+      approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+      assertTrue(results.isEmpty(), gate.id() + ": " + results);
+      var message = approver.nextMessage();
+      assertNotNull(message, gate.id());
+      assertTrue(message.contains("Alice requests %answer_token% (Admin)"), message);
+
+      capabilityRegistry.clear();
+      leaseRegistry.releaseAllForExecution(instance.getExecutionId());
+    }
+    verify(papi, times(2)).setPlaceholder(initiator, "%player_rank%");
+    verifyNoMoreInteractions(papi);
   }
 
   @Test

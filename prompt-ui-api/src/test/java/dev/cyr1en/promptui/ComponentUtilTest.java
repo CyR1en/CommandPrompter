@@ -117,6 +117,15 @@ class ComponentUtilTest {
   }
 
   @Test
+  void miniSectionRendersSectionSignCodesWithoutRewritingLiteralAmpersands() {
+    assertEquals(Component.text("Gold", NamedTextColor.GOLD), ComponentUtil.miniSection("§6Gold"));
+    assertEquals(
+        0x123456, findStyleWithColor(ComponentUtil.miniSection("§#123456Hi")).color().value());
+    assertEquals(
+        Component.text("R&D ?a=1&b=2 &6raw"), ComponentUtil.miniSection("R&D ?a=1&b=2 &6raw"));
+  }
+
+  @Test
   void miniRendersLegacyColorCode() {
     var c = ComponentUtil.mini("&6Hello");
     assertNotNull(c);

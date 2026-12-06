@@ -65,7 +65,22 @@ public final class ComponentUtil {
   public static Component mini(String input) {
     if (input == null) return null;
     input = input.replace("\\n", "<br>").replace("\n", "<br>").replace("{br}", "<br>");
-    String normalized = convertLegacyInline(input);
+    String normalized = convertLegacyInline(input, true);
+    try {
+      return deserializeNormalized(normalized);
+    } catch (Exception e) {
+      return Component.text(input);
+    }
+  }
+
+  /**
+   * Parses a MiniMessage string while translating legacy {@code §}-prefixed color/formatting codes
+   * (such as PlaceholderAPI output) without rewriting literal {@code &} characters (e.g. {@code
+   * R&D} or URL query strings like {@code ?a=1&b=2}).
+   */
+  public static Component miniSection(String input) {
+    if (input == null) return null;
+    String normalized = convertLegacyInline(input, false);
     try {
       return deserializeNormalized(normalized);
     } catch (Exception e) {
@@ -119,7 +134,7 @@ public final class ComponentUtil {
   public static String miniToLegacy(String input) {
     if (input == null || input.isEmpty()) return input;
     try {
-      var component = deserializeNormalized(convertLegacyInline(input));
+      var component = deserializeNormalized(convertLegacyInline(input, true));
       return LEGACY_SECTION.serialize(component);
     } catch (Exception e) {
       return input;
@@ -149,8 +164,10 @@ public final class ComponentUtil {
    * Non-code characters and existing MiniMessage tags pass through; a code inside a tag, such as
    * the query string of a {@code <click:open_url:'...'>} argument, is left alone.
    */
-  private static String convertLegacyInline(String input) {
-    if (input.indexOf('&') < 0 && input.indexOf('§') < 0) return input;
+  private static String convertLegacyInline(String input, boolean convertAmpersand) {
+    boolean hasSection = input.indexOf('§') >= 0;
+    boolean hasAmpersand = convertAmpersand && input.indexOf('&') >= 0;
+    if (!hasSection && !hasAmpersand) return input;
     StringBuilder out = new StringBuilder(input.length() + 8);
     int i = 0;
     int n = input.length();
@@ -163,7 +180,7 @@ public final class ComponentUtil {
           i += 2;
           continue;
         }
-        if (escaped == '&' || escaped == '§') {
+        if ((convertAmpersand && escaped == '&') || escaped == '§') {
           out.append(escaped);
           i += 2;
           continue;
@@ -177,7 +194,8 @@ public final class ComponentUtil {
           continue;
         }
       }
-      if ((c != '&' && c != '§') || i + 1 >= n) {
+      boolean isLegacyPrefix = c == '§' || (convertAmpersand && c == '&');
+      if (!isLegacyPrefix || i + 1 >= n) {
         out.append(c);
         i++;
         continue;
