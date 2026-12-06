@@ -14,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 public final class VersionMatcher {
 
   private static final Pattern CONDITION_PATTERN =
-      Pattern.compile("(>=|>|<=|<|=)\\s*(\\d+(?:\\.\\d+)*(?:-pre\\d+)?)");
+      Pattern.compile("(>=|>|<=|<|=)\\s*(\\d+(?:\\.\\d+)?(?:\\.\\d+)?(?:-pre\\d+)?)");
 
   private final String expression;
 

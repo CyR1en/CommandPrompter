@@ -39,6 +39,7 @@ class VersionTest {
     ">=1.21.0 <1.22.0, 1.21.0, true",
     ">=1.21.0 <1.22.0, 1.21.4, true",
     ">=1.21.0 <1.22.0, 1.22.0, false",
+    ">=99.0.0 <2.0.0, 1.21.0, false",
     ">26.1.0 <=26.2.0, 26.1.0, false",
     ">26.1.0 <=26.2.0, 26.2.0, true",
     "=26.1.2-pre1, 26.1.2-pre1, true",
@@ -57,6 +58,8 @@ class VersionTest {
         "garbage",
         "1.21.0",
         ">=1.21.0 garbage",
+        ">=1.0.0 garbage <2.0.0",
+        ">=1.0.0 <",
         ">=99.0.0 garbage",
         ">=99.0.0 <1.2.3.4",
         "!=1.21.0"
@@ -64,5 +67,17 @@ class VersionTest {
   void versionMatcherRejectsUnparseableExpressions(String expr) {
     var version = Version.of("26.1.2");
     assertThrows(IllegalArgumentException.class, () -> new VersionMatcher(expr).matches(version));
+  }
+
+  @Test
+  void versionMatcherRejectsDeeplyDottedVersionsWithoutStackOverflow() {
+    var version = Version.of("26.1.2");
+    String manyComponents = ".0".repeat(10_000);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new VersionMatcher(">=1" + manyComponents).matches(version));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new VersionMatcher(">=99.0.0 <1" + manyComponents).matches(version));
   }
 }
