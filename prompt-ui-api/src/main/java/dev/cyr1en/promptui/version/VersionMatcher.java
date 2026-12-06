@@ -36,12 +36,22 @@ public final class VersionMatcher {
    */
   public boolean matches(@NotNull Version version) {
     Matcher matcher = CONDITION_PATTERN.matcher(expression);
+    int cursor = 0;
+    int conditions = 0;
     while (matcher.find()) {
+      if (!expression.substring(cursor, matcher.start()).isBlank()) {
+        throw new IllegalArgumentException("Invalid version range expression: " + expression);
+      }
+      conditions++;
+      cursor = matcher.end();
       String operator = matcher.group(1);
       Version target = Version.of(matcher.group(2));
       if (!evaluate(operator, version, target)) {
         return false;
       }
+    }
+    if (conditions == 0 || !expression.substring(cursor).isBlank()) {
+      throw new IllegalArgumentException("Invalid version range expression: " + expression);
     }
     return true;
   }

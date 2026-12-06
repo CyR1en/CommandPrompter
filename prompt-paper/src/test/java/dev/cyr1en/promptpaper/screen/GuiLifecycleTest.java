@@ -267,6 +267,25 @@ class GuiLifecycleTest extends MockBukkitTest {
     assertEquals("second", clicked.get());
   }
 
+  @Test
+  void dropAndForgetSkipsVanishingCurseItemsOnDeath() {
+    var player = createPlayer("Cursed");
+    var normal = new ItemStack(Material.DIAMOND, 1);
+    var cursed = new ItemStack(Material.IRON_SWORD, 1);
+    cursed.addUnsafeEnchantment(org.bukkit.enchantments.Enchantment.VANISHING_CURSE, 1);
+    player.getInventory().setItem(0, normal);
+    player.getInventory().setItem(1, cursed);
+
+    firstGui.getHumanEntityCache().storeAndClear(player);
+    firstGui.getHumanEntityCache().dropAndForget(player);
+
+    var dropped =
+        player.getWorld().getEntitiesByClass(org.bukkit.entity.Item.class).stream()
+            .map(i -> i.getItemStack().getType())
+            .toList();
+    assertEquals(List.of(Material.DIAMOND), dropped);
+  }
+
   private static GuiItem item(String name, AtomicReference<String> clicked) {
     var item = new GuiItem(new ItemStack(Material.PAPER), event -> clicked.set(name));
     item.applyUUID();

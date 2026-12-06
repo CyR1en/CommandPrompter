@@ -5,12 +5,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.YamlDocument;
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-class PromptConfigTest extends MockBukkitTest {
+class PromptConfigTest {
 
   private PromptConfig makeDefaultCfg() {
     return makeDefaultCfg(mock(YamlDocument.class));

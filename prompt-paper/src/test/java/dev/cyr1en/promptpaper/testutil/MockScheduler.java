@@ -27,7 +27,7 @@ public class MockScheduler implements Scheduler {
 
   @Override
   public CancellableTask runLater(Runnable task, long delayTicks) {
-    int taskId = Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, task, delayTicks);
-    return () -> Bukkit.getScheduler().cancelTask(taskId);
+    var scheduled = Bukkit.getScheduler().runTaskLater(plugin, task, delayTicks);
+    return scheduled::cancel;
   }
 }

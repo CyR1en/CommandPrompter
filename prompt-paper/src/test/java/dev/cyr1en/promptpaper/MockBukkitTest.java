@@ -30,7 +30,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
-public class MockBukkitTest {
+public abstract class MockBukkitTest {
 
   protected ServerMock server;
   protected CommandPrompter plugin;
@@ -188,10 +188,6 @@ public class MockBukkitTest {
         .thenReturn(Component.text("Prompt cancelled."));
     when(i18n.get(eq("prompt.timed_out"), any(Player.class)))
         .thenReturn(Component.text("Prompt timed out."));
-    when(i18n.get(eq("validation.invalid_integer"), any(Player.class)))
-        .thenReturn(Component.text("Please enter a valid integer."));
-    when(i18n.get(eq("validation.invalid_string"), any(Player.class)))
-        .thenReturn(Component.text("Input cannot be empty."));
     when(i18n.get(eq("prompt.error.invalid_title_filter"), any(Player.class)))
         .thenReturn(
             Component.text(

@@ -8,7 +8,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.CancelReason;
+import dev.cyr1en.promptcore.ParserConfig;
+import dev.cyr1en.promptcore.logic.transform.MathMode;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
+import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -66,31 +75,15 @@ class PromptEngineTest extends MockBukkitTest {
   void cancelRemovesActiveSession() {
     var engine = new PromptEngine(plugin, scheduler);
     var player = createPlayer();
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(engine.getSession(player).isEmpty());
+
     engine.intercept(player, "/cmd <test> please");
     assertTrue(engine.hasActiveSession(player));
+    assertTrue(engine.getSession(player).isPresent());
+
     engine.cancel(player, CancelReason.MANUAL);
     assertFalse(engine.hasActiveSession(player));
-  }
-
-  @Test
-  void hasActiveSessionReturnsFalseForNoSession() {
-    var engine = new PromptEngine(plugin, scheduler);
-    var player = createPlayer();
-    assertFalse(engine.hasActiveSession(player));
-  }
-
-  @Test
-  void getSessionReturnsSessionForActive() {
-    var engine = new PromptEngine(plugin, scheduler);
-    var player = createPlayer();
-    engine.intercept(player, "/cmd <test>");
-    assertTrue(engine.getSession(player).isPresent());
-  }
-
-  @Test
-  void getSessionReturnsEmptyForInactive() {
-    var engine = new PromptEngine(plugin, scheduler);
-    var player = createPlayer();
     assertTrue(engine.getSession(player).isEmpty());
   }
 
@@ -225,6 +218,92 @@ class PromptEngineTest extends MockBukkitTest {
 
     assertTrue(completed.get() <= 1);
     assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void customSyntaxDelimitersAndTemplatesWorkEndToEnd() {
+    var customSyntax = new TemplateSyntax("[[", "]]", "|", "\\");
+    var customParserConfig = new ParserConfig("{", "}", "\\");
+    when(config.argumentRegex()).thenReturn("{.*?}");
+    when(config.syntaxPromptOpen()).thenReturn("{");
+    when(config.syntaxPromptClose()).thenReturn("}");
+    when(config.syntaxTemplateOpen()).thenReturn("[[");
+    when(config.syntaxTemplateClose()).thenReturn("]]");
+    when(config.syntaxTransformSeparator()).thenReturn("|");
+    when(config.syntaxTemplateEscape()).thenReturn("\\");
+    when(config.ignoreMiniMessage()).thenReturn(true);
+    when(config.parserConfig()).thenReturn(customParserConfig);
+    when(config.templateSyntax()).thenReturn(customSyntax);
+
+    var engine = new PromptEngine(plugin, scheduler);
+    var player = createPlayer();
+
+    assertNull(engine.getParser().getTagFilter());
+    assertFalse(engine.intercept(player, "/cmd <name> please").isPresent());
+
+    var intercepted = engine.intercept(player, "/test {Enter name} {!say [[0]]}");
+    assertTrue(intercepted.isPresent());
+    assertEquals(1, intercepted.get().promptCount());
+    assertEquals(1, intercepted.get().postCmds().size());
+    assertEquals("say [[0]]", intercepted.get().postCmds().getFirst().command());
+
+    var bindings =
+        ActionTemplateBindings.of(
+            List.of("Alice"), player.getName(), PapiReferenceResolver.empty());
+    var rendered =
+        ActionTemplateCompiler.compile(
+                "msg [[player|upper]] [[0|upper]]", customSyntax, ActionTrustLevel.UNTRUSTED_INLINE)
+            .render(bindings, MathMode.LEGACY);
+    assertTrue(rendered.isSuccess());
+    assertEquals("msg " + player.getName().toUpperCase() + " ALICE", rendered.renderedText());
+  }
+
+  @Test
+  void miniMessageFilterActiveOnlyForAngleBracketsAndUpdatedOnReload() {
+    when(config.argumentRegex()).thenReturn("<.*?>");
+    when(config.syntaxPromptOpen()).thenReturn("<");
+    when(config.syntaxPromptClose()).thenReturn(">");
+    when(config.ignoreMiniMessage()).thenReturn(true);
+    when(config.parserConfig()).thenReturn(ParserConfig.ANGLE_BRACKETS);
+
+    var engine = new PromptEngine(plugin, scheduler);
+    assertInstanceOf(MiniMessageTagFilter.class, engine.getParser().getTagFilter());
+
+    when(config.syntaxPromptOpen()).thenReturn("[");
+    when(config.syntaxPromptClose()).thenReturn("]");
+    when(config.parserConfig()).thenReturn(new ParserConfig("[", "]", "\\"));
+
+    engine.reloadParser();
+    assertNull(engine.getParser().getTagFilter());
+  }
+
+  @Test
+  void invalidArgumentRegexFallsBackToAngleBrackets() {
+    when(config.argumentRegex()).thenReturn("ab");
+    when(config.ignoreMiniMessage()).thenReturn(false);
+
+    var engine = new PromptEngine(plugin, scheduler);
+    var player = createPlayer();
+
+    assertTrue(engine.intercept(player, "/cmd <name> please").isPresent());
+    engine.discard(player.getUniqueId());
+    assertFalse(engine.intercept(player, "/cmd {name} please").isPresent());
+  }
+
+  @Test
+  void reloadRetainsCurrentParserOnFailure() {
+    when(config.syntaxPromptOpen()).thenReturn("<");
+    when(config.syntaxPromptClose()).thenReturn(">");
+    when(config.parserConfig()).thenReturn(ParserConfig.ANGLE_BRACKETS);
+
+    var engine = new PromptEngine(plugin, scheduler);
+    var initialParser = engine.getParser();
+    assertEquals("<", initialParser.getConfig().opening());
+
+    when(configLoader.getConfig()).thenReturn(null);
+    engine.reloadParser();
+
+    assertSame(initialParser, engine.getParser());
   }
 
   private static void await(CountDownLatch latch) {

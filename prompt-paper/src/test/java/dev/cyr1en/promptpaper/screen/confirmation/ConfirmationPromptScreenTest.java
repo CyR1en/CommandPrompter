@@ -10,6 +10,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ConfirmationPromptScreenTest {
 
@@ -53,6 +57,46 @@ class ConfirmationPromptScreenTest {
     // Duplicate outcome should be ignored
     primaryView.emitOutcome(ConfirmationOutcome.confirmed());
     assertEquals(1, resultCount.get());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "confirm, CONFIRM",
+    "CONFIRM, CONFIRM",
+    "'  Confirm  ', CONFIRM",
+    "decline, DECLINE",
+    "DECLINE, DECLINE",
+    "'  Decline  ', DECLINE"
+  })
+  void confirmationDecisionParsesValidTokens(String input, ConfirmationDecision expected) {
+    assertEquals(expected, ConfirmationDecision.parse(input).orElse(null));
+    assertEquals(expected.name().toLowerCase(java.util.Locale.ROOT), expected.commandArg());
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"   ", "yes", "no", "true", "cancel"})
+  void confirmationDecisionRejectsInvalidTokens(String input) {
+    assertTrue(ConfirmationDecision.parse(input).isEmpty());
+  }
+
+  @Test
+  void confirmationOutcomePredicatesAndNullReasonGuard() {
+    var confirmed = ConfirmationOutcome.confirmed();
+    assertTrue(confirmed.isConfirmed());
+    assertFalse(confirmed.isDeclined());
+    assertFalse(confirmed.isCancelled());
+
+    var declined = ConfirmationOutcome.declined();
+    assertFalse(declined.isConfirmed());
+    assertTrue(declined.isDeclined());
+    assertFalse(declined.isCancelled());
+
+    var cancelled = ConfirmationOutcome.cancelled(CancelReason.TIMEOUT);
+    assertTrue(cancelled.isCancelled());
+    assertEquals(CancelReason.TIMEOUT, ((ConfirmationOutcome.Cancelled) cancelled).reason());
+    assertThrows(NullPointerException.class, () -> ConfirmationOutcome.cancelled(null));
+    assertThrows(NullPointerException.class, () -> new ConfirmationOutcome.Cancelled(null));
   }
 
   @Test

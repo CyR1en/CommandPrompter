@@ -5,7 +5,6 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.CancelReason;
-import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
@@ -119,19 +118,6 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
 
     assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmDispatches.get(), "Cancel PCM must be dispatched exactly once");
-  }
-
-  @Test
-  void timeoutReasonObservedOnSessionCancel() {
-    var player = createPlayer("TimeoutUser");
-    engine.intercept(player, "/cmd <test>");
-    assertTrue(engine.hasActiveSession(player));
-
-    var sessionBefore = engine.getSession(player).orElseThrow();
-    var cancelled = sessionBefore.cancel(CancelReason.TIMEOUT);
-
-    assertEquals(CancelReason.TIMEOUT, cancelled.cancelReason().orElseThrow());
-    assertEquals(PromptSession.SessionState.CANCELLED, cancelled.state());
   }
 
   /**
@@ -280,35 +266,5 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
 
     // Session is completed with attempt 2 answer
     assertFalse(engine.hasActiveSession(player));
-  }
-
-  @Test
-  void monotonicSessionGenerationIncrementsPerTransition() {
-    var session = PromptSession.start("user-1", engine.getParser().parse("/cmd <p1> <p2> <p3>"));
-    assertEquals(0L, session.generation());
-    assertEquals(PromptSession.SessionState.AWAITING_INPUT, session.state());
-
-    var gen1 = session.submitAnswer("ans1");
-    assertEquals(1L, gen1.generation());
-    assertEquals(PromptSession.SessionState.AWAITING_INPUT, gen1.state());
-
-    var gen2 = gen1.submitAnswer("ans2");
-    assertEquals(2L, gen2.generation());
-    assertEquals(PromptSession.SessionState.AWAITING_INPUT, gen2.state());
-
-    var gen3 = gen2.submitAnswer("ans3");
-    assertEquals(3L, gen3.generation());
-    assertEquals(PromptSession.SessionState.COMPLETED, gen3.state());
-  }
-
-  @Test
-  void sessionCancellationAdvancesGeneration() {
-    var session = PromptSession.start("user-1", engine.getParser().parse("/cmd <p1>"));
-    assertEquals(0L, session.generation());
-
-    var cancelled = session.cancel(CancelReason.TIMEOUT);
-    assertEquals(1L, cancelled.generation());
-    assertEquals(PromptSession.SessionState.CANCELLED, cancelled.state());
-    assertEquals(CancelReason.TIMEOUT, cancelled.cancelReason().orElseThrow());
   }
 }

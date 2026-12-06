@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.item.catalog;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -16,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class ItemCatalogRegistryTest extends MockBukkitTest {
+class ItemCatalogRegistryTest {
 
   private static final String SAMPLE_YAML =
       """

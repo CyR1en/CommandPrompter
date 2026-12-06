@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.item.catalog;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.DisplayName;
@@ -10,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class CatalogEntryTest extends MockBukkitTest {
+class CatalogEntryTest {
 
   @Test
   @DisplayName("Valid material creates CatalogEntry with canonical NamespacedKey")

@@ -1,11 +1,15 @@
 package dev.cyr1en.promptpaper.screen.dialog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.util.List;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
 class TabCompletionServiceTest extends MockBukkitTest {
@@ -42,5 +46,15 @@ class TabCompletionServiceTest extends MockBukkitTest {
     assertEquals(
         List.of("minecraft:diamond", "Minecraft:Stone", "other:thing", "minecraft:"),
         service.complete(player, "give @p "));
+  }
+
+  @Test
+  void completionContextRequiresBothPlayerAndNonEmptyPartialCommand() {
+    var player = mock(Player.class);
+    assertTrue(new DialogCompletionContext(player, "/cmd ").hasCompletions());
+    assertFalse(new DialogCompletionContext(null, "/cmd ").hasCompletions());
+    assertFalse(new DialogCompletionContext(player, "").hasCompletions());
+    assertFalse(new DialogCompletionContext(player, null).hasCompletions());
+    assertFalse(new DialogCompletionContext(null, null).hasCompletions());
   }
 }

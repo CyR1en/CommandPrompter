@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.item;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.cyr1en.promptcore.ItemSource;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -12,40 +13,23 @@ import org.junit.jupiter.api.Test;
 class ItemScreenLayoutTest {
 
   @Test
-  @DisplayName("Verify layout constants")
-  void testLayoutConstants() {
-    assertEquals(54, ItemScreenLayout.FULL_SIZE);
-    assertEquals(0, ItemScreenLayout.STORAGE_START);
-    assertEquals(26, ItemScreenLayout.STORAGE_END);
-    assertEquals(27, ItemScreenLayout.HOTBAR_START);
-    assertEquals(35, ItemScreenLayout.HOTBAR_END);
-    assertEquals(36, ItemScreenLayout.DIVIDER_START);
-    assertEquals(44, ItemScreenLayout.DIVIDER_END);
-    assertEquals(45, ItemScreenLayout.OFFHAND_SLOT);
-    assertEquals(46, ItemScreenLayout.BOOTS_SLOT);
-    assertEquals(47, ItemScreenLayout.LEGGINGS_SLOT);
-    assertEquals(48, ItemScreenLayout.CHEST_SLOT);
-    assertEquals(49, ItemScreenLayout.HELMET_SLOT);
-    assertEquals(50, ItemScreenLayout.INFO_SLOT);
-    assertEquals(51, ItemScreenLayout.FILLER_START);
-    assertEquals(52, ItemScreenLayout.FILLER_END);
-    assertEquals(53, ItemScreenLayout.CANCEL_SLOT);
+  @DisplayName("ItemScreenMode maps ItemSource, physical flag, and inventory size")
+  void testItemScreenModeProperties() {
+    assertEquals(ItemScreenMode.INVENTORY, ItemScreenMode.fromSource(ItemSource.INVENTORY));
+    assertEquals(ItemScreenMode.HAND, ItemScreenMode.fromSource(ItemSource.HAND));
+    assertEquals(ItemScreenMode.ARMOR, ItemScreenMode.fromSource(ItemSource.ARMOR));
+    assertEquals(ItemScreenMode.CATALOG, ItemScreenMode.fromSource(ItemSource.CATALOG));
+    assertEquals(ItemScreenMode.INVENTORY, ItemScreenMode.fromSource(null));
 
-    assertEquals(9, ItemScreenLayout.HAND_SIZE);
-    assertEquals(4, ItemScreenLayout.HAND_ITEM_SLOT);
-    assertEquals(8, ItemScreenLayout.HAND_CANCEL_SLOT);
+    assertTrue(ItemScreenMode.INVENTORY.isPhysical());
+    assertTrue(ItemScreenMode.HAND.isPhysical());
+    assertTrue(ItemScreenMode.ARMOR.isPhysical());
+    assertFalse(ItemScreenMode.CATALOG.isPhysical());
 
-    assertEquals(54, ItemScreenLayout.CATALOG_SIZE);
-    assertEquals(0, ItemScreenLayout.CATALOG_CONTENT_START);
-    assertEquals(44, ItemScreenLayout.CATALOG_CONTENT_END);
-    assertEquals(45, ItemScreenLayout.CATALOG_PAGE_SIZE);
-    assertEquals(45, ItemScreenLayout.CATALOG_PREV_SLOT);
-    assertEquals(49, ItemScreenLayout.CATALOG_PAGE_INFO_SLOT);
-    assertEquals(52, ItemScreenLayout.CATALOG_NEXT_SLOT);
-    assertEquals(53, ItemScreenLayout.CATALOG_CANCEL_SLOT);
-    assertEquals(22, ItemScreenLayout.CATALOG_EMPTY_SLOT);
-
-    assertEquals(3, ItemScreenLayout.MAX_MISMATCH_STRIKES);
+    assertEquals(54, ItemScreenMode.INVENTORY.size());
+    assertEquals(54, ItemScreenMode.ARMOR.size());
+    assertEquals(54, ItemScreenMode.CATALOG.size());
+    assertEquals(9, ItemScreenMode.HAND.size());
   }
 
   @Test
