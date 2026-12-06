@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -148,12 +149,21 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
     patchedAnvil |=
         standalone != null && standalone.itemPresentation(player.getUniqueId()).isPresent();
     config.put("geyserAnvilPatch", String.valueOf(patchedAnvil));
-    String initialText = cfg.promptMessage();
-    if ("BLANK".equals(initialText)) initialText = "";
-    else if (initialText == null || initialText.isEmpty()) initialText = anvilPrompt.promptText();
+    String initialText = anvilPrompt.promptText();
+    if (!isPreset) {
+      var configuredText = cfg.promptMessage();
+      if ("BLANK".equals(configuredText)) initialText = "";
+      else if (configuredText != null && !configuredText.isEmpty()) {
+        initialText = PapiTextUtil.expandForPlayer(plugin, player, configuredText);
+      }
+    }
 
     config.put("enableTitle", isPreset ? "true" : String.valueOf(cfg.enableTitle()));
-    config.put("customTitle", isPreset ? anvilPrompt.title() : cfg.customTitle());
+    config.put(
+        "customTitle",
+        isPreset
+            ? anvilPrompt.title()
+            : PapiTextUtil.expandForPlayer(plugin, player, cfg.customTitle()));
     // The left slot holds the input item; without it the client shows no text field, so the
     // prompt could only submit an empty answer. It is always shown.
     config.put("enableFirstItem", "true");
@@ -165,12 +175,13 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
                   + anvilPrompt.id()
                   + "' hides left_button, but it holds the text input; showing it anyway");
     }
-    config.put("promptMessage", isPreset ? anvilPrompt.promptText() : initialText);
+    config.put("promptMessage", initialText);
     config.put(
         "itemHoverText",
         isPreset
             ? anvilPrompt.leftButton().buttonHoverText()
-            : java.util.Objects.requireNonNullElse(cfg.itemHoverText(), ""));
+            : java.util.Objects.requireNonNullElse(
+                PapiTextUtil.expandForPlayer(plugin, player, cfg.itemHoverText()), ""));
     config.put(
         "itemDamage",
         String.valueOf(isPreset ? anvilPrompt.leftButton().damage() : cfg.itemDamage()));
@@ -218,10 +229,13 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         "cancelItemMessage",
         isPreset
             ? anvilPrompt.rightButton().buttonText()
-            : java.util.Objects.requireNonNullElse(cfg.cancelItemName(), ""));
+            : java.util.Objects.requireNonNullElse(
+                PapiTextUtil.expandForPlayer(plugin, player, cfg.cancelItemName()), ""));
     config.put(
         "cancelItemHoverText",
-        isPreset ? anvilPrompt.rightButton().buttonHoverText() : cfg.cancelItemHoverText());
+        isPreset
+            ? anvilPrompt.rightButton().buttonHoverText()
+            : PapiTextUtil.expandForPlayer(plugin, player, cfg.cancelItemHoverText()));
 
     if (bedrockPlayer) {
       // A native Bedrock anvil needs an input to expose its text field and result operation.

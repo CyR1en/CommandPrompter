@@ -51,6 +51,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("Approval Coordinator Integration & Security Tests (Phase 5.4)")
 class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
@@ -1632,6 +1634,70 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     verify(mockNonceRegistry, never())
         .consume(anyString(), any(UUID.class), anyLong(), anyLong(), anyInt(), anyString());
     assertFalse(engine.hasActiveSession(approver));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"valid", "unexpanded", "over_limit", "control", "throw", "missing_hook"})
+  void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = result.equals("missing_hook") ? null : mockPapi();
+    if (papi != null) {
+      when(papi.setPlaceholder(initiator, "%player_rank%"))
+          .thenAnswer(
+              call ->
+                  switch (result) {
+                    case "valid" -> "<red>Admin %nested%";
+                    case "unexpanded" -> "%player_rank%";
+                    case "over_limit" -> "x".repeat(1025);
+                    case "control" -> "a\u0001";
+                    case "throw" -> throw new IllegalStateException("private expansion payload");
+                    default -> throw new AssertionError(result);
+                  });
+    }
+    var gate =
+        new ApprovalGateDefinition(
+            "trade",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("{player} (%player_rank%) submits {0}"));
+    var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of("trade", gate), Map.of(), 1L);
+    var request = new PreDispatchGateSpec.Approval("trade");
+    var plan =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("say trade"), List.of(request), List.of());
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of("%answer_token%"),
+            "say trade",
+            plan,
+            snapshot,
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+
+    approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+    if (result.equals("valid")) {
+      assertTrue(results.isEmpty());
+      var message = approver.nextMessage();
+      assertTrue(message.contains("Alice (<red>Admin %nested%) submits %answer_token%"), message);
+      assertEquals(1, capabilityRegistry.size());
+    } else {
+      assertEquals(PreDispatchGateResult.Status.ERROR, results.getFirst().status());
+      assertNull(approver.nextMessage());
+      assertEquals(0, capabilityRegistry.size());
+      assertEquals(0, leaseRegistry.size());
+    }
+    if (papi != null) {
+      verify(papi).setPlaceholder(initiator, "%player_rank%");
+      verifyNoMoreInteractions(papi);
+    }
   }
 
   @Test

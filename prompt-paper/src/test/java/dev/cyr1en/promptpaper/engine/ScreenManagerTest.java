@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,6 +16,7 @@ import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
+import dev.cyr1en.promptpaper.validation.InputValidator;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.List;
@@ -44,6 +46,28 @@ class ScreenManagerTest extends MockBukkitTest {
     engine = new PromptEngine(plugin, scheduler);
     factory = new PromptFactory(plugin);
     screenManager = new ScreenManager(plugin, engine, factory, scheduler);
+  }
+
+  @Test
+  void validatorErrorExpandsForThePlayerAndKeepsTheSessionOpen() {
+    var player = createPlayer("ValidatorPapi");
+    var validator = mock(InputValidator.class);
+    var currentConfig = configLoader.getPromptConfig();
+    when(currentConfig.hasValidator("deny")).thenReturn(true);
+    when(currentConfig.getInputValidator("deny", player, plugin)).thenReturn(validator);
+    when(validator.messageOnFail()).thenReturn("%validation_error%");
+    var papi = mockPapi();
+    when(papi.setPlaceholder(player, "%validation_error%")).thenReturn("Try again, ValidatorPapi");
+
+    screenManager.startSession(player, "cmd <Enter -iv:deny>");
+    player.nextMessage();
+    screenManager.handleChatInput(player, "%untrusted_answer%");
+    performOneTick();
+
+    assertEquals("Try again, ValidatorPapi", player.nextMessage());
+    assertTrue(engine.hasActiveSession(player));
+    verify(validator).validate("%untrusted_answer%");
+    verify(papi).setPlaceholder(player, "%validation_error%");
   }
 
   @Test

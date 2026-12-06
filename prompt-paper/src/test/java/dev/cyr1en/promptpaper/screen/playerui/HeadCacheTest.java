@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
@@ -72,6 +73,47 @@ class HeadCacheTest extends MockBukkitTest {
     when(configLoader.getPromptConfig()).thenReturn(promptCfg);
 
     headCache = new HeadCache(plugin, scheduler);
+  }
+
+  @Test
+  void formatNameKeepsPapiTokensAndInterpolatesTheOwner() {
+    assertEquals("%server_name% - Bob", HeadCache.formatName("%server_name% - %s", "Bob"));
+    assertEquals(
+        "%vault_prefix%Bob%vault_suffix%",
+        HeadCache.formatName("%vault_prefix%%s%vault_suffix%", "Bob"));
+    assertEquals(
+        "%statistic_time_played% Bob", HeadCache.formatName("%statistic_time_played% %s", "Bob"));
+  }
+
+  @Test
+  void headNamesExpandForTheOwnerAndDoNotResubstitutePapiOutput() {
+    var owner = createPlayer("Bob");
+    var papi = mockPapi();
+    when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
+    when(papi.setPlaceholder(owner, "%server_name% Bob")).thenReturn("100% %s Bob");
+
+    var head = headCache.getHeadFor(owner).orElseThrow();
+    assertEquals(
+        "100% %s Bob",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+  }
+
+  @Test
+  void throwingExpansionKeepsHeadNameAndDoesNotLogItsPayload() {
+    var owner = createPlayer("Bob");
+    var papi = mockPapi();
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
+    when(papi.setPlaceholder(owner, "%server_name% Bob"))
+        .thenThrow(new LinkageError("private expansion payload"));
+
+    var head = headCache.getHeadFor(owner).orElseThrow();
+    assertEquals(
+        "%server_name% Bob",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+    verify(logger)
+        .warn("PlaceholderAPI display expansion failed for player %s (%s)", "Bob", "LinkageError");
   }
 
   @Test

@@ -2,7 +2,8 @@ package dev.cyr1en.promptpaper.preset;
 
 import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.PromptTag;
-import dev.cyr1en.promptcore.logic.condition.Condition;
+import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
+import dev.cyr1en.promptcore.logic.condition.ConditionCompiler;
 import java.util.Map;
 
 /** Execution options persisted with a prompt, independent of its presentation type. */
@@ -22,7 +23,7 @@ public record PromptBehavior(
     if (timeout != null && (timeout < 1 || timeout > 3600)) {
       throw new IllegalArgumentException("timeout must be between 1 and 3600 seconds");
     }
-    if (breakIf != null) Condition.compile(breakIf);
+    if (breakIf != null) ConditionCompiler.compile(breakIf, ConditionCompileOptions.forPreset());
   }
 
   public static PromptBehavior fromTag(PromptTag tag) {
@@ -53,6 +54,8 @@ public record PromptBehavior(
         tag.title(),
         timeout != null ? timeout : fallbackTimeout,
         flags,
-        breakIf == null ? null : Condition.compile(breakIf));
+        breakIf == null
+            ? null
+            : ConditionCompiler.compile(breakIf, ConditionCompileOptions.forPreset()));
   }
 }

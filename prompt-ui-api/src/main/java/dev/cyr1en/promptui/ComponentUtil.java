@@ -1,9 +1,11 @@
 package dev.cyr1en.promptui;
 
+import java.util.BitSet;
 import java.util.Map;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.md_5.bungee.api.ChatColor;
 
@@ -48,21 +50,14 @@ public final class ComponentUtil {
           Map.entry('n', "underlined"),
           Map.entry('o', "italic"),
           Map.entry('r', "reset"),
-          Map.entry('x', "color"),
-          Map.entry('X', "color"),
-          Map.entry('K', "obfuscated"),
-          Map.entry('L', "bold"),
-          Map.entry('M', "strikethrough"),
-          Map.entry('N', "underlined"),
-          Map.entry('O', "italic"),
-          Map.entry('R', "reset"));
+          Map.entry('x', "color"));
 
   private ComponentUtil() {}
 
   /**
    * Parses a string into a {@link Component}, accepting MiniMessage tags, legacy ampersand codes,
-   * or any mix of the two. Mixed strings (e.g. {@code &6<bold>name</bold>}) work because legacy
-   * codes are converted inline before deserialization.
+   * legacy section-sign codes, or any mix of them. Mixed strings (e.g. {@code &6<bold>name</bold>})
+   * work because legacy codes are converted inline before deserialization.
    *
    * <p>Returns {@code null} on {@code null} input. Falls back to a plain text component on
    * malformed MiniMessage.
@@ -72,7 +67,7 @@ public final class ComponentUtil {
     input = input.replace("\\n", "<br>").replace("\n", "<br>").replace("{br}", "<br>");
     String normalized = convertLegacyInline(input);
     try {
-      return MINI_MESSAGE.deserialize(normalized);
+      return deserializeNormalized(normalized);
     } catch (Exception e) {
       return Component.text(input);
     }
@@ -124,31 +119,55 @@ public final class ComponentUtil {
   public static String miniToLegacy(String input) {
     if (input == null || input.isEmpty()) return input;
     try {
-      var component = MINI_MESSAGE.deserialize(convertLegacyInline(input));
+      var component = deserializeNormalized(convertLegacyInline(input));
       return LEGACY_SECTION.serialize(component);
     } catch (Exception e) {
       return input;
     }
   }
 
+  private static Component deserializeNormalized(String text) {
+    if (text.indexOf('§') < 0) return MINI_MESSAGE.deserialize(text);
+
+    // MiniMessage rejects even literal legacy codes inside arguments. Keep the section sign out
+    // of the parser and restore it in the component, including click and hover payloads.
+    int markerCodePoint = 0xE000;
+    if (text.indexOf(markerCodePoint) >= 0) {
+      var used = new BitSet();
+      text.codePoints().forEach(used::set);
+      markerCodePoint = used.nextClearBit(markerCodePoint);
+    }
+    var marker = Character.toString(markerCodePoint);
+    var parsed = MINI_MESSAGE.deserialize(text.replace("§", marker));
+    var gson = GsonComponentSerializer.gson();
+    return gson.deserialize(gson.serialize(parsed).replace(marker, "§"));
+  }
+
   /**
-   * Rewrites {@code &}-prefixed legacy codes to MiniMessage tags in-place. Handles single codes
-   * ({@code &6}), 6-digit hex ({@code &#RRGGBB}), and spelled-out hex ({@code &x&R&G&B...}).
-   * Non-code characters and existing MiniMessage tags pass through; an {@code &} inside a tag, such
-   * as the query string of a {@code <click:open_url:'...'>} argument, is left alone.
+   * Rewrites {@code &} and {@code §} legacy codes to MiniMessage tags in-place. Handles single
+   * codes ({@code &6}), 6-digit hex ({@code &#RRGGBB}), and spelled-out hex ({@code &x&R&G&B...}).
+   * Non-code characters and existing MiniMessage tags pass through; a code inside a tag, such as
+   * the query string of a {@code <click:open_url:'...'>} argument, is left alone.
    */
   private static String convertLegacyInline(String input) {
-    if (input.indexOf('&') < 0) return input;
+    if (input.indexOf('&') < 0 && input.indexOf('§') < 0) return input;
     StringBuilder out = new StringBuilder(input.length() + 8);
     int i = 0;
     int n = input.length();
     while (i < n) {
       char c = input.charAt(i);
-      if (c == '\\' && i + 1 < n && (input.charAt(i + 1) == '<' || input.charAt(i + 1) == '\\')) {
-        // An escaped '<' or '\' is literal text, never the start of a tag.
-        out.append(c).append(input.charAt(i + 1));
-        i += 2;
-        continue;
+      if (c == '\\' && i + 1 < n) {
+        char escaped = input.charAt(i + 1);
+        if (escaped == '<' || escaped == '\\') {
+          out.append(c).append(escaped);
+          i += 2;
+          continue;
+        }
+        if (escaped == '&' || escaped == '§') {
+          out.append(escaped);
+          i += 2;
+          continue;
+        }
       }
       if (c == '<') {
         int end = tagEnd(input, i);
@@ -158,7 +177,7 @@ public final class ComponentUtil {
           continue;
         }
       }
-      if (c != '&' || i + 1 >= n) {
+      if ((c != '&' && c != '§') || i + 1 >= n) {
         out.append(c);
         i++;
         continue;
@@ -176,15 +195,15 @@ public final class ComponentUtil {
         i++;
         continue;
       }
-      // &x&R&G&B&R2&G2&B2 — spelled-out hex (12 chars total)
+      // &x&R&G&B&R2&G2&B2 — spelled-out hex (14 chars total)
       if ((next == 'x' || next == 'X')
           && i + 14 <= n
-          && input.charAt(i + 2) == '&'
-          && input.charAt(i + 4) == '&'
-          && input.charAt(i + 6) == '&'
-          && input.charAt(i + 8) == '&'
-          && input.charAt(i + 10) == '&'
-          && input.charAt(i + 12) == '&') {
+          && input.charAt(i + 2) == c
+          && input.charAt(i + 4) == c
+          && input.charAt(i + 6) == c
+          && input.charAt(i + 8) == c
+          && input.charAt(i + 10) == c
+          && input.charAt(i + 12) == c) {
         String hex =
             String.valueOf(input.charAt(i + 3))
                 + input.charAt(i + 5)
@@ -202,7 +221,7 @@ public final class ComponentUtil {
         continue;
       }
       // &X — single code char
-      String tag = LEGACY_CODE_TO_MINI.get(next);
+      String tag = LEGACY_CODE_TO_MINI.get(Character.toLowerCase(next));
       if (tag != null) {
         out.append('<').append(tag).append('>');
         i += 2;

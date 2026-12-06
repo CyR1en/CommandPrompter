@@ -6,12 +6,12 @@ import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.HookContainer;
 import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
 import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.IllegalFormatException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -290,7 +290,7 @@ public class HeadCache implements Listener {
       var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
       var itemModel = promptConfig.skullItemModel();
-      meta.displayName(ComponentUtil.mini("<!italic>" + formatName(format, player.getName())));
+      meta.displayName(ComponentUtil.mini("<!italic>" + formatDisplayName(plugin, player, format)));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
@@ -306,17 +306,49 @@ public class HeadCache implements Listener {
     return new CachedHead(skull, textures);
   }
 
-  /**
-   * Applies a {@code %s} name format such as {@code PlayerUI.Skull-Name-Format}. These are not
-   * validated when the config loads, so a stray {@code %} (as in {@code "&7[100%]"}) must not throw
-   * and break every picker and join: an invalid format only has its {@code %s} replaced.
-   */
+  static String formatDisplayName(CommandPrompter plugin, Player owner, String format) {
+    return PapiTextUtil.expandForPlayer(plugin, owner, formatName(format, owner.getName()));
+  }
+
+  /** Substitutes the owner name and escaped percents while preserving PlaceholderAPI tokens. */
   static String formatName(String format, String name) {
-    try {
-      return format.formatted(name);
-    } catch (IllegalFormatException e) {
-      return format.replace("%s", name);
+    var result = new StringBuilder(format.length());
+    for (int i = 0; i < format.length(); i++) {
+      char current = format.charAt(i);
+      if (current != '%' || i + 1 == format.length()) {
+        result.append(current);
+        continue;
+      }
+      int end = i + 1;
+      while (end < format.length() && isPapiTokenChar(format.charAt(end))) end++;
+      if (end - i > 2 && end < format.length() && format.charAt(end) == '%') {
+        result.append(format, i, end + 1);
+        i = end;
+      } else {
+        switch (format.charAt(i + 1)) {
+          case 's' -> {
+            result.append(name);
+            i++;
+          }
+          case '%' -> {
+            result.append('%');
+            i++;
+          }
+          default -> result.append(current);
+        }
+      }
     }
+    return result.toString();
+  }
+
+  private static boolean isPapiTokenChar(char c) {
+    return (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '.'
+        || c == ':'
+        || c == '-';
   }
 
   /**

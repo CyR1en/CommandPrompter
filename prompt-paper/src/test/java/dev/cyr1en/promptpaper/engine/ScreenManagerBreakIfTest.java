@@ -7,6 +7,11 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
+import dev.cyr1en.promptpaper.preset.CancelBehavior;
+import dev.cyr1en.promptpaper.preset.ChatPrompt;
+import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.PromptBehavior;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen;
@@ -19,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -148,6 +154,78 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   // =========================================================================
   // Single prompt breakIf tests
   // =========================================================================
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"true", "false", "missing_hook", "unexpanded", "over_limit", "control", "throw"})
+  void presetBreakIfResolvesPapiOrFailsClosed(String result) {
+    var player = createPlayer("PresetBreakUser");
+    var behavior = new PromptBehavior(null, null, null, Map.of(), "%player_state% equals \"stop\"");
+    var preset =
+        new ChatPrompt(
+            "chat",
+            "saved",
+            "Answer",
+            new CancelBehavior(false, "", false, ""),
+            true,
+            null,
+            behavior);
+    var registry = mock(PresetRegistry.class);
+    when(plugin.getPresetRegistry()).thenReturn(registry);
+    when(registry.getSnapshot())
+        .thenReturn(new PresetSnapshot(Map.of("saved", preset), Map.of(), Map.of(), Map.of()));
+    if (!result.equals("missing_hook")) {
+      var papi = mockPapi();
+      when(papi.setPlaceholder(player, "%player_state%"))
+          .thenAnswer(
+              call ->
+                  switch (result) {
+                    case "true" -> "stop";
+                    case "false" -> "go";
+                    case "unexpanded" -> "%player_state%";
+                    case "over_limit" -> "x".repeat(1025);
+                    case "control" -> "stop\u007F";
+                    case "throw" -> throw new LinkageError("private expansion payload");
+                    default -> throw new AssertionError(result);
+                  });
+    }
+    screenManager.startSession(player, "custom_test <@saved> <!!error_pcm>");
+    assertTrue(
+        engine
+            .getSession(player)
+            .orElseThrow()
+            .currentPrompt()
+            .orElseThrow()
+            .breakIf()
+            .hasPapiRefs());
+
+    screenManager.handleChatInput(player, "answer");
+    performTicks(20);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertEquals(result.equals("false") ? 1 : 0, countCapturedCommands("custom_test"));
+    assertEquals(
+        !result.equals("true") && !result.equals("false") ? 1 : 0,
+        capturedWarnMessages.stream().filter(m -> m.contains("BreakIf evaluation failed")).count());
+    assertTrue(
+        capturedWarnMessages.stream().noneMatch(m -> m.contains("private expansion payload")));
+  }
+
+  @Test
+  void inlineBreakIfRejectsPapiEvenWhenPlayerCanExpandInlineDisplayText() {
+    var player = createPlayer("InlineBreakUser");
+    player.addAttachment(plugin, "promptpaper.inline.placeholders", true);
+    var papi = mockPapi();
+
+    when(i18n.get("prompt.error.malformed_tag", player)).thenReturn(Component.empty());
+    var result =
+        screenManager.startSession(
+            player, "custom_test <a:Question -breakIf:%player_state% equals \"stop\">");
+
+    assertTrue(result.isRejectedFailClosed());
+    assertFalse(engine.hasActiveSession(player));
+    verifyNoInteractions(papi);
+  }
 
   @ParameterizedTest
   @ValueSource(strings = {"skip", "&askip"})

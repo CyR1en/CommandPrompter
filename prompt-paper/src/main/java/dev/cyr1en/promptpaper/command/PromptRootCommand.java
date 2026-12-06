@@ -10,6 +10,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 /**
  * {@code /commandprompter} — composite root command. Owns the administrative and session
@@ -55,6 +56,7 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
    * {@link CommandSender}.
    */
   public void sendHelp(CommandSender sender) {
+    Player context = sender instanceof Player p ? p : null;
     var msg =
         """
                 <gold>CommandPrompterPaper</gold> <gray>-</gray> \
@@ -68,19 +70,19 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
       message =
           message
               .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.patch.help"));
+              .append(plugin.getConfigLoader().getI18n().get("command.patch.help", context));
     }
     if (sender.hasPermission("promptpaper.migrate") || sender.hasPermission("promptpaper.admin")) {
       message =
           message
               .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.migrate.help"));
+              .append(plugin.getConfigLoader().getI18n().get("command.migrate.help", context));
     }
     if (sender.hasPermission("promptpaper.preset") || sender.hasPermission("promptpaper.admin")) {
       message =
           message
               .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.preset.help"));
+              .append(plugin.getConfigLoader().getI18n().get("command.preset.help", context));
     }
     sender.sendMessage(message);
   }

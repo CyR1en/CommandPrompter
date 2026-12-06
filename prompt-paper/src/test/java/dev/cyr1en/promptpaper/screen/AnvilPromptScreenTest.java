@@ -629,6 +629,46 @@ class AnvilPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void buildConfigExpandsInlineDefaultsAndPreservesAlreadyExpandedFields() {
+    var player = createPlayer();
+    var papi = mockPapi();
+    when(papi.setPlaceholder(any(), anyString()))
+        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    when(promptConfig.customTitle()).thenReturn("%title%");
+    when(promptConfig.promptMessage()).thenReturn("%prompt%");
+    when(promptConfig.itemHoverText()).thenReturn("%input_lore%");
+    when(promptConfig.cancelItemName()).thenReturn("%cancel_name%");
+    when(promptConfig.cancelItemHoverText()).thenReturn("%cancel_lore%");
+    var button = new AnvilButton(true, "%preset_button%", "PAPER", "%preset_lore%", 0);
+    var inline =
+        new AnvilPrompt(
+            "anvil", "inline-papi", "", "%inline%", button, button, true, null, null, true);
+    var inlineScreen = new AnvilPromptScreen(plugin, player, inline, emptyProviders);
+
+    var cfg = inlineScreen.buildConfig(promptConfig);
+    assertEquals("expanded %title%", cfg.get("customTitle"));
+    assertEquals("expanded %prompt%", cfg.get("promptMessage"));
+    assertEquals("expanded %input_lore%", cfg.get("itemHoverText"));
+    assertEquals("expanded %cancel_name%", cfg.get("cancelItemMessage"));
+    assertEquals("expanded %cancel_lore%", cfg.get("cancelItemHoverText"));
+
+    when(promptConfig.promptMessage()).thenReturn("", "BLANK");
+    assertEquals("%inline%", inlineScreen.buildConfig(promptConfig).get("promptMessage"));
+    assertEquals("", inlineScreen.buildConfig(promptConfig).get("promptMessage"));
+
+    var preset =
+        new AnvilPrompt(
+            "anvil", "preset", "%preset_title%", "%preset_prompt%", button, button, true);
+    var presetCfg =
+        new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+    assertEquals("%preset_title%", presetCfg.get("customTitle"));
+    assertEquals("%preset_prompt%", presetCfg.get("promptMessage"));
+    assertEquals("%preset_button%", presetCfg.get("cancelItemMessage"));
+    assertEquals("%preset_lore%", presetCfg.get("cancelItemHoverText"));
+    verify(papi, never()).setPlaceholder(player, "%inline%");
+  }
+
+  @Test
   void buildConfigPropagatesItemModelsForPresetInlineAndNativeBedrock() {
     var player = createPlayer();
     when(promptConfig.itemItemModel()).thenReturn("mypack:anvil/yaml_input");

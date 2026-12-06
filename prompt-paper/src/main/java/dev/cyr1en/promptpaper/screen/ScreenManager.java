@@ -4,6 +4,7 @@ import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
+import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -20,6 +21,7 @@ import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateLimits;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
@@ -33,6 +35,7 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptpaper.util.CancellableTask;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
@@ -588,6 +591,9 @@ public class ScreenManager {
       return;
     }
 
+    // Both delegate commands are console-only, so the console wrote this command line.
+    var mode = dispatchModes.get(uuid);
+    var trustedOrigin = mode == DispatchMode.CONSOLE || mode == DispatchMode.ATTACHMENT;
     CustomScreenHandle customHandle = null;
     try {
       if (resolution instanceof ScreenResolution.Custom customRes) {
@@ -605,9 +611,14 @@ public class ScreenManager {
           return;
         }
 
+        var expandedTag = PromptFactory.expandInlineTag(plugin, player, tag, trustedOrigin);
         var screenContext =
             new dev.cyr1en.promptui.api.ScreenContext(
-                customHandle.key(), tag.displayText(), tag.flags(), tag.sanitize(), tag.filter());
+                customHandle.key(),
+                expandedTag.displayText(),
+                expandedTag.flags(),
+                expandedTag.sanitize(),
+                expandedTag.filter());
 
         var playerExecutor = playerExecutorFactory.apply(player);
         var customHandleRef = customHandle;
@@ -624,16 +635,13 @@ public class ScreenManager {
                 this::verifyAttempt,
                 () -> discardState(uuid));
 
-        if (tag.title() != null) {
-          screen = new TitleWrapperScreen(adapter, tag.title(), player, scheduler, plugin);
+        if (expandedTag.title() != null) {
+          screen = new TitleWrapperScreen(adapter, expandedTag.title(), player, scheduler, plugin);
         } else {
           screen = adapter;
         }
       } else {
         var context = buildCompletionContext(player, tag, resolution);
-        // Both delegate commands are console-only, so the console wrote this command line.
-        var mode = dispatchModes.get(uuid);
-        var trustedOrigin = mode == DispatchMode.CONSOLE || mode == DispatchMode.ATTACHMENT;
         screen =
             screenCreator != null
                 ? screenCreator.create(player, tag, context, trustedOrigin)
@@ -1557,8 +1565,37 @@ public class ScreenManager {
     combinedAnswers.addAll(existingAnswers);
     combinedAnswers.addAll(candidateAnswers);
     var immutableCombined = java.util.Collections.unmodifiableList(combinedAnswers);
-    var bindings = ConditionBindings.ofAnswers(immutableCombined);
     try {
+      var bindings = ConditionBindings.ofAnswers(immutableCombined);
+      if (tag.breakIf().hasPapiRefs()) {
+        var resolver = ExecutionCoordinator.defaultPapiResolver(plugin, player);
+        bindings =
+            ConditionBindings.custom(
+                bindings::getAnswer,
+                placeholder -> {
+                  java.util.Optional<String> resolved;
+                  try {
+                    resolved = resolver.resolve(placeholder);
+                  } catch (Throwable failure) {
+                    throw new ConditionEvaluationException(
+                        "PlaceholderAPI resolution failed", failure);
+                  }
+                  var value =
+                      resolved.orElseThrow(
+                          () ->
+                              new ConditionEvaluationException(
+                                  "PlaceholderAPI value is unavailable"));
+                  if (value.length() > ActionTemplateLimits.MAX_INPUT_LENGTH) {
+                    throw new ConditionEvaluationException(
+                        "PlaceholderAPI value exceeds the length limit");
+                  }
+                  if (C0_CONTROLS.matcher(value).find()) {
+                    throw new ConditionEvaluationException(
+                        "PlaceholderAPI value contains a control character");
+                  }
+                  return resolved;
+                });
+      }
       boolean shouldBreak = tag.breakIf().evaluate(bindings);
       if (shouldBreak) {
         plugin
@@ -1579,12 +1616,9 @@ public class ScreenManager {
       plugin
           .getPluginLogger()
           .warn(
-              "BreakIf evaluation failed for "
-                  + player.getName()
-                  + " ("
-                  + tag.breakIf().source()
-                  + "): "
-                  + msg);
+              "BreakIf evaluation failed for %s: %s",
+              player.getName(),
+              tag.breakIf().hasPapiRefs() ? "invalid condition or PlaceholderAPI value" : msg);
       teardown(player, CancelReason.ERROR, false, true);
       return true;
     }
@@ -1730,8 +1764,9 @@ public class ScreenManager {
                   + valid);
       if (!valid) {
         var msg = validator.messageOnFail();
-        if (!msg.isBlank()) {
-          player.sendMessage(ComponentUtil.mini(msg));
+        if (msg != null && !msg.isBlank()) {
+          var expanded = PapiTextUtil.expandForPlayer(plugin, player, msg);
+          if (!expanded.isBlank()) player.sendMessage(ComponentUtil.mini(expanded));
         }
         return null;
       }

@@ -89,6 +89,34 @@ class ComponentUtilTest {
   // ---- New tests for legacy code compatibility (Step 6 of PLANS.md) ----
 
   @Test
+  void miniRendersSectionSignColorAndDecoration() {
+    var component = ComponentUtil.mini("§6§lGold");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(component).color());
+    assertTrue(hasDecorationAnywhere(component, TextDecoration.BOLD));
+  }
+
+  @Test
+  void miniRendersBothSectionSignHexFormats() {
+    for (var input : java.util.List.of("§#123456Hi", "§x§1§2§3§4§5§6Hi")) {
+      assertEquals(0x123456, findStyleWithColor(ComponentUtil.mini(input)).color().value());
+    }
+  }
+
+  @Test
+  void miniMixesLegacyAndMiniMessage() {
+    assertEquals(
+        ComponentUtil.mini("&6<bold>Gold</bold>&bBlue"),
+        ComponentUtil.mini("§6<bold>Gold</bold>&bBlue"));
+  }
+
+  @Test
+  void miniPreservesSectionSignsInsideTagArgumentsAndEscapedCodes() {
+    var component = ComponentUtil.mini("<click:run_command:'/say §6gold'>run</click>");
+    assertEquals("/say §6gold", clickValue(findClickEvent(component)));
+    assertEquals(Component.text("&6 §6"), ComponentUtil.mini("\\&6 \\§6"));
+  }
+
+  @Test
   void miniRendersLegacyColorCode() {
     var c = ComponentUtil.mini("&6Hello");
     assertNotNull(c);

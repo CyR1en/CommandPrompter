@@ -12,11 +12,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptui.ScreenResult;
+import dev.cyr1en.promptui.gui.AnvilGui;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -31,6 +36,30 @@ import org.mockito.ArgumentCaptor;
 import org.slf4j.Logger;
 
 class FrameworkAnvilScreenTest {
+
+  @Test
+  void configuredAndFallbackTitlesUseComponents() throws Exception {
+    var screen =
+        new FrameworkAnvilScreen(mock(JavaPlugin.class), mock(Player.class), "§6Fallback{br}Body");
+    var gui = mock(AnvilGui.class);
+    var field = FrameworkAnvilScreen.class.getDeclaredField("anvilGui");
+    field.setAccessible(true);
+    field.set(screen, gui);
+    var configureTitle = FrameworkAnvilScreen.class.getDeclaredMethod("configureTitle");
+    configureTitle.setAccessible(true);
+
+    screen.configure(Map.of("customTitle", "&c<bold>Configured</bold>"));
+    configureTitle.invoke(screen);
+    verify(gui).setTitle(Component.text("Configured", NamedTextColor.RED, TextDecoration.BOLD));
+
+    screen.configure(Map.of());
+    configureTitle.invoke(screen);
+    verify(gui).setTitle(Component.text("Fallback", NamedTextColor.GOLD));
+
+    screen.configure(Map.of("enableTitle", "false"));
+    configureTitle.invoke(screen);
+    verify(gui).setTitle(Component.empty());
+  }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})

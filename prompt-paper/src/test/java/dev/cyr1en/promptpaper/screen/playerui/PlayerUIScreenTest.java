@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -53,6 +55,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
 import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -320,6 +323,22 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertTrue(cachedNames.containsAll(List.of("TestPlayer", "Alpha", "Beta")));
   }
 
+  @Test
+  void emptyStateExpandsConfigTextForTheViewer() throws Exception {
+    var papi = mockPapi();
+    when(promptConfig.emptyMessage()).thenReturn("%empty%");
+    when(papi.setPlaceholder(player, "%empty%")).thenReturn("Nobody is here");
+    var method = PlayerUIScreen.class.getDeclaredMethod("buildEmptyStateItem", PromptConfig.class);
+    method.setAccessible(true);
+
+    var item = (GuiItem) method.invoke(screen, promptConfig);
+
+    assertEquals(
+        "Nobody is here",
+        PlainTextComponentSerializer.plainText()
+            .serialize(item.getItem().getItemMeta().displayName()));
+  }
+
   /**
    * Regression for #86: the empty-state item must use the configured {@code PlayerUI.Empty-Message}
    * on a BARRIER with no click action.
@@ -416,6 +435,32 @@ class PlayerUIScreenTest extends MockBukkitTest {
    * Regression for #88: without any provider the search must fall back to the chat instruction and
    * still filter the displayed heads via chat input.
    */
+  @Test
+  void searchAnvilExpandsItsConfigTextOnce() throws Exception {
+    var papi = mockPapi();
+    when(papi.setPlaceholder(any(), anyString()))
+        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    when(promptConfig.searchAnvilItemTitle()).thenReturn("%search_title%");
+    when(promptConfig.searchAnvilItemText()).thenReturn("%search_text%");
+    when(promptConfig.searchCancelItemText()).thenReturn("%cancel_name%");
+    when(promptConfig.searchCancelItemHoverText()).thenReturn("%cancel_lore%");
+    var anvil = mock(AnvilInputScreen.class);
+
+    var searchScreen = screenWithAnvil(anvil);
+    searchScreen.open();
+    startSearch(searchScreen);
+
+    ArgumentCaptor<Map<String, String>> cfg = ArgumentCaptor.captor();
+    verify(anvil).configure(cfg.capture());
+    assertEquals("expanded %search_title%", cfg.getValue().get("customTitle"));
+    assertEquals("expanded %search_text%", cfg.getValue().get("promptMessage"));
+    assertEquals("expanded %search_text%", cfg.getValue().get("displayText"));
+    assertEquals("expanded %cancel_name%", cfg.getValue().get("cancelItemMessage"));
+    assertEquals("expanded %cancel_lore%", cfg.getValue().get("cancelItemHoverText"));
+    verify(papi).setPlaceholder(player, "%search_title%");
+    verify(papi).setPlaceholder(player, "%search_text%");
+  }
+
   @Test
   void searchFallsBackToChatWithoutProviders() throws Exception {
     stubRealCacheWithBuiltins();
@@ -531,6 +576,86 @@ class PlayerUIScreenTest extends MockBukkitTest {
     startSearch(screen);
     chat(player, "new");
     assertEquals(List.of("NewTarget"), displayedPlayers(player));
+  }
+
+  @Test
+  void liveHeadNamesDriveSortAndSearchWithoutChangingCachedItems() throws Exception {
+    var cache = stubRealCacheWithBuiltins();
+    var papi = mockPapi();
+    var alice = createPlayer("Alice");
+    var zoe = createPlayer("Zoe");
+    when(promptConfig.sorted()).thenReturn(true);
+    when(promptConfig.skullNameFormat()).thenReturn("%server_name% %s");
+    when(papi.setPlaceholder(any(), anyString()))
+        .thenAnswer(call -> call.<String>getArgument(1).replace("%server_name%", "Initial"));
+    var cachedAlice = cache.getHeadFor(alice).orElseThrow();
+
+    when(papi.setPlaceholder(alice, "%server_name% Alice")).thenReturn("Zulu Alice");
+    when(papi.setPlaceholder(zoe, "%server_name% Zoe")).thenReturn("Alpha Zoe");
+    screen.open();
+    assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
+
+    startSearch(screen);
+    when(papi.setPlaceholder(alice, "%server_name% Alice")).thenReturn("Unique Alice");
+    chat(player, "unique");
+
+    assertEquals(List.of("Alice"), displayedPlayers(player));
+    assertEquals(
+        "Initial Alice",
+        PlainTextComponentSerializer.plainText()
+            .serialize(cachedAlice.getItemMeta().displayName()));
+  }
+
+  @Test
+  void firstFilterNamesExpandForTheOwnerBeforeSorting() {
+    stubRealCacheWithBuiltins();
+    var papi = mockPapi();
+    var alice = createPlayer("Alice");
+    var zoe = createPlayer("Zoe");
+    when(promptConfig.sorted()).thenReturn(true);
+    when(promptConfig.getFilterFormat("World")).thenReturn("%vault_prefix%%s");
+    when(papi.setPlaceholder(alice, "%vault_prefix%Alice")).thenReturn("Zulu Alice");
+    when(papi.setPlaceholder(zoe, "%vault_prefix%Zoe")).thenReturn("Alpha Zoe");
+    when(papi.setPlaceholder(player, "%vault_prefix%TestPlayer")).thenReturn("Middle TestPlayer");
+
+    buildFilteredScreen("w").open();
+
+    assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
+  }
+
+  @Test
+  void controlPaneExpandsDefaultsAndKeepsPresetTextAndLore() throws Exception {
+    var papi = mockPapi();
+    when(papi.setPlaceholder(any(), anyString()))
+        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    when(promptConfig.previousText()).thenReturn("%config_previous%");
+    when(promptConfig.nextText()).thenReturn("%config_next%");
+    when(promptConfig.cancelText()).thenReturn("%config_cancel%");
+    when(promptConfig.searchText()).thenReturn("%config_search%");
+    var plain = PlainTextComponentSerializer.plainText();
+    var defaults = controlPane(screen).display();
+    for (var entry : Map.of(2, "previous", 6, "next", 4, "cancel", 8, "search").entrySet()) {
+      var label = defaults.getItem(entry.getKey(), 0).getItem().getItemMeta().displayName();
+      assertEquals("expanded %config_" + entry.getValue() + "%", plain.serialize(label));
+    }
+
+    var preset =
+        new PlayerUiPrompt(
+            "player_ui",
+            "pui",
+            "Choose",
+            null,
+            new UIButton(true, 0, "%already_expanded%", "BARRIER", "%already_expanded_lore%", 0),
+            null,
+            null,
+            true);
+    var overrides =
+        controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var meta = overrides.getItem(0, 0).getItem().getItemMeta();
+    assertEquals("%already_expanded%", plain.serialize(meta.displayName()));
+    assertEquals("%already_expanded_lore%", plain.serialize(meta.lore().getFirst()));
+    verify(papi, never()).setPlaceholder(player, "%already_expanded%");
+    verify(papi, never()).setPlaceholder(player, "%already_expanded_lore%");
   }
 
   @Test

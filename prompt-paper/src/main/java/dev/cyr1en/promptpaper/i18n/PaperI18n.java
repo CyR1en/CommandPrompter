@@ -1,10 +1,10 @@
 package dev.cyr1en.promptpaper.i18n;
 
 import dev.cyr1en.promptcore.i18n.AbstractI18n;
+import dev.cyr1en.promptui.ComponentUtil;
 import java.io.File;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
 
 /**
@@ -26,8 +26,6 @@ import org.bukkit.entity.Player;
  * Player, Placeholder...)} overloads.
  */
 public class PaperI18n extends AbstractI18n<Component, Player> {
-
-  private static final MiniMessage MINI = MiniMessage.miniMessage();
 
   /**
    * Constructs and immediately loads the merged property set for the given locale.
@@ -67,6 +65,6 @@ public class PaperI18n extends AbstractI18n<Component, Player> {
    */
   @Override
   protected Component postFormat(String text, Player context) {
-    return MINI.deserialize(text);
+    return ComponentUtil.mini(text);
   }
 }

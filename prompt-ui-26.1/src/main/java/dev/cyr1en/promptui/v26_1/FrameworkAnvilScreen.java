@@ -4,6 +4,7 @@ import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.AnvilItemPresentation.Slot;
 import dev.cyr1en.promptui.AnvilItemUtil;
+import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.AnvilGui;
@@ -14,6 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
@@ -172,17 +174,17 @@ public final class FrameworkAnvilScreen implements AnvilInputScreen {
   private void configureTitle() {
     boolean enableTitle = Boolean.parseBoolean(config.getOrDefault("enableTitle", "true"));
     if (!enableTitle) {
-      anvilGui.setTitle("");
+      anvilGui.setTitle(Component.empty());
       return;
     }
     String customTitle = config.getOrDefault("customTitle", "");
     if (!customTitle.isEmpty()) {
-      anvilGui.setTitle(customTitle);
+      anvilGui.setTitle(ComponentUtil.mini(customTitle));
       return;
     }
     int brIndex = displayText.indexOf("{br}");
     String title = brIndex >= 0 ? displayText.substring(0, brIndex) : displayText;
-    anvilGui.setTitle(title.isEmpty() ? " " : title);
+    anvilGui.setTitle(ComponentUtil.mini(title.isEmpty() ? " " : title));
   }
 
   /**
