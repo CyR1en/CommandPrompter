@@ -1727,19 +1727,29 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
             SelfApprovalPolicy.AUTO_APPROVE,
             null,
             TemplateSyntax.DEFAULT);
+    var inputAliasGate =
+        ApprovalGateDefinition.of(
+            "input_alias_trade",
+            "Bob",
+            "Approve {input:upper} for %player_rank% ({0})",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
 
-    for (var gate : List.of(customGate, upperGate)) {
+    for (var gate : List.of(customGate, upperGate, inputAliasGate)) {
       var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of(gate.id(), gate), Map.of(), 1L);
       var request = new PreDispatchGateSpec.Approval(gate.id());
       var plan =
           new ExecutionPlanDefinition(
               TemplateCompiler.compile("say trade"), List.of(request), List.of());
+      var answer = gate.id().equals("input_alias_trade") ? "diamond" : "%answer_token%";
       var completion =
           new InputCompletion(
               initiator.getUniqueId(),
               1L,
               1L,
-              List.of("%answer_token%"),
+              List.of(answer),
               "say trade",
               plan,
               snapshot,
@@ -1755,12 +1765,16 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
       assertTrue(results.isEmpty(), gate.id() + ": " + results);
       var message = approver.nextMessage();
       assertNotNull(message, gate.id());
-      assertTrue(message.contains("Alice requests %answer_token% (Admin)"), message);
+      var expected =
+          gate.id().equals("input_alias_trade")
+              ? "Approve DIAMOND for Admin (diamond)"
+              : "Alice requests %answer_token% (Admin)";
+      assertTrue(message.contains(expected), message);
 
       capabilityRegistry.clear();
       leaseRegistry.releaseAllForExecution(instance.getExecutionId());
     }
-    verify(papi, times(2)).setPlaceholder(initiator, "%player_rank%");
+    verify(papi, times(3)).setPlaceholder(initiator, "%player_rank%");
     verifyNoMoreInteractions(papi);
   }
 

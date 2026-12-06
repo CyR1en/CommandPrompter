@@ -796,7 +796,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   private ActionTemplateResult renderApprovalMessage(
       ApprovalGateDefinition gate, Player initiator, List<String> answers) {
     var message = gate.message();
-    var bindings = ExecutionCoordinator.createTemplateBindings(initiator, answers);
+    var baseBindings = ExecutionCoordinator.createTemplateBindings(initiator, answers);
+    TemplateBindings bindings =
+        key ->
+            "input".equalsIgnoreCase(key)
+                ? (answers.isEmpty() ? null : answers.get(0))
+                : baseBindings.get(key);
     if (message.source().indexOf('%') >= 0) {
       try {
         var template = ActionTemplateCompiler.compile(message, ActionTrustLevel.TRUSTED_PRESET);
