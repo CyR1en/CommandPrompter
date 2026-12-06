@@ -4,6 +4,7 @@ import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -149,7 +150,7 @@ public class PlayerUIScreen implements InputScreen {
       for (int i = 0; i < heads.size(); i += pageSize) {
         StaticPane page = new StaticPane(9, rows - 1);
         for (int j = i; j < Math.min(i + pageSize, heads.size()); j++) {
-          ItemStack head = heads.get(j).clone();
+          ItemStack head = heads.get(j);
           int x = (j - i) % 9;
           int y = (j - i) / 9;
           page.addItem(new GuiItem(head, event -> selectHead(head)), x, y);
@@ -210,7 +211,9 @@ public class PlayerUIScreen implements InputScreen {
     var item = new ItemStack(Material.BARRIER);
     var meta = item.getItemMeta();
     if (meta != null) {
-      meta.displayName(ComponentUtil.mini("<!italic>" + cfg.emptyMessage()));
+      meta.displayName(
+          ComponentUtil.mini(
+              "<!italic>" + PapiTextUtil.expandForPlayer(plugin, player, cfg.emptyMessage())));
       ItemModelUtil.apply(meta, cfg.emptyItemModel(), null, null);
       item.setItemMeta(meta);
     }
@@ -226,43 +229,35 @@ public class PlayerUIScreen implements InputScreen {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
 
     var filters = headCache.extractFilters(tag.filter());
-    if (filters.isEmpty()) {
-      var heads =
-          Bukkit.getOnlinePlayers().stream()
-              .filter(p -> !headCache.isVanished(p))
-              .map(headCache::getHeadFor)
-              .filter(java.util.Optional::isPresent)
-              .map(java.util.Optional::get)
-              .toList();
-      plugin.getPluginLogger().debug("PlayerUI no filter, heads=" + heads.size());
-      var result = new ArrayList<>(heads);
-      if (promptConfig.sorted()) {
-        sortHeads(result);
-      }
-      return result;
-    }
-
-    plugin
-        .getPluginLogger()
-        .debug("PlayerUI applying " + filters.size() + " filters: " + tag.filter());
     var filteredPlayers =
         new ArrayList<Player>(
             Bukkit.getOnlinePlayers().stream().filter(p -> !headCache.isVanished(p)).toList());
     for (var filter : filters) {
       filteredPlayers.retainAll(filter.filter(player));
     }
-    var heads =
-        filteredPlayers.stream()
-            .map(headCache::getHeadFor)
-            .filter(java.util.Optional::isPresent)
-            .map(java.util.Optional::get)
-            .toList();
-    plugin.getPluginLogger().debug("PlayerUI filtered heads=" + heads.size());
-    var result = new ArrayList<>(heads);
-    if (promptConfig.sorted()) {
-      sortHeads(result);
+
+    var format = filters.isEmpty() ? null : filters.getFirst().getFormat(promptConfig);
+    if (format == null || format.isBlank() || "%s".equals(format)) {
+      format = promptConfig.skullNameFormat();
     }
-    return applyFirstFilterFormat(result, filters.get(0), promptConfig);
+
+    var result = new ArrayList<ItemStack>(filteredPlayers.size());
+    for (var owner : filteredPlayers) {
+      var cached = headCache.getHeadFor(owner);
+      if (cached.isPresent()) {
+        var head = cached.get().clone();
+        var meta = head.getItemMeta();
+        if (meta != null) {
+          meta.displayName(
+              ComponentUtil.mini("<!italic>" + HeadCache.formatDisplayName(plugin, owner, format)));
+          head.setItemMeta(meta);
+        }
+        result.add(head);
+      }
+    }
+    plugin.getPluginLogger().debug("PlayerUI filter=" + tag.filter() + " heads=" + result.size());
+    if (promptConfig.sorted()) sortHeads(result);
+    return result;
   }
 
   private static void sortHeads(List<ItemStack> heads) {
@@ -290,33 +285,6 @@ public class PlayerUIScreen implements InputScreen {
             .anyMatch(filter -> !filter.filter(player).contains(target))) return;
     close();
     if (callback != null) callback.accept(ScreenResult.answer(name));
-  }
-
-  /**
-   * Applies the display format of the first (leftmost) combined filter to the given heads,
-   * returning cloned items so the shared head cache is never mutated. When the filter has no
-   * specific format configured (the {@code "%s"} default), the heads are returned unchanged and
-   * keep the global {@code PlayerUI.Skull-Name-Format} applied at cache time.
-   *
-   * <p>Only the first filter's format is queried; remaining filters contribute player sets only.
-   */
-  private List<ItemStack> applyFirstFilterFormat(
-      List<ItemStack> heads, CacheFilter firstFilter, PromptConfig config) {
-    var format = firstFilter.getFormat(config);
-    if (format == null || format.isBlank() || "%s".equals(format)) return heads;
-    var headCache = plugin.getHeadCache();
-    var formatted = new ArrayList<ItemStack>(heads.size());
-    for (ItemStack head : heads) {
-      var clone = head.clone();
-      var name = headCache.getOwnerName(clone);
-      var meta = clone.getItemMeta();
-      if (name != null && meta != null) {
-        meta.displayName(ComponentUtil.mini("<!italic>" + HeadCache.formatName(format, name)));
-        clone.setItemMeta(meta);
-      }
-      formatted.add(clone);
-    }
-    return formatted;
   }
 
   private int validateSlot(int slot, String buttonName) {
@@ -408,7 +376,7 @@ public class PlayerUIScreen implements InputScreen {
               cfg.previousItem(),
               cfg.previousCustomModelData(),
               cfg.previousItemModel(),
-              cfg.previousText(),
+              PapiTextUtil.expandForPlayer(plugin, player, cfg.previousText()),
               null,
               event -> {
                 headPane.previous();
@@ -449,7 +417,7 @@ public class PlayerUIScreen implements InputScreen {
               cfg.nextItem(),
               cfg.nextCustomModelData(),
               cfg.nextItemModel(),
-              cfg.nextText(),
+              PapiTextUtil.expandForPlayer(plugin, player, cfg.nextText()),
               null,
               event -> {
                 headPane.next();
@@ -492,7 +460,7 @@ public class PlayerUIScreen implements InputScreen {
               cfg.cancelItem(),
               cfg.cancelCustomModelData(),
               cfg.cancelItemModel(),
-              cfg.cancelText(),
+              PapiTextUtil.expandForPlayer(plugin, player, cfg.cancelText()),
               null,
               event -> {
                 close();
@@ -513,7 +481,7 @@ public class PlayerUIScreen implements InputScreen {
             cfg.searchItem(),
             cfg.searchCustomModelData(),
             cfg.searchItemModel(),
-            cfg.searchText(),
+            PapiTextUtil.expandForPlayer(plugin, player, cfg.searchText()),
             null,
             event -> startSearch()),
         searchSlot,
@@ -555,7 +523,8 @@ public class PlayerUIScreen implements InputScreen {
     AnvilInputScreen attempted = null;
     try {
       var cfg = plugin.getConfigLoader().getPromptConfig();
-      var candidate = provider.createAnvil(plugin, player, cfg.searchAnvilItemTitle());
+      var title = PapiTextUtil.expandForPlayer(plugin, player, cfg.searchAnvilItemTitle());
+      var candidate = provider.createAnvil(plugin, player, title);
       if (candidate instanceof AnvilInputScreen anvilScreen) {
         attempted = anvilScreen;
         searchAnvil = anvilScreen;
@@ -564,12 +533,13 @@ public class PlayerUIScreen implements InputScreen {
         boolean nativeBedrock = bedrock && presentation.isEmpty();
         var config = new HashMap<String, String>();
         config.put("enableTitle", "true");
-        config.put("customTitle", cfg.searchAnvilItemTitle());
-        config.put("promptMessage", cfg.searchAnvilItemText());
+        config.put("customTitle", title);
+        var itemText = PapiTextUtil.expandForPlayer(plugin, player, cfg.searchAnvilItemText());
+        config.put("promptMessage", itemText);
         config.put("anvilItem", resolveAnvilMaterial(cfg.searchAnvilItem()));
         config.put("itemCustomModelData", String.valueOf(cfg.searchAnvilItemCustomModelData()));
         config.put("itemItemModel", validItemModelOrEmpty(cfg.searchAnvilItemModel()));
-        config.put("displayText", cfg.searchAnvilItemText());
+        config.put("displayText", itemText);
         config.put("geyserAnvilPatch", String.valueOf(presentation.isPresent()));
 
         var resultMaterial = resolveAnvilMaterial(cfg.searchResultItem());
@@ -585,9 +555,14 @@ public class PlayerUIScreen implements InputScreen {
 
         config.put("enableCancelItem", String.valueOf(!nativeBedrock));
         config.put("anvilCancelItem", resolveAnvilMaterial(cfg.searchCancelItem()));
-        config.put("cancelItemMessage", Objects.requireNonNullElse(cfg.searchCancelItemText(), ""));
         config.put(
-            "cancelItemHoverText", Objects.requireNonNullElse(cfg.searchCancelItemHoverText(), ""));
+            "cancelItemMessage",
+            Objects.requireNonNullElse(
+                PapiTextUtil.expandForPlayer(plugin, player, cfg.searchCancelItemText()), ""));
+        config.put(
+            "cancelItemHoverText",
+            Objects.requireNonNullElse(
+                PapiTextUtil.expandForPlayer(plugin, player, cfg.searchCancelItemHoverText()), ""));
         config.put("cancelItemHideTooltips", String.valueOf(cfg.searchCancelItemHideTooltips()));
         config.put(
             "cancelItemCustomModelData", String.valueOf(cfg.searchCancelItemCustomModelData()));

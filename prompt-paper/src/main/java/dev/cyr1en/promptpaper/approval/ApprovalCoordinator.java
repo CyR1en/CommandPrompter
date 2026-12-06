@@ -13,7 +13,12 @@ import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateCallback;
 import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateHandler;
 import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateResult;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateError;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateException;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateResult;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionId;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
@@ -665,19 +670,15 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             return;
           }
 
-          TemplateBindings bindings =
-              ExecutionCoordinator.createTemplateBindings(initiatorPlayer, completion.answers());
-          RenderResult msgResult = gate.message().render(bindings, MathMode.STRICT);
-          if (msgResult.isFailure()
-              || msgResult.renderedText() == null
-              || msgResult.renderedText().isBlank()) {
+          var msgResult = renderApprovalMessage(gate, initiatorPlayer, completion.answers());
+          if (msgResult.isFailure() || msgResult.renderedText().isBlank()) {
             cleanupExecution(executionId, plan);
             callback.onResult(
                 PreDispatchGateResult.error(
                     "Failed to render approval message for gate '"
                         + gate.id()
                         + "': "
-                        + (msgResult.isFailure() ? msgResult.error() : "blank message")));
+                        + (msgResult.isFailure() ? msgResult.error().code() : "blank message")));
             return;
           }
           String renderedMsg = msgResult.renderedText();
@@ -790,6 +791,34 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             callback.onResult(PreDispatchGateResult.targetDisconnected(gate.onDenyAction()));
           }
         });
+  }
+
+  private ActionTemplateResult renderApprovalMessage(
+      ApprovalGateDefinition gate, Player initiator, List<String> answers) {
+    var message = gate.message();
+    var baseBindings = ExecutionCoordinator.createTemplateBindings(initiator, answers);
+    TemplateBindings bindings =
+        key ->
+            "input".equalsIgnoreCase(key)
+                ? (answers.isEmpty() ? null : answers.get(0))
+                : baseBindings.get(key);
+    if (message.source().indexOf('%') >= 0) {
+      try {
+        var template = ActionTemplateCompiler.compile(message, ActionTrustLevel.TRUSTED_PRESET);
+        if (!template.papiTokens().isEmpty()) {
+          return template.render(
+              bindings,
+              ExecutionCoordinator.defaultPapiResolver(plugin, initiator),
+              MathMode.STRICT);
+        }
+      } catch (ActionTemplateException e) {
+        return ActionTemplateResult.failure(e.error());
+      }
+    }
+    var rendered = message.render(bindings, MathMode.STRICT);
+    return rendered.isFailure()
+        ? ActionTemplateResult.failure(ActionTemplateError.fromCore(rendered.error()))
+        : ActionTemplateResult.success(rendered.renderedText(), rendered.notices());
   }
 
   /**

@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
@@ -34,7 +35,9 @@ public class ChatPromptScreen implements InputScreen {
   /** Sends the prompt text (with an optional clickable cancel link) to the player. */
   @Override
   public void open() {
-    var prefix = plugin.getConfigLoader().getConfig().promptPrefix();
+    var prefix =
+        PapiTextUtil.expandForPlayer(
+            plugin, player, plugin.getConfigLoader().getConfig().promptPrefix());
     plugin
         .getPluginLogger()
         .debug("Opening chat prompt for " + player.getName() + " text=" + displayText);
@@ -44,8 +47,8 @@ public class ChatPromptScreen implements InputScreen {
 
     boolean sendCancel = promptConfig.sendCancelText();
     boolean isClickable = promptConfig.sendCancelText();
-    String cancelMsg = promptConfig.textCancelMessage();
-    String hoverMsg = promptConfig.textCancelHoverMessage();
+    String cancelMsg = null;
+    String hoverMsg = null;
 
     if (chatPrompt.cancel() != null && !chatPrompt.inline()) {
       sendCancel = chatPrompt.cancel().send();
@@ -60,12 +63,21 @@ public class ChatPromptScreen implements InputScreen {
     }
 
     if (sendCancel) {
-      var builder = ComponentUtil.mini(cancelMsg);
+      var builder =
+          ComponentUtil.mini(
+              cancelMsg != null
+                  ? cancelMsg
+                  : PapiTextUtil.expandForPlayer(plugin, player, promptConfig.textCancelMessage()));
       if (isClickable) {
+        var hover =
+            hoverMsg != null
+                ? hoverMsg
+                : PapiTextUtil.expandForPlayer(
+                    plugin, player, promptConfig.textCancelHoverMessage());
         builder =
             builder
                 .clickEvent(ClickEvent.runCommand("/cmdp cancel"))
-                .hoverEvent(HoverEvent.showText(ComponentUtil.mini(hoverMsg)));
+                .hoverEvent(HoverEvent.showText(ComponentUtil.mini(hover)));
       }
       cancelComponent = builder;
     }

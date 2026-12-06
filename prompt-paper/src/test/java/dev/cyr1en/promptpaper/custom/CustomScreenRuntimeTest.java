@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.custom;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -29,6 +30,8 @@ import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CustomScreenRuntimeTest extends MockBukkitTest {
 
@@ -92,6 +95,61 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     getExecutor(player).runAll();
     assertNotNull(capturedContext.get(), "ScreenContext must be passed to custom factory");
     return capturedContext.get();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"untrusted", "permitted", "console", "attachment"})
+  void customDisplayTextAndTitleUseInlineTrust(String origin) throws Exception {
+    var player = createPlayer("CustomPapi");
+    if (origin.equals("permitted")) {
+      player.addAttachment(plugin, "promptpaper.inline.placeholders", true);
+    }
+    var capturedContext = new AtomicReference<ScreenContext>();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "ecoitem",
+        (owner, ctx) -> {
+          capturedContext.set(ctx);
+          return new MockCustomInputScreen();
+        });
+    var papi = mockPapi();
+    lenient().when(papi.setPlaceholder(player, "%display%")).thenReturn("Choose");
+    lenient().when(papi.setPlaceholder(player, "%title%")).thenReturn("Title");
+    var command = "cmd <ecoitem:%filter%:%display% -t:%title% -tier:%tier% -ds>";
+    switch (origin) {
+      case "console" ->
+          screenManager.startDelegatedSession(
+              player, command, ScreenManager.DispatchMode.CONSOLE, null);
+      case "attachment" ->
+          screenManager.startDelegatedSession(
+              player, command, ScreenManager.DispatchMode.ATTACHMENT, "custom.access");
+      default -> screenManager.startSession(player, command);
+    }
+    getExecutor(player).runAll();
+    var wrapper = screenManager.getActiveScreen(player);
+    var field =
+        dev.cyr1en.promptpaper.screen.TitleWrapperScreen.class.getDeclaredField("titleConfig");
+    field.setAccessible(true);
+    var title = (TitleConfig) field.get(wrapper);
+
+    performTicks(200);
+    getExecutor(player).runAll();
+
+    var ctx = capturedContext.get();
+    assertNotNull(ctx);
+    boolean trusted = !origin.equals("untrusted");
+    assertEquals(trusted ? "Choose" : "%display%", ctx.displayText());
+    assertEquals(trusted ? "Title" : "%title%", title.main());
+    assertEquals("%filter%", ctx.filter());
+    assertEquals(Map.of("tier", "%tier%"), ctx.flags());
+    assertFalse(ctx.sanitize());
+    if (trusted) {
+      verify(papi).setPlaceholder(player, "%display%");
+      verify(papi).setPlaceholder(player, "%title%");
+      verifyNoMoreInteractions(papi);
+    } else {
+      verifyNoInteractions(papi);
+    }
   }
 
   @Test

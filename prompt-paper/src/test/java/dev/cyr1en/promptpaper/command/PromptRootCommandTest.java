@@ -35,6 +35,18 @@ class PromptRootCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void sendHelpLooksUpSubcommandsWithThePlayerContext() {
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.hasPermission("promptpaper.admin")).thenReturn(true);
+
+    new PromptRootCommand(plugin).sendHelp(player);
+
+    for (var command : java.util.List.of("patch", "migrate", "preset")) {
+      verify(configLoader.getI18n()).get("command." + command + ".help", player);
+    }
+  }
+
+  @Test
   void allowedHasNoPermissionOrFilter() {
     var root = new PromptRootCommand(plugin);
     var sender = mock(CommandSender.class);

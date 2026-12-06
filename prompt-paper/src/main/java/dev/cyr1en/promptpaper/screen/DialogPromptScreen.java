@@ -22,6 +22,7 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptpaper.screen.dialog.TabCompletionService;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
@@ -64,6 +65,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   private final ClickCallback.Options clickOptions;
   private final DialogConfig dialogConfig;
+  private final Presentation presentation;
   private final DialogCompletionContext context;
   private final TabCompletionService tabCompletionService;
   private final DialogLifecycle lifecycle;
@@ -117,6 +119,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     this.customTitle = foundTitle;
     this.clickOptions = clickOptions(tag.timeout());
     this.dialogConfig = promptConfig.dialogConfig();
+    this.presentation = new Presentation(plugin, player, dialogConfig);
     this.context = context;
     this.tabCompletionService = new TabCompletionService();
     this.lifecycle = new DialogLifecycle();
@@ -165,6 +168,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
                     .map(PromptTag::timeout)
                     .orElse(presetTimeout));
     this.dialogConfig = promptConfig.dialogConfig();
+    this.presentation = new Presentation(plugin, player, dialogConfig);
     this.context = context;
     this.tabCompletionService = new TabCompletionService();
     this.lifecycle = new DialogLifecycle();
@@ -335,7 +339,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
             ? customTitle
             : (tag != null && tag.displayText() != null && !tag.displayText().isEmpty()
                 ? tag.displayText()
-                : dialogConfig.title());
+                : presentation.title(null));
     var title = ComponentUtil.mini(titleStr);
 
     var buttons = new ArrayList<ActionButton>(completions.size());
@@ -366,8 +370,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   private ActionButton buildExitButton() {
-    return ActionButton.builder(ComponentUtil.mini(dialogConfig.cancel().label()))
-        .tooltip(ComponentUtil.mini(dialogConfig.cancel().tooltip()))
+    var cancel = presentation.cancel(null);
+    return ActionButton.builder(ComponentUtil.mini(cancel.label()))
+        .tooltip(ComponentUtil.mini(cancel.tooltip()))
         .action(playerAction(view -> onCancel()))
         .build();
   }
@@ -389,7 +394,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   /** Returns the explicit inline or preset title, or the configured default. */
   private String effectiveTitle() {
-    return customTitle != null ? customTitle : dialogConfig.title();
+    return presentation.title(customTitle);
   }
 
   private ClickCallback.Options clickOptions(Integer timeoutOverride) {
@@ -418,15 +423,17 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   private Dialog buildDialogWithButtons(
       Component title, List<DialogBody> bodies, List<DialogInput> inputs) {
+    var confirm = presentation.confirm(null);
     var confirmBtn =
-        ActionButton.builder(ComponentUtil.mini(dialogConfig.confirm().label()))
-            .tooltip(ComponentUtil.mini(dialogConfig.confirm().tooltip()))
+        ActionButton.builder(ComponentUtil.mini(confirm.label()))
+            .tooltip(ComponentUtil.mini(confirm.tooltip()))
             .action(playerAction(this::onConfirm))
             .build();
 
+    var cancel = presentation.cancel(null);
     var cancelBtn =
-        ActionButton.builder(ComponentUtil.mini(dialogConfig.cancel().label()))
-            .tooltip(ComponentUtil.mini(dialogConfig.cancel().tooltip()))
+        ActionButton.builder(ComponentUtil.mini(cancel.label()))
+            .tooltip(ComponentUtil.mini(cancel.tooltip()))
             .action(playerAction(view -> onCancel()))
             .build();
 
@@ -773,55 +780,53 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         buildConfirmButton(dt), buildCancelButton(dt));
   }
 
-  /**
-   * Resolves the confirm button for the confirmation layout. Prefers the {@code confirm_action}
-   * from the config; falls back to the configured default label/tooltip when the config button is
-   * null or doesn't carry a label.
-   */
   private ActionButton buildConfirmButton(DialogTypeConfig dt) {
-    var cfg = dt.confirmAction();
-    var defaultLabel = dialogConfig.confirm().label();
-    var defaultTooltip = dialogConfig.confirm().tooltip();
-    if (cfg == null) {
-      return buildConfirmActionButton(new ActionButtonConfig(defaultLabel, defaultTooltip, null));
-    }
-    var label = cfg.label() != null && !cfg.label().isEmpty() ? cfg.label() : defaultLabel;
-    var tooltip = cfg.tooltip() != null ? cfg.tooltip() : defaultTooltip;
-    return buildConfirmActionButton(new ActionButtonConfig(label, tooltip, cfg.returnValue()));
+    var text = presentation.confirm(dt.confirmAction());
+    return buildViewConsumingButton(text.label(), text.tooltip(), this::onMultiActionConfirm);
   }
 
-  /**
-   * Resolves the cancel button for the confirmation layout. Prefers the {@code cancel_action} from
-   * the config; falls back to the configured default label/tooltip.
-   */
   private ActionButton buildCancelButton(DialogTypeConfig dt) {
-    var cfg = dt.cancelAction();
-    var defaultLabel = dialogConfig.cancel().label();
-    var defaultTooltip = dialogConfig.cancel().tooltip();
-    var resolved =
-        cfg == null
-            ? new ActionButtonConfig(defaultLabel, defaultTooltip, null)
-            : new ActionButtonConfig(
-                cfg.label() != null && !cfg.label().isEmpty() ? cfg.label() : defaultLabel,
-                cfg.tooltip() != null ? cfg.tooltip() : defaultTooltip,
-                cfg.returnValue());
-    return buildCancelActionButton(resolved);
+    var text = presentation.cancel(dt.cancelAction());
+    return buildViewConsumingButton(text.label(), text.tooltip(), view -> onCancel());
   }
 
-  /**
-   * Resolves the exit button for the multi-action layout. The exit button is functionally a cancel
-   * — clicking it produces a {@link ScreenResult#cancel()}. If no {@code exit_action} is
-   * configured, falls back to the cancel button defaults.
-   */
   private ActionButton buildExitButton(DialogTypeConfig dt) {
-    var cfg = dt.exitAction();
-    if (cfg == null) {
-      return buildCancelActionButton(
-          new ActionButtonConfig(
-              dialogConfig.cancel().label(), dialogConfig.cancel().tooltip(), null));
-    }
-    return buildCancelActionButton(cfg);
+    var text = presentation.exit(dt.exitAction());
+    return buildViewConsumingButton(text.label(), text.tooltip(), view -> onCancel());
   }
+
+  record Presentation(CommandPrompter plugin, Player player, DialogConfig config) {
+    String title(String customTitle) {
+      return customTitle != null ? customTitle : expand(config.title());
+    }
+
+    ButtonText confirm(ActionButtonConfig button) {
+      return button(button, config.confirm().label(), config.confirm().tooltip());
+    }
+
+    ButtonText cancel(ActionButtonConfig button) {
+      return button(button, config.cancel().label(), config.cancel().tooltip());
+    }
+
+    ButtonText exit(ActionButtonConfig button) {
+      return button != null ? new ButtonText(button.label(), button.tooltip()) : cancel(null);
+    }
+
+    private ButtonText button(
+        ActionButtonConfig preset, String defaultLabel, String defaultTooltip) {
+      var label = preset != null ? preset.label() : null;
+      var tooltip = preset != null ? preset.tooltip() : null;
+      return new ButtonText(
+          label != null && !label.isEmpty() ? label : expand(defaultLabel),
+          tooltip != null && !tooltip.isEmpty() ? tooltip : expand(defaultTooltip));
+    }
+
+    private String expand(String text) {
+      return PapiTextUtil.expandForPlayer(plugin, player, text);
+    }
+  }
+
+  record ButtonText(String label, String tooltip) {}
 
   /**
    * Multi-action dialog assembly. Static actions come first, then (when the {@code actions_source}
@@ -877,28 +882,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   /**
-   * Builds the confirm button for the confirmation layout. When clicked, the button reads the
-   * dialog's input values from the response view and submits the encoded answers.
-   */
-  private ActionButton buildConfirmActionButton(ActionButtonConfig config) {
-    return buildViewConsumingButton(config, this::onMultiActionConfirm);
-  }
-
-  /**
-   * Builds a cancel-style button (cancel / exit) for any layout. When clicked, the button submits
-   * {@link ScreenResult#cancel()}.
-   */
-  private ActionButton buildCancelActionButton(ActionButtonConfig config) {
-    return buildViewConsumingButton(config, view -> onCancel());
-  }
-
-  /**
    * Generic action-button builder for buttons whose answer is a pre-resolved string. The click
    * handler dispatches {@link ScreenResult#answer(String)} on the player scheduler so it fires on
    * the main thread.
    */
   private ActionButton buildAnswerButton(ActionButtonConfig config, String answerValue) {
-    return buildViewConsumingButton(config, view -> finish(ScreenResult.answer(answerValue)));
+    return buildViewConsumingButton(
+        config.label(), config.tooltip(), view -> finish(ScreenResult.answer(answerValue)));
   }
 
   /**
@@ -907,11 +897,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    * dispatched on the player scheduler.
    */
   private ActionButton buildViewConsumingButton(
-      ActionButtonConfig config, java.util.function.Consumer<DialogResponseView> onClick) {
-    var label = ComponentUtil.mini(config.label());
-    var builder = ActionButton.builder(label);
-    if (config.tooltip() != null) {
-      builder = builder.tooltip(ComponentUtil.mini(config.tooltip()));
+      String label, String tooltip, Consumer<DialogResponseView> onClick) {
+    var builder = ActionButton.builder(ComponentUtil.mini(label));
+    if (tooltip != null) {
+      builder = builder.tooltip(ComponentUtil.mini(tooltip));
     }
     return builder.width(DEFAULT_BUTTON_WIDTH).action(playerAction(onClick)).build();
   }

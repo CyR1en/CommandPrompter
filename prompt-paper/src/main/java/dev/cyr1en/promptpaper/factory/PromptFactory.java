@@ -322,6 +322,12 @@ public class PromptFactory {
     return new ChatPromptScreen(plugin, player, chat);
   }
 
+  /** Materializes the display text and title of an inline custom-screen tag. */
+  public static PromptTag expandInlineTag(
+      CommandPrompter plugin, Player player, PromptTag tag, boolean trustedOrigin) {
+    return PromptPresentationExpander.forPlugin(plugin).expandInlineTag(player, tag, trustedOrigin);
+  }
+
   private AnvilPromptScreen createAnvil(Player player, AnvilPrompt anvil) {
     // Resolve icons through material mapper to warn about invalid names.
     var leftCtx = "anvil prompt '" + anvil.id() + "' left_button";

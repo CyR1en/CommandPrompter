@@ -3,7 +3,6 @@ package dev.cyr1en.promptpaper.factory;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -19,6 +18,7 @@ import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import org.bukkit.entity.Player;
@@ -71,7 +71,7 @@ import org.bukkit.entity.Player;
  */
 final class PromptPresentationExpander {
 
-  static final int MAX_DISPLAY_LENGTH = 1024;
+  static final int MAX_DISPLAY_LENGTH = PapiTextUtil.MAX_DISPLAY_LENGTH;
 
   /** Opt-in permission that lets a player's own inline prompt text reach the expansion delegate. */
   static final String INLINE_PLACEHOLDER_PERMISSION = "promptpaper.inline.placeholders";
@@ -118,22 +118,17 @@ final class PromptPresentationExpander {
   }
 
   /**
-   * Production delegate: resolves PlaceholderAPI placeholders through the registered {@link
-   * PapiHook}, passing text through unchanged when the hook is absent. The hook lookup is
-   * deliberately lazy (inside the lambda) because {@code initHooks()} runs after the factory is
-   * constructed during plugin enable.
+   * Production delegate: resolves PlaceholderAPI placeholders through the registered hook, passing
+   * text through unchanged when the hook is absent. The hook lookup is deliberately lazy (inside
+   * the lambda) because {@code initHooks()} runs after the factory is constructed during plugin
+   * enable.
    *
    * <p>When an expanded display string exceeds {@value #MAX_DISPLAY_LENGTH}, it emits a safe
    * warning containing only player identity and lengths — never the expansion content.
    */
   static PromptPresentationExpander forPlugin(CommandPrompter plugin) {
     return new PromptPresentationExpander(
-        (player, text) ->
-            plugin
-                .getHookContainer()
-                .getHook(PapiHook.class)
-                .map(h -> h.setPlaceholder(player, text))
-                .orElse(text),
+        (player, text) -> PapiTextUtil.expandForPlayer(plugin, player, text),
         (player, origLen, maxLen) -> {
           if (plugin != null && plugin.getPluginLogger() != null) {
             var identity = player != null ? player.getName() : "unknown";
@@ -240,8 +235,16 @@ final class PromptPresentationExpander {
     return forInline(player, trustedOrigin).expandTag(player, raw);
   }
 
+  PromptTag expandInlineTag(Player player, PromptTag raw, boolean trustedOrigin) {
+    return forInline(player, trustedOrigin).expandTagText(player, raw, raw.subTags());
+  }
+
   private PromptTag expandTag(Player player, PromptTag raw) {
     var subTags = raw.subTags().stream().map(sub -> expandTag(player, sub)).toList();
+    return expandTagText(player, raw, subTags);
+  }
+
+  private PromptTag expandTagText(Player player, PromptTag raw, java.util.List<PromptTag> subTags) {
     return new PromptTag(
         raw.rawTag(),
         raw.key(),
@@ -253,7 +256,10 @@ final class PromptPresentationExpander {
         subTags,
         raw.preset(),
         expandTitle(player, raw.title()),
-        raw.timeout());
+        raw.timeout(),
+        raw.flags(),
+        raw.breakIf(),
+        raw.grammarSource());
   }
 
   // Per-variant expansion

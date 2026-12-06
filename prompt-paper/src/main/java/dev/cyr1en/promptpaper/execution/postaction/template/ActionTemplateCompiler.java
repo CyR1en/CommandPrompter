@@ -82,6 +82,19 @@ public final class ActionTemplateCompiler {
           ActionTemplateError.fromCoreCode(error.code()), error.getMessage(), error);
     }
 
+    return compile(coreTemplate, trustLevel);
+  }
+
+  /**
+   * Builds a {@link CompiledActionTemplate} from an already-compiled core template, preserving its
+   * original syntax and reference segments while parsing trusted PlaceholderAPI tokens only within
+   * literal segments.
+   */
+  public static CompiledActionTemplate compile(
+      CompiledTemplate coreTemplate, ActionTrustLevel trustLevel) {
+    Objects.requireNonNull(coreTemplate, "coreTemplate must not be null");
+    Objects.requireNonNull(trustLevel, "trustLevel must not be null");
+
     boolean trusted =
         trustLevel == ActionTrustLevel.TRUSTED_PRESET
             || trustLevel == ActionTrustLevel.CONSOLE_DELEGATED;
@@ -120,7 +133,7 @@ public final class ActionTemplateCompiler {
               + segments.size());
     }
 
-    return new CompiledActionTemplate(source, trustLevel, segments);
+    return new CompiledActionTemplate(coreTemplate.source(), trustLevel, segments);
   }
 
   private static void appendLiteralWithPapi(

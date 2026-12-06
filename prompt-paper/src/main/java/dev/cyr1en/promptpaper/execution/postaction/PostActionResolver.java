@@ -107,11 +107,17 @@ public final class PostActionResolver {
       return null;
     }
 
+    boolean consoleDelegated = completion.dispatchContext().isConsoleDelegated();
     String rawCommand = pcm.command();
     CompiledActionTemplate template;
     try {
       template =
-          ActionTemplateCompiler.compile(rawCommand, syntax, ActionTrustLevel.UNTRUSTED_INLINE);
+          ActionTemplateCompiler.compile(
+              rawCommand,
+              syntax,
+              consoleDelegated
+                  ? ActionTrustLevel.CONSOLE_DELEGATED
+                  : ActionTrustLevel.UNTRUSTED_INLINE);
     } catch (ActionTemplateException e) {
       throw new PostActionResolutionException(
           DispatchErrorKind.INVALID_REQUEST,
@@ -121,7 +127,6 @@ public final class PostActionResolver {
 
     // A console-delegated session was written by the console, so PASSTHROUGH follows the primary
     // command's executor and @console is authorised, as for preset actions (presetProvenance).
-    boolean consoleDelegated = completion.dispatchContext().isConsoleDelegated();
     ExecuteAs executeAs =
         switch (pcm.dispatchTarget()) {
           case CONSOLE -> ExecuteAs.CONSOLE;

@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -13,10 +14,12 @@ import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.hook.HookContainer;
+import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import java.util.Optional;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -37,6 +40,17 @@ public class MockBukkitTest {
   protected CommandPrompterConfig config;
   protected PromptConfig promptConfig;
   protected PaperI18n i18n;
+
+  protected PapiHook mockPapi() {
+    var hooks = plugin.getHookContainer();
+    if (hooks == null || !org.mockito.Mockito.mockingDetails(hooks).isMock()) {
+      hooks = mock(HookContainer.class);
+      when(plugin.getHookContainer()).thenReturn(hooks);
+    }
+    var papi = mock(PapiHook.class);
+    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
+    return papi;
+  }
 
   @BeforeEach
   void setUp() {
@@ -94,6 +108,11 @@ public class MockBukkitTest {
     // Default: any key without context returns empty component
     when(i18n.get(anyString())).thenReturn(Component.empty());
     when(i18n.get(anyString(), any(Placeholder[].class))).thenReturn(Component.empty());
+
+    for (var command : java.util.List.of("patch", "migrate", "preset")) {
+      when(i18n.get(eq("command." + command + ".help"), nullable(Player.class)))
+          .thenReturn(Component.empty());
+    }
 
     // Key-specific stubs (no-context overload)
     when(i18n.get("prompt.cancelled")).thenReturn(Component.text("Prompt cancelled."));

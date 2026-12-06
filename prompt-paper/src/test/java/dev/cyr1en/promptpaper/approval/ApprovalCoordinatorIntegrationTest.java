@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.MockBukkitTest;
@@ -51,6 +52,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("Approval Coordinator Integration & Security Tests (Phase 5.4)")
 class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
@@ -1632,6 +1635,147 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     verify(mockNonceRegistry, never())
         .consume(anyString(), any(UUID.class), anyLong(), anyLong(), anyInt(), anyString());
     assertFalse(engine.hasActiveSession(approver));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"valid", "unexpanded", "over_limit", "control", "throw", "missing_hook"})
+  void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = result.equals("missing_hook") ? null : mockPapi();
+    if (papi != null) {
+      when(papi.setPlaceholder(initiator, "%player_rank%"))
+          .thenAnswer(
+              call ->
+                  switch (result) {
+                    case "valid" -> "<red>Admin %nested%";
+                    case "unexpanded" -> "%player_rank%";
+                    case "over_limit" -> "x".repeat(1025);
+                    case "control" -> "a\u0001";
+                    case "throw" -> throw new IllegalStateException("private expansion payload");
+                    default -> throw new AssertionError(result);
+                  });
+    }
+    var gate =
+        new ApprovalGateDefinition(
+            "trade",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("{player} (%player_rank%) submits {0}"));
+    var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of("trade", gate), Map.of(), 1L);
+    var request = new PreDispatchGateSpec.Approval("trade");
+    var plan =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("say trade"), List.of(request), List.of());
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of("%answer_token%"),
+            "say trade",
+            plan,
+            snapshot,
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+
+    approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+    if (result.equals("valid")) {
+      assertTrue(results.isEmpty());
+      var message = approver.nextMessage();
+      assertTrue(message.contains("Alice (<red>Admin %nested%) submits %answer_token%"), message);
+      assertEquals(1, capabilityRegistry.size());
+    } else {
+      assertEquals(PreDispatchGateResult.Status.ERROR, results.getFirst().status());
+      assertNull(approver.nextMessage());
+      assertEquals(0, capabilityRegistry.size());
+      assertEquals(0, leaseRegistry.size());
+    }
+    if (papi != null) {
+      verify(papi).setPlaceholder(initiator, "%player_rank%");
+      verifyNoMoreInteractions(papi);
+    }
+  }
+
+  @Test
+  void gateMessagePreservesCustomSyntaxAndCaseInsensitivePlayerWithPapi() {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = mockPapi();
+    when(papi.setPlaceholder(initiator, "%player_rank%")).thenReturn("Admin");
+
+    var customSyntax = new TemplateSyntax("[[", "]]", ":", "\\");
+    var customGate =
+        ApprovalGateDefinition.of(
+            "custom_trade",
+            "Bob",
+            "[[PLAYER]] requests [[0]] (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            customSyntax);
+    var upperGate =
+        ApprovalGateDefinition.of(
+            "upper_trade",
+            "Bob",
+            "{PLAYER} requests {0} (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
+    var inputAliasGate =
+        ApprovalGateDefinition.of(
+            "input_alias_trade",
+            "Bob",
+            "Approve {input:upper} for %player_rank% ({0})",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
+
+    for (var gate : List.of(customGate, upperGate, inputAliasGate)) {
+      var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of(gate.id(), gate), Map.of(), 1L);
+      var request = new PreDispatchGateSpec.Approval(gate.id());
+      var plan =
+          new ExecutionPlanDefinition(
+              TemplateCompiler.compile("say trade"), List.of(request), List.of());
+      var answer = gate.id().equals("input_alias_trade") ? "diamond" : "%answer_token%";
+      var completion =
+          new InputCompletion(
+              initiator.getUniqueId(),
+              1L,
+              1L,
+              List.of(answer),
+              "say trade",
+              plan,
+              snapshot,
+              DispatchContextSnapshot.player());
+      var instance =
+          new ExecutionPlanInstance(
+              ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+      registry.register(instance);
+      var results = new ArrayList<PreDispatchGateResult>();
+
+      approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+      assertTrue(results.isEmpty(), gate.id() + ": " + results);
+      var message = approver.nextMessage();
+      assertNotNull(message, gate.id());
+      var expected =
+          gate.id().equals("input_alias_trade")
+              ? "Approve DIAMOND for Admin (diamond)"
+              : "Alice requests %answer_token% (Admin)";
+      assertTrue(message.contains(expected), message);
+
+      capabilityRegistry.clear();
+      leaseRegistry.releaseAllForExecution(instance.getExecutionId());
+    }
+    verify(papi, times(3)).setPlaceholder(initiator, "%player_rank%");
+    verifyNoMoreInteractions(papi);
   }
 
   @Test

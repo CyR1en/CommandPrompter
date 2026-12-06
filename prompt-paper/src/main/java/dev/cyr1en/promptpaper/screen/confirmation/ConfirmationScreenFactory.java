@@ -7,6 +7,7 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.factory.MaterialMapper;
 import dev.cyr1en.promptpaper.preset.ConfirmationPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.util.BedrockUtil;
 import java.util.List;
@@ -76,11 +77,23 @@ public final class ConfirmationScreenFactory {
                 });
     var responseLifetime = DialogLifecycle.responseLifetime(timeoutSeconds);
 
+    var configTitle =
+        confirmation.title() == null && screenConfig != null
+            ? PapiTextUtil.expandForPlayer(plugin, player, screenConfig.guiTitle())
+            : null;
+    var configConfirm =
+        confirmation.confirmText() == null && screenConfig != null
+            ? PapiTextUtil.expandForPlayer(plugin, player, screenConfig.defaultConfirmLabel())
+            : null;
+    var configCancel =
+        confirmation.cancelText() == null && screenConfig != null
+            ? PapiTextUtil.expandForPlayer(plugin, player, screenConfig.defaultCancelLabel())
+            : null;
     var dialogTitle =
         confirmation.title() != null
             ? ComponentUtil.mini(confirmation.title())
-            : (screenConfig != null && screenConfig.guiTitle() != null
-                ? ComponentUtil.mini(screenConfig.guiTitle())
+            : (configTitle != null
+                ? ComponentUtil.mini(configTitle)
                 : org.bukkit.Bukkit.getServer() != null
                     ? ComponentUtil.mini("Confirmation")
                     : null);
@@ -88,14 +101,14 @@ public final class ConfirmationScreenFactory {
     var dialogConfirm =
         confirmation.confirmText() != null
             ? ComponentUtil.mini(confirmation.confirmText())
-            : (screenConfig != null && screenConfig.defaultConfirmLabel() != null
-                ? ComponentUtil.mini(screenConfig.defaultConfirmLabel())
+            : (configConfirm != null
+                ? ComponentUtil.mini(configConfirm)
                 : ComponentUtil.mini("Confirm"));
     var dialogCancel =
         confirmation.cancelText() != null
             ? ComponentUtil.mini(confirmation.cancelText())
-            : (screenConfig != null && screenConfig.defaultCancelLabel() != null
-                ? ComponentUtil.mini(screenConfig.defaultCancelLabel())
+            : (configCancel != null
+                ? ComponentUtil.mini(configCancel)
                 : ComponentUtil.mini("Cancel"));
     var dialogView =
         new ConfirmationDialogView(
@@ -115,8 +128,8 @@ public final class ConfirmationScreenFactory {
       var guiTitle =
           confirmation.title() != null
               ? ComponentUtil.mini(confirmation.title())
-              : (screenConfig.guiTitle() != null
-                  ? ComponentUtil.mini(screenConfig.guiTitle())
+              : (configTitle != null
+                  ? ComponentUtil.mini(configTitle)
                   : ComponentUtil.mini("<dark_gray>Confirmation</dark_gray>"));
       var confirmMat =
           materialMapper.resolveOrDefault(
@@ -126,8 +139,9 @@ public final class ConfirmationScreenFactory {
               confirmation.confirmText() != null
                   ? confirmation.confirmText()
                   : (screenConfig.confirmItem().name() != null
-                      ? screenConfig.confirmItem().name()
-                      : screenConfig.defaultConfirmLabel()));
+                      ? PapiTextUtil.expandForPlayer(
+                          plugin, player, screenConfig.confirmItem().name())
+                      : configConfirm));
       var cancelMat =
           materialMapper.resolveOrDefault(
               screenConfig.cancelItem().material(), "confirmation gui cancel_item");
@@ -136,15 +150,16 @@ public final class ConfirmationScreenFactory {
               confirmation.cancelText() != null
                   ? confirmation.cancelText()
                   : (screenConfig.cancelItem().name() != null
-                      ? screenConfig.cancelItem().name()
-                      : screenConfig.defaultCancelLabel()));
+                      ? PapiTextUtil.expandForPlayer(
+                          plugin, player, screenConfig.cancelItem().name())
+                      : configCancel));
       var infoMat =
           materialMapper.resolveOrDefault(
               screenConfig.infoItem().material(), "confirmation gui info_item");
       var infoName =
           ComponentUtil.mini(
               screenConfig.infoItem().name() != null
-                  ? screenConfig.infoItem().name()
+                  ? PapiTextUtil.expandForPlayer(plugin, player, screenConfig.infoItem().name())
                   : "<yellow><bold>Information</bold></yellow>");
       var infoLore =
           confirmation.promptText() != null
@@ -185,14 +200,14 @@ public final class ConfirmationScreenFactory {
     var chatConfirm =
         confirmation.confirmText() != null
             ? ComponentUtil.mini(confirmation.confirmText())
-            : (screenConfig != null && screenConfig.defaultConfirmLabel() != null
-                ? ComponentUtil.mini(screenConfig.defaultConfirmLabel())
+            : (configConfirm != null
+                ? ComponentUtil.mini(configConfirm)
                 : ConfirmationChatView.DEFAULT_CONFIRM_LABEL);
     var chatCancel =
         confirmation.cancelText() != null
             ? ComponentUtil.mini(confirmation.cancelText())
-            : (screenConfig != null && screenConfig.defaultCancelLabel() != null
-                ? ComponentUtil.mini(screenConfig.defaultCancelLabel())
+            : (configCancel != null
+                ? ComponentUtil.mini(configCancel)
                 : ConfirmationChatView.DEFAULT_CANCEL_LABEL);
 
     long incarnation = sessionOpt.map(PromptSession::incarnation).orElse(0L);

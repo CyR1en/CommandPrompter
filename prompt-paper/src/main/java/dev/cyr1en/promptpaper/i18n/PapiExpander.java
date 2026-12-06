@@ -23,8 +23,20 @@ final class PapiExpander {
    * @return the text with PAPI placeholders expanded, or the original text
    */
   static String expand(Player player, String text) {
-    if (player == null) return text;
+    if (text == null || text.isEmpty() || player == null) return text;
     if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) return text;
-    return PapiDelegate.expand(player, text);
+    try {
+      var expanded = PapiDelegate.expand(player, text);
+      return expanded != null ? expanded : text;
+    } catch (RuntimeException | LinkageError e) {
+      Bukkit.getLogger()
+          .warning(
+              "PlaceholderAPI locale expansion failed for player "
+                  + player.getName()
+                  + " ("
+                  + e.getClass().getSimpleName()
+                  + ")");
+      return text;
+    }
   }
 }
