@@ -72,6 +72,7 @@ public final class BedrockFormService {
     if (uuid == null) return Optional.empty();
     var sendingThread = Thread.currentThread();
     List<Runnable> deferredCallbacks = null;
+    BedrockFormProvider acceptedProvider = null;
     Optional<Runnable> result = Optional.empty();
     var playerLock = acquirePlayerLock(uuid);
     try {
@@ -127,6 +128,7 @@ public final class BedrockFormService {
             }
             if (!attemptCallbacks.isEmpty()) {
               deferredCallbacks = attemptCallbacks;
+              acceptedProvider = provider;
             }
             result = Optional.of(() -> closeIfOwned(uuid, token, provider, player));
             break;
@@ -140,7 +142,11 @@ public final class BedrockFormService {
     }
     if (deferredCallbacks != null) {
       for (var callback : deferredCallbacks) {
-        callback.run();
+        try {
+          callback.run();
+        } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+          debug("deferred callback", acceptedProvider, player, e);
+        }
       }
     }
     return result;

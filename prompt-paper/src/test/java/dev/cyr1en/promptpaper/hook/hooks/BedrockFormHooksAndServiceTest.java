@@ -884,6 +884,69 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
     verify(provider, times(1)).closeForm(player);
   }
 
+  @Test
+  void deferredCallbackExceptionIsLoggedWithoutFailingAcceptedSend() {
+    var player = createPlayer();
+    var primary = mock(BedrockFormProvider.class);
+    var fallback = mock(BedrockFormProvider.class);
+    when(primary.supports(player)).thenReturn(true);
+    when(fallback.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(primary, fallback), () -> pluginLogger);
+    when(primary.sendTextInputForm(eq(player), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              @SuppressWarnings("unchecked")
+              Consumer<String> submit = (Consumer<String>) inv.getArgument(2);
+              submit.accept("boom");
+              return true;
+            });
+
+    var handle =
+        service
+            .sendTextInputForm(
+                player,
+                FORM,
+                v -> {
+                  throw new IllegalStateException("handler boom");
+                },
+                () -> {})
+            .orElseThrow();
+
+    verify(fallback, never()).sendTextInputForm(any(), any(), any(), any());
+    handle.run();
+    verify(primary, never()).closeForm(player);
+  }
+
+  @Test
+  void deferredCallbackFatalErrorPropagates() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+    when(provider.sendTextInputForm(eq(player), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              @SuppressWarnings("unchecked")
+              Consumer<String> submit = (Consumer<String>) inv.getArgument(2);
+              submit.accept("fatal");
+              return true;
+            });
+    var fatal = new OutOfMemoryError("fatal callback");
+
+    var thrown =
+        assertThrows(
+            OutOfMemoryError.class,
+            () ->
+                service.sendTextInputForm(
+                    player,
+                    FORM,
+                    v -> {
+                      throw fatal;
+                    },
+                    () -> {}));
+    assertSame(fatal, thrown);
+  }
+
   // endregion
 
   // region Classloader-isolated Cumulus forms
