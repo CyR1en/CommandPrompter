@@ -121,6 +121,10 @@ class HookManagerTest {
     assertFalse(manager.isActive("leaky"));
     assertFalse(manager.placeholders().isAvailable());
     assertEquals(1, closed.get(), "acquired resource must be rolled back immediately");
+    assertEquals(
+        1,
+        unregisteredListeners.size(),
+        "partially registered listener must be unregistered on registration failure");
     verify(logger).err(contains("IllegalStateException: registerEvents boom"));
   }
 
@@ -431,5 +435,106 @@ class HookManagerTest {
     assertTrue(manager.activeHookIds().isEmpty());
     assertFalse(manager.filters().reservedPatterns().isEmpty());
     manager.disableAll();
+  }
+
+  @Test
+  void duplicateHookDescriptorIdsAreRejectedAtConstruction() {
+    var first = HookDescriptor.builder("dup", "PluginA").activate(ctx -> true).build();
+    var second = HookDescriptor.builder("dup", "PluginB").activate(ctx -> true).build();
+
+    var ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                new HookManager(
+                    plugin, List.of(first, second), name -> true, (l, p) -> {}, l -> {}));
+    assertTrue(ex.getMessage().contains("dup"));
+  }
+
+  @Test
+  void reentrantDisableAllDuringActivationClosesInFlightScopeAndStopsActivationLoop() {
+    var closed = new ArrayList<String>();
+    var secondRan = new AtomicInteger();
+    var managerRef = new java.util.concurrent.atomic.AtomicReference<HookManager>();
+
+    var first =
+        HookDescriptor.builder("first", "PluginA")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> closed.add("first"));
+                  ctx.provide(PlaceholderProvider.class, (p, t) -> "from-first");
+                  managerRef.get().disableAll();
+                  return true;
+                })
+            .build();
+    var second =
+        HookDescriptor.builder("second", "PluginB")
+            .activate(
+                ctx -> {
+                  secondRan.incrementAndGet();
+                  ctx.onClose(() -> closed.add("second"));
+                  return true;
+                })
+            .build();
+
+    var manager =
+        new HookManager(plugin, List.of(first, second), name -> true, (l, p) -> {}, l -> {});
+    managerRef.set(manager);
+    manager.enableAll();
+
+    assertEquals(List.of("first"), closed, "in-flight scope must close on reentrant disableAll");
+    assertEquals(0, secondRan.get(), "remaining hooks must not activate after shutdown");
+    assertTrue(manager.activeHookIds().isEmpty());
+    assertFalse(manager.placeholders().isAvailable());
+  }
+
+  @Test
+  void resourceScopeContinuesRemainingCleanupsWhenErrorReporterThrows() {
+    var ran = new ArrayList<String>();
+    var scope =
+        new ResourceScope(
+            err -> {
+              ran.add("error:" + err.getMessage());
+              throw new RuntimeException("logger crashed");
+            });
+    scope.add(() -> ran.add("first-registered"));
+    scope.add(
+        () -> {
+          ran.add("failing-cleanup");
+          throw new IllegalStateException("cleanup boom");
+        });
+
+    assertDoesNotThrow(scope::close);
+    assertEquals(List.of("failing-cleanup", "error:cleanup boom", "first-registered"), ran);
+  }
+
+  @Test
+  void chatInputRouterRefreshesAreNoOpsAfterDetach() {
+    var server = mock(Server.class);
+    var pm = mock(PluginManager.class);
+    var configLoader = mock(PaperConfigLoader.class);
+    var promptConfig = mock(PromptConfig.class);
+    when(plugin.getServer()).thenReturn(server);
+    when(server.getPluginManager()).thenReturn(pm);
+    when(plugin.getConfigLoader()).thenReturn(configLoader);
+    when(configLoader.getPromptConfig()).thenReturn(promptConfig);
+    when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+
+    var manager = new HookManager(plugin, List.of(), name -> false, (l, p) -> {}, l -> {});
+    manager.enableAll();
+
+    var router = new ChatInputRouter(plugin, mock(ScreenManager.class));
+    router.attach(manager);
+    assertTrue(router.isUsingFallback());
+
+    router.detach();
+    clearInvocations(pm);
+
+    when(promptConfig.responseListenerPriority()).thenReturn("HIGH");
+    router.refreshPriority();
+    router.refreshLegacyHandler();
+
+    assertFalse(router.isUsingFallback());
+    verifyNoInteractions(pm);
   }
 }

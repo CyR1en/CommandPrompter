@@ -85,11 +85,21 @@ public final class HookContext {
 
   /**
    * Registers a Bukkit {@link Listener} and tracks its unregistration in this hook's {@link
-   * ResourceScope}.
+   * ResourceScope}. If registration fails partway through, unregisters any handlers already added
+   * before rethrowing the original failure.
    */
   public void registerListener(Listener listener) {
     Objects.requireNonNull(listener, "listener");
-    listenerRegistrar.accept(listener, plugin);
+    try {
+      listenerRegistrar.accept(listener, plugin);
+    } catch (Throwable failure) {
+      try {
+        listenerUnregistrar.accept(listener);
+      } catch (Throwable cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw failure;
+    }
     scope.add(() -> listenerUnregistrar.accept(listener));
   }
 

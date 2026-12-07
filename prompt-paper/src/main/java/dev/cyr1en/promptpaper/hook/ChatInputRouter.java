@@ -68,8 +68,11 @@ public final class ChatInputRouter {
 
   /** Applies updated chat event priority when the Bukkit fallback listener is active. */
   public void refreshPriority() {
-    var listener = fallbackListener;
-    if (listener != null) listener.refreshRegistration();
+    synchronized (lock) {
+      if (!detached && fallbackListener != null) {
+        fallbackListener.refreshRegistration();
+      }
+    }
   }
 
   /**
@@ -77,8 +80,11 @@ public final class ChatInputRouter {
    * events. No-op while an external {@link ChatInputProvider} owns chat input.
    */
   public void refreshLegacyHandler() {
-    var listener = fallbackListener;
-    if (listener != null) listener.registerLegacyHandlerIfNeeded();
+    synchronized (lock) {
+      if (!detached && fallbackListener != null) {
+        fallbackListener.registerLegacyHandlerIfNeeded();
+      }
+    }
   }
 
   /** Returns {@code true} when the default Bukkit fallback chat listener is currently active. */
@@ -88,14 +94,13 @@ public final class ChatInputRouter {
 
   /** Unregisters any active fallback listener and disables automatic failover during shutdown. */
   public void detach() {
-    ChatPromptListener toUnregister;
     synchronized (lock) {
       detached = true;
-      toUnregister = fallbackListener;
+      var toUnregister = fallbackListener;
       fallbackListener = null;
-    }
-    if (toUnregister != null) {
-      HandlerList.unregisterAll(toUnregister);
+      if (toUnregister != null) {
+        HandlerList.unregisterAll(toUnregister);
+      }
     }
   }
 

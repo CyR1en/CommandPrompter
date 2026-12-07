@@ -74,7 +74,11 @@ public final class ResourceScope implements AutoCloseable {
     try {
       cleanup.close();
     } catch (ServiceConfigurationError | LinkageError | Exception e) {
-      onError.accept(e);
+      try {
+        onError.accept(e);
+      } catch (ServiceConfigurationError | LinkageError | RuntimeException ignored) {
+        // Never let a failing error reporter abort remaining cleanups.
+      }
     }
   }
 }

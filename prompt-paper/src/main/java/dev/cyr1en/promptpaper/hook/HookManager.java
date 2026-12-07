@@ -97,6 +97,13 @@ public class HookManager {
       Consumer<Listener> listenerUnregistrar) {
     this.plugin = plugin;
     this.descriptors = List.copyOf(Objects.requireNonNull(descriptors, "descriptors"));
+    var seenIds = new java.util.HashSet<String>(this.descriptors.size());
+    for (var descriptor : this.descriptors) {
+      var id = descriptor.id();
+      if (!seenIds.add(id)) {
+        throw new IllegalArgumentException("Duplicate hook descriptor ID: " + id);
+      }
+    }
     this.reservedFilterPatterns = collectReservedPatterns(this.descriptors);
     this.pluginEnabledCheck = Objects.requireNonNull(pluginEnabledCheck, "pluginEnabledCheck");
     this.listenerRegistrar = Objects.requireNonNull(listenerRegistrar, "listenerRegistrar");
@@ -134,7 +141,7 @@ public class HookManager {
    * after the first initialization (or after {@link #disableAll()}) are no-ops.
    */
   public void enableAll() {
-    boolean changed = false;
+    boolean notify = false;
     synchronized (lifecycleLock) {
       if (state != LifecycleState.UNINITIALIZED) {
         debug("Hooks already initialized (state=" + state + "); keeping existing state");
@@ -142,15 +149,22 @@ public class HookManager {
       }
       state = LifecycleState.ACTIVE;
       debug("Initializing hooks...");
+      boolean changed = false;
       for (var descriptor : descriptors) {
+        if (state != LifecycleState.ACTIVE) {
+          break;
+        }
         if (activateDescriptor(descriptor)) {
           changed = true;
         }
       }
-      publishSnapshotLocked();
-      debug("Hooks initialized: " + activeHooks.size() + "/" + descriptors.size() + " active");
+      if (state == LifecycleState.ACTIVE) {
+        publishSnapshotLocked();
+        debug("Hooks initialized: " + activeHooks.size() + "/" + descriptors.size() + " active");
+        notify = changed;
+      }
     }
-    if (changed) notifyChangeListeners();
+    if (notify) notifyChangeListeners();
   }
 
   private boolean activateDescriptor(HookDescriptor descriptor) {
@@ -185,6 +199,11 @@ public class HookManager {
       // higher-priority hooks enabled earlier in this loop.
       publishSnapshotLocked();
       boolean activated = descriptor.activator().activate(ctx);
+      if (state != LifecycleState.ACTIVE) {
+        scope.close();
+        debug("Hook " + id + " aborted because shutdown occurred during activation");
+        return false;
+      }
       if (!activated) {
         scope.close();
         debug("Hook " + id + " declined activation");
