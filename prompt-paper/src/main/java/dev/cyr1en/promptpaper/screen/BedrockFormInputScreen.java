@@ -127,7 +127,20 @@ public final class BedrockFormInputScreen implements InputScreen {
     } catch (Throwable failure) {
       sent = Optional.empty();
       if (isFatal(failure)) {
-        close();
+        if (delayTicks > 0L) {
+          // A delayed send runs outside the caller's open() stack frame, so the owner never sees
+          // the Error propagate through open(); notify onOpenFailure first so it can tear down
+          // its active state before the Error unwinds the scheduled task.
+          try {
+            failOpen(failure);
+          } catch (Throwable callbackFailure) {
+            if (callbackFailure != failure) {
+              failure.addSuppressed(callbackFailure);
+            }
+          }
+        } else {
+          close();
+        }
         throw (Error) failure;
       }
       failOpen(failure);

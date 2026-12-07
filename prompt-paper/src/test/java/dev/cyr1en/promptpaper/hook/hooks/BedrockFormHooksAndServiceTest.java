@@ -365,6 +365,108 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
     verify(provider, times(1)).closeForm(playerB);
   }
 
+  @Test
+  void failedReplacementSendPreservesPreviousCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var sendCount = new AtomicInteger();
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any()))
+        .thenAnswer(inv -> sendCount.incrementAndGet() == 1);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    assertTrue(service.sendTextInputForm(player, FORM, v -> {}, () -> {}).isEmpty());
+
+    first.run();
+    verify(provider, times(1)).closeForm(player);
+  }
+
+  @Test
+  void throwingReplacementSendPreservesPreviousCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var sendCount = new AtomicInteger();
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any()))
+        .thenAnswer(
+            inv -> {
+              if (sendCount.incrementAndGet() == 2) {
+                throw new RuntimeException("replacement rejected");
+              }
+              return true;
+            });
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    assertTrue(service.sendTextInputForm(player, FORM, v -> {}, () -> {}).isEmpty());
+
+    first.run();
+    verify(provider, times(1)).closeForm(player);
+  }
+
+  @Test
+  void synchronousCompletionWithFollowUpPreservesFollowUpCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+    var sendCount = new AtomicInteger();
+    var form3Handle = new AtomicReference<Runnable>();
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any()))
+        .thenAnswer(
+            inv -> {
+              int n = sendCount.incrementAndGet();
+              if (n == 2) {
+                // Form 2 completes synchronously and immediately sends Form 3.
+                @SuppressWarnings("unchecked")
+                Consumer<String> submit2 = (Consumer<String>) inv.getArgument(2);
+                submit2.accept("done");
+                form3Handle.set(
+                    service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow());
+                return true;
+              }
+              return true;
+            });
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    var second = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    var third = form3Handle.get();
+    assertNotNull(third);
+
+    first.run();
+    second.run();
+    verify(provider, never()).closeForm(player);
+    third.run();
+    verify(provider, times(1)).closeForm(player);
+  }
+
+  @Test
+  void synchronousCompletionWithoutFollowUpClearsPreviousCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+    var sendCount = new AtomicInteger();
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any()))
+        .thenAnswer(
+            inv -> {
+              if (sendCount.incrementAndGet() == 2) {
+                @SuppressWarnings("unchecked")
+                Consumer<String> submit2 = (Consumer<String>) inv.getArgument(2);
+                submit2.accept("done");
+              }
+              return true;
+            });
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    var second = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+
+    first.run();
+    second.run();
+    verify(provider, never()).closeForm(player);
+  }
+
   // endregion
 
   // region Classloader-isolated Cumulus forms

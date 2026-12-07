@@ -140,10 +140,12 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
       wrapped = null;
       toClose = failed;
     }
+    closeQuietly(toClose);
+    // Defense in depth: a fatal Error must never start the anvil/chat fallback chain.
+    if (isFatal(failure)) return;
     plugin
         .getPluginLogger()
         .debug("Bedrock form prompt failed, falling back: " + failure.getMessage());
-    closeQuietly(toClose);
     openAnvilOrChat();
   }
 

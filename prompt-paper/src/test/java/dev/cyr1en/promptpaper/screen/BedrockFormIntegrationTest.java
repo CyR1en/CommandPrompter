@@ -7,11 +7,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
@@ -415,6 +417,42 @@ class BedrockFormIntegrationTest extends MockBukkitTest {
     assertTrue(screen.isOpen());
     assertNotNull(player.nextMessage(), "async anvil failure must end in the chat prompt");
     verify(anvil).close();
+  }
+
+  @Test
+  void playerUiDelayedFatalErrorEndsSearchWithoutFallbackAndNotifiesFailure() throws Exception {
+    var player = createPlayer();
+    enableFormsFor(player);
+
+    var anvil = mock(AnvilInputScreen.class);
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var tag = new PromptTag("<p:Choose>", "p", null, "Choose");
+    var screen = new PlayerUIScreen(plugin, player, tag, null, List.of(screenProvider));
+    var failureRef = new AtomicReference<Throwable>();
+    screen.onOpenFailure(failureRef::set);
+
+    // startSearch is what the Search button invokes; the GUI itself need not be open for the
+    // delayed form-send path under test.
+    var startSearch = PlayerUIScreen.class.getDeclaredMethod("startSearch");
+    startSearch.setAccessible(true);
+    startSearch.invoke(screen);
+    assertEquals(0, provider.sendCount, "the form waits for the chest-close delay");
+
+    // The delayed send runs inside a scheduled task, outside tryOpenBedrockFormSearch's stack
+    // frame: the fatal Error must still tear the screen down and reach onOpenFailure, then
+    // propagate out of the scheduled task (MockBukkit rethrows task Errors to performTicks).
+    provider.sendError = new AssertionError("delayed search boom");
+    var thrown = assertThrows(AssertionError.class, () -> performTicks(2));
+    assertEquals("delayed search boom", thrown.getMessage());
+
+    var failure = failureRef.get();
+    assertNotNull(failure, "the fatal Error must reach PlayerUIScreen.onOpenFailure");
+    assertTrue(failure instanceof AssertionError);
+    assertEquals("delayed search boom", failure.getMessage());
+    assertFalse(screen.isOpen());
+    verify(anvil, never()).open();
+    assertNull(player.nextMessage(), "a fatal form error must not open an anvil or chat fallback");
   }
 
   // endregion

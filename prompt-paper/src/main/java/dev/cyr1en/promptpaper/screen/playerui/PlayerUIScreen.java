@@ -563,7 +563,19 @@ public class PlayerUIScreen implements InputScreen {
         failure -> {
           if (lifecycleToken.get() != token || searchScreen != formScreen) return;
           closeSearchScreen();
+          if (isFatal(failure)) {
+            // A fatal Error already unwound the form screen; tear this screen down completely
+            // and report through onOpenFailure — never fall back to anvil/chat search.
+            var failureCallback = openFailureCallback;
+            invalidateCallbacks();
+            unregisterListeners();
+            if (failureCallback != null) failureCallback.accept(failure);
+            else discardScreenState(playerUuid);
+            return;
+          }
           if (!player.isOnline()) {
+            invalidateCallbacks();
+            unregisterListeners();
             discardScreenState(playerUuid);
             return;
           }

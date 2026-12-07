@@ -9,6 +9,7 @@ import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormService;
 import dev.cyr1en.promptui.ScreenResult;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -229,6 +230,39 @@ class BedrockFormInputScreenTest extends MockBukkitTest {
     var thrown = assertThrows(AssertionError.class, screen::open);
     assertEquals("scheduler retired", thrown.getMessage());
     assertNull(failure.get());
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void delayedFatalErrorDuringSendNotifiesOpenFailureAndPropagates() {
+    var scheduler = mock(EntityScheduler.class);
+    var delayedTask = new AtomicReference<Consumer<ScheduledTask>>();
+    when(scheduler.runDelayed(any(), any(), any(), anyLong()))
+        .thenAnswer(
+            inv -> {
+              delayedTask.set(inv.getArgument(1));
+              return mock(ScheduledTask.class);
+            });
+    var player = mock(Player.class);
+    when(player.getScheduler()).thenReturn(scheduler);
+    when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+    when(player.getName()).thenReturn("P");
+    provider.sendError = new AssertionError("delayed boom");
+    var screen = screen(player, 2L);
+    var failure = new AtomicReference<Throwable>();
+    screen.onOpenFailure(failure::set);
+
+    screen.open();
+    assertEquals(0, provider.sendCount, "delayed send must not fire during open()");
+    assertNotNull(delayedTask.get());
+
+    // The scheduled task runs outside open()'s stack frame: the Error must still reach
+    // onOpenFailure so the owner can tear down, then propagate out of the task.
+    var thrown =
+        assertThrows(
+            AssertionError.class, () -> delayedTask.get().accept(mock(ScheduledTask.class)));
+    assertEquals("delayed boom", thrown.getMessage());
+    assertSame(thrown, failure.get(), "onOpenFailure must receive the exact fatal Error");
     assertFalse(screen.isOpen());
   }
 

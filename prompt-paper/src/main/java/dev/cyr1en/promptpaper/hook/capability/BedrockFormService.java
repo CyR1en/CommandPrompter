@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
@@ -62,28 +63,39 @@ public final class BedrockFormService {
     var uuid = player.getUniqueId();
     if (uuid == null) return Optional.empty();
     for (var provider : providersSupplier.get()) {
+      // The previous owner's token stays registered until a replacement is actually accepted:
+      // a rejected or throwing send must never strand the still-open previous form.
+      var previousOwner = activeForms.get(uuid);
+      var completed = new AtomicBoolean();
       var token = new Object();
       Consumer<String> trackedSubmit =
           value -> {
+            completed.set(true);
             activeForms.remove(uuid, token);
             onSubmit.accept(value);
           };
       Runnable trackedClose =
           () -> {
+            completed.set(true);
             activeForms.remove(uuid, token);
             onClose.run();
           };
       try {
         if (!provider.supports(player)) continue;
-        activeForms.put(uuid, token);
-        boolean accepted = false;
-        try {
-          accepted = provider.sendTextInputForm(player, form, trackedSubmit, trackedClose);
-        } finally {
-          // A fatal Error bypasses the catch below; never leave a dangling ownership token.
-          if (!accepted) activeForms.remove(uuid, token);
-        }
-        if (accepted) {
+        if (provider.sendTextInputForm(player, form, trackedSubmit, trackedClose)) {
+          activeForms.compute(
+              uuid,
+              (key, owner) -> {
+                if (!completed.get()) return token;
+                // Synchronous callback already completed this form (and may have sent a
+                // follow-up); only clear the previous owner when nothing superseded it.
+                return owner == previousOwner ? null : owner;
+              });
+          // A callback racing after compute read completed == false may have installed its own
+          // token; make sure ours never survives a completed form.
+          if (completed.get()) {
+            activeForms.remove(uuid, token);
+          }
           return Optional.of(() -> closeIfOwned(uuid, token, provider, player));
         }
       } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
