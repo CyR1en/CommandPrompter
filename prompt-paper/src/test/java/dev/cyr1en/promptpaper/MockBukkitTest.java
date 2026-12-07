@@ -13,13 +13,13 @@ import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
+import dev.cyr1en.promptpaper.hook.HookManager;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
-import java.util.Optional;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -40,16 +40,12 @@ public abstract class MockBukkitTest {
   protected CommandPrompterConfig config;
   protected PromptConfig promptConfig;
   protected PaperI18n i18n;
+  protected HookManager.TestHookManager hooks;
 
-  protected PapiHook mockPapi() {
-    var hooks = plugin.getHookContainer();
-    if (hooks == null || !org.mockito.Mockito.mockingDetails(hooks).isMock()) {
-      hooks = mock(HookContainer.class);
-      when(plugin.getHookContainer()).thenReturn(hooks);
-    }
-    var papi = mock(PapiHook.class);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
-    return papi;
+  protected PlaceholderProvider mockPlaceholders() {
+    var provider = mock(PlaceholderProvider.class);
+    hooks.replace(PlaceholderProvider.class, provider);
+    return provider;
   }
 
   @BeforeEach
@@ -213,8 +209,13 @@ public abstract class MockBukkitTest {
     pluginLogger = new PluginLogger(plugin);
     when(plugin.getPluginLogger()).thenReturn(pluginLogger);
 
-    var hookContainer = new HookContainer(plugin);
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    hooks = HookManager.forTesting(plugin);
+    for (var descriptor : BuiltInHooks.all()) {
+      for (var key : descriptor.reservedFilters()) {
+        hooks.withReservedFilters(key);
+      }
+    }
+    when(plugin.hooks()).thenReturn(hooks);
 
     scheduler = new MockScheduler(plugin);
     when(plugin.getScheduler()).thenReturn(scheduler);

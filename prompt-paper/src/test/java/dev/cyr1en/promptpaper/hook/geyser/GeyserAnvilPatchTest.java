@@ -32,8 +32,11 @@ import static org.mockito.Mockito.*;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptui.util.BedrockUtil;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -293,7 +296,7 @@ class GeyserAnvilPatchTest {
           @Override
           protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
             if (name.startsWith("org.geysermc.")) throw new ClassNotFoundException(name);
-            if (!name.equals(GeyserHook.class.getName())
+            if (!name.startsWith(GeyserHook.class.getName())
                 && !name.startsWith("dev.cyr1en.promptpaper.hook.geyser.")) {
               return super.loadClass(name, resolve);
             }
@@ -317,35 +320,54 @@ class GeyserAnvilPatchTest {
     when(plugin.getLogger()).thenReturn(mock(Logger.class));
     when(loader.getConfig()).thenReturn(config);
     when(config.geyserAnvilPatch()).thenReturn(optedIn);
+
     var type = isolated.loadClass(GeyserHook.class.getName());
-    var hook = type.getConstructor(CommandPrompter.class).newInstance(plugin);
-    type.getMethod("onEnable").invoke(hook);
-    assertEquals(false, type.getMethod("isAnvilPatchEnabled").invoke(hook));
-    type.getMethod("onServerLoaded", ServerLoadEvent.class)
-        .invoke(hook, mock(ServerLoadEvent.class));
-    type.getMethod("onDisable").invoke(hook);
+    var descriptor = (HookDescriptor) type.getField("DESCRIPTOR").get(null);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(descriptor),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            l -> {});
+
+    manager.enableAll();
+    assertFalse(manager.isActive(GeyserHook.ID));
+    assertTrue(listeners.isEmpty());
+    manager.disableAll();
   }
 
   @Test
-  void disabledHookNeverInstallsPatch() {
+  void disabledHookNeverInstallsPatchOrRegistersListener() {
     var plugin = mock(CommandPrompter.class);
     var loader = mock(PaperConfigLoader.class);
     var config = mock(CommandPrompterConfig.class);
     when(plugin.getConfigLoader()).thenReturn(loader);
     when(loader.getConfig()).thenReturn(config);
-    var hook = new GeyserHook(plugin);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            l -> {});
     try (var patch = mockStatic(GeyserAnvilPatch.class);
         var registration = mockStatic(BedrockAnvilItems.class)) {
-      hook.onEnable();
-      hook.onServerLoaded(mock(ServerLoadEvent.class));
-      hook.onDisable();
+      manager.enableAll();
+      assertFalse(manager.isActive(GeyserHook.ID));
+      assertTrue(
+          listeners.isEmpty(), "config-off GeyserHook must not register ServerLoadEvent listener");
+      manager.disableAll();
       patch.verifyNoInteractions();
       registration.verifyNoInteractions();
     }
   }
 
   @Test
-  void incompatibleTranslatorApiKeepsFallbackAndReleasesSubscriptions() {
+  void incompatibleTranslatorApiKeepsFallbackAndReleasesSubscriptionsImmediately()
+      throws Exception {
     var plugin = mock(CommandPrompter.class);
     var loader = mock(PaperConfigLoader.class);
     var config = mock(CommandPrompterConfig.class);
@@ -355,23 +377,39 @@ class GeyserAnvilPatchTest {
     when(config.geyserAnvilPatch()).thenReturn(true);
     var items = mock(BedrockAnvilItems.class);
     when(items.isReady()).thenReturn(true);
-    var hook = new GeyserHook(plugin);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var unregistered = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            unregistered::add);
     try (var registration = mockStatic(BedrockAnvilItems.class);
         var patch = mockStatic(GeyserAnvilPatch.class)) {
       registration.when(() -> BedrockAnvilItems.subscribe(plugin)).thenReturn(items);
       patch.when(GeyserAnvilPatch::install).thenThrow(new NoSuchMethodError("Changed Geyser API"));
-      hook.onEnable();
-      assertDoesNotThrow(() -> hook.onServerLoaded(mock(ServerLoadEvent.class)));
-      assertFalse(hook.isAnvilPatchEnabled());
-      patch.verify(GeyserAnvilPatch::install);
-      hook.onDisable();
-      hook.onDisable();
-      verify(items).close();
+
+      manager.enableAll();
+      assertEquals(1, listeners.size());
+      fireServerLoad(listeners.getFirst(), mock(ServerLoadEvent.class));
+
+      assertFalse(manager.isActive(GeyserHook.ID));
+      assertEquals(
+          1, unregistered.size(), "failed ServerLoadEvent must unregister listener immediately");
+      verify(items, times(1)).close();
+
+      // Reload ServerLoadEvent and disableAll must not retry or double-close.
+      fireServerLoad(listeners.getFirst(), mock(ServerLoadEvent.class));
+      manager.disableAll();
+      verify(items, times(1)).completeRegistration();
+      verify(items, times(1)).close();
     }
   }
 
   @Test
-  void enabledHookWaitsForServerLoadAndRestoresOnce() {
+  void enabledHookWaitsForServerLoadPublishesAtomicPresentationAndRestoresOnce() throws Exception {
     var plugin = mock(CommandPrompter.class);
     var loader = mock(PaperConfigLoader.class);
     var config = mock(CommandPrompterConfig.class);
@@ -379,31 +417,90 @@ class GeyserAnvilPatchTest {
     when(plugin.getPluginLogger()).thenReturn(mock(PluginLogger.class));
     when(loader.getConfig()).thenReturn(config);
     when(config.geyserAnvilPatch()).thenReturn(true);
-    var hook = new GeyserHook(plugin);
     var restore = mock(Runnable.class);
     var items = mock(BedrockAnvilItems.class);
     when(items.isReady()).thenReturn(true);
+    var bedrockPlayer = mock(org.bukkit.entity.Player.class);
+    var bedrockId = java.util.UUID.randomUUID();
+    when(bedrockPlayer.getUniqueId()).thenReturn(bedrockId);
+    BedrockUtil.setBedrockChecker(bedrockId::equals);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            l -> {});
     var event = mock(ServerLoadEvent.class);
     try (var patch = mockStatic(GeyserAnvilPatch.class);
         var registration = mockStatic(BedrockAnvilItems.class)) {
       registration.when(() -> BedrockAnvilItems.subscribe(plugin)).thenReturn(items);
       patch.when(GeyserAnvilPatch::install).thenReturn(restore);
-      hook.onEnable();
+
+      manager.enableAll();
       registration.verify(() -> BedrockAnvilItems.subscribe(plugin));
       patch.verifyNoInteractions();
-      hook.onServerLoaded(event);
-      hook.onServerLoaded(event);
+      assertTrue(manager.bedrockAnvil().presentationFor(bedrockPlayer).isEmpty());
+
+      fireServerLoad(listeners.getFirst(), event);
+      fireServerLoad(listeners.getFirst(), event);
       verify(items, times(1)).completeRegistration();
       patch.verify(GeyserAnvilPatch::install, times(1));
-      hook.onDisable();
-      hook.onDisable();
+      assertSame(items, manager.bedrockAnvil().presentationFor(bedrockPlayer).orElseThrow());
+
+      manager.disableAll();
+      manager.disableAll();
       verify(restore, times(1)).run();
       verify(items, times(1)).close();
+      // Atomic lookup cleanly returns empty after disable instead of throwing
+      // IllegalStateException.
+      assertTrue(manager.bedrockAnvil().presentationFor(bedrockPlayer).isEmpty());
+    } finally {
+      BedrockUtil.reset();
     }
   }
 
   @Test
-  void missingCustomDefinitionsKeepsSafeFallback() {
+  void restoreThrowingDuringDisableStillClosesBedrockAnvilItems() throws Exception {
+    var plugin = mock(CommandPrompter.class);
+    var loader = mock(PaperConfigLoader.class);
+    var config = mock(CommandPrompterConfig.class);
+    when(plugin.getConfigLoader()).thenReturn(loader);
+    when(plugin.getPluginLogger()).thenReturn(mock(PluginLogger.class));
+    when(loader.getConfig()).thenReturn(config);
+    when(config.geyserAnvilPatch()).thenReturn(true);
+    var items = mock(BedrockAnvilItems.class);
+    when(items.isReady()).thenReturn(true);
+    Runnable failingRestore =
+        () -> {
+          throw new IllegalStateException("restore failed");
+        };
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var unregistered = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            unregistered::add);
+    try (var patch = mockStatic(GeyserAnvilPatch.class);
+        var registration = mockStatic(BedrockAnvilItems.class)) {
+      registration.when(() -> BedrockAnvilItems.subscribe(plugin)).thenReturn(items);
+      patch.when(GeyserAnvilPatch::install).thenReturn(failingRestore);
+
+      manager.enableAll();
+      fireServerLoad(listeners.getFirst(), mock(ServerLoadEvent.class));
+
+      assertDoesNotThrow(manager::disableAll);
+      verify(items, times(1)).close();
+      assertEquals(1, unregistered.size());
+    }
+  }
+
+  @Test
+  void missingCustomDefinitionsKeepsSafeFallbackAndClosesItemsImmediately() throws Exception {
     var plugin = mock(CommandPrompter.class);
     var loader = mock(PaperConfigLoader.class);
     var config = mock(CommandPrompterConfig.class);
@@ -412,21 +509,30 @@ class GeyserAnvilPatchTest {
     when(loader.getConfig()).thenReturn(config);
     when(config.geyserAnvilPatch()).thenReturn(true);
     var items = mock(BedrockAnvilItems.class);
-    var hook = new GeyserHook(plugin);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            l -> {});
     try (var registration = mockStatic(BedrockAnvilItems.class);
         var patch = mockStatic(GeyserAnvilPatch.class)) {
       registration.when(() -> BedrockAnvilItems.subscribe(plugin)).thenReturn(items);
-      hook.onEnable();
-      hook.onServerLoaded(mock(ServerLoadEvent.class));
-      assertFalse(hook.isAnvilPatchEnabled());
+      manager.enableAll();
+      fireServerLoad(listeners.getFirst(), mock(ServerLoadEvent.class));
+      assertFalse(manager.isActive(GeyserHook.ID));
       patch.verifyNoInteractions();
-      hook.onDisable();
-      verify(items).close();
+      verify(items, times(1)).close();
+      manager.disableAll();
+      verify(items, times(1)).close();
     }
   }
 
   @Test
-  void failedDefinitionCompletionDoesNotInstallTranslator() {
+  void failedDefinitionCompletionDoesNotInstallTranslatorAndClosesItemsImmediately()
+      throws Exception {
     var plugin = mock(CommandPrompter.class);
     var loader = mock(PaperConfigLoader.class);
     var config = mock(CommandPrompterConfig.class);
@@ -438,17 +544,32 @@ class GeyserAnvilPatchTest {
     doThrow(new IllegalStateException("Missing generated repair definition"))
         .when(items)
         .completeRegistration();
-    var hook = new GeyserHook(plugin);
+    var listeners = new ArrayList<org.bukkit.event.Listener>();
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(GeyserHook.DESCRIPTOR),
+            "Geyser-Spigot"::equals,
+            (l, p) -> listeners.add(l),
+            l -> {});
     try (var registration = mockStatic(BedrockAnvilItems.class);
         var patch = mockStatic(GeyserAnvilPatch.class)) {
       registration.when(() -> BedrockAnvilItems.subscribe(plugin)).thenReturn(items);
-      hook.onEnable();
-      hook.onServerLoaded(mock(ServerLoadEvent.class));
-      assertFalse(hook.isAnvilPatchEnabled());
+      manager.enableAll();
+      fireServerLoad(listeners.getFirst(), mock(ServerLoadEvent.class));
+      assertFalse(manager.isActive(GeyserHook.ID));
       patch.verifyNoInteractions();
-      hook.onDisable();
-      verify(items).close();
+      verify(items, times(1)).close();
+      manager.disableAll();
+      verify(items, times(1)).close();
     }
+  }
+
+  private static void fireServerLoad(org.bukkit.event.Listener listener, ServerLoadEvent event)
+      throws Exception {
+    var method = listener.getClass().getMethod("onServerLoaded", ServerLoadEvent.class);
+    method.setAccessible(true);
+    method.invoke(listener, event);
   }
 
   private static InventorySlotPacket slot(List<InventorySlotPacket> packets, int slot) {

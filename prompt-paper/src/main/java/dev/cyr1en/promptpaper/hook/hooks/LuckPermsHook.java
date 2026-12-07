@@ -1,114 +1,73 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
-import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
-import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
-import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.hook.FilterKey;
+import dev.cyr1en.promptpaper.hook.HookContext;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import java.util.List;
 import java.util.ServiceConfigurationError;
-import java.util.regex.Pattern;
 import net.luckperms.api.LuckPerms;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
- * Hook for the LuckPerms plugin. Registers two player-list filters: {@code lpo} (players in the
- * executing player's own primary group) and {@code lpg<group>;} (players in a specific LuckPerms
- * group).
+ * Integration for the LuckPerms plugin. Provides {@code lpo} (players in the executing player's own
+ * primary group) and {@code lpg<group>;} (players in a specific LuckPerms group). Declines cleanly
+ * when the LuckPerms Bukkit service registration is unavailable.
  */
-@TargetPlugin(pluginName = "LuckPerms")
-public class LuckPermsHook extends BaseHook implements FilterHook {
+public final class LuckPermsHook {
 
-  private LuckPerms api;
+  public static final String ID = "luckperms";
+  public static final FilterKey.Simple OWN_GROUP = FilterKey.simple("lpo", "LuckPermsOwnGroup");
+  public static final FilterKey.Parameterized GROUP =
+      FilterKey.parameterized("lpg([^;\\s]+);", "LuckPermsGroup");
 
-  public LuckPermsHook(CommandPrompter plugin) {
-    super(plugin);
-    try {
-      var provider = Bukkit.getServicesManager().getRegistration(LuckPerms.class);
-      if (provider != null) this.api = provider.getProvider();
-    } catch (ServiceConfigurationError e) {
-      plugin.getPluginLogger().debug("LuckPerms API service is unavailable: " + e.getMessage());
-    } catch (LinkageError e) {
-      plugin.getPluginLogger().debug("LuckPerms API linkage is unavailable: " + e.getMessage());
-    } catch (RuntimeException e) {
-      plugin.getPluginLogger().debug("LuckPerms API service lookup failed: " + e.getMessage());
-    }
+  public static final HookDescriptor DESCRIPTOR =
+      HookDescriptor.builder(ID, "LuckPerms")
+          .reserves(OWN_GROUP, GROUP)
+          .activate(ctx -> activate(ctx))
+          .build();
+
+  private LuckPermsHook() {}
+
+  private static boolean activate(HookContext ctx) {
+    var api = resolveApi(ctx);
+    if (api == null) return false;
+
+    ctx.provideFilter(
+        OWN_GROUP,
+        relative -> {
+          var group = getPrimaryGroup(api, relative);
+          return group == null ? List.of() : getPlayersWithGroup(api, group);
+        });
+    ctx.provideFilter(GROUP, (groupName, relative) -> getPlayersWithGroup(api, groupName));
+    return true;
   }
 
-  @Override
-  public void registerFilters(HeadCache cache) {
-    if (api == null) {
-      getPlugin().getPluginLogger().debug("LuckPerms unavailable; no LuckPerms filters registered");
-      return;
-    }
-    cache.registerFilter(new OwnGroupFilter());
-    cache.registerFilter(new GroupFilter());
-  }
-
-  /** Returns all online players whose primary LuckPerms group matches the given name. */
-  private List<Player> getPlayersWithGroup(String groupName) {
-    if (api == null || groupName.isBlank()) return List.of();
+  private static LuckPerms resolveApi(HookContext ctx) {
     try {
-      if (api.getUserManager() == null) return List.of();
-      return Bukkit.getOnlinePlayers().stream()
-          .<Player>map(p -> p)
-          .filter(p -> groupName.equals(getPrimaryGroup(p)))
-          .toList();
-    } catch (ServiceConfigurationError | LinkageError | RuntimeException _) {
-      return List.of();
-    }
-  }
-
-  private String getPrimaryGroup(Player player) {
-    if (api == null || player == null) return null;
-    try {
-      var userManager = api.getUserManager();
-      if (userManager == null) return null;
-      var user = userManager.getUser(player.getUniqueId());
-      return user == null ? null : user.getPrimaryGroup();
-    } catch (ServiceConfigurationError | LinkageError | RuntimeException _) {
+      var registration = Bukkit.getServicesManager().getRegistration(LuckPerms.class);
+      return registration != null ? registration.getProvider() : null;
+    } catch (ServiceConfigurationError | LinkageError | RuntimeException e) {
+      var logger = ctx.logger();
+      if (logger != null) logger.debug("LuckPerms API service is unavailable: " + e.getMessage());
       return null;
     }
   }
 
-  private class OwnGroupFilter extends CacheFilter {
-    OwnGroupFilter() {
-      super(Pattern.compile("lpo"), "LuckPermsOwnGroup");
-    }
-
-    @Override
-    public CacheFilter reConstruct(String promptKey) {
-      return this;
-    }
-
-    @Override
-    public List<Player> filter(Player relative) {
-      var group = getPrimaryGroup(relative);
-      return group == null ? List.of() : getPlayersWithGroup(group);
-    }
+  private static List<Player> getPlayersWithGroup(LuckPerms api, String groupName) {
+    if (groupName == null || groupName.isBlank()) return List.of();
+    if (api.getUserManager() == null) return List.of();
+    return Bukkit.getOnlinePlayers().stream()
+        .<Player>map(p -> p)
+        .filter(p -> groupName.equals(getPrimaryGroup(api, p)))
+        .toList();
   }
 
-  private class GroupFilter extends CacheFilter {
-    private final String groupName;
-
-    GroupFilter() {
-      this("");
-    }
-
-    GroupFilter(String groupName) {
-      super(Pattern.compile("lpg([^;\\s]+);"), "LuckPermsGroup", 1);
-      this.groupName = groupName;
-    }
-
-    @Override
-    public CacheFilter reConstruct(String promptKey) {
-      var m = getRegexKey().matcher(promptKey);
-      return new GroupFilter(m.find() ? m.group(1) : "");
-    }
-
-    @Override
-    public List<Player> filter(Player relative) {
-      return getPlayersWithGroup(groupName);
-    }
+  private static String getPrimaryGroup(LuckPerms api, Player player) {
+    if (player == null) return null;
+    var userManager = api.getUserManager();
+    if (userManager == null) return null;
+    var user = userManager.getUser(player.getUniqueId());
+    return user == null ? null : user.getPrimaryGroup();
   }
 }

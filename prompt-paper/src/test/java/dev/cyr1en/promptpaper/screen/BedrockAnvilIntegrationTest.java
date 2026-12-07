@@ -119,12 +119,13 @@ class BedrockAnvilIntegrationTest extends MockBukkitTest {
   void installedPatchPreservesConfiguredItemsAndFailedInstallationKeepsFallback() {
     var player = createPlayer();
     BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
-    var hooks = mock(dev.cyr1en.promptpaper.hook.HookContainer.class);
-    var hook = mock(dev.cyr1en.promptpaper.hook.hooks.GeyserHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(dev.cyr1en.promptpaper.hook.hooks.GeyserHook.class))
-        .thenReturn(java.util.Optional.of(hook));
-    when(hook.isAnvilPatchEnabled()).thenReturn(true);
+    var patchEnabled = new java.util.concurrent.atomic.AtomicBoolean(true);
+    hooks.replace(
+        dev.cyr1en.promptpaper.hook.capability.AnvilPresentationProvider.class,
+        p ->
+            patchEnabled.get() && BedrockUtil.isBedrockPlayer(p)
+                ? java.util.Optional.of(dev.cyr1en.promptui.AnvilItemPresentation.IDENTITY)
+                : java.util.Optional.empty());
     when(promptConfig.anvilResultItem()).thenReturn("PAPER");
     var prompt =
         new dev.cyr1en.promptpaper.preset.AnvilPrompt(
@@ -148,7 +149,7 @@ class BedrockAnvilIntegrationTest extends MockBukkitTest {
     assertEquals("IRON_INGOT", settings.get("anvilCancelItem"));
     assertEquals("Cancel", settings.get("cancelItemMessage"));
 
-    when(hook.isAnvilPatchEnabled()).thenReturn(false);
+    patchEnabled.set(false);
     settings = screen.buildConfig(promptConfig);
     assertEquals("false", settings.get("geyserAnvilPatch"));
     assertEquals("PAPER", settings.get("anvilItem"));
@@ -161,14 +162,13 @@ class BedrockAnvilIntegrationTest extends MockBukkitTest {
     var bedrock = createPlayer();
     var javaPlayer = createPlayer();
     BedrockUtil.setBedrockChecker(bedrock.getUniqueId()::equals);
-    var hooks = mock(dev.cyr1en.promptpaper.hook.HookContainer.class);
-    var hook = mock(dev.cyr1en.promptpaper.hook.hooks.GeyserHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(dev.cyr1en.promptpaper.hook.hooks.GeyserHook.class))
-        .thenReturn(java.util.Optional.of(hook));
-    when(hook.isAnvilPatchEnabled()).thenReturn(true);
     var presentation = dev.cyr1en.promptui.AnvilItemPresentation.IDENTITY;
-    when(hook.itemPresentation()).thenReturn(presentation);
+    hooks.replace(
+        dev.cyr1en.promptpaper.hook.capability.AnvilPresentationProvider.class,
+        p ->
+            BedrockUtil.isBedrockPlayer(p)
+                ? java.util.Optional.of(presentation)
+                : java.util.Optional.empty());
     var provider = mock(ScreenProvider.class);
     var bedrockScreen = mock(AnvilInputScreen.class);
     var javaScreen = mock(AnvilInputScreen.class);
@@ -199,6 +199,15 @@ class BedrockAnvilIntegrationTest extends MockBukkitTest {
     var presentation = dev.cyr1en.promptui.AnvilItemPresentation.IDENTITY;
     when(support.itemPresentation(player.getUniqueId()))
         .thenReturn(java.util.Optional.of(presentation));
+    var manager =
+        new dev.cyr1en.promptpaper.hook.HookManager(
+            plugin,
+            List.of(dev.cyr1en.promptpaper.hook.hooks.GeyserStandaloneHook.DESCRIPTOR),
+            name -> false,
+            (l, p) -> {},
+            l -> {});
+    manager.enableAll();
+    when(plugin.hooks()).thenReturn(manager);
     var provider = mock(ScreenProvider.class);
     var anvil = mock(AnvilInputScreen.class);
     when(provider.createAnvil(plugin, player, "Prompt")).thenReturn(anvil);

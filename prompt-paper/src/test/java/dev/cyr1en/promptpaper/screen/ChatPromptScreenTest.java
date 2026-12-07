@@ -42,13 +42,13 @@ class ChatPromptScreenTest extends MockBukkitTest {
   @Test
   void chatExpandsConfigPrefixAndCancelFallbacksWithoutReexpandingPresetText() {
     var player = createPlayer("ConfiguredChat");
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     when(config.promptPrefix()).thenReturn("%prefix% ");
     when(promptConfig.textCancelMessage()).thenReturn("%cancel%");
     when(promptConfig.textCancelHoverMessage()).thenReturn("%hover%");
-    when(papi.setPlaceholder(player, "%prefix% ")).thenReturn("[Prefix] ");
-    when(papi.setPlaceholder(player, "%cancel%")).thenReturn(" Cancel");
-    when(papi.setPlaceholder(player, "%hover%")).thenReturn("Click to cancel");
+    when(papi.expand(player, "%prefix% ")).thenReturn("[Prefix] ");
+    when(papi.expand(player, "%cancel%")).thenReturn(" Cancel");
+    when(papi.expand(player, "%hover%")).thenReturn("Click to cancel");
 
     var fallback =
         new ChatPrompt(
@@ -80,11 +80,11 @@ class ChatPromptScreenTest extends MockBukkitTest {
     assertEquals(
         "[Prefix] %expanded_prompt%%expanded_cancel%",
         PlainTextComponentSerializer.plainText().serialize(override));
-    verify(papi, never()).setPlaceholder(player, "%expanded_prompt%");
-    verify(papi, never()).setPlaceholder(player, "%expanded_cancel%");
-    verify(papi, never()).setPlaceholder(player, "%expanded_hover%");
-    verify(papi).setPlaceholder(player, "%cancel%");
-    verify(papi).setPlaceholder(player, "%hover%");
+    verify(papi, never()).expand(player, "%expanded_prompt%");
+    verify(papi, never()).expand(player, "%expanded_cancel%");
+    verify(papi, never()).expand(player, "%expanded_hover%");
+    verify(papi).expand(player, "%cancel%");
+    verify(papi).expand(player, "%hover%");
   }
 
   @Test

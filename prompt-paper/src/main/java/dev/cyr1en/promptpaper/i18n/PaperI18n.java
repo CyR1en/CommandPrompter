@@ -3,6 +3,8 @@ package dev.cyr1en.promptpaper.i18n;
 import dev.cyr1en.promptcore.i18n.AbstractI18n;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.io.File;
+import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -14,8 +16,8 @@ import org.bukkit.entity.Player;
  * formatting pipeline:
  *
  * <ol>
- *   <li>{@link #preFormat} — expands PlaceholderAPI {@code %papi_placeholders%} via {@link
- *       PapiExpander} (safe: no-op when PAPI is not installed)
+ *   <li>{@link #preFormat} — expands external placeholders via the configured expander (backed by
+ *       {@code PlaceholderService} in production, safe no-op when absent)
  *   <li>{@link AbstractI18n#applyPlaceholders} — replaces {@code %key%} tokens with the supplied
  *       {@link Placeholder} values
  *   <li>{@link #postFormat} — parses the resulting string with MiniMessage to produce the final
@@ -27,33 +29,41 @@ import org.bukkit.entity.Player;
  */
 public class PaperI18n extends AbstractI18n<Component, Player> {
 
+  private final BiFunction<Player, String, String> placeholderExpander;
+
   /**
-   * Constructs and immediately loads the merged property set for the given locale.
-   *
-   * @param locale the locale string (e.g. {@code "en_US"})
-   * @param baseDir the plugin data folder (used to locate the user-override {@code locales/}
-   *     directory)
-   * @param pluginClassLoader the class loader to use when reading bundled properties files
-   * @param logger a logger for diagnostic/warning output
+   * Constructs and immediately loads the merged property set for the given locale without external
+   * placeholder expansion.
    */
   public PaperI18n(String locale, File baseDir, ClassLoader pluginClassLoader, Logger logger) {
-    super(locale, baseDir, pluginClassLoader, logger);
+    this(locale, baseDir, pluginClassLoader, logger, (player, text) -> text);
   }
 
   /**
-   * Expands PlaceholderAPI placeholders in {@code text} for the given player.
+   * Constructs and immediately loads the merged property set for the given locale, using {@code
+   * placeholderExpander} to expand player-scoped placeholders before message substitution.
+   */
+  public PaperI18n(
+      String locale,
+      File baseDir,
+      ClassLoader pluginClassLoader,
+      Logger logger,
+      BiFunction<Player, String, String> placeholderExpander) {
+    super(locale, baseDir, pluginClassLoader, logger);
+    this.placeholderExpander = Objects.requireNonNull(placeholderExpander, "placeholderExpander");
+  }
+
+  /**
+   * Expands external placeholders in {@code text} for the given player.
    *
-   * <p>This runs <em>before</em> the custom {@code %key%} substitution so that PAPI results can
-   * themselves contain {@code %key%} tokens if needed. The call is guarded by {@link PapiExpander}
-   * — it is safe even when PAPI is absent.
-   *
-   * @param text the raw message string
-   * @param context the context player; may be {@code null}
-   * @return the text with PAPI placeholders expanded (or unchanged if PAPI is absent)
+   * <p>This runs <em>before</em> the custom {@code %key%} substitution so that expanded results can
+   * themselves contain {@code %key%} tokens if needed.
    */
   @Override
   protected String preFormat(String text, Player context) {
-    return PapiExpander.expand(context, text);
+    if (text == null || text.isEmpty() || context == null) return text;
+    var expanded = placeholderExpander.apply(context, text);
+    return expanded != null ? expanded : text;
   }
 
   /**

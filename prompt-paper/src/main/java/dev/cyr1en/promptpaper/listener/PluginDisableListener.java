@@ -30,6 +30,10 @@ public class PluginDisableListener implements Listener {
     if (disabledPlugin == null || disabledPlugin.equals(plugin)) {
       return;
     }
+    var hooks = plugin.hooks();
+    if (hooks != null) {
+      hooks.onPluginDisable(disabledPlugin.getName());
+    }
     if (screenManager != null && screenManager.getProviderLifecycleCoordinator() != null) {
       screenManager.getProviderLifecycleCoordinator().onProviderDisable(disabledPlugin);
     }

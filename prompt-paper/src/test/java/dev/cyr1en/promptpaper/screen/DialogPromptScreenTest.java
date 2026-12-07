@@ -18,9 +18,8 @@ class DialogPromptScreenTest extends MockBukkitTest {
   @Test
   void configFallbacksExpandWithoutReexpandingPresetPresentation() {
     var player = createPlayer();
-    var papi = mockPapi();
-    when(papi.setPlaceholder(any(), anyString()))
-        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
     var config =
         DialogConfig.legacy(
             "%cfg_title%", "%cfg_ok%", "%cfg_ok_tip%", "%cfg_cancel%", "%cfg_cancel_tip%");
@@ -51,11 +50,11 @@ class DialogPromptScreenTest extends MockBukkitTest {
     assertEquals(
         new DialogPromptScreen.ButtonText("%preset_exit%", null),
         presentation.exit(new ActionButtonConfig("%preset_exit%", null, null)));
-    verify(papi, never()).setPlaceholder(player, "%preset_title%");
-    verify(papi, never()).setPlaceholder(player, "%preset_ok%");
-    verify(papi, never()).setPlaceholder(player, "%preset_cancel%");
-    verify(papi, never()).setPlaceholder(player, "%preset_cancel_tip%");
-    verify(papi, never()).setPlaceholder(player, "%preset_exit%");
-    verify(papi, never()).setPlaceholder(player, "%raw_return%");
+    verify(papi, never()).expand(player, "%preset_title%");
+    verify(papi, never()).expand(player, "%preset_ok%");
+    verify(papi, never()).expand(player, "%preset_cancel%");
+    verify(papi, never()).expand(player, "%preset_cancel_tip%");
+    verify(papi, never()).expand(player, "%preset_exit%");
+    verify(papi, never()).expand(player, "%raw_return%");
   }
 }

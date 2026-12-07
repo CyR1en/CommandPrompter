@@ -3,9 +3,6 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import com.destroystokyo.paper.profile.PlayerProfile;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -62,23 +59,6 @@ public class HeadCache implements Listener {
    */
   private record CachedHead(ItemStack item, String textures) {}
 
-  /**
-   * Keys of the filters the optional hooks register (WorldGuard, LuckPerms, Towny, HuskTowns). They
-   * stay reserved when the hook is absent, so such a key is never re-read as built-in filters (the
-   * {@code w} of {@code wgrm...;} as the world filter, an {@code s} in a region name as the self
-   * filter). An unavailable hook key matches nobody rather than everyone.
-   */
-  private static final List<Pattern> HOOK_FILTER_KEYS =
-      List.of(
-          Pattern.compile("wgrm[^;\\s]+;"),
-          Pattern.compile("wgro[^;\\s]+;"),
-          Pattern.compile("wgr"),
-          Pattern.compile("lpg[^;\\s]+;"),
-          Pattern.compile("lpo"),
-          Pattern.compile("tt"),
-          Pattern.compile("tn"),
-          Pattern.compile("ht"));
-
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
     this.scheduler = scheduler;
@@ -97,14 +77,13 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Registers the built-in filters (world, radial, self) and any filters contributed by {@link
-   * FilterHook} hooks.
+   * Registers the built-in player-list filters (world, radial, self). Hook-contributed filters and
+   * reserved unavailable-hook patterns are resolved dynamically from {@code plugin.hooks()}.
    */
-  public void registerFilters(HookContainer hooks) {
+  public void registerBuiltInFilters() {
     registerFilter(new CacheFilter.WorldFilter());
     registerFilter(new CacheFilter.RadialFilter());
     registerFilter(new CacheFilter.SelfFilter());
-    hooks.getHooksImplementing(FilterHook.class).forEach(hook -> hook.registerFilters(this));
   }
 
   public void registerFilter(CacheFilter filter) {
@@ -112,7 +91,11 @@ public class HeadCache implements Listener {
   }
 
   public List<CacheFilter> getFilters() {
-    return List.copyOf(filters);
+    var combined = new ArrayList<>(filters);
+    for (var hookFilter : activeHookFilters()) {
+      if (!combined.contains(hookFilter)) combined.add(hookFilter);
+    }
+    return List.copyOf(combined);
   }
 
   /**
@@ -178,8 +161,15 @@ public class HeadCache implements Listener {
         best = new TokenMatch(filter, matcher.end());
       }
     }
+    for (CacheFilter filter : activeHookFilters()) {
+      var matcher = filter.getRegexKey().matcher(key);
+      matcher.region(pos, key.length());
+      if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
+        best = new TokenMatch(filter, matcher.end());
+      }
+    }
     // A registered filter wins over a reserved key of the same length.
-    for (Pattern reserved : HOOK_FILTER_KEYS) {
+    for (Pattern reserved : reservedHookFilterPatterns()) {
       var matcher = reserved.matcher(key);
       matcher.region(pos, key.length());
       if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
@@ -187,6 +177,16 @@ public class HeadCache implements Listener {
       }
     }
     return best;
+  }
+
+  private List<CacheFilter> activeHookFilters() {
+    var hooks = plugin.hooks();
+    return hooks != null ? hooks.filters().activeFilters() : List.of();
+  }
+
+  private List<Pattern> reservedHookFilterPatterns() {
+    var hooks = plugin.hooks();
+    return hooks != null ? hooks.filters().reservedPatterns() : List.of();
   }
 
   /** Stands in for a hook filter whose plugin is absent: it matches no player. */
@@ -550,12 +550,9 @@ public class HeadCache implements Listener {
     invalidate(player);
   }
 
-  /** Returns true if the given player is hidden by a vanish plugin. */
+  /** Returns true if the given player is hidden by any active vanish plugin. */
   public boolean isVanished(Player player) {
-    return plugin
-        .getHookContainer()
-        .getFirstHooked(VanishHook.class)
-        .map(h -> h.isInvisible(player))
-        .orElse(false);
+    var hooks = plugin.hooks();
+    return hooks != null && hooks.vanish().isVanished(player);
   }
 }

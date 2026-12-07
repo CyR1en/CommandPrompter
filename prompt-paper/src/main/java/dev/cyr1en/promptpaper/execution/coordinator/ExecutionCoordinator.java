@@ -37,7 +37,6 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
@@ -284,36 +283,21 @@ public class ExecutionCoordinator {
   }
 
   /**
-   * Default PAPI reference resolver adapter using the plugin's HookContainer and PapiHook.
+   * Default PAPI reference resolver adapter using the plugin's {@code PlaceholderService}.
    *
    * @param plugin CommandPrompter plugin instance
    * @param player context player
    * @return a PapiReferenceResolver
    */
   public static PapiReferenceResolver defaultPapiResolver(CommandPrompter plugin, Player player) {
-    if (plugin == null || plugin.getHookContainer() == null || player == null) {
+    if (plugin == null || plugin.hooks() == null || player == null) {
       return PapiReferenceResolver.empty();
     }
-    var papiHookOpt = plugin.getHookContainer().getHook(PapiHook.class);
-    if (papiHookOpt.isEmpty()) {
+    var placeholders = plugin.hooks().placeholders();
+    if (!placeholders.isAvailable()) {
       return PapiReferenceResolver.empty();
     }
-    PapiHook papiHook = papiHookOpt.get();
-    return token -> {
-      if (token == null || token.isBlank()) {
-        return Optional.empty();
-      }
-      try {
-        String query = "%" + token + "%";
-        String expanded = papiHook.setPlaceholder(player, query);
-        if (expanded == null || expanded.equals(query)) {
-          return Optional.empty();
-        }
-        return Optional.of(expanded);
-      } catch (Throwable t) {
-        return Optional.empty();
-      }
-    };
+    return token -> placeholders.resolveToken(player, token);
   }
 
   /**

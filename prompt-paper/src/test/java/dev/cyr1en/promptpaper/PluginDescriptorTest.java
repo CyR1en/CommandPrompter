@@ -5,12 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
@@ -52,16 +50,13 @@ class PluginDescriptorTest {
   }
 
   /**
-   * HookContainer only hooks plugins that are already enabled when CommandPrompter enables, so
-   * every hook target must load BEFORE CommandPrompter. In paper-plugin.yml {@code load: AFTER}
-   * means the dependency loads after this plugin, which would silently skip the hook.
+   * HookManager only hooks plugins that are already enabled when CommandPrompter enables, so every
+   * hook target must load BEFORE CommandPrompter. In paper-plugin.yml {@code load: AFTER} means the
+   * dependency loads after this plugin, which would silently skip the hook.
    */
   @Test
-  @SuppressWarnings("unchecked")
   void everyHookTargetLoadsBeforeCommandPrompter() throws Exception {
-    var field = HookContainer.class.getDeclaredField("HOOK_TYPES");
-    field.setAccessible(true);
-    var hookTypes = (List<Class<?>>) field.get(null);
+    var descriptors = BuiltInHooks.all();
 
     try (var descriptorStream = getClass().getResourceAsStream("/paper-plugin.yml")) {
       assertNotNull(descriptorStream, "processed paper-plugin.yml should be on the test classpath");
@@ -70,9 +65,10 @@ class PluginDescriptorTest {
           YamlConfiguration.loadConfiguration(
               new InputStreamReader(descriptorStream, StandardCharsets.UTF_8));
 
-      assertFalse(hookTypes.isEmpty());
-      for (var type : hookTypes) {
-        var target = type.getAnnotation(TargetPlugin.class).pluginName();
+      var targeted = descriptors.stream().filter(d -> d.targetPlugin().isPresent()).toList();
+      assertFalse(targeted.isEmpty());
+      for (var hook : targeted) {
+        var target = hook.targetPlugin().orElseThrow();
         assertEquals(
             "BEFORE",
             descriptor.getString("dependencies.server." + target + ".load"),

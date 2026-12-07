@@ -1642,9 +1642,9 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
   void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {
     var initiator = createPlayer("Alice");
     var approver = createPlayer("Bob");
-    var papi = result.equals("missing_hook") ? null : mockPapi();
+    var papi = result.equals("missing_hook") ? null : mockPlaceholders();
     if (papi != null) {
-      when(papi.setPlaceholder(initiator, "%player_rank%"))
+      when(papi.expand(initiator, "%player_rank%"))
           .thenAnswer(
               call ->
                   switch (result) {
@@ -1696,7 +1696,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
       assertEquals(0, leaseRegistry.size());
     }
     if (papi != null) {
-      verify(papi).setPlaceholder(initiator, "%player_rank%");
+      verify(papi).expand(initiator, "%player_rank%");
       verifyNoMoreInteractions(papi);
     }
   }
@@ -1705,8 +1705,8 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
   void gateMessagePreservesCustomSyntaxAndCaseInsensitivePlayerWithPapi() {
     var initiator = createPlayer("Alice");
     var approver = createPlayer("Bob");
-    var papi = mockPapi();
-    when(papi.setPlaceholder(initiator, "%player_rank%")).thenReturn("Admin");
+    var papi = mockPlaceholders();
+    when(papi.expand(initiator, "%player_rank%")).thenReturn("Admin");
 
     var customSyntax = new TemplateSyntax("[[", "]]", ":", "\\");
     var customGate =
@@ -1774,7 +1774,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
       capabilityRegistry.clear();
       leaseRegistry.releaseAllForExecution(instance.getExecutionId());
     }
-    verify(papi, times(3)).setPlaceholder(initiator, "%player_rank%");
+    verify(papi, times(3)).expand(initiator, "%player_rank%");
     verifyNoMoreInteractions(papi);
   }
 

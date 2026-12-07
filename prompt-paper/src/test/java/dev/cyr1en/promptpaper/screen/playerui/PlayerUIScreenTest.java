@@ -18,10 +18,8 @@ import static org.mockito.Mockito.when;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
-import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.hook.capability.AnvilPresentationProvider;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
@@ -248,15 +246,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var visible = createPlayer("Visible");
     var ghost = createPlayer("Ghost");
 
-    var vanishHook = mock(VanishHook.class);
-    when(vanishHook.isInvisible(ghost)).thenReturn(true);
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.of(vanishHook));
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    hooks.replace(VanishProvider.class, p -> p.equals(ghost));
 
     var realCache = new HeadCache(plugin, scheduler);
-    realCache.registerFilters(hookContainer);
+    realCache.registerBuiltInFilters();
     when(plugin.getHeadCache()).thenReturn(realCache);
 
     var filteredTag = new PromptTag("<p:w:Choose>", "p", "w", "Choose");
@@ -325,9 +318,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
   @Test
   void emptyStateExpandsConfigTextForTheViewer() throws Exception {
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     when(promptConfig.emptyMessage()).thenReturn("%empty%");
-    when(papi.setPlaceholder(player, "%empty%")).thenReturn("Nobody is here");
+    when(papi.expand(player, "%empty%")).thenReturn("Nobody is here");
     var method = PlayerUIScreen.class.getDeclaredMethod("buildEmptyStateItem", PromptConfig.class);
     method.setAccessible(true);
 
@@ -437,9 +430,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
    */
   @Test
   void searchAnvilExpandsItsConfigTextOnce() throws Exception {
-    var papi = mockPapi();
-    when(papi.setPlaceholder(any(), anyString()))
-        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
     when(promptConfig.searchAnvilItemTitle()).thenReturn("%search_title%");
     when(promptConfig.searchAnvilItemText()).thenReturn("%search_text%");
     when(promptConfig.searchCancelItemText()).thenReturn("%cancel_name%");
@@ -457,8 +449,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals("expanded %search_text%", cfg.getValue().get("displayText"));
     assertEquals("expanded %cancel_name%", cfg.getValue().get("cancelItemMessage"));
     assertEquals("expanded %cancel_lore%", cfg.getValue().get("cancelItemHoverText"));
-    verify(papi).setPlaceholder(player, "%search_title%");
-    verify(papi).setPlaceholder(player, "%search_text%");
+    verify(papi).expand(player, "%search_title%");
+    verify(papi).expand(player, "%search_text%");
   }
 
   @Test
@@ -557,9 +549,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
   @Test
   void searchRebuildsFromOnlineEligiblePlayersForEveryQuery() throws Exception {
     stubRealCacheWithBuiltins();
-    var vanish = mock(VanishHook.class);
-    when(plugin.getHookContainer().getFirstHooked(VanishHook.class))
-        .thenReturn(Optional.of(vanish));
+    var vanish = mock(VanishProvider.class);
+    hooks.replace(VanishProvider.class, vanish);
     var ghost = createPlayer("OldGhost");
     var offline = createPlayer("OldOffline");
     createPlayer("NewTarget");
@@ -567,7 +558,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertTrue(displayedPlayers(player).containsAll(List.of("OldGhost", "OldOffline")));
 
     startSearch(screen);
-    when(vanish.isInvisible(ghost)).thenReturn(true);
+    when(vanish.isVanished(ghost)).thenReturn(true);
     offline.disconnect();
     createPlayer("OldVisible");
     chat(player, "old");
@@ -581,22 +572,22 @@ class PlayerUIScreenTest extends MockBukkitTest {
   @Test
   void liveHeadNamesDriveSortAndSearchWithoutChangingCachedItems() throws Exception {
     var cache = stubRealCacheWithBuiltins();
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     var alice = createPlayer("Alice");
     var zoe = createPlayer("Zoe");
     when(promptConfig.sorted()).thenReturn(true);
     when(promptConfig.skullNameFormat()).thenReturn("%server_name% %s");
-    when(papi.setPlaceholder(any(), anyString()))
+    when(papi.expand(any(), anyString()))
         .thenAnswer(call -> call.<String>getArgument(1).replace("%server_name%", "Initial"));
     var cachedAlice = cache.getHeadFor(alice).orElseThrow();
 
-    when(papi.setPlaceholder(alice, "%server_name% Alice")).thenReturn("Zulu Alice");
-    when(papi.setPlaceholder(zoe, "%server_name% Zoe")).thenReturn("Alpha Zoe");
+    when(papi.expand(alice, "%server_name% Alice")).thenReturn("Zulu Alice");
+    when(papi.expand(zoe, "%server_name% Zoe")).thenReturn("Alpha Zoe");
     screen.open();
     assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
 
     startSearch(screen);
-    when(papi.setPlaceholder(alice, "%server_name% Alice")).thenReturn("Unique Alice");
+    when(papi.expand(alice, "%server_name% Alice")).thenReturn("Unique Alice");
     chat(player, "unique");
 
     assertEquals(List.of("Alice"), displayedPlayers(player));
@@ -609,14 +600,14 @@ class PlayerUIScreenTest extends MockBukkitTest {
   @Test
   void firstFilterNamesExpandForTheOwnerBeforeSorting() {
     stubRealCacheWithBuiltins();
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     var alice = createPlayer("Alice");
     var zoe = createPlayer("Zoe");
     when(promptConfig.sorted()).thenReturn(true);
     when(promptConfig.getFilterFormat("World")).thenReturn("%vault_prefix%%s");
-    when(papi.setPlaceholder(alice, "%vault_prefix%Alice")).thenReturn("Zulu Alice");
-    when(papi.setPlaceholder(zoe, "%vault_prefix%Zoe")).thenReturn("Alpha Zoe");
-    when(papi.setPlaceholder(player, "%vault_prefix%TestPlayer")).thenReturn("Middle TestPlayer");
+    when(papi.expand(alice, "%vault_prefix%Alice")).thenReturn("Zulu Alice");
+    when(papi.expand(zoe, "%vault_prefix%Zoe")).thenReturn("Alpha Zoe");
+    when(papi.expand(player, "%vault_prefix%TestPlayer")).thenReturn("Middle TestPlayer");
 
     buildFilteredScreen("w").open();
 
@@ -625,9 +616,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
   @Test
   void controlPaneExpandsDefaultsAndKeepsPresetTextAndLore() throws Exception {
-    var papi = mockPapi();
-    when(papi.setPlaceholder(any(), anyString()))
-        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
     when(promptConfig.previousText()).thenReturn("%config_previous%");
     when(promptConfig.nextText()).thenReturn("%config_next%");
     when(promptConfig.cancelText()).thenReturn("%config_cancel%");
@@ -654,16 +644,15 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var meta = overrides.getItem(0, 0).getItem().getItemMeta();
     assertEquals("%already_expanded%", plain.serialize(meta.displayName()));
     assertEquals("%already_expanded_lore%", plain.serialize(meta.lore().getFirst()));
-    verify(papi, never()).setPlaceholder(player, "%already_expanded%");
-    verify(papi, never()).setPlaceholder(player, "%already_expanded_lore%");
+    verify(papi, never()).expand(player, "%already_expanded%");
+    verify(papi, never()).expand(player, "%already_expanded_lore%");
   }
 
   @Test
   void staleHeadsCannotSelectVanishedOfflineOrFilteredPlayers() {
     var cache = stubRealCacheWithBuiltins();
-    var vanish = mock(VanishHook.class);
-    when(plugin.getHookContainer().getFirstHooked(VanishHook.class))
-        .thenReturn(Optional.of(vanish));
+    var vanish = mock(VanishProvider.class);
+    hooks.replace(VanishProvider.class, vanish);
     var ghost = createPlayer("Ghost");
     var offline = createPlayer("Offline");
     var moving = createPlayer("Moving");
@@ -675,7 +664,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     filtered.onResult(resultRef::set);
     filtered.open();
 
-    when(vanish.isInvisible(ghost)).thenReturn(true);
+    when(vanish.isVanished(ghost)).thenReturn(true);
     offline.disconnect();
     teleportRelative(moving, 100, 0);
 
@@ -689,13 +678,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void bedrockSearchUsesNativeRenameOrGeyserPresentation(boolean patched) throws Exception {
-    var hooks = mock(HookContainer.class);
-    var geyser = mock(GeyserHook.class);
     var presentation = AnvilItemPresentation.IDENTITY;
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(GeyserHook.class)).thenReturn(Optional.of(geyser));
-    when(geyser.isAnvilPatchEnabled()).thenReturn(patched);
-    lenient().when(geyser.itemPresentation()).thenReturn(presentation);
+    hooks.replace(
+        AnvilPresentationProvider.class,
+        p -> patched ? Optional.of(presentation) : Optional.empty());
     lenient().when(promptConfig.searchResultItem()).thenReturn("EMERALD");
     var anvil = mock(AnvilInputScreen.class);
     var searchScreen = screenWithAnvil(anvil);
@@ -760,12 +746,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
    * filters and no integration-hook filters.
    */
   private HeadCache stubRealCacheWithBuiltins() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.empty());
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    hooks.clear(VanishProvider.class);
     var realCache = new HeadCache(plugin, scheduler);
-    realCache.registerFilters(hookContainer);
+    realCache.registerBuiltInFilters();
     when(plugin.getHeadCache()).thenReturn(realCache);
     return realCache;
   }
@@ -857,13 +840,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
   @Test
   void parameterizedFilterCombinesWithBuiltin() throws Exception {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.empty());
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    hooks.clear(VanishProvider.class);
     var realCache = new HeadCache(plugin, scheduler);
     realCache.registerFilter(new NameMatchFilter());
-    realCache.registerFilters(hookContainer);
+    realCache.registerBuiltInFilters();
     when(plugin.getHeadCache()).thenReturn(realCache);
 
     var zed = createPlayer("Zed");

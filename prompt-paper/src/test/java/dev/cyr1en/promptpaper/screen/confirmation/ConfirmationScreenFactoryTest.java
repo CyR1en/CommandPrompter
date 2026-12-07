@@ -82,9 +82,8 @@ class ConfirmationScreenFactoryTest extends MockBukkitTest {
   @Test
   void configFallbacksExpandAndPresetPresentationRemainsAsReceived() throws Exception {
     var player = createPlayer();
-    var papi = mockPapi();
-    when(papi.setPlaceholder(any(), anyString()))
-        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
     when(promptConfig.confirmationConfig())
         .thenReturn(
             new ConfirmationScreenConfig(
@@ -127,7 +126,7 @@ class ConfirmationScreenFactoryTest extends MockBukkitTest {
     assertEquals(
         "expanded %cfg_info_item%",
         plain.serialize(guiConfig.infoItem().getItemMeta().displayName()));
-    verify(papi).setPlaceholder(player, "%cfg_title%");
+    verify(papi).expand(player, "%cfg_title%");
 
     var preset =
         new ConfirmationPrompt(
@@ -149,10 +148,10 @@ class ConfirmationScreenFactoryTest extends MockBukkitTest {
     assertEquals(Component.text("%prompt%"), field(override, "body"));
     assertEquals(Component.text("%preset_confirm%"), field(override, "confirmLabel"));
     assertEquals(Component.text("%preset_cancel%"), field(override, "declineLabel"));
-    verify(papi, never()).setPlaceholder(player, "%preset_title%");
-    verify(papi, never()).setPlaceholder(player, "%preset_confirm%");
-    verify(papi, never()).setPlaceholder(player, "%preset_cancel%");
-    verify(papi, never()).setPlaceholder(player, "%prompt%");
+    verify(papi, never()).expand(player, "%preset_title%");
+    verify(papi, never()).expand(player, "%preset_confirm%");
+    verify(papi, never()).expand(player, "%preset_cancel%");
+    verify(papi, never()).expand(player, "%prompt%");
   }
 
   private static Object field(Object object, String name) throws Exception {

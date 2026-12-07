@@ -6,9 +6,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class JSExprValidatorTest extends MockBukkitTest {
@@ -79,11 +76,8 @@ class JSExprValidatorTest extends MockBukkitTest {
   @Test
   void papiExpandsConfigurationWithoutReceivingPlayerInput() {
     var player = createPlayer();
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
-    when(papi.setPlaceholder(eq(player), anyString()))
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
         .thenAnswer(
             invocation -> {
               String source = invocation.getArgument(1);
@@ -99,7 +93,7 @@ class JSExprValidatorTest extends MockBukkitTest {
             player,
             plugin);
     assertTrue(validator.validate("%attacker%"));
-    verify(papi).setPlaceholder(eq(player), anyString());
+    verify(papi).expand(eq(player), anyString());
   }
 
   @Test
@@ -108,11 +102,8 @@ class JSExprValidatorTest extends MockBukkitTest {
     var payload =
         "x' || Java.type('java.lang.System').setProperty('" + marker + "', 'executed') || '";
     var player = createPlayer();
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
-    when(papi.setPlaceholder(eq(player), anyString()))
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
         .thenAnswer(
             invocation -> {
               String token = invocation.getArgument(1);
@@ -159,11 +150,8 @@ class JSExprValidatorTest extends MockBukkitTest {
   @Test
   void numericPlaceholderAndModuloStillWork() {
     var player = createPlayer();
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
-    when(papi.setPlaceholder(eq(player), anyString()))
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
         .thenAnswer(
             invocation -> {
               String token = invocation.getArgument(1);
@@ -182,20 +170,26 @@ class JSExprValidatorTest extends MockBukkitTest {
   @Test
   void throwingPlaceholderExpansionRejectsTheAnswerInsteadOfEscaping() {
     var player = createPlayer();
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
+    var papi = mockPlaceholders();
     var validator =
         new JSExprValidator("bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
 
-    when(papi.setPlaceholder(eq(player), anyString()))
+    when(papi.expand(eq(player), anyString()))
         .thenThrow(new NullPointerException("broken expansion"));
     assertFalse(assertDoesNotThrow(() -> validator.validate("5")));
 
-    when(papi.setPlaceholder(eq(player), anyString()))
+    when(papi.expand(eq(player), anyString()))
         .thenThrow(new NoSuchMethodError("outdated expansion"));
     assertFalse(assertDoesNotThrow(() -> validator.validate("5")));
+  }
+
+  @Test
+  void nullHookManagerStillEvaluatesExpressionsWithoutPlaceholders() {
+    when(plugin.hooks()).thenReturn(null);
+    var validator =
+        new JSExprValidator("num", "%prompt_input% > 5", "fail", createPlayer(), plugin);
+    assertTrue(validator.validate("10"));
+    assertFalse(validator.validate("2"));
   }
 
   @Test
