@@ -175,8 +175,8 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
     when(registry.getSnapshot())
         .thenReturn(new PresetSnapshot(Map.of("saved", preset), Map.of(), Map.of(), Map.of()));
     if (!result.equals("missing_hook")) {
-      var papi = mockPapi();
-      when(papi.setPlaceholder(player, "%player_state%"))
+      var papi = mockPlaceholders();
+      when(papi.expand(player, "%player_state%"))
           .thenAnswer(
               call ->
                   switch (result) {
@@ -215,7 +215,7 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   void inlineBreakIfRejectsPapiEvenWhenPlayerCanExpandInlineDisplayText() {
     var player = createPlayer("InlineBreakUser");
     player.addAttachment(plugin, "promptpaper.inline.placeholders", true);
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
 
     when(i18n.get("prompt.error.malformed_tag", player)).thenReturn(Component.empty());
     var result =

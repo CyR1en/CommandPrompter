@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
@@ -42,7 +41,8 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
   @Override
   public void open() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
-    var config = buildConfig(promptConfig);
+    var presentation = bedrockAnvilPresentation();
+    var config = buildConfig(promptConfig, presentation.isPresent());
 
     for (var provider : providers) {
       InputScreen candidate = null;
@@ -54,20 +54,7 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         candidate = nms;
         if (nms instanceof AnvilInputScreen anvilScreen) {
           anvilScreen.configure(config);
-          var standalone = plugin.getGeyserStandaloneSupport();
-          var remotePresentation =
-              standalone == null
-                  ? Optional.<AnvilItemPresentation>empty()
-                  : standalone.itemPresentation(player.getUniqueId());
-          if (remotePresentation.isPresent()) {
-            anvilScreen.setItemPresentation(remotePresentation.get());
-          } else if (BedrockUtil.isBedrockPlayer(player) && plugin.getHookContainer() != null) {
-            plugin
-                .getHookContainer()
-                .getHook(GeyserHook.class)
-                .filter(GeyserHook::isAnvilPatchEnabled)
-                .ifPresent(hook -> anvilScreen.setItemPresentation(hook.itemPresentation()));
-          }
+          presentation.ifPresent(anvilScreen::setItemPresentation);
           anvilScreen.onResult(this::handleResult);
           this.wrapped = anvilScreen;
           this.open = true;
@@ -133,21 +120,20 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
     }
   }
 
+  private Optional<AnvilItemPresentation> bedrockAnvilPresentation() {
+    var hooks = plugin.hooks();
+    return hooks != null ? hooks.bedrockAnvil().presentationFor(player) : Optional.empty();
+  }
+
   Map<String, String> buildConfig(PromptConfig cfg) {
+    return buildConfig(cfg, bedrockAnvilPresentation().isPresent());
+  }
+
+  private Map<String, String> buildConfig(PromptConfig cfg, boolean patchedAnvil) {
     var config = new HashMap<String, String>();
 
     boolean isPreset = !anvilPrompt.inline();
     boolean bedrockPlayer = BedrockUtil.isBedrockPlayer(player);
-    boolean patchedAnvil =
-        plugin.getHookContainer() != null
-            && plugin
-                .getHookContainer()
-                .getHook(GeyserHook.class)
-                .map(GeyserHook::isAnvilPatchEnabled)
-                .orElse(false);
-    var standalone = plugin.getGeyserStandaloneSupport();
-    patchedAnvil |=
-        standalone != null && standalone.itemPresentation(player.getUniqueId()).isPresent();
     config.put("geyserAnvilPatch", String.valueOf(patchedAnvil));
     String initialText = anvilPrompt.promptText();
     if (!isPreset) {

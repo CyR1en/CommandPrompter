@@ -1,27 +1,25 @@
 package dev.cyr1en.promptpaper.validation;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
-import java.util.Optional;
+import java.util.HashSet;
+import java.util.Set;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class OnlinePlayerValidatorTest extends MockBukkitTest {
 
-  private VanishHook vanishHook;
+  private Set<Player> vanishedPlayers;
 
   @BeforeEach
   void setUpVanishHook() {
-    vanishHook = mock(VanishHook.class);
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.of(vanishHook));
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    vanishedPlayers = new HashSet<>();
+    hooks.replace(VanishProvider.class, vanishedPlayers::contains);
     var headCache = new HeadCache(plugin, scheduler);
     when(plugin.getHeadCache()).thenReturn(headCache);
   }
@@ -30,13 +28,13 @@ class OnlinePlayerValidatorTest extends MockBukkitTest {
   @Test
   void vanishedPlayerFailsLikeAnOfflinePlayer() {
     var hidden = createPlayer("HiddenMod");
-    when(vanishHook.isInvisible(hidden)).thenReturn(true);
+    vanishedPlayers.add(hidden);
     var v = new OnlinePlayerValidator("op", "Player not online", createPlayer("Asker"), plugin);
 
     assertFalse(v.validate("HiddenMod"));
     assertFalse(v.validate("hiddenmod"));
 
-    when(vanishHook.isInvisible(hidden)).thenReturn(false);
+    vanishedPlayers.remove(hidden);
     assertTrue(v.validate("HiddenMod"), "an unvanished player is online again");
   }
 

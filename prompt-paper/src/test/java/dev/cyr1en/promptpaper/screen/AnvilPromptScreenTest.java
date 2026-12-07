@@ -631,9 +631,8 @@ class AnvilPromptScreenTest extends MockBukkitTest {
   @Test
   void buildConfigExpandsInlineDefaultsAndPreservesAlreadyExpandedFields() {
     var player = createPlayer();
-    var papi = mockPapi();
-    when(papi.setPlaceholder(any(), anyString()))
-        .thenAnswer(call -> "expanded " + call.getArgument(1));
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
     when(promptConfig.customTitle()).thenReturn("%title%");
     when(promptConfig.promptMessage()).thenReturn("%prompt%");
     when(promptConfig.itemHoverText()).thenReturn("%input_lore%");
@@ -665,7 +664,7 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertEquals("%preset_prompt%", presetCfg.get("promptMessage"));
     assertEquals("%preset_button%", presetCfg.get("cancelItemMessage"));
     assertEquals("%preset_lore%", presetCfg.get("cancelItemHoverText"));
-    verify(papi, never()).setPlaceholder(player, "%inline%");
+    verify(papi, never()).expand(player, "%inline%");
   }
 
   @Test

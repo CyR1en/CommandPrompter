@@ -18,13 +18,12 @@ import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.PluginHook;
+import dev.cyr1en.promptpaper.hook.ChatInputRouter;
+import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.geyser.GeyserStandaloneSupport;
-import dev.cyr1en.promptpaper.hook.hooks.ChatListenerHook;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
-import dev.cyr1en.promptpaper.listener.ChatPromptListener;
 import dev.cyr1en.promptpaper.listener.CommandSendListener;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
@@ -65,8 +64,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private PromptEngine engine;
   private ScreenManager screenManager;
   private HeadCache headCache;
-  private HookContainer hookContainer;
-  private ChatPromptListener fallbackChatListener;
+  private volatile HookManager hookManager;
+  private ChatInputRouter chatInputRouter;
   private GeyserStandaloneSupport geyserStandaloneSupport;
   private PresetRegistry presetRegistry;
   private ItemCatalogRegistry itemCatalogRegistry;
@@ -95,6 +94,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     try {
       new Metrics(this, 5359);
 
+      this.hookManager = new HookManager(this, BuiltInHooks.all());
       initLoggerAndConfig();
       initPresets();
       initItemCatalogs();
@@ -236,6 +236,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void initListeners() {
     this.headCache = new HeadCache(this, scheduler);
+    this.headCache.registerBuiltInFilters();
     registerEvents(headCache);
     pluginLogger.debug("HeadCache registered");
 
@@ -258,6 +259,13 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void cleanupEnableFailure() {
     activeLifecycle = false;
+    if (chatInputRouter != null) {
+      chatInputRouter.detach();
+    }
+    var hooks = hooks();
+    if (hooks != null) {
+      hooks.disableAll();
+    }
     var standaloneSupport = getGeyserStandaloneSupport();
     if (standaloneSupport != null) standaloneSupport.close();
     if (customScreenRegistry != null) {
@@ -275,13 +283,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   }
 
   private void initHooks() {
-    this.hookContainer = new HookContainer(this);
-    hookContainer.initHooks();
-    headCache.registerFilters(hookContainer);
-    var hookedCount = hookContainer.getHooksImplementing(PluginHook.class).size();
-    pluginLogger.debug("Hooks initialized: " + hookedCount + " active");
-
-    resolveChatListener();
+    hookManager.enableAll();
+    this.chatInputRouter = new ChatInputRouter(this, screenManager);
+    this.chatInputRouter.attach(hookManager);
   }
 
   private void initCommands() {
@@ -292,28 +296,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     pluginLogger.debug("Command registrar registered");
   }
 
-  /**
-   * Selects the best available chat input listener. Iterates registered {@link ChatListenerHook}
-   * implementations (e.g. CarbonChat) and subscribes the first one that succeeds; otherwise falls
-   * back to the default Bukkit listener.
-   */
-  private void resolveChatListener() {
-    var chatHooks = hookContainer.getHooksImplementing(ChatListenerHook.class);
-    for (var hook : chatHooks) {
-      if (hook.subscribe(screenManager)) {
-        pluginLogger.info("Using " + hook.getClass().getSimpleName() + " for chat input");
-        return;
-      }
-    }
-    fallbackChatListener = new ChatPromptListener(this, screenManager);
-    refreshChatListenerPriority();
-    fallbackChatListener.registerLegacyHandlerIfNeeded();
-    pluginLogger.info("Using default Bukkit chat listener");
-  }
-
   /** Applies the chat event priority when Bukkit is handling chat responses. */
   public void refreshChatListenerPriority() {
-    if (fallbackChatListener != null) fallbackChatListener.refreshRegistration();
+    if (chatInputRouter != null) chatInputRouter.refreshPriority();
   }
 
   /**
@@ -322,8 +307,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
    * CarbonChat or another hook handles chat input.
    */
   public void refreshLegacyChatHandler() {
-    var listener = fallbackChatListener;
-    if (listener != null) listener.registerLegacyHandlerIfNeeded();
+    if (chatInputRouter != null) chatInputRouter.refreshLegacyHandler();
   }
 
   /** Cancels all active screens and sessions for a disconnecting player. */
@@ -358,7 +342,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   @Override
   public void onDisable() {
     activeLifecycle = false;
-    fallbackChatListener = null;
+    if (chatInputRouter != null) {
+      chatInputRouter.detach();
+      chatInputRouter = null;
+    }
     var registry = getCustomScreenRegistry();
     if (registry != null) {
       registry.freeze();
@@ -380,7 +367,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       screens.bulkTeardownCustomScreens();
     }
 
-    var hooks = getHookContainer();
+    var hooks = hooks();
     if (hooks != null) hooks.disableAll();
 
     var eng = getEngine();
@@ -476,8 +463,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     return headCache;
   }
 
-  public HookContainer getHookContainer() {
-    return hookContainer;
+  public HookManager hooks() {
+    return hookManager;
+  }
+
+  public ChatInputRouter getChatInputRouter() {
+    return chatInputRouter;
   }
 
   public GeyserStandaloneSupport getGeyserStandaloneSupport() {

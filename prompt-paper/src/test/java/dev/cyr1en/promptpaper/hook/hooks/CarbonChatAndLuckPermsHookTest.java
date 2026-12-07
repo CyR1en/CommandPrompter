@@ -8,6 +8,8 @@ import static org.mockito.Mockito.*;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.HookManager;
+import dev.cyr1en.promptpaper.hook.capability.ChatInputProvider;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -51,7 +53,7 @@ class CarbonChatAndLuckPermsHookTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void carbonChatHookInterceptsActivePromptChatCancelsClearsRecipientsAndDisposes()
+  void carbonChatHookInterceptsActivePromptChatCancelsClearsRecipientsAndDisposesOnce()
       throws Throwable {
     var cc = mock(CarbonChat.class);
     var handler = mock(CarbonEventHandler.class);
@@ -62,6 +64,7 @@ class CarbonChatAndLuckPermsHookTest {
         .thenReturn(subscription);
 
     var screenManager = mock(ScreenManager.class);
+    when(plugin.getScreenManager()).thenReturn(screenManager);
     var player = mock(Player.class);
     var playerId = UUID.randomUUID();
     when(player.getName()).thenReturn("Alex");
@@ -72,8 +75,17 @@ class CarbonChatAndLuckPermsHookTest {
       provider.when(CarbonChatProvider::carbonChat).thenReturn(cc);
       bukkit.when(() -> Bukkit.getPlayer(playerId)).thenReturn(player);
 
-      var hook = new CarbonChatHook(plugin);
-      assertTrue(hook.subscribe(screenManager));
+      var manager =
+          new HookManager(
+              plugin,
+              List.of(CarbonChatHook.DESCRIPTOR),
+              "CarbonChat"::equals,
+              (l, p) -> {},
+              l -> {});
+      manager.enableAll();
+
+      assertTrue(manager.isActive(CarbonChatHook.ID));
+      assertTrue(manager.firstProvider(ChatInputProvider.class).isPresent());
 
       var listenerCaptor = ArgumentCaptor.forClass(CarbonEventSubscriber.class);
       verify(handler)
@@ -93,20 +105,54 @@ class CarbonChatAndLuckPermsHookTest {
       assertTrue(recipients.isEmpty());
       verify(screenManager).handleChatInput(player, "hello prompt");
 
-      hook.onDisable();
-      verify(subscription).dispose();
+      manager.disableAll();
+      manager.disableAll();
+      verify(subscription, times(1)).dispose();
+      assertFalse(manager.isActive(CarbonChatHook.ID));
     }
   }
 
   @Test
-  void carbonChatHookReturnsFalseWhenProviderNotInitialized() {
+  void carbonChatHookDeclinesCleanlyWhenProviderNotInitialized() {
+    when(plugin.getScreenManager()).thenReturn(mock(ScreenManager.class));
     try (var provider = mockStatic(CarbonChatProvider.class)) {
       provider
           .when(CarbonChatProvider::carbonChat)
           .thenThrow(new IllegalStateException("not ready"));
 
-      var hook = new CarbonChatHook(plugin);
-      assertFalse(hook.subscribe(mock(ScreenManager.class)));
+      var manager =
+          new HookManager(
+              plugin,
+              List.of(CarbonChatHook.DESCRIPTOR),
+              "CarbonChat"::equals,
+              (l, p) -> {},
+              l -> {});
+      manager.enableAll();
+
+      assertFalse(manager.isActive(CarbonChatHook.ID));
+      assertTrue(manager.firstProvider(ChatInputProvider.class).isEmpty());
+    }
+  }
+
+  @Test
+  void luckPermsHookDeclinesCleanlyWhenServiceRegistrationIsMissing() {
+    var services = mock(ServicesManager.class);
+    when(services.getRegistration(LuckPerms.class)).thenReturn(null);
+    try (var bukkit = mockStatic(Bukkit.class)) {
+      bukkit.when(Bukkit::getServicesManager).thenReturn(services);
+
+      var manager =
+          new HookManager(
+              plugin,
+              List.of(LuckPermsHook.DESCRIPTOR),
+              "LuckPerms"::equals,
+              (l, p) -> {},
+              l -> {});
+      manager.enableAll();
+
+      assertFalse(manager.isActive(LuckPermsHook.ID));
+      assertTrue(manager.filters().activeFilters().isEmpty());
+      assertEquals(2, manager.filters().reservedPatterns().size());
     }
   }
 
@@ -146,9 +192,17 @@ class CarbonChatAndLuckPermsHookTest {
       bukkit.when(Bukkit::getServicesManager).thenReturn(services);
       bukkit.when(Bukkit::getOnlinePlayers).thenReturn((List) List.of(alice, bob, carol));
 
-      var hook = new LuckPermsHook(plugin);
+      var manager =
+          new HookManager(
+              plugin,
+              List.of(LuckPermsHook.DESCRIPTOR),
+              "LuckPerms"::equals,
+              (l, p) -> {},
+              l -> {});
+      manager.enableAll();
+      when(plugin.hooks()).thenReturn(manager);
+
       var cache = new HeadCache(plugin, mock(Scheduler.class));
-      hook.registerFilters(cache);
 
       var ownFilters = cache.extractFilters("lpo");
       assertEquals(1, ownFilters.size());

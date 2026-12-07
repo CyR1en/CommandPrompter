@@ -114,16 +114,12 @@ class ReloadCommandTest extends MockBukkitTest {
     doCallRealMethod().when(plugin).refreshChatListenerPriority();
     when(loader.getPromptConfig()).thenReturn(promptConfig);
     when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
-    for (var fieldName : List.of("hookContainer", "pluginLogger")) {
-      var field = CommandPrompter.class.getDeclaredField(fieldName);
-      field.setAccessible(true);
-      field.set(
-          plugin, fieldName.equals("hookContainer") ? plugin.getHookContainer() : pluginLogger);
-    }
-    var resolveChatListener = CommandPrompter.class.getDeclaredMethod("resolveChatListener");
-    resolveChatListener.setAccessible(true);
+    var router = new dev.cyr1en.promptpaper.hook.ChatInputRouter(plugin, screenManager);
+    var routerField = CommandPrompter.class.getDeclaredField("chatInputRouter");
+    routerField.setAccessible(true);
+    routerField.set(plugin, router);
     try {
-      resolveChatListener.invoke(plugin);
+      router.attach(hooks);
       assertEquals(List.of(EventPriority.LOWEST), fallbackChatPriorities());
 
       when(promptConfig.responseListenerPriority()).thenReturn("HIGH");
@@ -131,6 +127,7 @@ class ReloadCommandTest extends MockBukkitTest {
 
       assertEquals(List.of(EventPriority.HIGH), fallbackChatPriorities());
     } finally {
+      router.detach();
       AsyncChatEvent.getHandlerList().unregister((Plugin) plugin);
     }
   }

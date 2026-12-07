@@ -12,8 +12,6 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
@@ -45,7 +43,6 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
   private final List<Captured> captured = new ArrayList<>();
   private final Map<String, PostCommand> presetCommands = new HashMap<>();
   private PresetRegistry registry;
-  private HookContainer hookContainer;
   private PromptEngine engine;
   private PromptFactory factory;
   private ScreenManager screenManager;
@@ -53,13 +50,10 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
   @BeforeEach
   void setUp() {
     registry = mock(PresetRegistry.class);
-    hookContainer = mock(HookContainer.class);
     presetCommands.clear();
     captured.clear();
 
     when(plugin.getPresetRegistry()).thenReturn(registry);
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
-    when(hookContainer.getHook(PapiHook.class)).thenReturn(Optional.empty());
 
     when(registry.snapshot())
         .thenAnswer(

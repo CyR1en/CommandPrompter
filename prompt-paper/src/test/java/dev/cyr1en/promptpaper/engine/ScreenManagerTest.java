@@ -56,8 +56,8 @@ class ScreenManagerTest extends MockBukkitTest {
     when(currentConfig.hasValidator("deny")).thenReturn(true);
     when(currentConfig.getInputValidator("deny", player, plugin)).thenReturn(validator);
     when(validator.messageOnFail()).thenReturn("%validation_error%");
-    var papi = mockPapi();
-    when(papi.setPlaceholder(player, "%validation_error%")).thenReturn("Try again, ValidatorPapi");
+    var papi = mockPlaceholders();
+    when(papi.expand(player, "%validation_error%")).thenReturn("Try again, ValidatorPapi");
 
     screenManager.startSession(player, "cmd <Enter -iv:deny>");
     player.nextMessage();
@@ -67,7 +67,7 @@ class ScreenManagerTest extends MockBukkitTest {
     assertEquals("Try again, ValidatorPapi", player.nextMessage());
     assertTrue(engine.hasActiveSession(player));
     verify(validator).validate("%untrusted_answer%");
-    verify(papi).setPlaceholder(player, "%validation_error%");
+    verify(papi).expand(player, "%validation_error%");
   }
 
   @Test

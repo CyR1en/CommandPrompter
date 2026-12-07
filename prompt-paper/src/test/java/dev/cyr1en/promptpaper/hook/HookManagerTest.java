@@ -1,0 +1,419 @@
+package dev.cyr1en.promptpaper.hook;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.*;
+
+import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
+import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.capability.ChatInputProvider;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
+import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
+import dev.cyr1en.promptpaper.hook.hooks.SuperVanishSupport;
+import dev.cyr1en.promptpaper.hook.hooks.TownyHook;
+import dev.cyr1en.promptpaper.listener.PluginDisableListener;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.util.PluginLogger;
+import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.bukkit.Server;
+import org.bukkit.entity.Player;
+import org.bukkit.event.Listener;
+import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class HookManagerTest {
+
+  private CommandPrompter plugin;
+  private PluginLogger logger;
+  private List<Listener> registeredListeners;
+  private List<Listener> unregisteredListeners;
+
+  @BeforeEach
+  void setUp() {
+    plugin = mock(CommandPrompter.class);
+    logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(plugin.isPluginActive()).thenReturn(true);
+    registeredListeners = new ArrayList<>();
+    unregisteredListeners = new ArrayList<>();
+  }
+
+  @Test
+  void enableAllIsIdempotentSkipsAbsentPluginsAndExposesCapabilities() {
+    var checks = new AtomicInteger();
+    var manager =
+        new HookManager(
+            plugin,
+            BuiltInHooks.all(),
+            name -> {
+              if ("PlaceholderAPI".equals(name)) checks.incrementAndGet();
+              return Set.of("PlaceholderAPI", "Towny").contains(name);
+            },
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+    manager.enableAll(); // second call must be a no-op
+
+    assertEquals(1, checks.get());
+    assertTrue(manager.isActive(PapiHook.ID));
+    assertTrue(manager.isActive(TownyHook.ID));
+    assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
+    assertTrue(manager.placeholders().isAvailable());
+    assertEquals(2, manager.filters().activeFilters().size());
+    assertFalse(manager.filters().reservedPatterns().isEmpty());
+  }
+
+  @Test
+  void premiumVanishSkipsSuperVanishDeclarativelyWithSingleListener() {
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(SuperVanishSupport.PREMIUM, SuperVanishSupport.SUPER),
+            name -> Set.of("PremiumVanish", "SuperVanish").contains(name),
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+
+    assertTrue(manager.isActive(SuperVanishSupport.PREMIUM_ID));
+    assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
+    assertEquals(1, registeredListeners.size());
+    assertEquals(1, manager.providers(VanishProvider.class).size());
+  }
+
+  @Test
+  void listenerRegistrationFailureRollsBackResourcesAndNeverPublishesHook() {
+    var closed = new AtomicInteger();
+    var failing =
+        HookDescriptor.builder("leaky", "TargetPlugin")
+            .activate(
+                ctx -> {
+                  ctx.onClose(closed::incrementAndGet);
+                  ctx.provide(PlaceholderProvider.class, (p, t) -> "expanded");
+                  ctx.registerListener(new Listener() {});
+                  return true;
+                })
+            .build();
+
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(failing),
+            "TargetPlugin"::equals,
+            (l, p) -> {
+              throw new IllegalStateException("registerEvents boom");
+            },
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+
+    assertFalse(manager.isActive("leaky"));
+    assertFalse(manager.placeholders().isAvailable());
+    assertEquals(1, closed.get(), "acquired resource must be rolled back immediately");
+    verify(logger).err(contains("IllegalStateException: registerEvents boom"));
+  }
+
+  @Test
+  void decliningActivationRollsBackPartialResourcesAndNeverPublishesZombieHook() {
+    var closed = new AtomicInteger();
+    var declined =
+        HookDescriptor.builder("declined", "TargetPlugin")
+            .activate(
+                ctx -> {
+                  ctx.onClose(closed::incrementAndGet);
+                  ctx.registerListener(new Listener() {});
+                  ctx.provide(PlaceholderProvider.class, (p, t) -> t);
+                  return false;
+                })
+            .build();
+
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(declined),
+            "TargetPlugin"::equals,
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+
+    assertFalse(manager.isActive("declined"));
+    assertFalse(manager.placeholders().isAvailable());
+    assertEquals(1, closed.get());
+    assertEquals(1, unregisteredListeners.size());
+    verify(logger, never()).info(contains("hooked"));
+  }
+
+  @Test
+  void onPluginDisableDetachesOnlyTargetHooksUnregistersListenersAndUpdatesSnapshot() {
+    var closed = new ArrayList<String>();
+    var first =
+        HookDescriptor.builder("alpha", "PluginA")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> closed.add("alpha"));
+                  ctx.registerListener(new Listener() {});
+                  ctx.provide(PlaceholderProvider.class, (p, t) -> "from-alpha");
+                  return true;
+                })
+            .build();
+    var second =
+        HookDescriptor.builder("beta", "PluginB")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> closed.add("beta"));
+                  ctx.provide(VanishProvider.class, p -> true);
+                  return true;
+                })
+            .build();
+
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(first, second),
+            name -> Set.of("PluginA", "PluginB").contains(name),
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+    assertTrue(manager.isActive("alpha"));
+    assertTrue(manager.isActive("beta"));
+    assertTrue(manager.placeholders().isAvailable());
+
+    manager.onPluginDisable("PluginA");
+
+    assertFalse(manager.isActive("alpha"));
+    assertFalse(manager.placeholders().isAvailable());
+    assertEquals(List.of("alpha"), closed);
+    assertEquals(1, unregisteredListeners.size());
+
+    assertTrue(manager.isActive("beta"));
+    assertTrue(manager.vanish().isVanished(mock(Player.class)));
+
+    // Calling disableAll afterward must only disable beta (alpha was already detached once).
+    manager.disableAll();
+    assertEquals(List.of("alpha", "beta"), closed);
+  }
+
+  @Test
+  void disableAllClearsSnapshotUnregistersListenersRunsReverseOrderIsolatesErrorsAndIsIdempotent() {
+    var order = new ArrayList<String>();
+    var first =
+        HookDescriptor.builder("first", "P1")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> order.add("first"));
+                  ctx.registerListener(new Listener() {});
+                  ctx.provide(PlaceholderProvider.class, (p, t) -> "ok");
+                  return true;
+                })
+            .build();
+    var failing =
+        HookDescriptor.builder("failing", "P2")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> order.add("failing-second"));
+                  ctx.onClose(
+                      () -> {
+                        order.add("failing-first");
+                        throw new IllegalStateException("disable failed");
+                      });
+                  return true;
+                })
+            .build();
+    var last =
+        HookDescriptor.builder("last", "P3")
+            .activate(
+                ctx -> {
+                  ctx.onClose(() -> order.add("last"));
+                  return true;
+                })
+            .build();
+
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(first, failing, last),
+            name -> true,
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+    assertDoesNotThrow(manager::disableAll);
+    // Repeated disableAll must be a strict no-op.
+    assertDoesNotThrow(manager::disableAll);
+
+    assertEquals(List.of("last", "failing-first", "failing-second", "first"), order);
+    assertTrue(manager.activeHookIds().isEmpty());
+    assertFalse(manager.placeholders().isAvailable());
+    assertEquals(1, unregisteredListeners.size());
+    verify(logger).err(contains("disable failed"));
+  }
+
+  @Test
+  void unwrapsInvocationTargetExceptionRootCauseWhenLoggingFailure() {
+    var throwing =
+        HookDescriptor.builder("wrapped", "P1")
+            .activate(
+                ctx -> {
+                  throw new InvocationTargetException(
+                      new IllegalStateException("real underlying error"));
+                })
+            .build();
+
+    var manager = new HookManager(plugin, List.of(throwing), name -> true, (l, p) -> {}, l -> {});
+
+    manager.enableAll();
+    verify(logger).err(contains("IllegalStateException: real underlying error"));
+  }
+
+  @Test
+  void vanishServiceComposesAllActiveProvidersAndIsolatesThrowingProvider() {
+    var alice = mock(Player.class);
+    var bob = mock(Player.class);
+    var carol = mock(Player.class);
+    when(alice.getName()).thenReturn("Alice");
+    when(bob.getName()).thenReturn("Bob");
+    when(carol.getName()).thenReturn("Carol");
+
+    var hooks =
+        HookManager.forTesting(plugin)
+            .with(
+                VanishProvider.class,
+                p -> {
+                  if (p == bob) throw new IllegalStateException("provider 1 crashed");
+                  return p == alice;
+                })
+            .with(VanishProvider.class, p -> p == bob);
+
+    assertTrue(hooks.vanish().isVanished(alice));
+    assertTrue(
+        hooks.vanish().isVanished(bob),
+        "second vanish provider must still hide Bob even when the first throws");
+    assertFalse(hooks.vanish().isVanished(carol));
+  }
+
+  @Test
+  void chatInputRouterUsesExternalProviderAndAutoFailsOverOnTargetDisable() {
+    var server = mock(Server.class);
+    var pm = mock(PluginManager.class);
+    var configLoader = mock(PaperConfigLoader.class);
+    var promptConfig = mock(PromptConfig.class);
+    when(plugin.getServer()).thenReturn(server);
+    when(server.getPluginManager()).thenReturn(pm);
+    when(plugin.getConfigLoader()).thenReturn(configLoader);
+    when(configLoader.getPromptConfig()).thenReturn(promptConfig);
+    when(promptConfig.responseListenerPriority()).thenReturn("LOWEST");
+
+    var chatHook =
+        HookDescriptor.builder("carbon", "CarbonChat")
+            .activate(
+                ctx -> {
+                  ctx.provide(ChatInputProvider.class, () -> "CarbonChat");
+                  return true;
+                })
+            .build();
+
+    var manager =
+        new HookManager(plugin, List.of(chatHook), "CarbonChat"::equals, (l, p) -> {}, l -> {});
+    manager.enableAll();
+
+    var router = new ChatInputRouter(plugin, mock(ScreenManager.class));
+    router.attach(manager);
+    assertFalse(router.isUsingFallback(), "external provider should own chat input initially");
+
+    // When CarbonChat disables at runtime, router must automatically activate Bukkit fallback.
+    manager.onPluginDisable("CarbonChat");
+    assertTrue(router.isUsingFallback(), "router must fall back to Bukkit when provider detaches");
+
+    router.detach();
+    assertFalse(router.isUsingFallback());
+  }
+
+  @Test
+  void pluginDisableListenerNotifiesHookManager() {
+    var detached = new AtomicInteger();
+    var descriptor =
+        HookDescriptor.builder("demo", "DemoPlugin")
+            .activate(
+                ctx -> {
+                  ctx.onClose(detached::incrementAndGet);
+                  return true;
+                })
+            .build();
+    var manager =
+        new HookManager(plugin, List.of(descriptor), "DemoPlugin"::equals, (l, p) -> {}, l -> {});
+    manager.enableAll();
+    when(plugin.hooks()).thenReturn(manager);
+
+    var target = mock(Plugin.class);
+    when(target.getName()).thenReturn("DemoPlugin");
+    var event = mock(PluginDisableEvent.class);
+    when(event.getPlugin()).thenReturn(target);
+    var listener = new PluginDisableListener(plugin, mock(ScreenManager.class));
+    listener.onPluginDisable(event);
+
+    assertFalse(manager.isActive("demo"));
+    assertEquals(1, detached.get());
+  }
+
+  @Test
+  void builtInHooksDescriptorsLoadWithoutOptionalPluginClassesOnClasspath() throws Exception {
+    var blockedPrefixes =
+        List.of(
+            "org.geysermc.",
+            "net.draycia.carbon.",
+            "net.luckperms.",
+            "de.myzelyam.",
+            "org.kitteh.vanish.",
+            "me.clip.placeholderapi.",
+            "com.palmergames.",
+            "net.william278.",
+            "com.sk89q.");
+    var isolated =
+        new ClassLoader(getClass().getClassLoader()) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            for (var prefix : blockedPrefixes) {
+              if (name.startsWith(prefix)) throw new ClassNotFoundException(name);
+            }
+            if (!name.startsWith("dev.cyr1en.promptpaper.hook.hooks.")) {
+              return super.loadClass(name, resolve);
+            }
+            var loaded = findLoadedClass(name);
+            if (loaded != null) return loaded;
+            try (var stream = getResourceAsStream(name.replace('.', '/') + ".class")) {
+              if (stream == null) throw new ClassNotFoundException(name);
+              byte[] bytes = stream.readAllBytes();
+              var type = defineClass(name, bytes, 0, bytes.length);
+              if (resolve) resolveClass(type);
+              return type;
+            } catch (java.io.IOException e) {
+              throw new ClassNotFoundException(name, e);
+            }
+          }
+        };
+
+    var builtInClass = isolated.loadClass(BuiltInHooks.class.getName());
+    @SuppressWarnings("unchecked")
+    var descriptors = (List<HookDescriptor>) builtInClass.getMethod("all").invoke(null);
+    assertFalse(descriptors.isEmpty());
+
+    var manager = new HookManager(plugin, descriptors, name -> false, (l, p) -> {}, l -> {});
+    assertDoesNotThrow(manager::enableAll);
+    assertTrue(manager.activeHookIds().isEmpty());
+    assertFalse(manager.filters().reservedPatterns().isEmpty());
+    manager.disableAll();
+  }
+}

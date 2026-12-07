@@ -1,46 +1,44 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
-import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
-import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.hook.HookContext;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.hook.capability.ChatInputProvider;
 import java.util.ServiceConfigurationError;
 import net.draycia.carbon.api.CarbonChat;
 import net.draycia.carbon.api.CarbonChatProvider;
-import net.draycia.carbon.api.event.CarbonEventSubscription;
 import net.draycia.carbon.api.event.events.CarbonChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 
 /**
- * Hook for the CarbonChat plugin. Subscribes to CarbonChat's event bus to capture chat input for
- * active screens, cancelling the event and clearing recipients to prevent the message from reaching
- * other listeners.
+ * Integration for the CarbonChat plugin. Subscribes to CarbonChat's event bus at priority -100 to
+ * capture chat input for active prompts, cancelling the event and clearing recipients. Declines
+ * cleanly if CarbonChat's provider is not initialized or subscription fails so the Bukkit fallback
+ * handles chat input without leaving a zombie hook registered.
  */
-@TargetPlugin(pluginName = "CarbonChat")
-public class CarbonChatHook extends BaseHook implements ChatListenerHook {
+public final class CarbonChatHook {
 
-  private CarbonEventSubscription<CarbonChatEvent> subscription;
+  public static final String ID = "carbonchat";
 
-  public CarbonChatHook(CommandPrompter plugin) {
-    super(plugin);
-  }
+  public static final HookDescriptor DESCRIPTOR =
+      HookDescriptor.builder(ID, "CarbonChat").activate(ctx -> activate(ctx)).build();
 
-  /**
-   * Subscribes to CarbonChat events at priority -100 to intercept chat before any other listener.
-   * Returns {@code false} if CarbonChat's API is unavailable.
-   */
-  @Override
-  public boolean subscribe(ScreenManager screenManager) {
-    disposeSubscription();
+  private CarbonChatHook() {}
 
-    final var cc = getCarbonChat();
-    if (cc == null) {
+  private static boolean activate(HookContext ctx) {
+    if (ctx.hasCapability(ChatInputProvider.class)) return false;
+    var screenManager = ctx.plugin() != null ? ctx.plugin().getScreenManager() : null;
+    if (screenManager == null) {
+      logDebug(ctx, "CarbonChat skipped: ScreenManager is unavailable", null);
       return false;
     }
 
+    var cc = resolveCarbonChat(ctx);
+    if (cc == null) return false;
+
     try {
-      getPlugin().getPluginLogger().debug("Subscribing to CarbonChat events");
-      var registered =
+      logDebug(ctx, "Subscribing to CarbonChat events", null);
+      var subscription =
           cc.eventHandler()
               .subscribe(
                   CarbonChatEvent.class,
@@ -52,75 +50,53 @@ public class CarbonChatHook extends BaseHook implements ChatListenerHook {
                     event.cancelled(true);
                     event.recipients().clear();
                     var msg = PlainTextComponentSerializer.plainText().serialize(event.message());
-                    getPlugin()
-                        .getPluginLogger()
-                        .debug("CarbonChat captured: player=" + player.getName() + " msg=" + msg);
+                    logDebug(
+                        ctx,
+                        "CarbonChat captured: player=" + player.getName() + " msg=" + msg,
+                        null);
                     screenManager.handleChatInput(player, msg);
                   });
-      if (registered == null) {
-
-        getPlugin().getPluginLogger().debug("CarbonChat returned no subscription handle");
+      if (subscription == null) {
+        logDebug(ctx, "CarbonChat returned no subscription handle", null);
         return false;
       }
-      subscription = registered;
-
+      ctx.onClose(subscription::dispose);
+      ctx.provide(ChatInputProvider.class, () -> "CarbonChat");
       return true;
     } catch (ServiceConfigurationError e) {
-      logFailure("CarbonChat event API could not be configured", e);
+      logDebug(ctx, "CarbonChat event API could not be configured", e);
     } catch (LinkageError e) {
-      logFailure("CarbonChat event API is unavailable", e);
+      logDebug(ctx, "CarbonChat event API is unavailable", e);
     } catch (Exception e) {
-      logFailure("CarbonChat subscription failed", e);
+      logDebug(ctx, "CarbonChat subscription failed", e);
     }
     return false;
   }
 
-  /**
-   * CarbonChat throws {@link IllegalStateException} until its provider has been initialized. Treat
-   * that state as a normal optional-hook miss so the Bukkit listener can be selected.
-   */
-  private CarbonChat getCarbonChat() {
+  private static CarbonChat resolveCarbonChat(HookContext ctx) {
     try {
       var cc = CarbonChatProvider.carbonChat();
       if (cc == null) {
-        logFailure("CarbonChat provider returned null", null);
+        logDebug(ctx, "CarbonChat provider returned null", null);
         return null;
       }
       return cc;
     } catch (IllegalStateException e) {
-      logFailure("CarbonChat is not initialized", e);
+      logDebug(ctx, "CarbonChat is not initialized", e);
     } catch (ServiceConfigurationError e) {
-      logFailure("CarbonChat provider could not be configured", e);
+      logDebug(ctx, "CarbonChat provider could not be configured", e);
     } catch (LinkageError e) {
-      logFailure("CarbonChat provider is unavailable", e);
+      logDebug(ctx, "CarbonChat provider is unavailable", e);
     } catch (Exception e) {
-      logFailure("CarbonChat provider lookup failed", e);
+      logDebug(ctx, "CarbonChat provider lookup failed", e);
     }
     return null;
   }
 
-  @Override
-  public void onDisable() {
-    disposeSubscription();
-  }
-
-  private void disposeSubscription() {
-    var current = subscription;
-    subscription = null;
-    if (current == null) return;
-    try {
-      current.dispose();
-    } catch (ServiceConfigurationError | LinkageError | Exception e) {
-      logFailure("CarbonChat subscription disposal failed", e);
-    }
-  }
-
-  private void logFailure(String message, Throwable failure) {
-
-    if (failure == null) {
-      getPlugin().getPluginLogger().debug(message);
-    } else {
-      getPlugin().getPluginLogger().debug(message + ": " + failure.getMessage());
-    }
+  private static void logDebug(HookContext ctx, String message, Throwable failure) {
+    var logger = ctx.logger();
+    if (logger == null) return;
+    if (failure == null) logger.debug(message);
+    else logger.debug(message + ": " + failure.getMessage());
   }
 }

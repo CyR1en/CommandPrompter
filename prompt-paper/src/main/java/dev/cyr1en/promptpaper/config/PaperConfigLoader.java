@@ -125,7 +125,11 @@ public class PaperConfigLoader {
             newConfig.locale(),
             plugin.getDataFolder(),
             plugin.getClass().getClassLoader(),
-            plugin.getLogger());
+            plugin.getLogger(),
+            (player, text) -> {
+              var hooks = plugin.hooks();
+              return hooks != null ? hooks.placeholders().expandLocale(player, text) : text;
+            });
     plugin.getLogger().fine("i18n reloaded for locale=" + newConfig.locale());
     return new PreparedReload(newConfig, newPromptConfig, newI18n);
   }

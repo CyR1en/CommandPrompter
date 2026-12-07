@@ -112,9 +112,9 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
           capturedContext.set(ctx);
           return new MockCustomInputScreen();
         });
-    var papi = mockPapi();
-    lenient().when(papi.setPlaceholder(player, "%display%")).thenReturn("Choose");
-    lenient().when(papi.setPlaceholder(player, "%title%")).thenReturn("Title");
+    var papi = mockPlaceholders();
+    lenient().when(papi.expand(player, "%display%")).thenReturn("Choose");
+    lenient().when(papi.expand(player, "%title%")).thenReturn("Title");
     var command = "cmd <ecoitem:%filter%:%display% -t:%title% -tier:%tier% -ds>";
     switch (origin) {
       case "console" ->
@@ -144,8 +144,8 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     assertEquals(Map.of("tier", "%tier%"), ctx.flags());
     assertFalse(ctx.sanitize());
     if (trusted) {
-      verify(papi).setPlaceholder(player, "%display%");
-      verify(papi).setPlaceholder(player, "%title%");
+      verify(papi).expand(player, "%display%");
+      verify(papi).expand(player, "%title%");
       verifyNoMoreInteractions(papi);
     } else {
       verifyNoInteractions(papi);

@@ -1,32 +1,28 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
-import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
+import dev.cyr1en.promptpaper.hook.HookContext;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.entity.Player;
 
-/**
- * Hook for the PlaceholderAPI plugin. Resolves PlaceholderAPI placeholders in strings scoped to a
- * specific player.
- */
-@TargetPlugin(pluginName = "PlaceholderAPI")
-public class PapiHook extends BaseHook {
+/** Integration for PlaceholderAPI, exposing player-scoped placeholder expansion. */
+public final class PapiHook {
 
-  public PapiHook(CommandPrompter plugin) {
-    super(plugin);
+  public static final String ID = "placeholderapi";
+
+  public static final HookDescriptor DESCRIPTOR =
+      HookDescriptor.builder(ID, "PlaceholderAPI").activate(ctx -> activate(ctx)).build();
+
+  private PapiHook() {}
+
+  private static boolean activate(HookContext ctx) {
+    ctx.provide(PlaceholderProvider.class, PapiHook::expand);
+    return true;
   }
 
-  /**
-   * Resolves PlaceholderAPI placeholders in the text for the given player. Returns the text
-   * unchanged if no placeholders are present.
-   */
-  public String setPlaceholder(Player player, String text) {
-    if (!containsPlaceholders(text)) return text;
+  private static String expand(Player player, String text) {
+    if (!PlaceholderAPI.containsPlaceholders(text)) return text;
     return PlaceholderAPI.setPlaceholders(player, text);
-  }
-
-  /** Returns {@code true} if the text contains any PlaceholderAPI placeholders. */
-  public boolean containsPlaceholders(String text) {
-    return PlaceholderAPI.containsPlaceholders(text);
   }
 }

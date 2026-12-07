@@ -729,17 +729,15 @@ class PromptPresentationExpanderTest {
     var pluginMock = mock(dev.cyr1en.promptpaper.CommandPrompter.class);
     var loggerMock = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     org.mockito.Mockito.when(pluginMock.getPluginLogger()).thenReturn(loggerMock);
-    var hookContainerMock = mock(dev.cyr1en.promptpaper.hook.HookContainer.class);
-    org.mockito.Mockito.when(pluginMock.getHookContainer()).thenReturn(hookContainerMock);
-    var papiHookMock = mock(dev.cyr1en.promptpaper.hook.hooks.PapiHook.class);
-    org.mockito.Mockito.when(
-            hookContainerMock.getHook(dev.cyr1en.promptpaper.hook.hooks.PapiHook.class))
-        .thenReturn(java.util.Optional.of(papiHookMock));
 
     String secretContent = "SUPER_SECRET_PAYLOAD_CONTENT_THAT_SHOULD_NOT_LEAK";
     String hugeExpansion = secretContent + "Z".repeat(1500);
-    org.mockito.Mockito.when(papiHookMock.setPlaceholder(player, "%secret%"))
-        .thenReturn(hugeExpansion);
+    var testHooks =
+        dev.cyr1en.promptpaper.hook.HookManager.forTesting(pluginMock)
+            .with(
+                dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider.class,
+                (p, text) -> "%secret%".equals(text) ? hugeExpansion : text);
+    org.mockito.Mockito.when(pluginMock.hooks()).thenReturn(testHooks);
 
     org.mockito.Mockito.doAnswer(
             invocation -> {

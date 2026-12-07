@@ -16,9 +16,7 @@ import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import java.lang.reflect.Field;
 import java.net.MalformedURLException;
 import java.net.URI;
@@ -94,9 +92,9 @@ class HeadCacheTest extends MockBukkitTest {
   @Test
   void headNamesExpandForTheOwnerAndDoNotResubstitutePapiOutput() {
     var owner = createPlayer("Bob");
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
-    when(papi.setPlaceholder(owner, "%server_name% Bob")).thenReturn("100% %s Bob");
+    when(papi.expand(owner, "%server_name% Bob")).thenReturn("100% %s Bob");
 
     var head = headCache.getHeadFor(owner).orElseThrow();
     assertEquals(
@@ -107,11 +105,11 @@ class HeadCacheTest extends MockBukkitTest {
   @Test
   void throwingExpansionKeepsHeadNameAndDoesNotLogItsPayload() {
     var owner = createPlayer("Bob");
-    var papi = mockPapi();
+    var papi = mockPlaceholders();
     var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(logger);
     when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
-    when(papi.setPlaceholder(owner, "%server_name% Bob"))
+    when(papi.expand(owner, "%server_name% Bob"))
         .thenThrow(new LinkageError("private expansion payload"));
 
     var head = headCache.getHeadFor(owner).orElseThrow();
@@ -359,11 +357,11 @@ class HeadCacheTest extends MockBukkitTest {
   @Test
   void getHeadForAfterUnvanishCreatesHead() {
     var player = createPlayer("Phasing");
-    var vanishHook = mockVanishHook(player);
+    var vanish = mockVanishHook(player);
 
     assertTrue(headCache.getHeadFor(player).isEmpty());
 
-    when(vanishHook.isInvisible(player)).thenReturn(false);
+    when(vanish.isVanished(player)).thenReturn(false);
 
     assertTrue(
         headCache.getHeadFor(player).isPresent(),
@@ -405,14 +403,12 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   /**
-   * Returns a fresh {@link HeadCache} with the built-in filters registered and no integration-hook
-   * filters (mocked {@link HookContainer}).
+   * Returns a fresh {@link HeadCache} with the built-in filters registered and no active hook
+   * filters.
    */
   private HeadCache registeredHeadCache() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
     return cache;
   }
 
@@ -446,8 +442,6 @@ class HeadCacheTest extends MockBukkitTest {
 
   @Test
   void extractFiltersPrefersLongestMatch() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
     // Registered BEFORE the built-ins to prove longest-match beats registration order.
     var plainWgr =
@@ -463,7 +457,7 @@ class HeadCacheTest extends MockBukkitTest {
           }
         };
     cache.registerFilter(plainWgr);
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
     var parameterizedWgrm =
         new CacheFilter(Pattern.compile("wgrm(\\S+);"), "CustomWgrm") {
           @Override
@@ -561,11 +555,9 @@ class HeadCacheTest extends MockBukkitTest {
 
   @Test
   void extractFiltersReconstructsParameters() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
     cache.registerFilter(new ParamCaptureFilter());
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
 
     var filters = cache.extractFilters("r10zzspawn;");
 
@@ -785,18 +777,16 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   /**
-   * Installs a mocked vanish hook on the plugin's hook container that reports the given players as
-   * vanished.
+   * Installs a mocked vanish provider on the plugin's hook manager that reports the given players
+   * as vanished.
    */
-  private VanishHook mockVanishHook(Player... vanishedPlayers) {
-    var vanishHook = mock(VanishHook.class);
+  private VanishProvider mockVanishHook(Player... vanishedPlayers) {
+    var vanish = mock(VanishProvider.class);
     for (Player vanished : vanishedPlayers) {
-      when(vanishHook.isInvisible(vanished)).thenReturn(true);
+      when(vanish.isVanished(vanished)).thenReturn(true);
     }
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.of(vanishHook));
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
-    return vanishHook;
+    hooks.replace(VanishProvider.class, vanish);
+    return vanish;
   }
 
   private static Style findStyleWithColor(Component root) {

@@ -1,7 +1,7 @@
 package dev.cyr1en.promptpaper.validation;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -85,13 +85,15 @@ public class JSExprValidator implements InputValidator, CompoundableValidator {
     final var initialExpr = expression.replace("%prompt_input%", inputBinding);
     String exprStr;
     try {
+      var hooks = plugin != null ? plugin.hooks() : null;
       exprStr =
-          plugin
-              .getHookContainer()
-              .getHook(PapiHook.class)
-              .filter(h -> player != null)
-              .map(h -> bindPlaceholders(h, player, initialExpr, values))
-              .orElse(initialExpr);
+          hooks != null && player != null
+              ? hooks
+                  .placeholders()
+                  .provider()
+                  .map(provider -> bindPlaceholders(provider, player, initialExpr, values))
+                  .orElse(initialExpr)
+              : initialExpr;
     } catch (Exception | LinkageError e) {
       // A third-party PlaceholderAPI expansion threw; the answer cannot be validated, so reject
       // it instead of letting the throwable escape the prompt's answer handling.
@@ -113,14 +115,14 @@ public class JSExprValidator implements InputValidator, CompoundableValidator {
    * records its value. Tokens are resolved one at a time so a value can never reach the source.
    */
   private String bindPlaceholders(
-      PapiHook papi, Player player, String expr, Map<String, String> values) {
+      PlaceholderProvider provider, Player player, String expr, Map<String, String> values) {
     var out = new StringBuilder();
     int i = 0;
     while (i < expr.length()) {
       int end = expr.charAt(i) == '%' ? expr.indexOf('%', i + 1) : -1;
       if (end > i + 1) {
         var token = expr.substring(i, end + 1);
-        var value = papi.setPlaceholder(player, token);
+        var value = provider.expand(player, token);
         if (value != null && !value.equals(token)) {
           var binding = bindingPrefix + "p" + values.size() + "_";
           values.put(binding, value);

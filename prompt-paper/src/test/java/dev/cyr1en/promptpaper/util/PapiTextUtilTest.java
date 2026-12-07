@@ -5,9 +5,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
-import java.util.Optional;
+import dev.cyr1en.promptpaper.hook.HookManager;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
@@ -24,9 +23,7 @@ class PapiTextUtilTest {
     assertEquals("%x%", PapiTextUtil.expandForPlayer(plugin, null, "%x%"));
     assertEquals("%x%", PapiTextUtil.expandForPlayer(plugin, player, "%x%"));
 
-    var hooks = mock(HookContainer.class);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.empty());
-    when(plugin.getHookContainer()).thenReturn(hooks);
+    when(plugin.hooks()).thenReturn(HookManager.forTesting(plugin));
     assertEquals("%x%", PapiTextUtil.expandForPlayer(plugin, player, "%x%"));
   }
 
@@ -34,20 +31,26 @@ class PapiTextUtilTest {
   void expandsAndTruncatesOverMaxDisplayLengthWithWarning() {
     var plugin = mock(CommandPrompter.class);
     var logger = mock(PluginLogger.class);
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
     var player = mock(Player.class);
     when(player.getName()).thenReturn("Alex");
     when(plugin.getPluginLogger()).thenReturn(logger);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
 
-    when(papi.setPlaceholder(player, "Hello %name%")).thenReturn("Hello Alex");
+    var huge = "A".repeat(PapiTextUtil.MAX_DISPLAY_LENGTH + 50);
+    var hooks =
+        HookManager.forTesting(plugin)
+            .with(
+                PlaceholderProvider.class,
+                (p, text) ->
+                    switch (text) {
+                      case "Hello %name%" -> "Hello Alex";
+                      case "%huge%" -> huge;
+                      default -> text;
+                    });
+    when(plugin.hooks()).thenReturn(hooks);
+
     assertEquals("Hello Alex", PapiTextUtil.expandForPlayer(plugin, player, "Hello %name%"));
     verifyNoInteractions(logger);
 
-    var huge = "A".repeat(PapiTextUtil.MAX_DISPLAY_LENGTH + 50);
-    when(papi.setPlaceholder(player, "%huge%")).thenReturn(huge);
     var truncated = PapiTextUtil.expandForPlayer(plugin, player, "%huge%");
     assertEquals(PapiTextUtil.MAX_DISPLAY_LENGTH, truncated.length());
     verify(logger)
@@ -62,21 +65,25 @@ class PapiTextUtilTest {
   void fallsBackToOriginalTextOnNullResultRuntimeExceptionOrLinkageError() {
     var plugin = mock(CommandPrompter.class);
     var logger = mock(PluginLogger.class);
-    var hooks = mock(HookContainer.class);
-    var papi = mock(PapiHook.class);
     var player = mock(Player.class);
     when(player.getName()).thenReturn("Alex");
     when(plugin.getPluginLogger()).thenReturn(logger);
-    when(plugin.getHookContainer()).thenReturn(hooks);
-    when(hooks.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
 
-    when(papi.setPlaceholder(player, "%null%")).thenReturn(null);
+    var hooks =
+        HookManager.forTesting(plugin)
+            .with(
+                PlaceholderProvider.class,
+                (p, text) ->
+                    switch (text) {
+                      case "%null%" -> null;
+                      case "%boom%" -> throw new IllegalStateException("fail");
+                      case "%link%" -> throw new NoClassDefFoundError("missing");
+                      default -> text;
+                    });
+    when(plugin.hooks()).thenReturn(hooks);
+
     assertEquals("%null%", PapiTextUtil.expandForPlayer(plugin, player, "%null%"));
-
-    when(papi.setPlaceholder(player, "%boom%")).thenThrow(new IllegalStateException("fail"));
     assertEquals("%boom%", PapiTextUtil.expandForPlayer(plugin, player, "%boom%"));
-
-    when(papi.setPlaceholder(player, "%link%")).thenThrow(new NoClassDefFoundError("missing"));
     assertEquals("%link%", PapiTextUtil.expandForPlayer(plugin, player, "%link%"));
 
     verify(logger, times(2)).warn(contains("failed"), eq("Alex"), anyString());

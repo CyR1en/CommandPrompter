@@ -3,7 +3,6 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.hooks.GeyserHook;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.AnvilItemPresentation;
@@ -529,7 +528,11 @@ public class PlayerUIScreen implements InputScreen {
         attempted = anvilScreen;
         searchAnvil = anvilScreen;
         boolean bedrock = BedrockUtil.isBedrockPlayer(player);
-        var presentation = getSearchAnvilPresentation(playerUuid, bedrock);
+        var hooks = plugin.hooks();
+        var presentation =
+            hooks == null
+                ? Optional.<AnvilItemPresentation>empty()
+                : hooks.bedrockAnvil().presentationFor(player);
         boolean nativeBedrock = bedrock && presentation.isEmpty();
         var config = new HashMap<String, String>();
         config.put("enableTitle", "true");
@@ -611,23 +614,6 @@ public class PlayerUIScreen implements InputScreen {
                   + t.getMessage());
     }
     return false;
-  }
-
-  private Optional<AnvilItemPresentation> getSearchAnvilPresentation(
-      UUID playerUuid, boolean bedrock) {
-    var standalone = plugin.getGeyserStandaloneSupport();
-    var presentation =
-        standalone == null
-            ? Optional.<AnvilItemPresentation>empty()
-            : standalone.itemPresentation(playerUuid);
-    var hooks = plugin.getHookContainer();
-    if (presentation.isPresent() || !bedrock || hooks == null) {
-      return presentation;
-    }
-    return hooks
-        .getHook(GeyserHook.class)
-        .filter(GeyserHook::isAnvilPatchEnabled)
-        .map(GeyserHook::itemPresentation);
   }
 
   private void handleSearchResult(ScreenResult result, long token, AnvilInputScreen source) {

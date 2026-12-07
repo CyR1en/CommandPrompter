@@ -2,73 +2,54 @@ package dev.cyr1en.promptpaper.hook.hooks;
 
 import com.palmergames.bukkit.towny.TownyAPI;
 import com.palmergames.bukkit.towny.object.Resident;
-import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
-import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
-import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.hook.FilterKey;
+import dev.cyr1en.promptpaper.hook.HookContext;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 import org.bukkit.entity.Player;
 
 /**
- * Hook for the Towny plugin. Registers two player-list filters: {@code tt} (players in the same
- * town) and {@code tn} (players in the same nation).
+ * Integration for the Towny plugin. Provides {@code tt} (players in the same town) and {@code tn}
+ * (players in the same nation) player-list filters.
  */
-@TargetPlugin(pluginName = "Towny")
-public class TownyHook extends BaseHook implements FilterHook {
+public final class TownyHook {
 
-  public TownyHook(CommandPrompter plugin) {
-    super(plugin);
+  public static final String ID = "towny";
+  public static final FilterKey.Simple TOWN = FilterKey.simple("tt", "TownyTown");
+  public static final FilterKey.Simple NATION = FilterKey.simple("tn", "TownyNation");
+
+  public static final HookDescriptor DESCRIPTOR =
+      HookDescriptor.builder(ID, "Towny")
+          .reserves(TOWN, NATION)
+          .activate(ctx -> activate(ctx))
+          .build();
+
+  private TownyHook() {}
+
+  private static boolean activate(HookContext ctx) {
+    ctx.provideFilter(TOWN, TownyHook::sameTown);
+    ctx.provideFilter(NATION, TownyHook::sameNation);
+    return true;
   }
 
-  @Override
-  public void registerFilters(HeadCache cache) {
-    cache.registerFilter(new TownFilter());
-    cache.registerFilter(new NationFilter());
+  private static List<Player> sameTown(Player relative) {
+    var town = TownyAPI.getInstance().getTown(relative);
+    if (town == null) return List.of();
+    return town.getResidents().stream()
+        .map(Resident::getPlayer)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
   }
 
-  private static class TownFilter extends CacheFilter {
-    TownFilter() {
-      super(Pattern.compile("tt"), "TownyTown");
-    }
-
-    @Override
-    public CacheFilter reConstruct(String promptKey) {
-      return this;
-    }
-
-    @Override
-    public List<Player> filter(Player relative) {
-      var town = TownyAPI.getInstance().getTown(relative);
-      if (town == null) return List.of();
-      return town.getResidents().stream()
-          .map(Resident::getPlayer)
-          .filter(Objects::nonNull)
-          .distinct()
-          .toList();
-    }
-  }
-
-  private static class NationFilter extends CacheFilter {
-    NationFilter() {
-      super(Pattern.compile("tn"), "TownyNation");
-    }
-
-    @Override
-    public CacheFilter reConstruct(String promptKey) {
-      return this;
-    }
-
-    @Override
-    public List<Player> filter(Player relative) {
-      var nation = TownyAPI.getInstance().getNation(relative);
-      if (nation == null) return List.of();
-      return nation.getResidents().stream()
-          .map(Resident::getPlayer)
-          .filter(Objects::nonNull)
-          .distinct()
-          .toList();
-    }
+  private static List<Player> sameNation(Player relative) {
+    var nation = TownyAPI.getInstance().getNation(relative);
+    if (nation == null) return List.of();
+    return nation.getResidents().stream()
+        .map(Resident::getPlayer)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
   }
 }
