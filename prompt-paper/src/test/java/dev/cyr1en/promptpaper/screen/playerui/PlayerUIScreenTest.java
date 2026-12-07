@@ -649,6 +649,65 @@ class PlayerUIScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void customTitleOverridesInlineTitleWithPapiAndLeavesPresetTitleUntouched() {
+    var capturedTitles = new java.util.ArrayList<Component>();
+    bukkit
+        .when(
+            () ->
+                Bukkit.createInventory(any(InventoryHolder.class), anyInt(), any(Component.class)))
+        .thenAnswer(
+            call -> {
+              capturedTitles.add(call.getArgument(2));
+              return server.createInventory(
+                  call.<InventoryHolder>getArgument(0), call.<Integer>getArgument(1));
+            });
+
+    var papi = mockPlaceholders();
+    when(papi.expand(player, "&6Pick (%player_name%)")).thenReturn("&6Pick (TestPlayer)");
+    when(papi.expand(player, "%blank_title%")).thenReturn("");
+    var plain = PlainTextComponentSerializer.plainText();
+
+    // 1. Default empty Custom-Title keeps the inline tag title
+    when(promptConfig.playerUICustomTitle()).thenReturn("");
+    screen.open();
+    assertEquals("Choose", plain.serialize(capturedTitles.getLast()));
+    screen.close();
+
+    // 2. Non-empty Custom-Title overrides inline PlayerUI title and expands PAPI for the viewer
+    when(promptConfig.playerUICustomTitle()).thenReturn("&6Pick (%player_name%)");
+    var inlinePrompt =
+        new PlayerUiPrompt(
+            "player_ui", "inline-1", "Choose", null, null, null, null, true, null, null, true);
+    var inlineScreen = new PlayerUIScreen(plugin, player, tag, inlinePrompt, List.of());
+    inlineScreen.open();
+    var renderedInlineTitle = capturedTitles.getLast();
+    assertEquals("Pick (TestPlayer)", plain.serialize(renderedInlineTitle));
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(renderedInlineTitle).color());
+    inlineScreen.close();
+
+    // 3. Custom-Title expanding to empty falls back to the inline tag title
+    when(promptConfig.playerUICustomTitle()).thenReturn("%blank_title%");
+    screen.open();
+    assertEquals("Choose", plain.serialize(capturedTitles.getLast()));
+    screen.close();
+
+    // 4. Preset PlayerUI keeps its own already-expanded title and never re-expands PAPI
+    when(promptConfig.playerUICustomTitle()).thenReturn("&6Pick (%player_name%)");
+    var presetTag = new PromptTag("<p:%preset_title%>", "p", null, "%preset_title%");
+    var presetPrompt =
+        new PlayerUiPrompt(
+            "player_ui", "pui_preset", "%preset_title%", null, null, null, null, true);
+    var presetScreen = new PlayerUIScreen(plugin, player, presetTag, presetPrompt, List.of());
+    presetScreen.open();
+    assertEquals("%preset_title%", plain.serialize(capturedTitles.getLast()));
+    presetScreen.close();
+
+    verify(papi).expand(player, "&6Pick (%player_name%)");
+    verify(papi).expand(player, "%blank_title%");
+    verify(papi, never()).expand(player, "%preset_title%");
+  }
+
+  @Test
   void staleHeadsCannotSelectVanishedOfflineOrFilteredPlayers() {
     var cache = stubRealCacheWithBuiltins();
     var vanish = mock(VanishProvider.class);

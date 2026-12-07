@@ -18,6 +18,7 @@ class PromptConfigTest {
   private PromptConfig makeDefaultCfg(YamlDocument rawConfig) {
     return new PromptConfig(
         rawConfig,
+        "",
         "%s",
         0,
         "",
@@ -236,6 +237,7 @@ class PromptConfigTest {
     var cfg =
         new PromptConfig(
             mock(YamlDocument.class),
+            "",
             "%s",
             0,
             "",
@@ -394,6 +396,7 @@ class PromptConfigTest {
     var customCfg =
         new PromptConfig(
             mock(YamlDocument.class),
+            "",
             "%s",
             0,
             "",
@@ -605,6 +608,7 @@ class PromptConfigTest {
       @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
     var loader = new dev.cyr1en.promptcore.config.RecordConfigLoader(dir.toFile());
     var defaults = loader.getConfig(PromptConfig.class);
+    assertEquals("", defaults.playerUi().customTitle());
     assertEquals("", defaults.playerUi().skullItemModel());
     assertEquals("", defaults.playerUi().previous().itemModel());
     assertEquals("", defaults.playerUi().next().itemModel());
@@ -643,6 +647,7 @@ class PromptConfigTest {
         dir.resolve("prompt-config.yml"),
         """
         PlayerUI:
+          Custom-Title: '&6Pick (%player_name%)'
           Skull-Item-Model: mypack:pui/head
           Empty-Item-Model: mypack:pui/empty
           Previous:
@@ -704,6 +709,7 @@ class PromptConfigTest {
         """);
 
     var custom = loader.getConfig(PromptConfig.class);
+    assertEquals("&6Pick (%player_name%)", custom.playerUi().customTitle());
     assertEquals("mypack:pui/head", custom.playerUi().skullItemModel());
     assertEquals("mypack:pui/prev", custom.playerUi().previous().itemModel());
     assertEquals("mypack:pui/next", custom.playerUi().next().itemModel());

@@ -133,7 +133,7 @@ public class PlayerUIScreen implements InputScreen {
 
     var openingGui = new ChestGui(plugin, rows);
     gui = openingGui;
-    gui.setTitle(ComponentUtil.mini(tag.displayText()));
+    gui.setTitle(ComponentUtil.mini(resolveTitle(promptConfig)));
     gui.setPlayerInventoryUsed(false);
 
     // Cancel top clicks to prevent item theft from empty slots.
@@ -184,6 +184,18 @@ public class PlayerUIScreen implements InputScreen {
       throw new IllegalStateException("Inventory opening was cancelled");
     }
     open = true;
+  }
+
+  private String resolveTitle(PromptConfig promptConfig) {
+    boolean isPreset = puiPrompt != null && !puiPrompt.inline();
+    if (!isPreset) {
+      var customTitle = promptConfig.playerUICustomTitle();
+      if (customTitle != null && !customTitle.isEmpty()) {
+        var expanded = PapiTextUtil.expandForPlayer(plugin, player, customTitle);
+        if (expanded != null && !expanded.isEmpty()) return expanded;
+      }
+    }
+    return tag.displayText();
   }
 
   /**

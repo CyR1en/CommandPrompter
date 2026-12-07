@@ -98,6 +98,7 @@ class ConfigValidationTest {
       base =
           new PromptConfig(
               org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class),
+              "",
               "%s",
               0,
               "",
