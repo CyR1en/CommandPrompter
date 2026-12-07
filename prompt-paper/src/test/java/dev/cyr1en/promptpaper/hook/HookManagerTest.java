@@ -279,13 +279,15 @@ class HookManagerTest {
   }
 
   @Test
-  void vanishServiceComposesAllActiveProvidersAndIsolatesThrowingProvider() {
+  void vanishServiceComposesAllActiveProvidersAndFailsClosedOnThrowingProvider() {
     var alice = mock(Player.class);
     var bob = mock(Player.class);
     var carol = mock(Player.class);
+    var dave = mock(Player.class);
     when(alice.getName()).thenReturn("Alice");
     when(bob.getName()).thenReturn("Bob");
     when(carol.getName()).thenReturn("Carol");
+    when(dave.getName()).thenReturn("Dave");
 
     var hooks =
         HookManager.forTesting(plugin)
@@ -295,13 +297,27 @@ class HookManagerTest {
                   if (p == bob) throw new IllegalStateException("provider 1 crashed");
                   return p == alice;
                 })
-            .with(VanishProvider.class, p -> p == bob);
+            .with(VanishProvider.class, p -> p == carol);
 
     assertTrue(hooks.vanish().isVanished(alice));
     assertTrue(
         hooks.vanish().isVanished(bob),
-        "second vanish provider must still hide Bob even when the first throws");
-    assertFalse(hooks.vanish().isVanished(carol));
+        "throwing vanish provider must fail closed to avoid exposing hidden players");
+    assertTrue(
+        hooks.vanish().isVanished(carol),
+        "second vanish provider must still hide Carol when the first reports visible");
+    assertFalse(hooks.vanish().isVanished(dave));
+
+    // Sole provider throwing must also fail closed.
+    var soleThrowing =
+        HookManager.forTesting(plugin)
+            .with(
+                VanishProvider.class,
+                p -> {
+                  throw new LinkageError("broken vanish api");
+                });
+    assertTrue(soleThrowing.vanish().isVanished(dave));
+    verify(logger, times(2)).warn(contains("treating player as vanished"), any(), any());
   }
 
   @Test
