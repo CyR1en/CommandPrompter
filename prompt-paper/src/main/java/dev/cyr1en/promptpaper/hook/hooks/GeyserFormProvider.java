@@ -33,8 +33,7 @@ final class GeyserFormProvider implements BedrockFormProvider {
       Player player, TextInputForm form, Consumer<String> onSubmit, Runnable onClose) {
     var connection = connection(player);
     if (connection == null) return false;
-    var customForm = CumulusForms.buildTextInputForm(form, onSubmit, onClose);
-    return connection.sendForm(customForm);
+    return CumulusForms.send(connection, GeyserConnection.class, form, onSubmit, onClose);
   }
 
   @Override

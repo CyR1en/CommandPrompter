@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.hook.hooks;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
+import java.util.UUID;
 
 /**
  * Provides {@link BedrockFormProvider} backed by the Floodgate API whenever Floodgate is enabled
@@ -20,8 +21,11 @@ public final class FloodgateHook {
 
   private static boolean activate(HookContext ctx) {
     try {
-      Class.forName("org.geysermc.floodgate.api.FloodgateApi");
-      Class.forName("org.geysermc.cumulus.form.CustomForm");
+      var floodgateApi = Class.forName("org.geysermc.floodgate.api.FloodgateApi");
+      // Cumulus must be checked through the API class's own classloader: Floodgate bundles its
+      // own org.geysermc.cumulus.* copy, which can differ from the copy CommandPrompter's loader
+      // resolves when Geyser is also installed.
+      CumulusForms.verifyAvailable(floodgateApi, UUID.class);
     } catch (ClassNotFoundException | LinkageError e) {
       var logger = ctx.logger();
       if (logger != null) {

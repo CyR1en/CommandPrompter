@@ -10,9 +10,15 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormService;
+import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.geysermc.cumulus.form.Form;
 import org.geysermc.cumulus.form.impl.FormImpl;
 import org.geysermc.cumulus.response.impl.CustomFormResponseImpl;
@@ -271,6 +277,367 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
 
     when(provider.supports(player)).thenThrow(new RuntimeException("broken"));
     assertFalse(service.hasSession(player));
+  }
+
+  // endregion
+
+  // region Close-handle ownership
+
+  @Test
+  void newerFormSupersedesOlderCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any())).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    var second = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+
+    first.run();
+    verify(provider, never()).closeForm(player);
+    second.run();
+    verify(provider, times(1)).closeForm(player);
+  }
+
+  @Test
+  void completingFormInvalidatesItsCloseHandle() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var callbacks = new CopyOnWriteArrayList<Object>();
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any()))
+        .thenAnswer(
+            inv -> {
+              callbacks.add(inv.getArgument(2));
+              callbacks.add(inv.getArgument(3));
+              return true;
+            });
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var first = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    @SuppressWarnings("unchecked")
+    Consumer<String> firstSubmit = (Consumer<String>) callbacks.get(0);
+    firstSubmit.accept("done");
+    first.run();
+    verify(provider, never()).closeForm(player);
+
+    // The same holds when the client dismisses the form instead of submitting.
+    var second = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    @SuppressWarnings("unchecked")
+    Runnable secondClose = (Runnable) callbacks.get(3);
+    secondClose.run();
+    second.run();
+    verify(provider, never()).closeForm(player);
+  }
+
+  @Test
+  void sameCloseHandleRunsCloseOnlyOnce() {
+    var player = createPlayer();
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    when(provider.sendTextInputForm(eq(player), eq(FORM), any(), any())).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var handle = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+    handle.run();
+    handle.run();
+    verify(provider, times(1)).closeForm(player);
+  }
+
+  @Test
+  void closeHandleIsScopedPerPlayer() {
+    var playerA = createPlayer("OwnerA");
+    var playerB = createPlayer("OwnerB");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(any())).thenReturn(true);
+    when(provider.sendTextInputForm(any(), eq(FORM), any(), any())).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var handleA = service.sendTextInputForm(playerA, FORM, v -> {}, () -> {}).orElseThrow();
+    var handleB = service.sendTextInputForm(playerB, FORM, v -> {}, () -> {}).orElseThrow();
+
+    handleA.run();
+    verify(provider, times(1)).closeForm(playerA);
+    verify(provider, never()).closeForm(playerB);
+
+    handleB.run();
+    verify(provider, times(1)).closeForm(playerB);
+  }
+
+  // endregion
+
+  // region Classloader-isolated Cumulus forms
+
+  /**
+   * With both Geyser-Spigot and floodgate installed, each bundles its own {@code
+   * org.geysermc.cumulus.*} copy. These tests reproduce Paper's {@code join-classpath} layout with
+   * two child-first loaders and prove each provider builds and sends the form through the Cumulus
+   * copy owned by <em>its own</em> API classloader — never the copy CommandPrompter resolves first.
+   */
+  @Test
+  void geyserProviderUsesGeyserClassloaderCumulusEvenWhenFloodgateLoadsFirst() throws Exception {
+    var geyserLoader = pluginJarLoader(true);
+    var floodgateLoader = pluginJarLoader(false);
+    // Simulated CommandPrompter loader: floodgate's cumulus wins the plugin-level lookup.
+    var pluginLoader =
+        new SimulatedPluginLoader(
+            getClass().getClassLoader(), geyserLoader, floodgateLoader, false);
+
+    assertNotSame(
+        geyserLoader.loadClass("org.geysermc.cumulus.form.Form"),
+        floodgateLoader.loadClass("org.geysermc.cumulus.form.Form"),
+        "the two plugin classloaders must own distinct cumulus copies");
+
+    var geyserApiClass = geyserLoader.loadClass("org.geysermc.geyser.api.GeyserApi");
+    var sentForms = new CopyOnWriteArrayList<Object>();
+    var connectionProxy =
+        Proxy.newProxyInstance(
+            geyserLoader,
+            new Class<?>[] {
+              geyserLoader.loadClass("org.geysermc.geyser.api.connection.GeyserConnection")
+            },
+            (proxy, method, args) -> {
+              if (method.getName().equals("sendForm")) {
+                sentForms.add(args[args.length - 1]);
+                return true;
+              }
+              if (method.getName().equals("closeForm")) return null;
+              return defaultValue(method.getReturnType());
+            });
+    var apiProxy =
+        Proxy.newProxyInstance(
+            geyserLoader,
+            new Class<?>[] {geyserApiClass},
+            (proxy, method, args) ->
+                method.getName().equals("connectionByUuid")
+                    ? connectionProxy
+                    : defaultValue(method.getReturnType()));
+
+    var provider =
+        instantiateProvider(
+            pluginLoader, "dev.cyr1en.promptpaper.hook.hooks.GeyserFormProvider", () -> apiProxy);
+    var player = createPlayer();
+    var submitted = new AtomicReference<String>();
+    var closed = new AtomicInteger();
+
+    assertTrue(provider.sendTextInputForm(player, FORM, submitted::set, closed::incrementAndGet));
+    assertEquals(1, sentForms.size());
+    var form = sentForms.get(0);
+    assertSame(
+        geyserLoader,
+        form.getClass().getClassLoader(),
+        "the form must be built from Geyser's cumulus copy, not the plugin loader's");
+    assertTrue(geyserLoader.loadClass("org.geysermc.cumulus.form.Form").isInstance(form));
+    assertFalse(floodgateLoader.loadClass("org.geysermc.cumulus.form.Form").isInstance(form));
+
+    fireFormResult(geyserLoader, form, true, "geyser answer");
+    assertEquals("geyser answer", submitted.get());
+
+    assertTrue(provider.sendTextInputForm(player, FORM, v -> {}, closed::incrementAndGet));
+    fireFormResult(geyserLoader, sentForms.get(1), false, null);
+    assertEquals(1, closed.get());
+  }
+
+  @Test
+  void floodgateProviderUsesFloodgateClassloaderCumulusEvenWhenGeyserLoadsFirst() throws Exception {
+    var geyserLoader = pluginJarLoader(true);
+    var floodgateLoader = pluginJarLoader(false);
+    // Reverse order: the simulated plugin loader resolves cumulus through geyser first.
+    var pluginLoader =
+        new SimulatedPluginLoader(getClass().getClassLoader(), geyserLoader, floodgateLoader, true);
+
+    var floodgateApiClass = floodgateLoader.loadClass("org.geysermc.floodgate.api.FloodgateApi");
+    var sentForms = new CopyOnWriteArrayList<Object>();
+    var closeCalls = new AtomicInteger();
+    var apiProxy =
+        Proxy.newProxyInstance(
+            floodgateLoader,
+            new Class<?>[] {floodgateApiClass},
+            (proxy, method, args) -> {
+              if (method.getName().equals("sendForm")) {
+                sentForms.add(args[args.length - 1]);
+                return true;
+              }
+              if (method.getName().equals("isFloodgatePlayer")) return true;
+              if (method.getName().equals("closeForm")) {
+                closeCalls.incrementAndGet();
+                return true;
+              }
+              return defaultValue(method.getReturnType());
+            });
+
+    var provider =
+        instantiateProvider(
+            pluginLoader,
+            "dev.cyr1en.promptpaper.hook.hooks.FloodgateFormProvider",
+            () -> apiProxy);
+    var player = createPlayer();
+    var submitted = new AtomicReference<String>();
+    var closed = new AtomicInteger();
+
+    assertTrue(provider.supports(player));
+    assertTrue(provider.sendTextInputForm(player, FORM, submitted::set, closed::incrementAndGet));
+    assertEquals(1, sentForms.size());
+    var form = sentForms.get(0);
+    assertSame(
+        floodgateLoader,
+        form.getClass().getClassLoader(),
+        "the form must be built from Floodgate's cumulus copy, not the plugin loader's");
+    assertTrue(floodgateLoader.loadClass("org.geysermc.cumulus.form.Form").isInstance(form));
+    assertFalse(geyserLoader.loadClass("org.geysermc.cumulus.form.Form").isInstance(form));
+
+    fireFormResult(floodgateLoader, form, true, "floodgate answer");
+    assertEquals("floodgate answer", submitted.get());
+
+    provider.closeForm(player);
+    assertEquals(1, closeCalls.get());
+  }
+
+  /** Child-first loader holding one plugin's API jar plus its own cumulus copy. */
+  private static ChildFirstLoader pluginJarLoader(boolean geyser) {
+    var urls =
+        geyser
+            ? new URL[] {
+              jarUrl(GeyserApi.class),
+              jarUrl(org.geysermc.api.GeyserApiBase.class),
+              jarUrl(Form.class)
+            }
+            : new URL[] {jarUrl(FloodgateApi.class), jarUrl(Form.class)};
+    return new ChildFirstLoader(urls, BedrockFormHooksAndServiceTest.class.getClassLoader());
+  }
+
+  private static URL jarUrl(Class<?> type) {
+    try {
+      return type.getProtectionDomain().getCodeSource().getLocation();
+    } catch (Exception e) {
+      throw new IllegalStateException("Cannot locate jar for " + type.getName(), e);
+    }
+  }
+
+  private static BedrockFormProvider instantiateProvider(
+      ClassLoader loader, String className, Supplier<?> apiSupplier) throws Exception {
+    var providerClass = loader.loadClass(className);
+    var ctor = providerClass.getDeclaredConstructor(Supplier.class);
+    ctor.setAccessible(true);
+    return (BedrockFormProvider) ctor.newInstance(apiSupplier);
+  }
+
+  /** Fires a valid or closed result through the form's own classloader cumulus impl. */
+  private static void fireFormResult(ClassLoader loader, Object form, boolean valid, String input)
+      throws Exception {
+    var formImplClass = loader.loadClass("org.geysermc.cumulus.form.impl.FormImpl");
+    var resultType = loader.loadClass("org.geysermc.cumulus.response.result.FormResponseResult");
+    Object result;
+    if (valid) {
+      var responseClass =
+          loader.loadClass("org.geysermc.cumulus.response.impl.CustomFormResponseImpl");
+      var formResponseClass = loader.loadClass("org.geysermc.cumulus.response.FormResponse");
+      var validClass =
+          loader.loadClass("org.geysermc.cumulus.response.result.ValidFormResponseResult");
+      var response =
+          responseClass
+              .getMethod("of", List.class, JsonArray.class, List.class)
+              .invoke(null, List.of(input), new JsonArray(), List.of());
+      result = validClass.getMethod("of", formResponseClass).invoke(null, response);
+    } else {
+      var closedClass =
+          loader.loadClass("org.geysermc.cumulus.response.result.ClosedFormResponseResult");
+      result = closedClass.getMethod("instance").invoke(null);
+    }
+    formImplClass.getMethod("callResultHandler", resultType).invoke(form, result);
+  }
+
+  private static Object defaultValue(Class<?> type) {
+    if (!type.isPrimitive()) return null;
+    if (type == boolean.class) return false;
+    if (type == int.class) return 0;
+    if (type == long.class) return 0L;
+    if (type == double.class) return 0d;
+    if (type == float.class) return 0f;
+    if (type == short.class) return (short) 0;
+    if (type == byte.class) return (byte) 0;
+    if (type == char.class) return '\0';
+    return null;
+  }
+
+  /** Child-first {@link URLClassLoader}: own URLs win over the parent for every class. */
+  private static final class ChildFirstLoader extends URLClassLoader {
+    ChildFirstLoader(URL[] urls, ClassLoader parent) {
+      super(urls, parent);
+    }
+
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+      synchronized (getClassLoadingLock(name)) {
+        Class<?> c = findLoadedClass(name);
+        if (c == null) {
+          try {
+            c = findClass(name);
+          } catch (ClassNotFoundException e) {
+            c = super.loadClass(name, false);
+          }
+        }
+        if (resolve) resolveClass(c);
+        return c;
+      }
+    }
+  }
+
+  /**
+   * Simulates CommandPrompter's plugin classloader under {@code join-classpath}: hook classes are
+   * defined locally, Geyser API types delegate to the Geyser loader, Floodgate API types to the
+   * Floodgate loader, and cumulus resolves to whichever plugin loaded first.
+   */
+  private static final class SimulatedPluginLoader extends ClassLoader {
+    private final ChildFirstLoader geyserLoader;
+    private final ChildFirstLoader floodgateLoader;
+    private final boolean cumulusToGeyser;
+
+    SimulatedPluginLoader(
+        ClassLoader parent,
+        ChildFirstLoader geyserLoader,
+        ChildFirstLoader floodgateLoader,
+        boolean cumulusToGeyser) {
+      super(parent);
+      this.geyserLoader = geyserLoader;
+      this.floodgateLoader = floodgateLoader;
+      this.cumulusToGeyser = cumulusToGeyser;
+    }
+
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+      synchronized (getClassLoadingLock(name)) {
+        Class<?> c = findLoadedClass(name);
+        if (c == null) {
+          if (name.startsWith("dev.cyr1en.promptpaper.hook.hooks.")) {
+            c = defineHookClass(name);
+          } else if (name.startsWith("org.geysermc.geyser.")
+              || name.startsWith("org.geysermc.api.")) {
+            c = geyserLoader.loadClass(name);
+          } else if (name.startsWith("org.geysermc.floodgate.")) {
+            c = floodgateLoader.loadClass(name);
+          } else if (name.startsWith("org.geysermc.cumulus.")) {
+            c = (cumulusToGeyser ? geyserLoader : floodgateLoader).loadClass(name);
+          } else {
+            c = super.loadClass(name, false);
+          }
+        }
+        if (resolve) resolveClass(c);
+        return c;
+      }
+    }
+
+    private Class<?> defineHookClass(String name) throws ClassNotFoundException {
+      var path = name.replace('.', '/') + ".class";
+      try (var in = getParent().getResourceAsStream(path)) {
+        if (in == null) throw new ClassNotFoundException(name);
+        var bytes = in.readAllBytes();
+        return defineClass(name, bytes, 0, bytes.length);
+      } catch (java.io.IOException e) {
+        throw new ClassNotFoundException(name, e);
+      }
+    }
   }
 
   // endregion

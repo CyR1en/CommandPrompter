@@ -35,8 +35,8 @@ final class FloodgateFormProvider implements BedrockFormProvider {
     if (player == null || api == null || !api.isFloodgatePlayer(player.getUniqueId())) {
       return false;
     }
-    var customForm = CumulusForms.buildTextInputForm(form, onSubmit, onClose);
-    return api.sendForm(player.getUniqueId(), customForm);
+    return CumulusForms.send(
+        api, FloodgateApi.class, player.getUniqueId(), form, onSubmit, onClose);
   }
 
   @Override

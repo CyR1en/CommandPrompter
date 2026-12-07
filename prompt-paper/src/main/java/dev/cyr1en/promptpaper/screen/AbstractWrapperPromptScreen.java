@@ -64,7 +64,8 @@ public abstract class AbstractWrapperPromptScreen implements InputScreen {
   @Override
   public void close() {
     open = false;
-    if (wrapped != null) wrapped.close();
+    var current = wrapped;
+    if (current != null) current.close();
   }
 
   @Override

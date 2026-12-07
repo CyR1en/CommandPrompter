@@ -309,6 +309,116 @@ class BedrockFormIntegrationTest extends MockBukkitTest {
 
   // endregion
 
+  // region Lifecycle races
+
+  @Test
+  void closingBeforeOpenNeverSendsFormOrFallback() {
+    var player = createPlayer();
+    enableFormsFor(player);
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var screen = screenFor(player, preset("T", "Enter", "", true), List.of(screenProvider));
+
+    screen.close();
+    screen.open();
+
+    assertEquals(0, provider.sendCount);
+    verify(anvil, never()).open();
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void closingDuringFormSendFailureSuppressesFallback() {
+    var player = createPlayer();
+    enableFormsFor(player);
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var screen = screenFor(player, preset("T", "Enter", "", true), List.of(screenProvider));
+    provider.onSend = () -> screen.close();
+
+    screen.open();
+
+    assertEquals(1, provider.sendCount);
+    verify(anvil, never()).open();
+    assertFalse(screen.isOpen());
+    assertNull(player.nextMessage(), "a torn-down screen must not register a chat fallback");
+  }
+
+  @Test
+  void fatalErrorDuringFormOpenPropagatesWithoutFallback() {
+    var player = createPlayer();
+    enableFormsFor(player);
+    provider.sendError = new AssertionError("fatal form failure");
+    var anvil = mock(AnvilInputScreen.class);
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var screen = screenFor(player, preset("T", "Enter", "", true), List.of(screenProvider));
+
+    var thrown = assertThrows(AssertionError.class, screen::open);
+    assertEquals("fatal form failure", thrown.getMessage());
+    verify(anvil, never()).open();
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void fatalErrorInsideFallbackAnvilPropagatesWithoutRetryingChain() {
+    var player = createPlayer();
+    enableFormsFor(player);
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    doThrow(new AssertionError("anvil fatal")).when(anvil).open();
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var screen = screenFor(player, preset("T", "Enter", "", true), List.of(screenProvider));
+
+    var thrown = assertThrows(AssertionError.class, screen::open);
+    assertEquals("anvil fatal", thrown.getMessage());
+    // The fallback chain ran exactly once — the fatal error must not re-enter openAnvilOrChat.
+    verify(screenProvider, times(1)).createAnvil(any(), any(), anyString());
+    verify(anvil, times(1)).open();
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void asyncFallbackFailureDuringFormFailureEndsInChatPrompt() {
+    var player = createPlayer();
+    enableFormsFor(player);
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    var openFailure = new AtomicReference<Consumer<Throwable>>();
+    doAnswer(
+            inv -> {
+              openFailure.set(inv.getArgument(0));
+              return null;
+            })
+        .when(anvil)
+        .onOpenFailure(any());
+    doAnswer(
+            inv -> {
+              openFailure.get().accept(new RuntimeException("async anvil failure"));
+              return null;
+            })
+        .when(anvil)
+        .open();
+    var screenProvider = mock(ScreenProvider.class);
+    when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
+    var screen = screenFor(player, preset("T", "Enter", "", true), List.of(screenProvider));
+
+    screen.open();
+
+    // The anvil fallback failed asynchronously during its own open; the chain must settle on the
+    // chat prompt without clobbering or duplicating fallbacks.
+    assertTrue(screen.isOpen());
+    assertNotNull(player.nextMessage(), "async anvil failure must end in the chat prompt");
+    verify(anvil).close();
+  }
+
+  // endregion
+
   // region ScreenManager integration
 
   private ScreenManager formManager(PromptEngine engine, AnvilPrompt prompt) {
@@ -410,9 +520,11 @@ class BedrockFormIntegrationTest extends MockBukkitTest {
     int closeCount;
     boolean sendResult = true;
     boolean supportsResult = true;
+    Error sendError;
     BedrockFormProvider.TextInputForm lastForm;
     private Consumer<String> onSubmit;
     private Runnable onClose;
+    Runnable onSend;
 
     @Override
     public boolean supports(Player player) {
@@ -426,6 +538,8 @@ class BedrockFormIntegrationTest extends MockBukkitTest {
       lastForm = form;
       this.onSubmit = onSubmit;
       this.onClose = onClose;
+      if (sendError != null) throw sendError;
+      if (onSend != null) onSend.run();
       return sendResult;
     }
 

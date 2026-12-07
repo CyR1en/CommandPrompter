@@ -1,12 +1,16 @@
 package dev.cyr1en.promptpaper.screen;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormService;
 import dev.cyr1en.promptui.ScreenResult;
+import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.bukkit.entity.Player;
@@ -182,9 +186,56 @@ class BedrockFormInputScreenTest extends MockBukkitTest {
     assertEquals(1, provider.closeCount);
   }
 
+  @Test
+  void fatalErrorDuringSendClosesScreenWithoutOpenFailure() {
+    var player = createPlayer();
+    var screen = screen(player, 0L);
+    var failure = new AtomicReference<Throwable>();
+    screen.onOpenFailure(failure::set);
+    provider.sendError = new AssertionError("boom");
+
+    var thrown = assertThrows(AssertionError.class, screen::open);
+    assertEquals("boom", thrown.getMessage());
+    assertNull(failure.get(), "fatal errors must not trigger the open-failure fallback");
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void linkageErrorDuringSendFailsOpenWithoutThrowing() {
+    var player = createPlayer();
+    var screen = screen(player, 0L);
+    var failure = new AtomicReference<Throwable>();
+    screen.onOpenFailure(failure::set);
+    provider.sendError = new LinkageError("no cumulus");
+
+    screen.open();
+    assertNotNull(failure.get(), "isolated linkage errors still reach the open-failure fallback");
+    assertFalse(screen.isOpen());
+  }
+
+  @Test
+  void fatalErrorFromSchedulerPropagates() {
+    var scheduler = mock(EntityScheduler.class);
+    when(scheduler.runDelayed(any(), any(), any(), anyLong()))
+        .thenThrow(new AssertionError("scheduler retired"));
+    var player = mock(Player.class);
+    when(player.getScheduler()).thenReturn(scheduler);
+    when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+    when(player.getName()).thenReturn("P");
+    var screen = screen(player, 2L);
+    var failure = new AtomicReference<Throwable>();
+    screen.onOpenFailure(failure::set);
+
+    var thrown = assertThrows(AssertionError.class, screen::open);
+    assertEquals("scheduler retired", thrown.getMessage());
+    assertNull(failure.get());
+    assertFalse(screen.isOpen());
+  }
+
   private static final class FakeProvider implements BedrockFormProvider {
     boolean supportsResult = true;
     boolean sendResult = true;
+    Error sendError;
     int sendCount;
     int closeCount;
     TextInputForm lastForm;
@@ -204,6 +255,7 @@ class BedrockFormInputScreenTest extends MockBukkitTest {
       lastForm = form;
       this.onSubmit = onSubmit;
       this.onClose = onClose;
+      if (sendError != null) throw sendError;
       if (onSend != null) onSend.accept(player);
       return sendResult;
     }

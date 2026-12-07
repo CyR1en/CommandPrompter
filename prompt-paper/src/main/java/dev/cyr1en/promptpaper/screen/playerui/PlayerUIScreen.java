@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.ServiceConfigurationError;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -550,6 +551,7 @@ public class PlayerUIScreen implements InputScreen {
               buildSearchBedrockForm(loader.getPromptConfig()),
               BEDROCK_FORM_SEARCH_DELAY_TICKS);
     } catch (Throwable t) {
+      if (isFatal(t)) throw (Error) t;
       plugin
           .getPluginLogger()
           .debug("PlayerUI bedrock form search could not open: " + t.getMessage());
@@ -574,7 +576,8 @@ public class PlayerUIScreen implements InputScreen {
       }
       return true;
     } catch (Throwable t) {
-      plugin.getPluginLogger().debug("PlayerUI bedrock form search failed: " + t.getMessage());
+      // Only clear when this form screen is still installed; a fallback that onOpenFailure
+      // already swapped in must never be clobbered.
       if (searchScreen == formScreen) {
         searchScreen = null;
         try {
@@ -585,8 +588,17 @@ public class PlayerUIScreen implements InputScreen {
               .debug("PlayerUI bedrock form cleanup failed: " + closeFailure.getMessage());
         }
       }
-      return false;
+      if (isFatal(t)) throw (Error) t;
+      plugin.getPluginLogger().debug("PlayerUI bedrock form search failed: " + t.getMessage());
+      // A replacement search screen or a retired lifecycle means the failure is already handled.
+      return searchScreen != null || lifecycleToken.get() != token;
     }
+  }
+
+  private static boolean isFatal(Throwable t) {
+    return t instanceof Error
+        && !(t instanceof LinkageError)
+        && !(t instanceof ServiceConfigurationError);
   }
 
   private void openSearch(int firstProvider, long token, UUID playerUuid) {

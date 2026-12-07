@@ -90,8 +90,11 @@ public final class BedrockFormInputScreen implements InputScreen {
                   () -> failOpen(new IllegalStateException("Player scheduler retired")),
                   delayTicks);
     } catch (Throwable failure) {
+      if (isFatal(failure)) {
+        close();
+        throw (Error) failure;
+      }
       failOpen(failure);
-      rethrowIfFatal(failure);
       return;
     }
     if (task == null) {
@@ -123,8 +126,11 @@ public final class BedrockFormInputScreen implements InputScreen {
       sent = formService.sendTextInputForm(player, form, this::onFormSubmit, this::onFormClose);
     } catch (Throwable failure) {
       sent = Optional.empty();
+      if (isFatal(failure)) {
+        close();
+        throw (Error) failure;
+      }
       failOpen(failure);
-      rethrowIfFatal(failure);
       return;
     }
     if (sent.isEmpty()) {
@@ -234,14 +240,12 @@ public final class BedrockFormInputScreen implements InputScreen {
   /**
    * Provider fault isolation covers {@link RuntimeException}, {@link LinkageError}, and {@link
    * ServiceConfigurationError}; anything more severe (e.g. {@link OutOfMemoryError}) must still
-   * propagate after the screen is closed.
+   * propagate after the screen is closed — without triggering the open-failure fallback.
    */
-  private static void rethrowIfFatal(Throwable failure) {
-    if (failure instanceof Error
+  private static boolean isFatal(Throwable failure) {
+    return failure instanceof Error
         && !(failure instanceof LinkageError)
-        && !(failure instanceof ServiceConfigurationError)) {
-      throw (Error) failure;
-    }
+        && !(failure instanceof ServiceConfigurationError);
   }
 
   private void debug(String message) {

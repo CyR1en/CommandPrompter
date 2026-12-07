@@ -14,6 +14,7 @@ import dev.cyr1en.promptui.util.BedrockUtil;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import org.bukkit.entity.Player;
 
 /**
@@ -23,6 +24,8 @@ import org.bukkit.entity.Player;
 public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
 
   private final dev.cyr1en.promptpaper.preset.AnvilPrompt anvilPrompt;
+  private final Object lifecycleLock = new Object();
+  private boolean closed;
 
   public AnvilPromptScreen(
       CommandPrompter plugin,
@@ -40,8 +43,27 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
    */
   @Override
   public void open() {
+    synchronized (lifecycleLock) {
+      if (closed) return;
+    }
     if (tryOpenBedrockForm()) return;
     openAnvilOrChat();
+  }
+
+  /**
+   * Tears the screen down: marks it closed, detaches the wrapped screen, and closes it outside the
+   * lock. Once closed, no fallback chain may install a new screen.
+   */
+  @Override
+  public void close() {
+    InputScreen current;
+    synchronized (lifecycleLock) {
+      closed = true;
+      open = false;
+      current = wrapped;
+      wrapped = null;
+    }
+    closeQuietly(current);
   }
 
   private boolean tryOpenBedrockForm() {
@@ -53,47 +75,75 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
     var formService = hooks.bedrockForms();
     if (formService == null || !formService.hasSession(player)) return false;
 
-    BedrockFormInputScreen formScreen = null;
+    BedrockFormInputScreen formScreen;
     try {
-      var screen =
+      formScreen =
           new BedrockFormInputScreen(
               plugin, player, formService, buildBedrockForm(loader.getPromptConfig()));
-      formScreen = screen;
-      screen.onResult(this::handleResult);
-      screen.onOpenFailure(failure -> handleBedrockFormFailure(screen, failure));
-      this.wrapped = screen;
-      this.open = true;
-      screen.open();
-      return true;
     } catch (Throwable t) {
-      open = false;
-      wrapped = null;
-      if (formScreen != null) {
-        try {
-          formScreen.close();
-        } catch (Throwable closeFailure) {
-          plugin
-              .getPluginLogger()
-              .debug("Bedrock form cleanup failed: " + closeFailure.getMessage());
-        }
-      }
-      plugin.getPluginLogger().debug("Bedrock form prompt could not open: " + t.getMessage());
-      return false;
+      return handleBedrockFormThrowable(null, t);
     }
+    formScreen.onResult(this::handleResult);
+    formScreen.onOpenFailure(failure -> handleBedrockFormFailure(formScreen, failure));
+
+    boolean installed;
+    synchronized (lifecycleLock) {
+      installed = !closed;
+      if (installed) {
+        this.wrapped = formScreen;
+        this.open = true;
+      }
+    }
+    if (!installed) {
+      closeQuietly(formScreen);
+      return true;
+    }
+    try {
+      formScreen.open();
+    } catch (Throwable t) {
+      return handleBedrockFormThrowable(formScreen, t);
+    }
+    closeIfClosedDuringOpen(formScreen);
+    return true;
+  }
+
+  /**
+   * Handles a throwable raised while constructing or opening the Bedrock form screen. Only clears
+   * {@code wrapped} when the failed screen is still installed — a fallback that {@code
+   * onOpenFailure} already swapped in must never be clobbered. Fatal {@link Error}s propagate.
+   *
+   * @return true when the screen is already handled (closed or a fallback installed); false to let
+   *     {@link #open()} continue with the anvil/chat chain
+   */
+  private boolean handleBedrockFormThrowable(BedrockFormInputScreen formScreen, Throwable t) {
+    InputScreen toClose = null;
+    boolean handled;
+    synchronized (lifecycleLock) {
+      if (formScreen != null && wrapped == formScreen) {
+        open = false;
+        wrapped = null;
+        toClose = formScreen;
+      }
+      handled = closed || wrapped != null;
+    }
+    if (toClose != null) closeQuietly(toClose);
+    if (isFatal(t)) throw (Error) t;
+    plugin.getPluginLogger().debug("Bedrock form prompt could not open: " + t.getMessage());
+    return handled;
   }
 
   private void handleBedrockFormFailure(BedrockFormInputScreen failed, Throwable failure) {
-    if (!open || wrapped != failed) return;
+    InputScreen toClose = null;
+    synchronized (lifecycleLock) {
+      if (closed || !open || wrapped != failed) return;
+      open = false;
+      wrapped = null;
+      toClose = failed;
+    }
     plugin
         .getPluginLogger()
         .debug("Bedrock form prompt failed, falling back: " + failure.getMessage());
-    open = false;
-    wrapped = null;
-    try {
-      failed.close();
-    } catch (Throwable closeFailure) {
-      plugin.getPluginLogger().debug("Bedrock form cleanup failed: " + closeFailure.getMessage());
-    }
+    closeQuietly(toClose);
     openAnvilOrChat();
   }
 
@@ -165,26 +215,37 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         if (nms instanceof AnvilInputScreen anvilScreen) {
           anvilScreen.configure(config);
           anvilScreen.onResult(this::handleResult);
-          this.wrapped = anvilScreen;
-          this.open = true;
           anvilScreen.onOpenFailure(failure -> handleAsyncProviderFailure(anvilScreen, failure));
+          boolean installed;
+          synchronized (lifecycleLock) {
+            installed = !closed;
+            if (installed) {
+              this.wrapped = anvilScreen;
+              this.open = true;
+            }
+          }
+          if (!installed) {
+            closeQuietly(anvilScreen);
+            return;
+          }
           anvilScreen.open();
+          closeIfClosedDuringOpen(anvilScreen);
           plugin
               .getPluginLogger()
               .debug("Anvil provider succeeded: " + provider.getClass().getSimpleName());
           return;
         }
       } catch (Throwable t) {
-        open = false;
-        if (candidate != null) {
-          try {
-            candidate.close();
-          } catch (Throwable closeFailure) {
-            plugin
-                .getPluginLogger()
-                .debug("Anvil provider cleanup failed: " + closeFailure.getMessage());
+        synchronized (lifecycleLock) {
+          // Clear only when this candidate is still installed; a fallback swapped in by
+          // onOpenFailure must never be clobbered.
+          if (candidate != null && wrapped == candidate) {
+            open = false;
+            wrapped = null;
           }
         }
+        if (candidate != null) closeQuietly(candidate);
+        if (isFatal(t)) throw (Error) t;
         plugin
             .getPluginLogger()
             .debug(
@@ -192,41 +253,88 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
                     + provider.getClass().getSimpleName()
                     + " failed: "
                     + t.getMessage());
+        synchronized (lifecycleLock) {
+          // onOpenFailure may already have installed a replacement, or close() may have run;
+          // never iterate to another provider or open a second chat fallback in that case.
+          if (closed || wrapped != null) return;
+        }
       }
     }
     plugin.getPluginLogger().debug("All anvil providers failed, falling back to chat");
-    wrapped = fallbackToChat();
-    open = true;
-    try {
-      wrapped.open();
-    } catch (Throwable failure) {
+    openChatFallback();
+  }
+
+  private void handleAsyncProviderFailure(AnvilInputScreen failed, Throwable failure) {
+    synchronized (lifecycleLock) {
+      if (closed || !open || wrapped != failed) return;
       open = false;
+      wrapped = null;
+    }
+    plugin.getPluginLogger().debug("Asynchronous anvil provider failed: " + failure.getMessage());
+    closeQuietly(failed);
+    openChatFallback();
+  }
+
+  /** Builds, installs, and opens the chat fallback, honoring teardown at every step. */
+  private void openChatFallback() {
+    InputScreen chatFallback;
+    try {
+      chatFallback = fallbackToChat();
+    } catch (Throwable t) {
+      if (isFatal(t)) throw (Error) t;
+      plugin.getPluginLogger().warn("Chat fallback for anvil prompt failed: " + t.getMessage());
+      return;
+    }
+    boolean installed;
+    synchronized (lifecycleLock) {
+      installed = !closed;
+      if (installed) {
+        this.wrapped = chatFallback;
+        this.open = true;
+      }
+    }
+    if (!installed) {
+      closeQuietly(chatFallback);
+      return;
+    }
+    try {
+      chatFallback.open();
+      closeIfClosedDuringOpen(chatFallback);
+    } catch (Throwable failure) {
+      synchronized (lifecycleLock) {
+        if (wrapped == chatFallback) {
+          open = false;
+          wrapped = null;
+        }
+      }
+      if (isFatal(failure)) throw (Error) failure;
       plugin
           .getPluginLogger()
           .warn("Chat fallback for anvil prompt failed: " + failure.getMessage());
     }
   }
 
-  private void handleAsyncProviderFailure(AnvilInputScreen failed, Throwable failure) {
-    if (!open || wrapped != failed) return;
-    plugin.getPluginLogger().debug("Asynchronous anvil provider failed: " + failure.getMessage());
-    open = false;
-    try {
-      failed.close();
-    } catch (Throwable closeFailure) {
-      plugin.getPluginLogger().debug("Anvil provider cleanup failed: " + closeFailure.getMessage());
+  /** Closes {@code candidate} quietly when teardown raced its open. */
+  private void closeIfClosedDuringOpen(InputScreen candidate) {
+    synchronized (lifecycleLock) {
+      if (!closed) return;
     }
+    closeQuietly(candidate);
+  }
+
+  private void closeQuietly(InputScreen screen) {
+    if (screen == null) return;
     try {
-      var fallback = fallbackToChat();
-      wrapped = fallback;
-      open = true;
-      fallback.open();
-    } catch (Throwable fallbackFailure) {
-      open = false;
-      plugin
-          .getPluginLogger()
-          .warn("Chat fallback for anvil prompt failed: " + fallbackFailure.getMessage());
+      screen.close();
+    } catch (Throwable t) {
+      plugin.getPluginLogger().debug("Prompt screen cleanup failed: " + t.getMessage());
     }
+  }
+
+  private static boolean isFatal(Throwable t) {
+    return t instanceof Error
+        && !(t instanceof LinkageError)
+        && !(t instanceof ServiceConfigurationError);
   }
 
   Map<String, String> buildConfig(PromptConfig cfg) {
@@ -351,8 +459,10 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
    */
   @Override
   protected void handleResult(ScreenResult result) {
-    if (!open) return;
-    open = false;
+    synchronized (lifecycleLock) {
+      if (closed || !open) return;
+      open = false;
+    }
     plugin
         .getPluginLogger()
         .debug("Anvil result for " + player.getName() + " cancelled=" + result.cancelled());

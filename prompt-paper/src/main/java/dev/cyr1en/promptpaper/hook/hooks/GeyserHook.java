@@ -21,8 +21,16 @@ public final class GeyserHook {
 
   private static boolean activate(HookContext ctx) {
     try {
-      Class.forName("org.geysermc.geyser.api.GeyserApi");
-      Class.forName("org.geysermc.cumulus.form.CustomForm");
+      var geyserApi = Class.forName("org.geysermc.geyser.api.GeyserApi");
+      // Cumulus must be checked through the API class's own classloader: Geyser-Spigot bundles its
+      // own org.geysermc.cumulus.* copy, which can differ from the copy CommandPrompter's loader
+      // resolves when Floodgate is also installed.
+      var connection =
+          Class.forName(
+              "org.geysermc.geyser.api.connection.GeyserConnection",
+              false,
+              geyserApi.getClassLoader());
+      CumulusForms.verifyAvailable(connection);
     } catch (ClassNotFoundException | LinkageError e) {
       var logger = ctx.logger();
       if (logger != null) {
