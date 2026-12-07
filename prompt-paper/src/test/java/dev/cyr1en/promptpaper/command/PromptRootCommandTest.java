@@ -39,10 +39,10 @@ class PromptRootCommandTest {
     var root = new PromptRootCommand(plugin);
     var node = root.build();
     assertNotNull(node);
-    assertEquals(8, node.getChildren().size());
+    assertEquals(7, node.getChildren().size());
     assertNotNull(node.getChild("approve"));
     assertNotNull(node.getChild("deny"));
-    assertNotNull(node.getChild("patch"));
+    assertNull(node.getChild("patch"));
     assertNotNull(node.getChild("preset"));
   }
 
@@ -61,7 +61,7 @@ class PromptRootCommandTest {
 
     new PromptRootCommand(plugin).sendHelp(player);
 
-    for (var command : java.util.List.of("patch", "migrate", "preset")) {
+    for (var command : java.util.List.of("migrate", "preset")) {
       verify(configLoader.getI18n()).get("command." + command + ".help", player);
     }
   }

@@ -18,9 +18,9 @@ public abstract class AbstractWrapperPromptScreen implements InputScreen {
   protected final Player player;
   protected final String displayText;
   protected final List<ScreenProvider> providers;
-  protected InputScreen wrapped;
+  protected volatile InputScreen wrapped;
   protected Consumer<ScreenResult> callback;
-  protected boolean open;
+  protected volatile boolean open;
 
   protected AbstractWrapperPromptScreen(
       CommandPrompter plugin, Player player, String displayText, List<ScreenProvider> providers) {

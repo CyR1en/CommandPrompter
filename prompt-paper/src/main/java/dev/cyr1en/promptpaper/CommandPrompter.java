@@ -20,7 +20,6 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.hook.ChatInputRouter;
 import dev.cyr1en.promptpaper.hook.HookManager;
-import dev.cyr1en.promptpaper.hook.geyser.GeyserStandaloneSupport;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
@@ -66,7 +65,6 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private HeadCache headCache;
   private volatile HookManager hookManager;
   private ChatInputRouter chatInputRouter;
-  private GeyserStandaloneSupport geyserStandaloneSupport;
   private PresetRegistry presetRegistry;
   private ItemCatalogRegistry itemCatalogRegistry;
   private PromptFactory promptFactory;
@@ -100,8 +98,6 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       initItemCatalogs();
       initCustomScreenRegistryAndResolver();
       initCoreSubsystems();
-      geyserStandaloneSupport = new GeyserStandaloneSupport(this);
-      geyserStandaloneSupport.enable();
       initListeners();
       initHooks();
       initCommands();
@@ -266,8 +262,6 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (hooks != null) {
       hooks.disableAll();
     }
-    var standaloneSupport = getGeyserStandaloneSupport();
-    if (standaloneSupport != null) standaloneSupport.close();
     if (customScreenRegistry != null) {
       customScreenRegistry.freeze();
     }
@@ -394,8 +388,6 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     } catch (Throwable t) {
       if (logger != null) logger.debug("Unable to close GUIs on disable: " + t.getMessage());
     }
-    var standaloneSupport = getGeyserStandaloneSupport();
-    if (standaloneSupport != null) standaloneSupport.close();
 
     if (logger != null) {
       logger.info("CommandPrompterPaper disabled.");
@@ -469,10 +461,6 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   public ChatInputRouter getChatInputRouter() {
     return chatInputRouter;
-  }
-
-  public GeyserStandaloneSupport getGeyserStandaloneSupport() {
-    return geyserStandaloneSupport;
   }
 
   public PresetRegistry getPresetRegistry() {

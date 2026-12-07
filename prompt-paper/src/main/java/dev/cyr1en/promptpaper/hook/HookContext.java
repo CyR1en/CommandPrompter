@@ -143,8 +143,7 @@ public final class HookContext {
 
   /**
    * Detaches this hook from {@link HookManager} and closes its {@link ResourceScope} immediately.
-   * Useful for multi-phase hooks (such as {@code GeyserHook}) that fail asynchronously during
-   * {@code ServerLoadEvent}.
+   * Useful for hooks that fail asynchronously after activation.
    */
   public void deactivateSelf() {
     manager.deactivate(hookId);

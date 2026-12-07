@@ -236,7 +236,6 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       notifyInterrupted(interrupted.initiators(), "command.reload.execution_cancelled");
       notifyInterrupted(interrupted.approvers(), "command.reload.approval_cancelled");
       var loader = prepared.loader();
-      var previousConfig = loader.getConfig();
       var registry = prepared.registry();
       synchronized (registry != null ? registry : loader) {
         var preparedConfig = prepared.config();
@@ -259,12 +258,6 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
 
         try {
           plugin.getPluginLogger().reload(preparedConfig.config());
-          if (previousConfig != null
-              && previousConfig.geyserAnvilPatch() != preparedConfig.config().geyserAnvilPatch()) {
-            plugin
-                .getPluginLogger()
-                .info("Geyser-Anvil-Patch changed; restart the server to apply it.");
-          }
         } catch (Throwable t) {
           plugin
               .getLogger()

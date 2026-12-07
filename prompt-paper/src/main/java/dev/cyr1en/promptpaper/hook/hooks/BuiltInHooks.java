@@ -11,7 +11,6 @@ public final class BuiltInHooks {
 
   private static final List<HookDescriptor> DESCRIPTORS =
       List.of(
-          GeyserStandaloneHook.DESCRIPTOR,
           SuperVanishSupport.PREMIUM,
           SuperVanishSupport.SUPER,
           CarbonChatHook.DESCRIPTOR,
@@ -21,7 +20,8 @@ public final class BuiltInHooks {
           LuckPermsHook.DESCRIPTOR,
           HuskTownsHook.DESCRIPTOR,
           WorldGuardHook.DESCRIPTOR,
-          GeyserHook.DESCRIPTOR);
+          GeyserHook.DESCRIPTOR,
+          FloodgateHook.DESCRIPTOR);
 
   private BuiltInHooks() {}
 

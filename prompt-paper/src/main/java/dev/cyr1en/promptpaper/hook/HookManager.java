@@ -1,8 +1,8 @@
 package dev.cyr1en.promptpaper.hook;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.capability.AnvilPresentationProvider;
-import dev.cyr1en.promptpaper.hook.capability.BedrockAnvilService;
+import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
+import dev.cyr1en.promptpaper.hook.capability.BedrockFormService;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderService;
 import dev.cyr1en.promptpaper.hook.capability.PlayerFilterService;
@@ -77,7 +77,7 @@ public class HookManager {
 
   private final PlaceholderService placeholderService;
   private final VanishService vanishService;
-  private final BedrockAnvilService bedrockAnvilService;
+  private final BedrockFormService bedrockFormService;
   private final PlayerFilterService playerFilterService;
 
   public HookManager(CommandPrompter plugin, List<HookDescriptor> descriptors) {
@@ -117,9 +117,9 @@ public class HookManager {
             this::fallbackLogger);
     this.vanishService =
         new VanishService(() -> snapshot.providers(VanishProvider.class), this::pluginLogger);
-    this.bedrockAnvilService =
-        new BedrockAnvilService(
-            () -> snapshot.providers(AnvilPresentationProvider.class), this::pluginLogger);
+    this.bedrockFormService =
+        new BedrockFormService(
+            () -> snapshot.providers(BedrockFormProvider.class), this::pluginLogger);
     this.playerFilterService =
         new PlayerFilterService(() -> snapshot.filters(), () -> snapshot.reservedFilterPatterns());
   }
@@ -306,8 +306,8 @@ public class HookManager {
     return vanishService;
   }
 
-  public BedrockAnvilService bedrockAnvil() {
-    return bedrockAnvilService;
+  public BedrockFormService bedrockForms() {
+    return bedrockFormService;
   }
 
   public PlayerFilterService filters() {

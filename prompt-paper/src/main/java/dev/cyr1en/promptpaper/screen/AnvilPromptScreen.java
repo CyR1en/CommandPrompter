@@ -2,9 +2,9 @@ package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
-import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
@@ -14,7 +14,6 @@ import dev.cyr1en.promptui.util.BedrockUtil;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.bukkit.entity.Player;
 
 /**
@@ -35,14 +34,125 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
   }
 
   /**
-   * Tries each {@link ScreenProvider} to create an anvil screen, falls back to chat if none
-   * succeed.
+   * Prefers a native Bedrock CustomForm when {@code Geyser-Anvil-Forms} is enabled and a form
+   * provider has a session for this player; otherwise tries each {@link ScreenProvider} to create
+   * an anvil screen, falling back to chat if none succeed.
    */
   @Override
   public void open() {
+    if (tryOpenBedrockForm()) return;
+    openAnvilOrChat();
+  }
+
+  private boolean tryOpenBedrockForm() {
+    var loader = plugin.getConfigLoader();
+    if (loader == null) return false;
+    var mainConfig = loader.getConfig();
+    var hooks = plugin.hooks();
+    if (mainConfig == null || !mainConfig.geyserAnvilForms() || hooks == null) return false;
+    var formService = hooks.bedrockForms();
+    if (formService == null || !formService.hasSession(player)) return false;
+
+    BedrockFormInputScreen formScreen = null;
+    try {
+      var screen =
+          new BedrockFormInputScreen(
+              plugin, player, formService, buildBedrockForm(loader.getPromptConfig()));
+      formScreen = screen;
+      screen.onResult(this::handleResult);
+      screen.onOpenFailure(failure -> handleBedrockFormFailure(screen, failure));
+      this.wrapped = screen;
+      this.open = true;
+      screen.open();
+      return true;
+    } catch (Throwable t) {
+      open = false;
+      wrapped = null;
+      if (formScreen != null) {
+        try {
+          formScreen.close();
+        } catch (Throwable closeFailure) {
+          plugin
+              .getPluginLogger()
+              .debug("Bedrock form cleanup failed: " + closeFailure.getMessage());
+        }
+      }
+      plugin.getPluginLogger().debug("Bedrock form prompt could not open: " + t.getMessage());
+      return false;
+    }
+  }
+
+  private void handleBedrockFormFailure(BedrockFormInputScreen failed, Throwable failure) {
+    if (!open || wrapped != failed) return;
+    plugin
+        .getPluginLogger()
+        .debug("Bedrock form prompt failed, falling back: " + failure.getMessage());
+    open = false;
+    wrapped = null;
+    try {
+      failed.close();
+    } catch (Throwable closeFailure) {
+      plugin.getPluginLogger().debug("Bedrock form cleanup failed: " + closeFailure.getMessage());
+    }
+    openAnvilOrChat();
+  }
+
+  /**
+   * Builds the {@link BedrockFormProvider.TextInputForm} spec for this prompt: preset prompts map
+   * title/hover/prompt-text onto form title/label/placeholder; inline prompts split {@code
+   * displayText} on {@code {br}} for the title/label pair and use the configured prompt message as
+   * placeholder.
+   */
+  BedrockFormProvider.TextInputForm buildBedrockForm(PromptConfig cfg) {
+    String rawTitle;
+    String rawLabel;
+    String rawPlaceholder;
+
+    if (!anvilPrompt.inline()) {
+      rawTitle = anvilPrompt.title();
+      var hover = anvilPrompt.leftButton().buttonHoverText();
+      if (hover != null && !hover.isBlank()) {
+        rawLabel = hover;
+        rawPlaceholder = anvilPrompt.promptText();
+      } else {
+        rawLabel = anvilPrompt.promptText();
+        rawPlaceholder = "";
+      }
+    } else {
+      var customTitle = PapiTextUtil.expandForPlayer(plugin, player, cfg.customTitle());
+      var configuredPrompt = cfg.promptMessage();
+      String configured =
+          configuredPrompt == null || configuredPrompt.isEmpty() || "BLANK".equals(configuredPrompt)
+              ? ""
+              : PapiTextUtil.expandForPlayer(plugin, player, configuredPrompt);
+      int brIndex = displayText.indexOf("{br}");
+      String firstLine = brIndex >= 0 ? displayText.substring(0, brIndex) : displayText;
+      String restLines = brIndex >= 0 ? displayText.substring(brIndex + 4) : "";
+      if (cfg.enableTitle()) {
+        if (customTitle != null && !customTitle.isEmpty()) {
+          rawTitle = customTitle;
+          rawLabel = displayText;
+        } else {
+          rawTitle = firstLine;
+          rawLabel = restLines;
+        }
+      } else {
+        rawTitle = "";
+        rawLabel = displayText;
+      }
+      rawPlaceholder = configured;
+    }
+
+    return new BedrockFormProvider.TextInputForm(
+        BedrockFormText.format(rawTitle),
+        BedrockFormText.format(rawLabel),
+        BedrockFormText.format(rawPlaceholder),
+        "");
+  }
+
+  private void openAnvilOrChat() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
-    var presentation = bedrockAnvilPresentation();
-    var config = buildConfig(promptConfig, presentation.isPresent());
+    var config = buildConfig(promptConfig);
 
     for (var provider : providers) {
       InputScreen candidate = null;
@@ -54,7 +164,6 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
         candidate = nms;
         if (nms instanceof AnvilInputScreen anvilScreen) {
           anvilScreen.configure(config);
-          presentation.ifPresent(anvilScreen::setItemPresentation);
           anvilScreen.onResult(this::handleResult);
           this.wrapped = anvilScreen;
           this.open = true;
@@ -120,21 +229,11 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
     }
   }
 
-  private Optional<AnvilItemPresentation> bedrockAnvilPresentation() {
-    var hooks = plugin.hooks();
-    return hooks != null ? hooks.bedrockAnvil().presentationFor(player) : Optional.empty();
-  }
-
   Map<String, String> buildConfig(PromptConfig cfg) {
-    return buildConfig(cfg, bedrockAnvilPresentation().isPresent());
-  }
-
-  private Map<String, String> buildConfig(PromptConfig cfg, boolean patchedAnvil) {
     var config = new HashMap<String, String>();
 
     boolean isPreset = !anvilPrompt.inline();
     boolean bedrockPlayer = BedrockUtil.isBedrockPlayer(player);
-    config.put("geyserAnvilPatch", String.valueOf(patchedAnvil));
     String initialText = anvilPrompt.promptText();
     if (!isPreset) {
       var configuredText = cfg.promptMessage();
@@ -226,8 +325,6 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
     if (bedrockPlayer) {
       // A native Bedrock anvil needs an input to expose its text field and result operation.
       config.put("enableFirstItem", "true");
-    }
-    if (bedrockPlayer && !patchedAnvil) {
       // Bedrock predicts a real rename recipe. A cancel item in the material slot invalidates
       // that recipe, and its output must be the same item as the input. Closing cancels instead.
       config.put("enableCancelItem", "false");
