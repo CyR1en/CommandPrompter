@@ -7,6 +7,7 @@ import java.util.ServiceConfigurationError;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
@@ -19,13 +20,17 @@ import org.bukkit.entity.Player;
  *
  * <p>Every accepted send registers an ownership token in {@link #activeForms}; the returned close
  * handle only closes the form while that token is still the player's latest, so a stale handle can
- * never dismiss a newer form.
+ * never dismiss a newer form. Sends and ownership updates are serialized per player through a
+ * ref-counted {@link ReentrantLock} map so wire order and ownership order always agree; the lock is
+ * reentrant, so synchronous submit/close callbacks may safely send follow-up forms or run close
+ * handles on the same thread.
  */
 public final class BedrockFormService {
 
   private final Supplier<List<BedrockFormProvider>> providersSupplier;
   private final Supplier<PluginLogger> loggerSupplier;
   private final ConcurrentHashMap<UUID, Object> activeForms = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<UUID, PlayerLock> playerLocks = new ConcurrentHashMap<>();
 
   public BedrockFormService(
       Supplier<List<BedrockFormProvider>> providersSupplier,
@@ -62,57 +67,109 @@ public final class BedrockFormService {
     }
     var uuid = player.getUniqueId();
     if (uuid == null) return Optional.empty();
-    for (var provider : providersSupplier.get()) {
-      // The previous owner's token stays registered until a replacement is actually accepted:
-      // a rejected or throwing send must never strand the still-open previous form.
-      var previousOwner = activeForms.get(uuid);
-      var completed = new AtomicBoolean();
-      var token = new Object();
-      Consumer<String> trackedSubmit =
-          value -> {
-            completed.set(true);
-            activeForms.remove(uuid, token);
-            onSubmit.accept(value);
-          };
-      Runnable trackedClose =
-          () -> {
-            completed.set(true);
-            activeForms.remove(uuid, token);
-            onClose.run();
-          };
-      try {
-        if (!provider.supports(player)) continue;
-        if (provider.sendTextInputForm(player, form, trackedSubmit, trackedClose)) {
-          activeForms.compute(
-              uuid,
-              (key, owner) -> {
-                if (!completed.get()) return token;
-                // Synchronous callback already completed this form (and may have sent a
-                // follow-up); only clear the previous owner when nothing superseded it.
-                return owner == previousOwner ? null : owner;
-              });
-          // A callback racing after compute read completed == false may have installed its own
-          // token; make sure ours never survives a completed form.
-          if (completed.get()) {
-            activeForms.remove(uuid, token);
+    var playerLock = acquirePlayerLock(uuid);
+    try {
+      for (var provider : providersSupplier.get()) {
+        try {
+          if (!provider.supports(player)) continue;
+          var completed = new AtomicBoolean();
+          var token = new Object();
+          Consumer<String> trackedSubmit =
+              value -> {
+                completed.set(true);
+                activeForms.remove(uuid, token);
+                onSubmit.accept(value);
+              };
+          Runnable trackedClose =
+              () -> {
+                completed.set(true);
+                activeForms.remove(uuid, token);
+                onClose.run();
+              };
+          // The previous owner's token stays registered until a replacement is actually
+          // accepted: a rejected or throwing send must never strand the still-open form.
+          var previousOwner = activeForms.get(uuid);
+          if (provider.sendTextInputForm(player, form, trackedSubmit, trackedClose)) {
+            activeForms.compute(
+                uuid,
+                (key, owner) -> {
+                  if (!completed.get()) return token;
+                  // Synchronous callback already completed this form (and may have sent a
+                  // follow-up); only clear the previous owner when nothing superseded it.
+                  return owner == previousOwner ? null : owner;
+                });
+            // A callback racing after compute read completed == false may have installed its
+            // own token; make sure ours never survives a completed form.
+            if (completed.get()) {
+              activeForms.remove(uuid, token);
+            }
+            return Optional.of(() -> closeIfOwned(uuid, token, provider, player));
           }
-          return Optional.of(() -> closeIfOwned(uuid, token, provider, player));
+        } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+          debug("sendTextInputForm()", provider, player, e);
         }
-      } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
-        debug("sendTextInputForm()", provider, player, e);
       }
+      return Optional.empty();
+    } finally {
+      releasePlayerLock(uuid, playerLock);
     }
-    return Optional.empty();
   }
 
   /**
    * Closes the form only when {@code token} is still the player's registered form; a completed,
-   * superseded, or already-closed form makes the handle a no-op.
+   * superseded, or already-closed form makes the handle a no-op. Serialized with in-flight sends so
+   * a stale handle can never dismiss a replacement form mid-send.
    */
   private void closeIfOwned(UUID uuid, Object token, BedrockFormProvider provider, Player player) {
-    if (activeForms.remove(uuid, token)) {
-      safeClose(provider, player);
+    var playerLock = acquirePlayerLock(uuid);
+    try {
+      if (activeForms.remove(uuid, token)) {
+        safeClose(provider, player);
+      }
+    } finally {
+      releasePlayerLock(uuid, playerLock);
     }
+  }
+
+  private static final class PlayerLock {
+    final ReentrantLock lock = new ReentrantLock();
+    int refs;
+  }
+
+  private PlayerLock acquirePlayerLock(UUID uuid) {
+    var entry =
+        playerLocks.compute(
+            uuid,
+            (key, existing) -> {
+              var lock = existing != null ? existing : new PlayerLock();
+              lock.refs++;
+              return lock;
+            });
+    try {
+      entry.lock.lock();
+    } catch (Throwable failure) {
+      decrementPlayerLockRef(uuid, entry);
+      throw failure;
+    }
+    return entry;
+  }
+
+  private void releasePlayerLock(UUID uuid, PlayerLock entry) {
+    try {
+      entry.lock.unlock();
+    } finally {
+      decrementPlayerLockRef(uuid, entry);
+    }
+  }
+
+  private void decrementPlayerLockRef(UUID uuid, PlayerLock entry) {
+    playerLocks.computeIfPresent(
+        uuid,
+        (key, existing) -> {
+          if (existing != entry) return existing;
+          existing.refs--;
+          return existing.refs == 0 ? null : existing;
+        });
   }
 
   /** Closes {@code player}'s form through {@code provider}, swallowing every failure. */

@@ -15,6 +15,9 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -465,6 +468,150 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
     first.run();
     second.run();
     verify(provider, never()).closeForm(player);
+  }
+
+  // endregion
+
+  // region Per-player send/close serialization
+
+  @Test
+  void overlappingSendsAreSerializedSoLatestSentFormOwnsCloseHandle() throws Exception {
+    var player = createPlayer();
+    var form1 = new BedrockFormProvider.TextInputForm("T1", "L1", "H1", "");
+    var form2 = new BedrockFormProvider.TextInputForm("T2", "L2", "H2", "");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var sendOrder = new CopyOnWriteArrayList<BedrockFormProvider.TextInputForm>();
+    var inFlight = new AtomicInteger();
+    var maxInFlight = new AtomicInteger();
+    when(provider.sendTextInputForm(eq(player), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              sendOrder.add(inv.getArgument(1, BedrockFormProvider.TextInputForm.class));
+              var now = inFlight.incrementAndGet();
+              maxInFlight.accumulateAndGet(now, Math::max);
+              try {
+                if (sendOrder.size() == 1) {
+                  entered.countDown();
+                  assertTrue(release.await(5, TimeUnit.SECONDS));
+                }
+                return true;
+              } finally {
+                inFlight.decrementAndGet();
+              }
+            });
+
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      var send1 =
+          executor.submit(() -> service.sendTextInputForm(player, form1, v -> {}, () -> {}));
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      var send2 =
+          executor.submit(() -> service.sendTextInputForm(player, form2, v -> {}, () -> {}));
+      Thread.sleep(50);
+      assertEquals(1, maxInFlight.get(), "the second send must wait on the player lock");
+
+      release.countDown();
+      var handle1 = send1.get(5, TimeUnit.SECONDS).orElseThrow();
+      var handle2 = send2.get(5, TimeUnit.SECONDS).orElseThrow();
+
+      assertEquals(List.of(form1, form2), sendOrder);
+      assertEquals(1, maxInFlight.get());
+      handle1.run();
+      verify(provider, never()).closeForm(player);
+      handle2.run();
+      verify(provider, times(1)).closeForm(player);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  void closeHandleRacingWithReplacementSendWaitsAndNoopsWhenSuperseded() throws Exception {
+    var player = createPlayer();
+    var form2 = new BedrockFormProvider.TextInputForm("T2", "L2", "H2", "");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+    var send2Entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    when(provider.sendTextInputForm(eq(player), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              if (inv.getArgument(1, BedrockFormProvider.TextInputForm.class) == form2) {
+                send2Entered.countDown();
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+              }
+              return true;
+            });
+
+    var handle1 = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
+
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      var send2 =
+          executor.submit(() -> service.sendTextInputForm(player, form2, v -> {}, () -> {}));
+      assertTrue(send2Entered.await(5, TimeUnit.SECONDS));
+
+      var closeHandle = executor.submit(handle1::run);
+      Thread.sleep(50);
+      verify(provider, never()).closeForm(player);
+
+      release.countDown();
+      var handle2 = send2.get(5, TimeUnit.SECONDS).orElseThrow();
+      closeHandle.get(5, TimeUnit.SECONDS);
+      // The superseded handle ran only after the replacement took ownership: still a no-op.
+      verify(provider, never()).closeForm(player);
+      handle2.run();
+      verify(provider, times(1)).closeForm(player);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  void differentPlayersSendConcurrentlyWithoutBlockingEachOther() throws Exception {
+    var playerA = createPlayer("PlayerA");
+    var playerB = createPlayer("PlayerB");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(any())).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    when(provider.sendTextInputForm(eq(playerA), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              entered.countDown();
+              assertTrue(release.await(5, TimeUnit.SECONDS));
+              return true;
+            });
+    when(provider.sendTextInputForm(eq(playerB), any(), any(), any())).thenReturn(true);
+
+    var executor = Executors.newSingleThreadExecutor();
+    try {
+      var sendA =
+          executor.submit(() -> service.sendTextInputForm(playerA, FORM, v -> {}, () -> {}));
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+      // Player B's send must not queue behind player A's in-flight send.
+      var handleB = service.sendTextInputForm(playerB, FORM, v -> {}, () -> {}).orElseThrow();
+
+      release.countDown();
+      var handleA = sendA.get(5, TimeUnit.SECONDS).orElseThrow();
+
+      handleA.run();
+      verify(provider, times(1)).closeForm(playerA);
+      verify(provider, never()).closeForm(playerB);
+      handleB.run();
+      verify(provider, times(1)).closeForm(playerB);
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   // endregion
