@@ -14,9 +14,10 @@ import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -474,6 +475,29 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
 
   // region Per-player send/close serialization
 
+  /**
+   * Waits until {@code thread} is parked on a lock (or fails if it terminates first). Raw threads
+   * are used instead of pooled workers because idle pool threads report {@code WAITING} too.
+   */
+  private static void awaitThreadWaiting(Thread thread) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (System.nanoTime() < deadline) {
+      var state = thread.getState();
+      if (state == Thread.State.WAITING) {
+        return;
+      }
+      assertNotEquals(
+          Thread.State.TERMINATED,
+          state,
+          "Competing thread terminated without waiting on the player lock");
+      Thread.onSpinWait();
+      Thread.sleep(1);
+    }
+    fail(
+        "Timed out waiting for competing thread to block on the player lock; state="
+            + thread.getState());
+  }
+
   @Test
   void overlappingSendsAreSerializedSoLatestSentFormOwnsCloseHandle() throws Exception {
     var player = createPlayer();
@@ -505,20 +529,54 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
               }
             });
 
-    var executor = Executors.newFixedThreadPool(2);
+    var result1 = new AtomicReference<Optional<Runnable>>();
+    var result2 = new AtomicReference<Optional<Runnable>>();
+    var error1 = new AtomicReference<Throwable>();
+    var error2 = new AtomicReference<Throwable>();
+    var started2 = new CountDownLatch(1);
+    var thread1 =
+        new Thread(
+            () -> {
+              try {
+                result1.set(service.sendTextInputForm(player, form1, v -> {}, () -> {}));
+              } catch (Throwable t) {
+                error1.set(t);
+              }
+            },
+            "send-form1");
+    var thread2 =
+        new Thread(
+            () -> {
+              started2.countDown();
+              try {
+                result2.set(service.sendTextInputForm(player, form2, v -> {}, () -> {}));
+              } catch (Throwable t) {
+                error2.set(t);
+              }
+            },
+            "send-form2");
+    // Start thread 2 only after thread 1 verifiably holds the player lock inside the provider, so
+    // the send order (and therefore the close-handle ownership) is deterministic.
+    thread1.start();
     try {
-      var send1 =
-          executor.submit(() -> service.sendTextInputForm(player, form1, v -> {}, () -> {}));
       assertTrue(entered.await(5, TimeUnit.SECONDS));
-      var send2 =
-          executor.submit(() -> service.sendTextInputForm(player, form2, v -> {}, () -> {}));
-      Thread.sleep(50);
+      thread2.start();
+      assertTrue(started2.await(5, TimeUnit.SECONDS));
+      awaitThreadWaiting(thread2);
       assertEquals(1, maxInFlight.get(), "the second send must wait on the player lock");
 
       release.countDown();
-      var handle1 = send1.get(5, TimeUnit.SECONDS).orElseThrow();
-      var handle2 = send2.get(5, TimeUnit.SECONDS).orElseThrow();
+      thread1.join(TimeUnit.SECONDS.toMillis(5));
+      thread2.join(TimeUnit.SECONDS.toMillis(5));
+      assertFalse(thread1.isAlive(), "send thread 1 did not finish");
+      assertFalse(thread2.isAlive(), "send thread 2 did not finish");
+      assertNull(error1.get());
+      assertNull(error2.get());
 
+      assertNotNull(result1.get());
+      assertNotNull(result2.get());
+      var handle1 = result1.get().orElseThrow();
+      var handle2 = result2.get().orElseThrow();
       assertEquals(List.of(form1, form2), sendOrder);
       assertEquals(1, maxInFlight.get());
       handle1.run();
@@ -526,7 +584,11 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
       handle2.run();
       verify(provider, times(1)).closeForm(player);
     } finally {
-      executor.shutdownNow();
+      release.countDown();
+      thread1.interrupt();
+      thread2.interrupt();
+      thread1.join(1000);
+      thread2.join(1000);
     }
   }
 
@@ -551,25 +613,61 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
 
     var handle1 = service.sendTextInputForm(player, FORM, v -> {}, () -> {}).orElseThrow();
 
-    var executor = Executors.newFixedThreadPool(2);
+    var result2 = new AtomicReference<Optional<Runnable>>();
+    var error2 = new AtomicReference<Throwable>();
+    var error3 = new AtomicReference<Throwable>();
+    var started2 = new CountDownLatch(1);
+    var started3 = new CountDownLatch(1);
+    var sendThread =
+        new Thread(
+            () -> {
+              started2.countDown();
+              try {
+                result2.set(service.sendTextInputForm(player, form2, v -> {}, () -> {}));
+              } catch (Throwable t) {
+                error2.set(t);
+              }
+            },
+            "send-form2");
+    var closeThread =
+        new Thread(
+            () -> {
+              started3.countDown();
+              try {
+                handle1.run();
+              } catch (Throwable t) {
+                error3.set(t);
+              }
+            },
+            "close-handle1");
+    sendThread.start();
     try {
-      var send2 =
-          executor.submit(() -> service.sendTextInputForm(player, form2, v -> {}, () -> {}));
+      // Only start the close handle once the replacement send verifiably holds the player lock.
       assertTrue(send2Entered.await(5, TimeUnit.SECONDS));
-
-      var closeHandle = executor.submit(handle1::run);
-      Thread.sleep(50);
+      closeThread.start();
+      assertTrue(started3.await(5, TimeUnit.SECONDS));
+      awaitThreadWaiting(closeThread);
       verify(provider, never()).closeForm(player);
 
       release.countDown();
-      var handle2 = send2.get(5, TimeUnit.SECONDS).orElseThrow();
-      closeHandle.get(5, TimeUnit.SECONDS);
+      sendThread.join(TimeUnit.SECONDS.toMillis(5));
+      closeThread.join(TimeUnit.SECONDS.toMillis(5));
+      assertFalse(sendThread.isAlive(), "replacement send did not finish");
+      assertFalse(closeThread.isAlive(), "close handle did not finish");
+      assertNull(error2.get());
+      assertNull(error3.get());
       // The superseded handle ran only after the replacement took ownership: still a no-op.
       verify(provider, never()).closeForm(player);
+      assertNotNull(result2.get());
+      var handle2 = result2.get().orElseThrow();
       handle2.run();
       verify(provider, times(1)).closeForm(player);
     } finally {
-      executor.shutdownNow();
+      release.countDown();
+      sendThread.interrupt();
+      closeThread.interrupt();
+      sendThread.join(1000);
+      closeThread.join(1000);
     }
   }
 
@@ -592,17 +690,34 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
             });
     when(provider.sendTextInputForm(eq(playerB), any(), any(), any())).thenReturn(true);
 
-    var executor = Executors.newSingleThreadExecutor();
+    var resultA = new AtomicReference<Optional<Runnable>>();
+    var errorA = new AtomicReference<Throwable>();
+    var startedA = new CountDownLatch(1);
+    var threadA =
+        new Thread(
+            () -> {
+              startedA.countDown();
+              try {
+                resultA.set(service.sendTextInputForm(playerA, FORM, v -> {}, () -> {}));
+              } catch (Throwable t) {
+                errorA.set(t);
+              }
+            },
+            "send-playerA");
+    threadA.start();
     try {
-      var sendA =
-          executor.submit(() -> service.sendTextInputForm(playerA, FORM, v -> {}, () -> {}));
+      assertTrue(startedA.await(5, TimeUnit.SECONDS));
       assertTrue(entered.await(5, TimeUnit.SECONDS));
 
       // Player B's send must not queue behind player A's in-flight send.
       var handleB = service.sendTextInputForm(playerB, FORM, v -> {}, () -> {}).orElseThrow();
 
       release.countDown();
-      var handleA = sendA.get(5, TimeUnit.SECONDS).orElseThrow();
+      threadA.join(TimeUnit.SECONDS.toMillis(5));
+      assertFalse(threadA.isAlive(), "player A send did not finish");
+      assertNull(errorA.get());
+      assertNotNull(resultA.get());
+      var handleA = resultA.get().orElseThrow();
 
       handleA.run();
       verify(provider, times(1)).closeForm(playerA);
@@ -610,8 +725,163 @@ class BedrockFormHooksAndServiceTest extends MockBukkitTest {
       handleB.run();
       verify(provider, times(1)).closeForm(playerB);
     } finally {
-      executor.shutdownNow();
+      release.countDown();
+      threadA.interrupt();
+      threadA.join(1000);
     }
+  }
+
+  @Test
+  void synchronousCrossPlayerCallbacksDoNotDeadlock() throws Exception {
+    var playerA = createPlayer("PlayerA");
+    var playerB = createPlayer("PlayerB");
+    var formA1 = new BedrockFormProvider.TextInputForm("A1", "LA1", "HA1", "");
+    var formB1 = new BedrockFormProvider.TextInputForm("B1", "LB1", "HB1", "");
+    var formA2 = new BedrockFormProvider.TextInputForm("A2", "LA2", "HA2", "");
+    var formB2 = new BedrockFormProvider.TextInputForm("B2", "LB2", "HB2", "");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(any())).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+
+    // Both sends must be inside provider.sendTextInputForm (holding their player locks) before
+    // either fires its synchronous callback.
+    var barrier = new CyclicBarrier(2);
+    when(provider.sendTextInputForm(any(), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              var form = inv.getArgument(1, BedrockFormProvider.TextInputForm.class);
+              if (form == formA1) {
+                @SuppressWarnings("unchecked")
+                Consumer<String> submit = (Consumer<String>) inv.getArgument(2);
+                barrier.await(5, TimeUnit.SECONDS);
+                submit.accept("fromA");
+              } else if (form == formB1) {
+                Runnable close = inv.getArgument(3);
+                barrier.await(5, TimeUnit.SECONDS);
+                close.run();
+              }
+              return true;
+            });
+
+    var handleB2Ref = new AtomicReference<Runnable>();
+    var handleA2Ref = new AtomicReference<Runnable>();
+    var resultA = new AtomicReference<Optional<Runnable>>();
+    var resultB = new AtomicReference<Optional<Runnable>>();
+    var errorA = new AtomicReference<Throwable>();
+    var errorB = new AtomicReference<Throwable>();
+    var threadA =
+        new Thread(
+            () -> {
+              try {
+                resultA.set(
+                    service.sendTextInputForm(
+                        playerA,
+                        formA1,
+                        v ->
+                            handleB2Ref.set(
+                                service
+                                    .sendTextInputForm(playerB, formB2, v2 -> {}, () -> {})
+                                    .orElseThrow()),
+                        () -> {}));
+              } catch (Throwable t) {
+                errorA.set(t);
+              }
+            },
+            "send-A");
+    var threadB =
+        new Thread(
+            () -> {
+              try {
+                resultB.set(
+                    service.sendTextInputForm(
+                        playerB,
+                        formB1,
+                        v -> {},
+                        () ->
+                            handleA2Ref.set(
+                                service
+                                    .sendTextInputForm(playerA, formA2, v2 -> {}, () -> {})
+                                    .orElseThrow())));
+              } catch (Throwable t) {
+                errorB.set(t);
+              }
+            },
+            "send-B");
+    threadA.start();
+    threadB.start();
+    try {
+      threadA.join(TimeUnit.SECONDS.toMillis(5));
+      threadB.join(TimeUnit.SECONDS.toMillis(5));
+      assertFalse(threadA.isAlive(), "cross-player send deadlocked on thread A");
+      assertFalse(threadB.isAlive(), "cross-player send deadlocked on thread B");
+      assertNull(errorA.get());
+      assertNull(errorB.get());
+      assertNotNull(resultA.get());
+      assertNotNull(resultB.get());
+
+      var handleA1 = resultA.get().orElseThrow();
+      var handleB1 = resultB.get().orElseThrow();
+      var handleA2 = handleA2Ref.get();
+      var handleB2 = handleB2Ref.get();
+      assertNotNull(handleA2);
+      assertNotNull(handleB2);
+
+      handleA1.run();
+      handleB1.run();
+      verify(provider, never()).closeForm(playerA);
+      verify(provider, never()).closeForm(playerB);
+      handleA2.run();
+      verify(provider, times(1)).closeForm(playerA);
+      handleB2.run();
+      verify(provider, times(1)).closeForm(playerB);
+    } finally {
+      threadA.interrupt();
+      threadB.interrupt();
+      threadA.join(1000);
+      threadB.join(1000);
+    }
+  }
+
+  @Test
+  void synchronousCallbackFollowUpPreservesFollowUpCloseHandle() {
+    var player = createPlayer();
+    var form1 = FORM;
+    var form2 = new BedrockFormProvider.TextInputForm("T2", "L2", "H2", "");
+    var form3 = new BedrockFormProvider.TextInputForm("T3", "L3", "H3", "");
+    var provider = mock(BedrockFormProvider.class);
+    when(provider.supports(player)).thenReturn(true);
+    var service = new BedrockFormService(() -> List.of(provider), () -> pluginLogger);
+    when(provider.sendTextInputForm(eq(player), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              if (inv.getArgument(1, BedrockFormProvider.TextInputForm.class) == form2) {
+                @SuppressWarnings("unchecked")
+                Consumer<String> submit = (Consumer<String>) inv.getArgument(2);
+                submit.accept("done");
+              }
+              return true;
+            });
+
+    var handle1 = service.sendTextInputForm(player, form1, v -> {}, () -> {}).orElseThrow();
+    var handle3Ref = new AtomicReference<Runnable>();
+    var handle2 =
+        service
+            .sendTextInputForm(
+                player,
+                form2,
+                v ->
+                    handle3Ref.set(
+                        service.sendTextInputForm(player, form3, v2 -> {}, () -> {}).orElseThrow()),
+                () -> {})
+            .orElseThrow();
+    var handle3 = handle3Ref.get();
+    assertNotNull(handle3);
+
+    handle1.run();
+    handle2.run();
+    verify(provider, never()).closeForm(player);
+    handle3.run();
+    verify(provider, times(1)).closeForm(player);
   }
 
   // endregion

@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.hook.capability;
 
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
@@ -23,7 +24,9 @@ import org.bukkit.entity.Player;
  * never dismiss a newer form. Sends and ownership updates are serialized per player through a
  * ref-counted {@link ReentrantLock} map so wire order and ownership order always agree; the lock is
  * reentrant, so synchronous submit/close callbacks may safely send follow-up forms or run close
- * handles on the same thread.
+ * handles on the same thread. Callbacks fired synchronously on the sending thread while {@code
+ * provider.sendTextInputForm} runs are deferred until after the per-player lock is released, so a
+ * follow-up send targeting a different player can never deadlock across two player locks.
  */
 public final class BedrockFormService {
 
@@ -67,6 +70,9 @@ public final class BedrockFormService {
     }
     var uuid = player.getUniqueId();
     if (uuid == null) return Optional.empty();
+    var sendingThread = Thread.currentThread();
+    List<Runnable> deferredCallbacks = null;
+    Optional<Runnable> result = Optional.empty();
     var playerLock = acquirePlayerLock(uuid);
     try {
       for (var provider : providersSupplier.get()) {
@@ -74,22 +80,38 @@ public final class BedrockFormService {
           if (!provider.supports(player)) continue;
           var completed = new AtomicBoolean();
           var token = new Object();
+          var deferring = new boolean[] {true};
+          var attemptCallbacks = new ArrayList<Runnable>(1);
           Consumer<String> trackedSubmit =
               value -> {
                 completed.set(true);
                 activeForms.remove(uuid, token);
-                onSubmit.accept(value);
+                if (Thread.currentThread() == sendingThread && deferring[0]) {
+                  attemptCallbacks.add(() -> onSubmit.accept(value));
+                } else {
+                  onSubmit.accept(value);
+                }
               };
           Runnable trackedClose =
               () -> {
                 completed.set(true);
                 activeForms.remove(uuid, token);
-                onClose.run();
+                if (Thread.currentThread() == sendingThread && deferring[0]) {
+                  attemptCallbacks.add(onClose);
+                } else {
+                  onClose.run();
+                }
               };
           // The previous owner's token stays registered until a replacement is actually
           // accepted: a rejected or throwing send must never strand the still-open form.
           var previousOwner = activeForms.get(uuid);
-          if (provider.sendTextInputForm(player, form, trackedSubmit, trackedClose)) {
+          boolean accepted;
+          try {
+            accepted = provider.sendTextInputForm(player, form, trackedSubmit, trackedClose);
+          } finally {
+            deferring[0] = false;
+          }
+          if (accepted) {
             activeForms.compute(
                 uuid,
                 (key, owner) -> {
@@ -103,16 +125,25 @@ public final class BedrockFormService {
             if (completed.get()) {
               activeForms.remove(uuid, token);
             }
-            return Optional.of(() -> closeIfOwned(uuid, token, provider, player));
+            if (!attemptCallbacks.isEmpty()) {
+              deferredCallbacks = attemptCallbacks;
+            }
+            result = Optional.of(() -> closeIfOwned(uuid, token, provider, player));
+            break;
           }
         } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
           debug("sendTextInputForm()", provider, player, e);
         }
       }
-      return Optional.empty();
     } finally {
       releasePlayerLock(uuid, playerLock);
     }
+    if (deferredCallbacks != null) {
+      for (var callback : deferredCallbacks) {
+        callback.run();
+      }
+    }
+    return result;
   }
 
   /**
