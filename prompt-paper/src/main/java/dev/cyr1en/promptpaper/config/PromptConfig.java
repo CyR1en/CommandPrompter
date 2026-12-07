@@ -127,6 +127,13 @@ public record PromptConfig(
 
     // ============================== Player UI ==============================
     @ConfigNode
+        @NodeName("PlayerUI.Custom-Title")
+        @NodeDefault("")
+        @NodeComment({
+          "If not empty, overrides the inline PlayerUI inventory title (supports PlaceholderAPI)."
+        })
+        String playerUICustomTitle,
+    @ConfigNode
         @NodeName("PlayerUI.Skull-Name-Format")
         @NodeDefault("&6%s")
         @NodeComment({"The display name format for the player heads"})
@@ -945,7 +952,8 @@ public record PromptConfig(
             searchCancelItemCustomModelData,
             searchCancelItemModel,
             searchCancelItemEnchanted,
-            searchCancelItemHoverText));
+            searchCancelItemHoverText),
+        playerUICustomTitle);
   }
 
   /** Grouped Anvil GUI configuration. */

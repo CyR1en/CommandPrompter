@@ -24,7 +24,8 @@ public record PlayerUiConfig(
     String skullItemModel,
     String emptyItemModel,
     SearchResultItem searchResult,
-    SearchCancelItem searchCancel) {
+    SearchCancelItem searchCancel,
+    String customTitle) {
 
   private static final SearchResultItem DEFAULT_SEARCH_RESULT =
       new SearchResultItem("PAPER", false, 0, "", false);
@@ -64,7 +65,8 @@ public record PlayerUiConfig(
         "",
         "",
         DEFAULT_SEARCH_RESULT,
-        DEFAULT_SEARCH_CANCEL);
+        DEFAULT_SEARCH_CANCEL,
+        "");
   }
 
   public PlayerUiConfig(
@@ -102,7 +104,49 @@ public record PlayerUiConfig(
         skullItemModel,
         emptyItemModel,
         DEFAULT_SEARCH_RESULT,
-        DEFAULT_SEARCH_CANCEL);
+        DEFAULT_SEARCH_CANCEL,
+        "");
+  }
+
+  public PlayerUiConfig(
+      String skullNameFormat,
+      int skullCustomModelData,
+      int size,
+      int cacheSize,
+      int cacheDelay,
+      ControlItem previous,
+      ControlItem next,
+      ControlItem cancel,
+      ControlItem search,
+      SearchAnvilItem searchAnvil,
+      boolean sorted,
+      String emptyMessage,
+      String worldFilterFormat,
+      String radialFilterFormat,
+      String skullItemModel,
+      String emptyItemModel,
+      SearchResultItem searchResult,
+      SearchCancelItem searchCancel) {
+    this(
+        skullNameFormat,
+        skullCustomModelData,
+        size,
+        cacheSize,
+        cacheDelay,
+        previous,
+        next,
+        cancel,
+        search,
+        searchAnvil,
+        sorted,
+        emptyMessage,
+        worldFilterFormat,
+        radialFilterFormat,
+        skullItemModel,
+        emptyItemModel,
+        searchResult,
+        searchCancel,
+        "");
   }
 
   public PlayerUiConfig {
