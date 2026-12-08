@@ -3,9 +3,11 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
+import dev.cyr1en.promptpaper.screen.BedrockFormInputScreen;
+import dev.cyr1en.promptpaper.screen.BedrockFormText;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
-import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
@@ -25,7 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
+import java.util.ServiceConfigurationError;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -56,7 +58,7 @@ public class PlayerUIScreen implements InputScreen {
   private ChestGui gui;
   private PaginatedPane headPane;
   private String searchQuery;
-  private AnvilInputScreen searchAnvil;
+  private volatile InputScreen searchScreen;
   private final AtomicLong lifecycleToken = new AtomicLong();
   private boolean open;
   private Listener searchListener;
@@ -512,7 +514,115 @@ public class PlayerUIScreen implements InputScreen {
     open = false;
     gui = null;
     player.closeInventory();
+    if (tryOpenBedrockFormSearch(token, player.getUniqueId())) return;
     openSearch(0, token, player.getUniqueId());
+  }
+
+  /** Delay before the Bedrock search form opens, letting the chest close reach the client first. */
+  static final long BEDROCK_FORM_SEARCH_DELAY_TICKS = 2L;
+
+  /**
+   * Builds the {@link BedrockFormProvider.TextInputForm} for the PlayerUI search: the anvil item
+   * title/text become the form title/label and the current {@link #searchQuery} pre-fills the input
+   * as raw plain text (never MiniMessage-parsed).
+   */
+  BedrockFormProvider.TextInputForm buildSearchBedrockForm(PromptConfig cfg) {
+    var title =
+        BedrockFormText.format(
+            PapiTextUtil.expandForPlayer(plugin, player, cfg.searchAnvilItemTitle()));
+    var label =
+        BedrockFormText.format(
+            PapiTextUtil.expandForPlayer(plugin, player, cfg.searchAnvilItemText()));
+    var defaultText = searchQuery != null ? searchQuery : "";
+    return new BedrockFormProvider.TextInputForm(title, label, "", defaultText);
+  }
+
+  /**
+   * Attempts to substitute the search anvil with a delayed Bedrock CustomForm when {@code
+   * Geyser-Anvil-Forms} is enabled and a form provider has a session for this player.
+   *
+   * @return true when the form screen took over the search flow; false to continue with the
+   *     anvil/chat search chain
+   */
+  private boolean tryOpenBedrockFormSearch(long token, UUID playerUuid) {
+    var loader = plugin.getConfigLoader();
+    if (loader == null) return false;
+    var mainConfig = loader.getConfig();
+    var hooks = plugin.hooks();
+    if (mainConfig == null || !mainConfig.geyserAnvilForms() || hooks == null) return false;
+    var formService = hooks.bedrockForms();
+    if (formService == null || !formService.hasSession(player)) return false;
+
+    BedrockFormInputScreen formScreen;
+    try {
+      formScreen =
+          new BedrockFormInputScreen(
+              plugin,
+              player,
+              formService,
+              buildSearchBedrockForm(loader.getPromptConfig()),
+              BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    } catch (Throwable t) {
+      if (isFatal(t)) throw (Error) t;
+      plugin
+          .getPluginLogger()
+          .debug("PlayerUI bedrock form search could not open: " + t.getMessage());
+      return false;
+    }
+    searchScreen = formScreen;
+    formScreen.onResult(result -> handleSearchResult(result, token, formScreen));
+    formScreen.onOpenFailure(
+        failure -> {
+          if (lifecycleToken.get() != token || searchScreen != formScreen) return;
+          closeSearchScreen();
+          if (isFatal(failure)) {
+            // A fatal Error already unwound the form screen; tear this screen down completely
+            // and report through onOpenFailure — never fall back to anvil/chat search.
+            var failureCallback = openFailureCallback;
+            invalidateCallbacks();
+            unregisterListeners();
+            if (failureCallback != null) failureCallback.accept(failure);
+            else discardScreenState(playerUuid);
+            return;
+          }
+          if (!player.isOnline()) {
+            invalidateCallbacks();
+            unregisterListeners();
+            discardScreenState(playerUuid);
+            return;
+          }
+          openSearch(0, token, playerUuid);
+        });
+    try {
+      if (searchScreen == formScreen) {
+        if (lifecycleToken.get() == token) formScreen.open();
+        else closeSearchScreen();
+      }
+      return true;
+    } catch (Throwable t) {
+      // Only clear when this form screen is still installed; a fallback that onOpenFailure
+      // already swapped in must never be clobbered.
+      if (searchScreen == formScreen) {
+        searchScreen = null;
+        try {
+          formScreen.close();
+        } catch (Throwable closeFailure) {
+          plugin
+              .getPluginLogger()
+              .debug("PlayerUI bedrock form cleanup failed: " + closeFailure.getMessage());
+        }
+      }
+      if (isFatal(t)) throw (Error) t;
+      plugin.getPluginLogger().debug("PlayerUI bedrock form search failed: " + t.getMessage());
+      // A replacement search screen or a retired lifecycle means the failure is already handled.
+      return searchScreen != null || lifecycleToken.get() != token;
+    }
+  }
+
+  private static boolean isFatal(Throwable t) {
+    return t instanceof Error
+        && !(t instanceof LinkageError)
+        && !(t instanceof ServiceConfigurationError);
   }
 
   private void openSearch(int firstProvider, long token, UUID playerUuid) {
@@ -538,14 +648,8 @@ public class PlayerUIScreen implements InputScreen {
       var candidate = provider.createAnvil(plugin, player, title);
       if (candidate instanceof AnvilInputScreen anvilScreen) {
         attempted = anvilScreen;
-        searchAnvil = anvilScreen;
+        searchScreen = anvilScreen;
         boolean bedrock = BedrockUtil.isBedrockPlayer(player);
-        var hooks = plugin.hooks();
-        var presentation =
-            hooks == null
-                ? Optional.<AnvilItemPresentation>empty()
-                : hooks.bedrockAnvil().presentationFor(player);
-        boolean nativeBedrock = bedrock && presentation.isEmpty();
         var config = new HashMap<String, String>();
         config.put("enableTitle", "true");
         config.put("customTitle", title);
@@ -555,7 +659,6 @@ public class PlayerUIScreen implements InputScreen {
         config.put("itemCustomModelData", String.valueOf(cfg.searchAnvilItemCustomModelData()));
         config.put("itemItemModel", validItemModelOrEmpty(cfg.searchAnvilItemModel()));
         config.put("displayText", itemText);
-        config.put("geyserAnvilPatch", String.valueOf(presentation.isPresent()));
 
         var resultMaterial = resolveAnvilMaterial(cfg.searchResultItem());
         var resultModelData = String.valueOf(cfg.searchResultItemCustomModelData());
@@ -568,7 +671,7 @@ public class PlayerUIScreen implements InputScreen {
         config.put("resultItemHideTooltips", resultHideTooltips);
         config.put("resultItemAnvilEnchanted", resultEnchanted);
 
-        config.put("enableCancelItem", String.valueOf(!nativeBedrock));
+        config.put("enableCancelItem", String.valueOf(!bedrock));
         config.put("anvilCancelItem", resolveAnvilMaterial(cfg.searchCancelItem()));
         config.put(
             "cancelItemMessage",
@@ -584,7 +687,7 @@ public class PlayerUIScreen implements InputScreen {
         config.put("cancelItemItemModel", validItemModelOrEmpty(cfg.searchCancelItemModel()));
         config.put("cancelItemAnvilEnchanted", String.valueOf(cfg.searchCancelItemEnchanted()));
 
-        if (nativeBedrock) {
+        if (bedrock) {
           // Bedrock predicts a rename recipe with matching input and result items.
           config.put("enableFirstItem", "true");
           config.put("anvilItem", resultMaterial);
@@ -594,17 +697,16 @@ public class PlayerUIScreen implements InputScreen {
           config.put("itemAnvilEnchanted", resultEnchanted);
         }
         anvilScreen.configure(config);
-        presentation.ifPresent(anvilScreen::setItemPresentation);
         anvilScreen.onResult(result -> handleSearchResult(result, token, anvilScreen));
         anvilScreen.onOpenFailure(
             failure -> {
-              if (lifecycleToken.get() != token || searchAnvil != anvilScreen) return;
-              closeSearchAnvil();
+              if (lifecycleToken.get() != token || searchScreen != anvilScreen) return;
+              closeSearchScreen();
               openSearch(providerIndex + 1, token, playerUuid);
             });
-        if (searchAnvil == anvilScreen) {
+        if (searchScreen == anvilScreen) {
           if (lifecycleToken.get() == token) anvilScreen.open();
-          else closeSearchAnvil();
+          else closeSearchScreen();
         }
         plugin
             .getPluginLogger()
@@ -614,8 +716,8 @@ public class PlayerUIScreen implements InputScreen {
       }
     } catch (Throwable t) {
       if (attempted != null) {
-        if (searchAnvil != attempted) return true;
-        closeSearchAnvil();
+        if (searchScreen != attempted) return true;
+        closeSearchScreen();
       }
       plugin
           .getPluginLogger()
@@ -628,9 +730,9 @@ public class PlayerUIScreen implements InputScreen {
     return false;
   }
 
-  private void handleSearchResult(ScreenResult result, long token, AnvilInputScreen source) {
-    if (lifecycleToken.get() != token || searchAnvil != source) return;
-    closeSearchAnvil();
+  private void handleSearchResult(ScreenResult result, long token, InputScreen source) {
+    if (lifecycleToken.get() != token || searchScreen != source) return;
+    closeSearchScreen();
     plugin
         .getPluginLogger()
         .debug(
@@ -705,16 +807,16 @@ public class PlayerUIScreen implements InputScreen {
     Bukkit.getPluginManager().registerEvents(listener, plugin);
   }
 
-  private void closeSearchAnvil() {
-    var anvil = searchAnvil;
-    searchAnvil = null;
-    if (anvil == null) return;
+  private void closeSearchScreen() {
+    var screen = searchScreen;
+    searchScreen = null;
+    if (screen == null) return;
     try {
-      anvil.close();
+      screen.close();
     } catch (Throwable failure) {
       plugin
           .getPluginLogger()
-          .debug("PlayerUI anvil search cleanup failed: " + failure.getMessage());
+          .debug("PlayerUI search screen cleanup failed: " + failure.getMessage());
     }
   }
 
@@ -729,7 +831,7 @@ public class PlayerUIScreen implements InputScreen {
             if (event.getPlayer().getUniqueId().equals(player.getUniqueId())) {
               invalidateCallbacks();
               unregisterListeners();
-              closeSearchAnvil();
+              closeSearchScreen();
             }
           }
         };
@@ -809,7 +911,7 @@ public class PlayerUIScreen implements InputScreen {
                 + " searchActive="
                 + (searchListener != null));
     unregisterListeners();
-    closeSearchAnvil();
+    closeSearchScreen();
     if (gui != null) {
       player.closeInventory();
       gui = null;

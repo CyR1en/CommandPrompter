@@ -82,6 +82,7 @@ public abstract class MockBukkitTest {
     when(config.templateSyntax())
         .thenReturn(dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT);
     when(config.ignoreMiniMessage()).thenReturn(false);
+    when(config.geyserAnvilForms()).thenReturn(false);
 
     configLoader = mock(PaperConfigLoader.class);
     when(configLoader.getConfig()).thenReturn(config);
@@ -105,7 +106,7 @@ public abstract class MockBukkitTest {
     when(i18n.get(anyString())).thenReturn(Component.empty());
     when(i18n.get(anyString(), any(Placeholder[].class))).thenReturn(Component.empty());
 
-    for (var command : java.util.List.of("patch", "migrate", "preset")) {
+    for (var command : java.util.List.of("migrate", "preset")) {
       when(i18n.get(eq("command." + command + ".help"), nullable(Player.class)))
           .thenReturn(Component.empty());
     }

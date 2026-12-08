@@ -18,13 +18,11 @@ import static org.mockito.Mockito.when;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.capability.AnvilPresentationProvider;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptui.AnvilInputScreen;
-import dev.cyr1en.promptui.AnvilItemPresentation;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.Gui;
@@ -42,7 +40,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,8 +60,6 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -734,13 +729,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertTrue(filtered.isOpen());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void bedrockSearchUsesNativeRenameOrGeyserPresentation(boolean patched) throws Exception {
-    var presentation = AnvilItemPresentation.IDENTITY;
-    hooks.replace(
-        AnvilPresentationProvider.class,
-        p -> patched ? Optional.of(presentation) : Optional.empty());
+  @Test
+  void bedrockSearchUsesNativeRenameConfig() throws Exception {
     lenient().when(promptConfig.searchResultItem()).thenReturn("EMERALD");
     var anvil = mock(AnvilInputScreen.class);
     var searchScreen = screenWithAnvil(anvil);
@@ -751,15 +741,11 @@ class PlayerUIScreenTest extends MockBukkitTest {
       @SuppressWarnings("unchecked")
       ArgumentCaptor<Map<String, String>> config = ArgumentCaptor.forClass(Map.class);
       verify(anvil).configure(config.capture());
-      assertEquals(Boolean.toString(patched), config.getValue().get("geyserAnvilPatch"));
-      assertEquals(Boolean.toString(patched), config.getValue().get("enableCancelItem"));
+      // With Geyser-Anvil-Forms disabled (the MockBukkitTest default) a Bedrock player gets the
+      // native rename-recipe anvil: matching input/result items and no cancel slot.
+      assertEquals("false", config.getValue().get("enableCancelItem"));
+      assertEquals("EMERALD", config.getValue().get("anvilItem"));
       assertEquals("EMERALD", config.getValue().get("anvilResultItem"));
-      if (patched) {
-        assertEquals("NAME_TAG", config.getValue().get("anvilItem"));
-        verify(anvil).setItemPresentation(presentation);
-      } else {
-        assertEquals("EMERALD", config.getValue().get("anvilItem"));
-      }
       verify(anvil).open();
     } finally {
       BedrockUtil.reset();
@@ -1389,6 +1375,230 @@ class PlayerUIScreenTest extends MockBukkitTest {
       BedrockUtil.reset();
     }
   }
+
+  // region Bedrock form search (Geyser-Anvil-Forms)
+
+  private RecordingFormProvider enableFormSearch() {
+    when(config.geyserAnvilForms()).thenReturn(true);
+    var provider = new RecordingFormProvider();
+    hooks.with(dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider.class, provider);
+    return provider;
+  }
+
+  @Test
+  void bedrockFormSearchSubmitsTermAndFiltersHeads() throws Exception {
+    stubRealCacheWithBuiltins();
+    createPlayer("Nearby");
+    createPlayer("Other");
+    var provider = enableFormSearch();
+
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    searchScreen.open();
+    startSearch(searchScreen);
+
+    assertEquals(0, provider.sendCount, "the form must wait for the chest close delay");
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    assertEquals(1, provider.sendCount);
+    assertEquals("&6&lPlayer Search", provider.lastForm.title().replace('§', '&'));
+
+    provider.submit("near");
+
+    assertEquals(List.of("Nearby"), displayedPlayers(player));
+  }
+
+  @Test
+  void bedrockFormSearchPrefillsCurrentQueryAsRawText() throws Exception {
+    stubRealCacheWithBuiltins();
+    createPlayer("Nearby");
+    var provider = enableFormSearch();
+
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    searchScreen.open();
+    startSearch(searchScreen);
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    // A MiniMessage-looking query must round-trip verbatim: it is plain text, never parsed.
+    provider.submit("<red>near");
+
+    startSearch(searchScreen);
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+
+    assertEquals(2, provider.sendCount);
+    assertEquals("<red>near", provider.lastForm.defaultText(), "searchQuery must pre-fill raw");
+  }
+
+  @Test
+  void bedrockFormSearchDismissReopensWithUnchangedQuery() throws Exception {
+    stubRealCacheWithBuiltins();
+    createPlayer("Nearby");
+    createPlayer("Other");
+    var provider = enableFormSearch();
+
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    searchScreen.open();
+    startSearch(searchScreen);
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    provider.submit("near");
+    assertEquals(List.of("Nearby"), displayedPlayers(player));
+
+    startSearch(searchScreen);
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    provider.dismiss();
+
+    // The previous query is kept, so the same filtered list reopens (a cleared query would
+    // show every online player).
+    assertEquals(List.of("Nearby"), displayedPlayers(player));
+  }
+
+  @Test
+  void closingPlayerUiDuringFormDelayCancelsTheForm() throws Exception {
+    stubRealCacheWithBuiltins();
+    var provider = enableFormSearch();
+
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    searchScreen.onResult(resultRef::set);
+    searchScreen.open();
+    startSearch(searchScreen);
+
+    searchScreen.close();
+    performTicks(10);
+
+    assertEquals(0, provider.sendCount, "a closed screen must never send the delayed form");
+    assertNull(resultRef.get());
+  }
+
+  @Test
+  void closingPlayerUiWhileFormOpenClosesItWithoutReopening() throws Exception {
+    stubRealCacheWithBuiltins();
+    var provider = enableFormSearch();
+
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    searchScreen.onResult(resultRef::set);
+    searchScreen.open();
+    startSearch(searchScreen);
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+    assertEquals(1, provider.sendCount);
+
+    searchScreen.close();
+    performTicks(5);
+
+    assertEquals(1, provider.closeCount, "closing must dismiss the open Bedrock form");
+    provider.submit("late");
+    assertNull(resultRef.get(), "late form responses after close must be ignored");
+  }
+
+  @Test
+  void failedBedrockFormSearchFallsBackToAnvil() throws Exception {
+    stubRealCacheWithBuiltins();
+    createPlayer("Nearby");
+    var provider = enableFormSearch();
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    var searchScreen = screenWithAnvil(anvil);
+    searchScreen.open();
+    startSearch(searchScreen);
+
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+
+    assertEquals(1, provider.sendCount);
+    verify(anvil).open();
+  }
+
+  @Test
+  void quittingDuringFormDelayCancelsFormAndSkipsFallbackSearch() throws Exception {
+    stubRealCacheWithBuiltins();
+    var provider = enableFormSearch();
+    var anvil = mock(AnvilInputScreen.class);
+    var searchScreen = screenWithAnvil(anvil);
+    searchScreen.onResult(resultRef::set);
+    searchScreen.open();
+    long chatListenersBefore = chatListenerCount();
+    startSearch(searchScreen);
+
+    ((PlayerMock) player).disconnect();
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS + 5);
+
+    assertEquals(0, provider.sendCount, "quit during the delay must cancel the pending form");
+    verify(anvil, never()).open();
+    assertEquals(
+        chatListenersBefore,
+        chatListenerCount(),
+        "no chat search listener may be registered for a disconnected player");
+    assertNull(resultRef.get());
+  }
+
+  @Test
+  void disconnectBeforeFormFallbackSkipsAnvilAndChatSearch() throws Exception {
+    stubRealCacheWithBuiltins();
+    var provider = enableFormSearch();
+    provider.sendResult = false;
+    var anvil = mock(AnvilInputScreen.class);
+    // Deliberately not opened: without the GUI's quit listener the lifecycle token stays valid,
+    // isolating the isOnline guard inside the form's open-failure path.
+    var searchScreen = screenWithAnvil(anvil);
+    searchScreen.onResult(resultRef::set);
+    long chatListenersBefore = chatListenerCount();
+    startSearch(searchScreen);
+
+    ((PlayerMock) player).disconnect();
+    performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
+
+    assertEquals(1, provider.sendCount, "the delayed send must still be attempted");
+    verify(anvil, never()).open();
+    assertEquals(
+        chatListenersBefore,
+        chatListenerCount(),
+        "a disconnected player must not get a fallback chat search listener");
+    assertNull(resultRef.get());
+  }
+
+  private long chatListenerCount() {
+    return java.util.Arrays.stream(AsyncChatEvent.getHandlerList().getRegisteredListeners())
+        .filter(registration -> registration.getPlugin() == plugin)
+        .count();
+  }
+
+  private static final class RecordingFormProvider
+      implements dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider {
+    int sendCount;
+    int closeCount;
+    boolean sendResult = true;
+    dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider.TextInputForm lastForm;
+    private Consumer<String> onSubmit;
+    private Runnable onClose;
+
+    @Override
+    public boolean supports(Player player) {
+      return true;
+    }
+
+    @Override
+    public boolean sendTextInputForm(
+        Player player,
+        dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider.TextInputForm form,
+        Consumer<String> onSubmit,
+        Runnable onClose) {
+      sendCount++;
+      lastForm = form;
+      this.onSubmit = onSubmit;
+      this.onClose = onClose;
+      return sendResult;
+    }
+
+    @Override
+    public void closeForm(Player player) {
+      closeCount++;
+    }
+
+    void submit(String value) {
+      onSubmit.accept(value);
+    }
+
+    void dismiss() {
+      onClose.run();
+    }
+  }
+
+  // endregion
 
   private static class NameMatchFilter extends CacheFilter {
     private final String name;

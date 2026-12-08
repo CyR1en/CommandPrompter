@@ -227,7 +227,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:ui/search_input); leave empty to disable (do not"
               + " use '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String searchAnvilItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Text") @NodeDefault("&6Enter Player Name")
@@ -247,7 +246,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:ui/search_result); leave empty to disable (do not"
               + " use '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String searchResultItemModel,
     @ConfigNode
@@ -272,7 +270,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:ui/search_cancel); leave empty to disable (do not"
               + " use '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String searchCancelItemModel,
     @ConfigNode
@@ -353,7 +350,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:anvil/input); leave empty to disable (do not use"
               + " '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String itemItemModel,
     @ConfigNode
@@ -376,7 +372,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:anvil/result); leave empty to disable (do not use"
               + " '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String resultItemItemModel,
     @ConfigNode
@@ -401,7 +396,6 @@ public record PromptConfig(
         @NodeComment({
           "Optional item_model key (e.g. mypack:anvil/cancel); leave empty to disable (do not use"
               + " '0').",
-          "Ignored for Bedrock clients when Geyser-Anvil-Patch is active."
         })
         String cancelItemItemModel,
     @ConfigNode

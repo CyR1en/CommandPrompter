@@ -196,19 +196,15 @@ public record CommandPrompterConfig(
         })
         String locale,
     @ConfigNode
-        @NodeName("Geyser-Anvil-Patch")
+        @NodeName("Geyser-Anvil-Forms")
         @NodeDefault("false")
         @NodeComment({
-          "Opt in to experimental Bedrock anvil fixes and arbitrary input/cancel materials.",
-          "Replaces Geyser's anvil translator for all Bedrock anvils. Geyser-Spigot is patched in memory.",
-          "Attempts the patch on any Geyser version; compatibility is not guaranteed.",
-          "For Geyser-Standalone, put its JAR in compat/ and run /cmdp patch <jar>. Start the generated JAR on the proxy.",
-          "If setup fails, logs the error and keeps the standard Bedrock fallback.",
-          "Requires Geyser custom content. Vanilla texture aliases are supplied as a small Bedrock resource pack when needed.",
-          "New input/cancel materials require a full restart and, for Standalone, rebuilding the patched JAR.",
-          "Requires a full server restart when changed; /commandprompter reload does not apply it."
+          "Opt in to substituting Anvil UI prompts (including PlayerUI search) with a native",
+          "Bedrock CustomForm for Bedrock players when Geyser or Floodgate is available.",
+          "Falls back to the standard Bedrock anvil (or chat) when disabled or unavailable.",
+          "Changes take effect on /commandprompter reload."
         })
-        boolean geyserAnvilPatch)
+        boolean geyserAnvilForms)
     implements AliasedSection {
 
   /** Validate snapshot constraints and syntax consistency when constructed. */

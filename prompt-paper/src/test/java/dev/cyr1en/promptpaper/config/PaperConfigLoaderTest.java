@@ -158,16 +158,16 @@ class PaperConfigLoaderTest {
   }
 
   @Test
-  void geyserAnvilPatchRequiresExplicitOptIn() throws Exception {
+  void geyserAnvilFormsRequiresExplicitOptIn() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
-    assertFalse(loader.getConfig().geyserAnvilPatch());
+    assertFalse(loader.getConfig().geyserAnvilForms());
     var file = tempDir.resolve("config.yml");
     Files.writeString(
         file,
-        Files.readString(file).replace("Geyser-Anvil-Patch: false", "Geyser-Anvil-Patch: true"));
+        Files.readString(file).replace("Geyser-Anvil-Forms: false", "Geyser-Anvil-Forms: true"));
     loader.reload();
-    assertTrue(loader.getConfig().geyserAnvilPatch());
+    assertTrue(loader.getConfig().geyserAnvilForms());
   }
 
   @Test
