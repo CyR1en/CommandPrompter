@@ -90,8 +90,23 @@ public class PromptEngine {
     }
   }
 
+  /**
+   * The outcome of the last {@link CommandLineParser#parse} call, either a result or the structural
+   * error it threw. One command event asks the engine several questions about the same command line
+   * (intercept, preset references, structural error); they share this one parse. The entry only
+   * matches the same parser and the same published prompt config, whose screen mappings the parser
+   * reads, so a reload always parses afresh.
+   */
+  private record ParseOutcome(
+      CommandLineParser parser,
+      Object promptConfig,
+      String commandLine,
+      ParsedCommand parsed,
+      IllegalArgumentException failure) {}
+
   private final CommandPrompter plugin;
   private volatile CommandLineParser parser;
+  private final AtomicReference<ParseOutcome> lastParse = new AtomicReference<>();
   private final Map<UUID, PromptSession> sessions;
   private final Map<UUID, SessionInceptionArtifacts> sessionInceptionArtifacts;
   private final Scheduler scheduler;
@@ -244,6 +259,43 @@ public class PromptEngine {
     return this.parser;
   }
 
+  /**
+   * Parses {@code commandLine} with the current parser, reusing the previous outcome when the same
+   * command line was just parsed under the same parser and prompt config. Parsing has no side
+   * effects and {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable from a
+   * fresh one: the same result, or the same {@link IllegalArgumentException} thrown again.
+   */
+  private ParsedCommand parseCommand(String commandLine) {
+    var currentParser = getParser();
+    var promptConfig = publishedPromptConfig();
+    var previous = lastParse.get();
+    if (previous != null
+        && previous.parser() == currentParser
+        && previous.promptConfig() == promptConfig
+        && Objects.equals(previous.commandLine(), commandLine)) {
+      if (previous.failure() != null) throw previous.failure();
+      return previous.parsed();
+    }
+    try {
+      var parsed = currentParser.parse(commandLine);
+      lastParse.set(new ParseOutcome(currentParser, promptConfig, commandLine, parsed, null));
+      return parsed;
+    } catch (IllegalArgumentException e) {
+      lastParse.set(new ParseOutcome(currentParser, promptConfig, commandLine, null, e));
+      throw e;
+    }
+  }
+
+  /** The published prompt config, or {@code null} when none is loaded yet. */
+  private Object publishedPromptConfig() {
+    if (plugin == null || plugin.getConfigLoader() == null) return null;
+    try {
+      return plugin.getConfigLoader().getPromptConfig();
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
   public ScreenKeyResolver getScreenKeyResolver() {
     return this.screenKeyResolver;
   }
@@ -389,7 +441,7 @@ public class PromptEngine {
     }
     ParsedCommand parsed;
     try {
-      parsed = getParser().parse(commandLine);
+      parsed = parseCommand(commandLine);
     } catch (IllegalArgumentException e) {
       var safeMsg =
           C0_CONTROLS
@@ -651,7 +703,7 @@ public class PromptEngine {
   public boolean hasPresetReferences(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      var parsed = getParser().parse(commandLine);
+      var parsed = parseCommand(commandLine);
       return parsed.promptTags().stream().anyMatch(PromptTag::isPreset)
           || parsed.postCmds().stream().anyMatch(PostCommandMeta::isPreset)
           || parsed.hasGates();
@@ -667,7 +719,7 @@ public class PromptEngine {
   public boolean hasStructuralParseError(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      getParser().parse(commandLine);
+      parseCommand(commandLine);
       return false;
     } catch (IllegalArgumentException e) {
       return true;

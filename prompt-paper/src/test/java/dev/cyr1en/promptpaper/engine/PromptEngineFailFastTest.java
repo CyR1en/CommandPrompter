@@ -298,6 +298,56 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertFalse(engine.hasPresetReferences(null));
   }
 
+  // --- one parse per command event ---
+
+  @Test
+  void checksOnOneCommandShareASingleParse() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <!@log_id>";
+
+    engine.intercept(createPlayer(), command);
+    assertTrue(engine.hasPresetReferences(command));
+    assertFalse(engine.hasStructuralParseError(command));
+
+    verify(parser, times(1)).parse(command);
+  }
+
+  @Test
+  void sharedParseRethrowsTheSameStructuralError() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <a:test -timeout abc>";
+
+    assertTrue(engine.intercept(createPlayer(), command).isEmpty());
+    assertTrue(engine.hasStructuralParseError(command));
+    assertFalse(engine.hasPresetReferences(command));
+
+    verify(parser, times(1)).parse(command);
+  }
+
+  @Test
+  void newParserOrPromptConfigParsesAfresh() {
+    var command = "/cmd <!@log_id>";
+    var original = engine.getParser();
+    var first = org.mockito.Mockito.spy(original);
+    engine.publishParser(first);
+    assertTrue(engine.hasPresetReferences(command));
+
+    var second = org.mockito.Mockito.spy(original);
+    engine.publishParser(second);
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(1)).parse(command);
+
+    when(configLoader.getPromptConfig())
+        .thenReturn(mock(dev.cyr1en.promptpaper.config.PromptConfig.class));
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(2)).parse(command);
+
+    assertFalse(engine.hasPresetReferences("/cmd <a:other>"));
+    verify(second, times(1)).parse("/cmd <a:other>");
+  }
+
   // --- regression: pre-Scope-4 behaviour preserved ---
 
   @Test
