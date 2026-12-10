@@ -94,16 +94,41 @@ public class PromptEngine {
   /**
    * The outcome of the last {@link CommandLineParser#parse} call, either a result or the structural
    * error it threw. One command event asks the engine several questions about the same command line
-   * (intercept, preset references, structural error); they share this one parse. The entry only
-   * matches the same parser and equal screen mappings, the one input the parser reads from outside
-   * itself, so a reload or any change to {@code screen-mappings} always parses afresh.
+   * (intercept, preset references, structural error); they share this one parse.
+   *
+   * <p>Besides the command line, a parse depends only on the parser and, when a tag uses a key that
+   * is not built in, on the screen mappings its aliases resolve against. {@code aliases} is the
+   * snapshot that parse resolved against, or {@code null} when it resolved no alias, in which case
+   * the outcome holds under any mappings.
    */
   private record ParseOutcome(
       CommandLineParser parser,
-      Map<String, ScreenType> screenMappings,
       String commandLine,
+      AliasSnapshot aliases,
       ParsedCommand parsed,
       IllegalArgumentException failure) {}
+
+  /**
+   * The screen mappings one parse resolves key aliases against. They are read at most once, on the
+   * first key that is not built in, so every alias in the command resolves against the same
+   * mappings, and those are the mappings the cached outcome is keyed on.
+   */
+  private final class AliasSnapshot {
+    private boolean read;
+    private Map<String, ScreenType> mappings;
+
+    Optional<BuiltInPromptType> resolve(String key) {
+      if (!read) {
+        mappings = currentScreenMappings();
+        read = true;
+      }
+      return promptTypeFor(mappings, key);
+    }
+
+    boolean wasRead() {
+      return read;
+    }
+  }
 
   private final CommandPrompter plugin;
   private volatile CommandLineParser parser;
@@ -244,9 +269,18 @@ public class PromptEngine {
    * published configuration the screen is later resolved from, so they follow a reload.
    */
   private Optional<BuiltInPromptType> resolveMappedPromptType(String key) {
-    if (plugin == null || plugin.getConfigLoader() == null) return Optional.empty();
+    return promptTypeFor(currentScreenMappings(), key);
+  }
+
+  /** The published screen mappings, or {@code null} when no prompt config is available. */
+  private Map<String, ScreenType> currentScreenMappings() {
+    if (plugin == null || plugin.getConfigLoader() == null) return null;
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
-    var mappings = promptConfig != null ? promptConfig.getScreenMappings() : null;
+    return promptConfig != null ? promptConfig.getScreenMappings() : null;
+  }
+
+  private static Optional<BuiltInPromptType> promptTypeFor(
+      Map<String, ScreenType> mappings, String key) {
     var type = mappings != null ? mappings.get(key) : null;
     return type != null ? Optional.of(BuiltInPromptType.valueOf(type.name())) : Optional.empty();
   }
@@ -262,43 +296,47 @@ public class PromptEngine {
 
   /**
    * Parses {@code commandLine} with the current parser, reusing the previous outcome when the same
-   * command line was just parsed under the same parser and equal screen mappings. Parsing has no
-   * side effects and {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable
-   * from a fresh one: the same result, or the same {@link IllegalArgumentException} thrown again.
+   * command line was just parsed by the same parser and, if that parse resolved aliases, the screen
+   * mappings are still equal to the ones it resolved against. Parsing has no side effects and
+   * {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable from a fresh one:
+   * the same result, or the same {@link IllegalArgumentException} thrown again.
    */
   private ParsedCommand parseCommand(String commandLine) {
     var currentParser = getParser();
-    var screenMappings = publishedScreenMappings();
     var previous = lastParse.get();
     if (previous != null
         && previous.parser() == currentParser
-        && Objects.equals(previous.screenMappings(), screenMappings)
-        && Objects.equals(previous.commandLine(), commandLine)) {
+        && Objects.equals(previous.commandLine(), commandLine)
+        && aliasesUnchanged(previous.aliases())) {
       if (previous.failure() != null) throw previous.failure();
       return previous.parsed();
     }
+    var snapshot = new AliasSnapshot();
+    var parser =
+        currentParser.hasKeyResolver()
+            ? currentParser.withKeyResolver(snapshot::resolve)
+            : currentParser;
     try {
-      var parsed = currentParser.parse(commandLine);
-      lastParse.set(new ParseOutcome(currentParser, screenMappings, commandLine, parsed, null));
+      var parsed = parser.parse(commandLine);
+      lastParse.set(
+          new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), parsed, null));
       return parsed;
     } catch (IllegalArgumentException e) {
-      lastParse.set(new ParseOutcome(currentParser, screenMappings, commandLine, null, e));
+      lastParse.set(new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), null, e));
       throw e;
     }
   }
 
-  /**
-   * The screen mappings {@link #resolveMappedPromptType} would read right now, or {@code null} when
-   * no prompt config is loaded. Read fresh on every parse rather than tied to the config object, so
-   * an in-place edit of the underlying YAML also invalidates the cached outcome.
-   */
-  private Map<String, ScreenType> publishedScreenMappings() {
-    if (plugin == null || plugin.getConfigLoader() == null) return null;
+  private static AliasSnapshot aliasesOf(AliasSnapshot snapshot) {
+    return snapshot.wasRead() ? snapshot : null;
+  }
+
+  private boolean aliasesUnchanged(AliasSnapshot aliases) {
+    if (aliases == null) return true;
     try {
-      var promptConfig = plugin.getConfigLoader().getPromptConfig();
-      return promptConfig != null ? promptConfig.getScreenMappings() : null;
+      return Objects.equals(aliases.mappings, currentScreenMappings());
     } catch (RuntimeException e) {
-      return null;
+      return false;
     }
   }
 
