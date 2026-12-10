@@ -327,7 +327,7 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   }
 
   @Test
-  void newParserOrPromptConfigParsesAfresh() {
+  void newParserOrScreenMappingsParseAfresh() {
     var command = "/cmd <!@log_id>";
     var original = engine.getParser();
     var first = org.mockito.Mockito.spy(original);
@@ -339,8 +339,11 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertTrue(engine.hasPresetReferences(command));
     verify(second, times(1)).parse(command);
 
-    when(configLoader.getPromptConfig())
-        .thenReturn(mock(dev.cyr1en.promptpaper.config.PromptConfig.class));
+    // Same config object, but its screen mappings change (as an in-place YAML edit would).
+    when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("approve", dev.cyr1en.promptpaper.config.ScreenType.CONFIRMATION));
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(2)).parse(command);
     assertTrue(engine.hasPresetReferences(command));
     verify(second, times(2)).parse(command);
 

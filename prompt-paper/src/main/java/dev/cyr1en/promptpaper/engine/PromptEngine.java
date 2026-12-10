@@ -16,6 +16,7 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
@@ -94,12 +95,12 @@ public class PromptEngine {
    * The outcome of the last {@link CommandLineParser#parse} call, either a result or the structural
    * error it threw. One command event asks the engine several questions about the same command line
    * (intercept, preset references, structural error); they share this one parse. The entry only
-   * matches the same parser and the same published prompt config, whose screen mappings the parser
-   * reads, so a reload always parses afresh.
+   * matches the same parser and equal screen mappings, the one input the parser reads from outside
+   * itself, so a reload or any change to {@code screen-mappings} always parses afresh.
    */
   private record ParseOutcome(
       CommandLineParser parser,
-      Object promptConfig,
+      Map<String, ScreenType> screenMappings,
       String commandLine,
       ParsedCommand parsed,
       IllegalArgumentException failure) {}
@@ -261,36 +262,41 @@ public class PromptEngine {
 
   /**
    * Parses {@code commandLine} with the current parser, reusing the previous outcome when the same
-   * command line was just parsed under the same parser and prompt config. Parsing has no side
-   * effects and {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable from a
-   * fresh one: the same result, or the same {@link IllegalArgumentException} thrown again.
+   * command line was just parsed under the same parser and equal screen mappings. Parsing has no
+   * side effects and {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable
+   * from a fresh one: the same result, or the same {@link IllegalArgumentException} thrown again.
    */
   private ParsedCommand parseCommand(String commandLine) {
     var currentParser = getParser();
-    var promptConfig = publishedPromptConfig();
+    var screenMappings = publishedScreenMappings();
     var previous = lastParse.get();
     if (previous != null
         && previous.parser() == currentParser
-        && previous.promptConfig() == promptConfig
+        && Objects.equals(previous.screenMappings(), screenMappings)
         && Objects.equals(previous.commandLine(), commandLine)) {
       if (previous.failure() != null) throw previous.failure();
       return previous.parsed();
     }
     try {
       var parsed = currentParser.parse(commandLine);
-      lastParse.set(new ParseOutcome(currentParser, promptConfig, commandLine, parsed, null));
+      lastParse.set(new ParseOutcome(currentParser, screenMappings, commandLine, parsed, null));
       return parsed;
     } catch (IllegalArgumentException e) {
-      lastParse.set(new ParseOutcome(currentParser, promptConfig, commandLine, null, e));
+      lastParse.set(new ParseOutcome(currentParser, screenMappings, commandLine, null, e));
       throw e;
     }
   }
 
-  /** The published prompt config, or {@code null} when none is loaded yet. */
-  private Object publishedPromptConfig() {
+  /**
+   * The screen mappings {@link #resolveMappedPromptType} would read right now, or {@code null} when
+   * no prompt config is loaded. Read fresh on every parse rather than tied to the config object, so
+   * an in-place edit of the underlying YAML also invalidates the cached outcome.
+   */
+  private Map<String, ScreenType> publishedScreenMappings() {
     if (plugin == null || plugin.getConfigLoader() == null) return null;
     try {
-      return plugin.getConfigLoader().getPromptConfig();
+      var promptConfig = plugin.getConfigLoader().getPromptConfig();
+      return promptConfig != null ? promptConfig.getScreenMappings() : null;
     } catch (RuntimeException e) {
       return null;
     }
