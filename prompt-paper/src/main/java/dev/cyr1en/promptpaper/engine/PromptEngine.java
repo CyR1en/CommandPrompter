@@ -111,15 +111,23 @@ public class PromptEngine {
   /**
    * The screen mappings one parse resolves key aliases against. They are read at most once, on the
    * first key that is not built in, so every alias in the command resolves against the same
-   * mappings, and those are the mappings the cached outcome is keyed on.
+   * mappings, and those are the mappings the cached outcome is keyed on. A read that throws is
+   * retried on the next key, as before, and marks the snapshot failed: an outcome that depended on
+   * a failed read is never cached.
    */
   private final class AliasSnapshot {
     private boolean read;
+    private boolean failed;
     private Map<String, ScreenType> mappings;
 
     Optional<BuiltInPromptType> resolve(String key) {
       if (!read) {
-        mappings = currentScreenMappings();
+        try {
+          mappings = currentScreenMappings();
+        } catch (RuntimeException | Error e) {
+          failed = true;
+          throw e;
+        }
         read = true;
       }
       return promptTypeFor(mappings, key);
@@ -127,6 +135,10 @@ public class PromptEngine {
 
     boolean wasRead() {
       return read;
+    }
+
+    boolean readFailed() {
+      return failed;
     }
   }
 
@@ -318,13 +330,23 @@ public class PromptEngine {
             : currentParser;
     try {
       var parsed = parser.parse(commandLine);
-      lastParse.set(
+      remember(
+          snapshot,
           new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), parsed, null));
       return parsed;
     } catch (IllegalArgumentException e) {
-      lastParse.set(new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), null, e));
+      remember(
+          snapshot, new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), null, e));
       throw e;
     }
+  }
+
+  /**
+   * Caches {@code outcome} unless reading the screen mappings failed during its parse: that failure
+   * is transient, so the next check must read them again rather than replay it.
+   */
+  private void remember(AliasSnapshot snapshot, ParseOutcome outcome) {
+    lastParse.set(snapshot.readFailed() ? null : outcome);
   }
 
   private static AliasSnapshot aliasesOf(AliasSnapshot snapshot) {

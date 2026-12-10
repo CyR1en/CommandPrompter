@@ -363,6 +363,23 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   }
 
   @Test
+  void failedScreenMappingReadIsNotCached() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <ask:Why?> <!@log_id>";
+    when(promptConfig.getScreenMappings())
+        .thenThrow(new IllegalArgumentException("mappings unavailable"))
+        .thenReturn(Map.of("ask", ScreenType.ANVIL));
+
+    // The failed read surfaces as a structural error, exactly as without the cache...
+    assertTrue(engine.hasStructuralParseError(command));
+    // ...but is not replayed: the next check reads the mappings again and parses cleanly.
+    assertFalse(engine.hasStructuralParseError(command));
+    assertTrue(engine.hasPresetReferences(command));
+    verify(parser, times(2)).withKeyResolver(any());
+  }
+
+  @Test
   void newParserOrChangedScreenMappingsParseAfresh() {
     var command = "/cmd <ask:Why?> <!@log_id>";
     when(promptConfig.getScreenMappings()).thenReturn(Map.of("ask", ScreenType.ANVIL));
