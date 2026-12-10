@@ -246,6 +246,31 @@ class KeyAliasParserTest {
         actual.grammarSource());
   }
 
+  @Test
+  void withKeyResolverSwapsOnlyTheResolver() {
+    var copy = parser.withKeyResolver(key -> Optional.empty());
+
+    assertTrue(parser.hasKeyResolver());
+    assertTrue(copy.hasKeyResolver());
+    assertFalse(plainParser.hasKeyResolver());
+    assertSame(parser.getConfig(), copy.getConfig());
+    assertSame(parser.getTagFilter(), copy.getTagFilter());
+
+    // The copy no longer knows the alias; the original still does.
+    assertEquals(
+        Optional.of(BuiltInPromptType.CONFIRMATION), parser.resolvePromptType("alias_confirm"));
+    assertEquals(Optional.empty(), copy.resolvePromptType("alias_confirm"));
+    assertThrows(IllegalArgumentException.class, () -> parser.parse("/x <alias_confirm:Sure?"));
+    assertTrue(copy.parse("/x <alias_confirm:Sure?").promptTags().isEmpty());
+
+    // Built-in keys still resolve, and a copy given the aliases parses like the original.
+    assertEquals(Optional.of(BuiltInPromptType.ANVIL), copy.resolvePromptType("a"));
+    var aliased = plainParser.withKeyResolver(key -> Optional.ofNullable(ALIASES.get(key)));
+    assertEquals(
+        parser.parse("/x <alias_anvil:Name?>").promptTags(),
+        aliased.parse("/x <alias_anvil:Name?>").promptTags());
+  }
+
   /** Rewrites the aliases in an error message to the built-in keys used by the paired command. */
   private static String withBuiltInKeys(String message) {
     return message

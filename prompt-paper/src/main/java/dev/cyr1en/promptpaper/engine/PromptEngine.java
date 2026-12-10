@@ -16,6 +16,7 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
@@ -90,8 +91,60 @@ public class PromptEngine {
     }
   }
 
+  /**
+   * The outcome of the last {@link CommandLineParser#parse} call, either a result or the structural
+   * error it threw. One command event asks the engine several questions about the same command line
+   * (intercept, preset references, structural error); they share this one parse.
+   *
+   * <p>Besides the command line, a parse depends only on the parser and, when a tag uses a key that
+   * is not built in, on the screen mappings its aliases resolve against. {@code aliases} is the
+   * snapshot that parse resolved against, or {@code null} when it resolved no alias, in which case
+   * the outcome holds under any mappings.
+   */
+  private record ParseOutcome(
+      CommandLineParser parser,
+      String commandLine,
+      AliasSnapshot aliases,
+      ParsedCommand parsed,
+      IllegalArgumentException failure) {}
+
+  /**
+   * The screen mappings one parse resolves key aliases against. They are read at most once, on the
+   * first key that is not built in, so every alias in the command resolves against the same
+   * mappings, and those are the mappings the cached outcome is keyed on. A read that throws is
+   * retried on the next key, as before, and marks the snapshot failed: an outcome that depended on
+   * a failed read is never cached.
+   */
+  private final class AliasSnapshot {
+    private boolean read;
+    private boolean failed;
+    private Map<String, ScreenType> mappings;
+
+    Optional<BuiltInPromptType> resolve(String key) {
+      if (!read) {
+        try {
+          mappings = currentScreenMappings();
+        } catch (RuntimeException | Error e) {
+          failed = true;
+          throw e;
+        }
+        read = true;
+      }
+      return promptTypeFor(mappings, key);
+    }
+
+    boolean wasRead() {
+      return read;
+    }
+
+    boolean readFailed() {
+      return failed;
+    }
+  }
+
   private final CommandPrompter plugin;
   private volatile CommandLineParser parser;
+  private final AtomicReference<ParseOutcome> lastParse = new AtomicReference<>();
   private final Map<UUID, PromptSession> sessions;
   private final Map<UUID, SessionInceptionArtifacts> sessionInceptionArtifacts;
   private final Scheduler scheduler;
@@ -228,9 +281,18 @@ public class PromptEngine {
    * published configuration the screen is later resolved from, so they follow a reload.
    */
   private Optional<BuiltInPromptType> resolveMappedPromptType(String key) {
-    if (plugin == null || plugin.getConfigLoader() == null) return Optional.empty();
+    return promptTypeFor(currentScreenMappings(), key);
+  }
+
+  /** The published screen mappings, or {@code null} when no prompt config is available. */
+  private Map<String, ScreenType> currentScreenMappings() {
+    if (plugin == null || plugin.getConfigLoader() == null) return null;
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
-    var mappings = promptConfig != null ? promptConfig.getScreenMappings() : null;
+    return promptConfig != null ? promptConfig.getScreenMappings() : null;
+  }
+
+  private static Optional<BuiltInPromptType> promptTypeFor(
+      Map<String, ScreenType> mappings, String key) {
     var type = mappings != null ? mappings.get(key) : null;
     return type != null ? Optional.of(BuiltInPromptType.valueOf(type.name())) : Optional.empty();
   }
@@ -242,6 +304,62 @@ public class PromptEngine {
 
   public CommandLineParser getParser() {
     return this.parser;
+  }
+
+  /**
+   * Parses {@code commandLine} with the current parser, reusing the previous outcome when the same
+   * command line was just parsed by the same parser and, if that parse resolved aliases, the screen
+   * mappings are still equal to the ones it resolved against. Parsing has no side effects and
+   * {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable from a fresh one:
+   * the same result, or the same {@link IllegalArgumentException} thrown again.
+   */
+  private ParsedCommand parseCommand(String commandLine) {
+    var currentParser = getParser();
+    var previous = lastParse.get();
+    if (previous != null
+        && previous.parser() == currentParser
+        && Objects.equals(previous.commandLine(), commandLine)
+        && aliasesUnchanged(previous.aliases())) {
+      if (previous.failure() != null) throw previous.failure();
+      return previous.parsed();
+    }
+    var snapshot = new AliasSnapshot();
+    var parser =
+        currentParser.hasKeyResolver()
+            ? currentParser.withKeyResolver(snapshot::resolve)
+            : currentParser;
+    try {
+      var parsed = parser.parse(commandLine);
+      remember(
+          snapshot,
+          new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), parsed, null));
+      return parsed;
+    } catch (IllegalArgumentException e) {
+      remember(
+          snapshot, new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), null, e));
+      throw e;
+    }
+  }
+
+  /**
+   * Caches {@code outcome} unless reading the screen mappings failed during its parse: that failure
+   * is transient, so the next check must read them again rather than replay it.
+   */
+  private void remember(AliasSnapshot snapshot, ParseOutcome outcome) {
+    lastParse.set(snapshot.readFailed() ? null : outcome);
+  }
+
+  private static AliasSnapshot aliasesOf(AliasSnapshot snapshot) {
+    return snapshot.wasRead() ? snapshot : null;
+  }
+
+  private boolean aliasesUnchanged(AliasSnapshot aliases) {
+    if (aliases == null) return true;
+    try {
+      return Objects.equals(aliases.mappings, currentScreenMappings());
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   public ScreenKeyResolver getScreenKeyResolver() {
@@ -389,7 +507,7 @@ public class PromptEngine {
     }
     ParsedCommand parsed;
     try {
-      parsed = getParser().parse(commandLine);
+      parsed = parseCommand(commandLine);
     } catch (IllegalArgumentException e) {
       var safeMsg =
           C0_CONTROLS
@@ -651,7 +769,7 @@ public class PromptEngine {
   public boolean hasPresetReferences(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      var parsed = getParser().parse(commandLine);
+      var parsed = parseCommand(commandLine);
       return parsed.promptTags().stream().anyMatch(PromptTag::isPreset)
           || parsed.postCmds().stream().anyMatch(PostCommandMeta::isPreset)
           || parsed.hasGates();
@@ -667,7 +785,7 @@ public class PromptEngine {
   public boolean hasStructuralParseError(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      getParser().parse(commandLine);
+      parseCommand(commandLine);
       return false;
     } catch (IllegalArgumentException e) {
       return true;

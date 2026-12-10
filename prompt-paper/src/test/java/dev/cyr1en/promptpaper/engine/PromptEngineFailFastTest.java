@@ -1,14 +1,18 @@
 package dev.cyr1en.promptpaper.engine;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.preset.CancelBehavior;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
 import dev.cyr1en.promptpaper.preset.ConditionalPostCommandDefinition;
@@ -296,6 +300,107 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   void hasPresetReferencesFalseForPlainCommand() {
     assertFalse(engine.hasPresetReferences("/cmd no tags"));
     assertFalse(engine.hasPresetReferences(null));
+  }
+
+  // --- one parse per command event ---
+  // The engine parses with a copy of the published parser whose aliases resolve against one
+  // snapshot, so each actual parse shows up as one withKeyResolver call on the published parser.
+
+  @Test
+  void checksOnOneCommandShareASingleParse() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <!@log_id>";
+
+    engine.intercept(createPlayer(), command);
+    assertTrue(engine.hasPresetReferences(command));
+    assertFalse(engine.hasStructuralParseError(command));
+
+    verify(parser, times(1)).withKeyResolver(any());
+  }
+
+  @Test
+  void sharedParseRethrowsTheSameStructuralError() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <a:test -timeout abc>";
+
+    assertTrue(engine.intercept(createPlayer(), command).isEmpty());
+    assertTrue(engine.hasStructuralParseError(command));
+    assertFalse(engine.hasPresetReferences(command));
+
+    verify(parser, times(1)).withKeyResolver(any());
+  }
+
+  @Test
+  void builtInKeysNeverReadScreenMappings() {
+    var command = "/cmd <a:why> <!@log_id>";
+    clearInvocations(promptConfig);
+
+    assertTrue(engine.hasPresetReferences(command));
+    assertTrue(engine.hasPresetReferences(command));
+    assertFalse(engine.hasStructuralParseError(command));
+
+    verify(promptConfig, never()).getScreenMappings();
+  }
+
+  @Test
+  void aliasesInOneParseResolveAgainstOneSnapshot() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <ask:One?> <ask:Two?> <!@log_id>";
+    var aliases = Map.of("ask", ScreenType.ANVIL);
+    when(promptConfig.getScreenMappings()).thenReturn(aliases);
+    clearInvocations(promptConfig);
+
+    assertTrue(engine.hasPresetReferences(command));
+    verify(promptConfig, times(1)).getScreenMappings();
+
+    // A cache hit compares the current mappings once, and they are unchanged.
+    assertFalse(engine.hasStructuralParseError(command));
+    verify(promptConfig, times(2)).getScreenMappings();
+    verify(parser, times(1)).withKeyResolver(any());
+  }
+
+  @Test
+  void failedScreenMappingReadIsNotCached() {
+    var parser = org.mockito.Mockito.spy(engine.getParser());
+    engine.publishParser(parser);
+    var command = "/cmd <ask:Why?> <!@log_id>";
+    when(promptConfig.getScreenMappings())
+        .thenThrow(new IllegalArgumentException("mappings unavailable"))
+        .thenReturn(Map.of("ask", ScreenType.ANVIL));
+
+    // The failed read surfaces as a structural error, exactly as without the cache...
+    assertTrue(engine.hasStructuralParseError(command));
+    // ...but is not replayed: the next check reads the mappings again and parses cleanly.
+    assertFalse(engine.hasStructuralParseError(command));
+    assertTrue(engine.hasPresetReferences(command));
+    verify(parser, times(2)).withKeyResolver(any());
+  }
+
+  @Test
+  void newParserOrChangedScreenMappingsParseAfresh() {
+    var command = "/cmd <ask:Why?> <!@log_id>";
+    when(promptConfig.getScreenMappings()).thenReturn(Map.of("ask", ScreenType.ANVIL));
+    var original = engine.getParser();
+    engine.publishParser(org.mockito.Mockito.spy(original));
+    assertTrue(engine.hasPresetReferences(command));
+
+    var second = org.mockito.Mockito.spy(original);
+    engine.publishParser(second);
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(1)).withKeyResolver(any());
+
+    // Same config object, but its screen mappings change (as an in-place YAML edit would).
+    when(promptConfig.getScreenMappings()).thenReturn(Map.of("ask", ScreenType.DIALOG));
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(2)).withKeyResolver(any());
+    assertTrue(engine.hasPresetReferences(command));
+    verify(second, times(2)).withKeyResolver(any());
+
+    assertFalse(engine.hasPresetReferences("/cmd <a:other>"));
+    verify(second, times(3)).withKeyResolver(any());
   }
 
   // --- regression: pre-Scope-4 behaviour preserved ---

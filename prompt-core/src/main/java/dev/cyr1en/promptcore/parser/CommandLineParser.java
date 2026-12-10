@@ -71,7 +71,7 @@ public class CommandLineParser {
   private final Function<String, Optional<BuiltInPromptType>> keyResolver;
   private final FlagSet standardFlags;
   private final FlagSet confirmationFlags;
-  private final AtomicBoolean trailingKindWarningLogged = new AtomicBoolean();
+  private final AtomicBoolean trailingKindWarningLogged;
 
   /** Maximum allowed prompt tags in a single command. */
   public static final int MAX_PROMPT_TAGS = 16;
@@ -157,8 +157,38 @@ public class CommandLineParser {
     this.config = config;
     this.tagFilter = tagFilter;
     this.keyResolver = keyResolver;
+    this.trailingKindWarningLogged = new AtomicBoolean();
     this.standardFlags = flagSet("\\s", config.escape());
     this.confirmationFlags = flagSet("\\s|", config.escape());
+  }
+
+  private CommandLineParser(
+      CommandLineParser base, Function<String, Optional<BuiltInPromptType>> keyResolver) {
+    this.config = base.config;
+    this.tagFilter = base.tagFilter;
+    this.keyResolver = keyResolver;
+    this.standardFlags = base.standardFlags;
+    this.confirmationFlags = base.confirmationFlags;
+    this.trailingKindWarningLogged = base.trailingKindWarningLogged;
+  }
+
+  /** Whether this parser has a key resolver, so it recognises key aliases at all. */
+  public boolean hasKeyResolver() {
+    return keyResolver != null;
+  }
+
+  /**
+   * A parser identical to this one except for its key resolver. The copy shares this parser's
+   * compiled flag patterns and its one-shot deprecation warning, so it is cheap to make per parse,
+   * for example to resolve keys against one fixed snapshot of the key aliases.
+   *
+   * @param keyResolver the resolver for the copy, as for {@link #CommandLineParser(ParserConfig,
+   *     TagFilter, Function)}
+   * @return the copy
+   */
+  public CommandLineParser withKeyResolver(
+      Function<String, Optional<BuiltInPromptType>> keyResolver) {
+    return new CommandLineParser(this, keyResolver);
   }
 
   /** The built-in flag patterns for one set of token separators. */
