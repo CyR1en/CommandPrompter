@@ -127,6 +127,7 @@ public class ScreenManager {
   private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
 
   private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
+  private final PromptTimeoutWarnings timeoutWarnings = new PromptTimeoutWarnings();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
   private volatile ExecutionCoordinator executionCoordinator;
@@ -732,11 +733,21 @@ public class ScreenManager {
           untilCallbacksExpire ? DialogLifecycle.callbackLifetimeSeconds() : configuredTimeout;
       java.util.function.BooleanSupplier stillApplies =
           untilCallbacksExpire ? () -> showsBuiltInDialog(shownScreen) : () -> true;
+      Runnable startTimeout =
+          () -> {
+            scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
+            // Callback expiry alone is not a configured prompt timeout.
+            timeoutWarnings.start(
+                plugin,
+                player,
+                configuredTimeout,
+                () -> verifyAttempt(player, snapshot),
+                engine::isReloadInProgress);
+          };
       if (screen instanceof TitleWrapperScreen titleWrapper) {
-        titleWrapper.setOnDelegateOpen(
-            () -> scheduleTimeout(player, timeoutSecs, snapshot, stillApplies));
+        titleWrapper.setOnDelegateOpen(startTimeout);
       } else {
-        scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
+        startTimeout.run();
       }
       screen.open();
     } catch (Throwable e) {
@@ -1900,6 +1911,7 @@ public class ScreenManager {
   private void releaseDerivedResources(UUID uuid) {
     rejectedAnswers.remove(uuid);
     itemSelections.remove(uuid);
+    timeoutWarnings.cancel(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
     }
@@ -2158,6 +2170,7 @@ public class ScreenManager {
   }
 
   private void cancelTimeout(Player player) {
+    timeoutWarnings.cancel(player.getUniqueId());
     cancelTimeout(player.getUniqueId());
   }
 

@@ -21,11 +21,12 @@ import java.util.Objects;
 public class PaperConfigLoader {
 
   /**
-   * Example permission group written only when {@code config.yml} is first created, so an admin who
-   * removes it does not get it back.
+   * Seed these entries only when creating {@code config.yml}. An administrator can remove them
+   * without a later reload adding them back.
    */
   private static final List<Map.Entry<String, Object>> CONFIG_SAMPLES =
       List.of(
+          Map.entry("Prompt-Timeout-Warnings", List.of()),
           Map.entry(
               "Permission-Attachment.Permissions.GAMEMODE",
               List.of(

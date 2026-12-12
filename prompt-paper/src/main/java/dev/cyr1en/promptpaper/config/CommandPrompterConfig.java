@@ -27,6 +27,12 @@ import java.util.Objects;
 @ConfigHeader({"Command PrompterPaper", "Configuration"})
 @SectionComments({
   @SectionComment(
+      path = "Prompt-Timeout-Warnings",
+      comments = {
+        "Seconds remaining when a player receives a warning, for example [30, 10, 5].",
+        "An empty list disables warnings. Values at or above the prompt timeout are skipped."
+      }),
+  @SectionComment(
       path = "Syntax",
       comments = {"Syntax Configuration"}),
   @SectionComment(
@@ -215,6 +221,7 @@ public record CommandPrompterConfig(
       throw new IllegalArgumentException(
           "Prompt-Timeout must be between 0 and 3600 (0=disabled); got: " + promptTimeout);
     }
+    readTimeoutWarnings(rawConfig);
     if (maxAnswerLength < 1
         || maxAnswerLength > dev.cyr1en.promptcore.session.PromptSession.MAX_ANSWER_LENGTH) {
       throw new IllegalArgumentException(
@@ -323,6 +330,25 @@ public record CommandPrompterConfig(
   @Override
   public YamlDocument rawConfig() {
     return rawConfig;
+  }
+
+  /** Descending, distinct warning thresholds. An existing config without the key stays silent. */
+  public List<Integer> promptTimeoutWarnings() {
+    return readTimeoutWarnings(rawConfig);
+  }
+
+  private static List<Integer> readTimeoutWarnings(YamlDocument rawConfig) {
+    var values = rawConfig.getList("Prompt-Timeout-Warnings");
+    if (values.isEmpty()) return List.of();
+    var warnings = new java.util.TreeSet<Integer>(java.util.Comparator.reverseOrder());
+    for (var value : values) {
+      if (!(value instanceof Integer seconds) || seconds < 1 || seconds > 3600) {
+        throw new IllegalArgumentException(
+            "Prompt-Timeout-Warnings must contain whole seconds from 1 to 3600");
+      }
+      warnings.add(seconds);
+    }
+    return List.copyOf(warnings);
   }
 
   /**
