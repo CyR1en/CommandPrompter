@@ -17,7 +17,9 @@ import org.bukkit.entity.Player;
  * Additional validators aligned with the answers a dialog actually submits, excluding layout rows.
  */
 final class DialogFieldValidation {
-  private static final Pattern PLACEHOLDER = Pattern.compile("%[^%]+%");
+  // Placeholder identifiers cannot contain spaces, but parameters after the underscore can.
+  private static final Pattern PLACEHOLDER =
+      Pattern.compile("%[\\p{L}\\p{N}][^\\s%_]*(?:_[^%]*)?%");
 
   private record Field(String label, String alias) {}
 

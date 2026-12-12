@@ -18,7 +18,6 @@ import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -162,7 +161,12 @@ class DialogFieldValidationTest extends MockBukkitTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"<d:text:Owner %player_name% -field-iv:name && d:text:Count>", "<@form>"})
+  @ValueSource(
+      strings = {
+        "<d:text:Owner %player_name% -field-iv:name && d:text:Count>",
+        "<d:text:Price %math_1 + 2% -field-iv:name && d:text:Count>",
+        "<@form>"
+      })
   void dynamicLabelsUseOnlyTheFieldNumberWithoutExpandingTheRawLabel(String prompt) {
     registerForm("Owner: %player_name%");
     var player = createPlayer();
@@ -182,15 +186,16 @@ class DialogFieldValidationTest extends MockBukkitTest {
     verifyNoInteractions(placeholders);
   }
 
-  @Test
-  void sharedTypeFailureIdentifiesTheSecondFieldEvenWithoutRowValidators() {
+  @ParameterizedTest
+  @ValueSource(strings = {"Count 50%", "Rate 10% to 50%", "Rate 10%-50%"})
+  void sharedTypeFailureKeepsStaticPercentageLabels(String label) {
     var player = createPlayer();
     when(i18n.get("validation.dialog_field", player, Placeholder.of("index", "2")))
         .thenReturn(Component.text("Check field 2"));
-    manager.startSession(player, "order <d:text:Item && d:body:Note && d:text:Count 50% -str>");
+    manager.startSession(player, "order <d:text:Item && d:body:Note && d:text:" + label + " -str>");
     current.answer("Book", " ");
     assertEquals("Input cannot be empty.", player.nextMessage());
-    assertEquals("Check field 2 (Count 50%)", player.nextMessage());
+    assertEquals("Check field 2 (" + label + ")", player.nextMessage());
     assertTrue(engine.getSession(player).orElseThrow().answers().isEmpty());
   }
 
