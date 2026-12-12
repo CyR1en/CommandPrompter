@@ -1,6 +1,5 @@
 package dev.cyr1en.promptpaper.command;
 
-import com.google.gson.GsonBuilder;
 import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptcore.config.ConfigurationException;
 import dev.cyr1en.promptcore.config.YamlDocument;
@@ -19,10 +18,7 @@ import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.ServerBuildInfo;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.List;
 import java.util.ServiceConfigurationError;
@@ -269,16 +265,8 @@ record DoctorReport(
   }
 
   String export(Path dataFolder) throws IOException {
-    if (!Files.isDirectory(dataFolder, LinkOption.NOFOLLOW_LINKS)) {
-      throw new IOException("Plugin data directory unavailable");
+    try (var writer = new DoctorReportWriter(dataFolder)) {
+      return writer.write(this, System.currentTimeMillis());
     }
-    var json = new GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(this);
-    var name = "doctor-" + System.currentTimeMillis() + ".json";
-    Files.writeString(
-        dataFolder.resolve(name),
-        json + "\n",
-        StandardOpenOption.CREATE_NEW,
-        StandardOpenOption.WRITE);
-    return name;
   }
 }

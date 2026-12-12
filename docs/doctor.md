@@ -22,6 +22,10 @@ The configuration check also flags deprecated or conflicting syntax settings, ou
 
 Run `/cmdp doctor export` or `/commandprompter doctor export`. The command shows the report and saves the same snapshot as a new UTF-8 JSON file named `doctor-<timestamp>.json` in the plugin data folder, normally `plugins/CommandPrompterPaper/`. The write runs asynchronously. Wait for the filename before copying the file. For RCON, the final save result goes to the server console.
 
-The command accepts no path or URL. It skips a symlinked data folder and never overwrites an existing file. If saving fails, check the data folder and its write permissions. Remove old reports when you no longer need them.
+The command accepts no path or URL and never overwrites an existing file. If two exports share a millisecond or a filename is already taken, doctor tries numeric suffixes from `-1` through `-31` before `.json`. If all 32 names are taken, retry the export. For persistent failures, check the data folder and its write permissions. Remove old reports when you no longer need them.
+
+Keep the server’s plugins directory writable only by trusted accounts. Doctor rejects a symlinked data folder. On filesystems with Java `SecureDirectoryStream` support, it opens the data folder relative to the plugins directory without following links. Every attempt uses that same open folder, even if the directory is renamed.
+
+On other filesystems, doctor checks the folder without following links before and after creating the file and compares directory identities when available. If it detects a change after creation, it stops before writing the report and an empty file may remain. These checks cannot prevent every concurrent directory replacement. Use the on-screen report if untrusted accounts can change the folder during export.
 
 The export includes version numbers, the selected UI target, built-in integration names, status values and counts. It excludes player details, UUIDs, answers, commands, approval tokens, configuration text, preset IDs, validator aliases, filesystem paths, error messages and custom translations. Nothing is uploaded. Review the version and integration details before sharing the file.
