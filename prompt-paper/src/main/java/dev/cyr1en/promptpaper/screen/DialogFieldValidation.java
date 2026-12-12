@@ -8,6 +8,7 @@ import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.util.List;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
@@ -16,6 +17,8 @@ import org.bukkit.entity.Player;
  * Additional validators aligned with the answers a dialog actually submits, excluding layout rows.
  */
 final class DialogFieldValidation {
+  private static final Pattern PLACEHOLDER = Pattern.compile("%[^%]+%");
+
   private record Field(String label, String alias) {}
 
   private final List<Field> fields;
@@ -76,10 +79,10 @@ final class DialogFieldValidation {
                 "validation.dialog_field",
                 player,
                 Placeholder.of("index", Integer.toString(index + 1)));
-    // A label can be player-authored. Never interpolate it into a MiniMessage or PAPI template.
-    var label =
-        PlainTextComponentSerializer.plainText()
-            .serialize(ComponentUtil.mini(fields.get(index).label()));
+    // The session keeps the raw label. Never re-expand player text or show unresolved tokens.
+    var rawLabel = fields.get(index).label();
+    if (PLACEHOLDER.matcher(rawLabel).find()) return error;
+    var label = PlainTextComponentSerializer.plainText().serialize(ComponentUtil.mini(rawLabel));
     return label.isBlank() ? error : error.append(Component.text(" (" + label + ")"));
   }
 }

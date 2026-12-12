@@ -49,9 +49,13 @@ class DialogFieldValidationTest extends MockBukkitTest {
       "<d:title:Order && d:text:Name -field-iv:name && d:body:Note && d:text:Count -field-iv:count -iv:common -sensitive>";
 
   private void registerForm() {
+    registerForm("Name");
+  }
+
+  private void registerForm(String nameLabel) {
     var rows =
         List.of(
-            new DialogRow("Name", InputType.TEXT, List.of(), "name"),
+            new DialogRow(nameLabel, InputType.TEXT, List.of(), "name"),
             new DialogRow("Count", InputType.TEXT, List.of(), "count"));
     var form =
         new DialogPrompt(
@@ -157,15 +161,36 @@ class DialogFieldValidationTest extends MockBukkitTest {
     verifyNoInteractions(field);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"<d:text:Owner %player_name% -field-iv:name && d:text:Count>", "<@form>"})
+  void dynamicLabelsUseOnlyTheFieldNumberWithoutExpandingTheRawLabel(String prompt) {
+    registerForm("Owner: %player_name%");
+    var player = createPlayer();
+    var placeholders = mockPlaceholders();
+    when(i18n.get("validation.dialog_field", player, Placeholder.of("index", "1")))
+        .thenReturn(Component.text("Check field 1"));
+    when(validator(player, "common").validate(any())).thenReturn(true);
+    var name = validator(player, "name");
+    validator(player, "count");
+    manager.startSession(player, "order " + prompt);
+    clearInvocations(placeholders);
+    current.answer("bad", "2");
+
+    verify(name).validate("bad");
+    assertEquals("Check field 1", player.nextMessage());
+    assertNull(player.nextMessage());
+    verifyNoInteractions(placeholders);
+  }
+
   @Test
   void sharedTypeFailureIdentifiesTheSecondFieldEvenWithoutRowValidators() {
     var player = createPlayer();
     when(i18n.get("validation.dialog_field", player, Placeholder.of("index", "2")))
         .thenReturn(Component.text("Check field 2"));
-    manager.startSession(player, "order <d:text:Item && d:body:Note && d:text:Count -str>");
+    manager.startSession(player, "order <d:text:Item && d:body:Note && d:text:Count 50% -str>");
     current.answer("Book", " ");
     assertEquals("Input cannot be empty.", player.nextMessage());
-    assertEquals("Check field 2 (Count)", player.nextMessage());
+    assertEquals("Check field 2 (Count 50%)", player.nextMessage());
     assertTrue(engine.getSession(player).orElseThrow().answers().isEmpty());
   }
 

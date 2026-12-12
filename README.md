@@ -61,7 +61,8 @@ This sends a notice and a receipt without moving items. Paste the entire line as
 /minecraft:tell <d:tab[5]:Recipient> Delivery <d:title:Delivery && d:text:Item -field-iv:ss && d:text:Count -field-iv:is -str -timeout:60> <!minecraft:tell @s Sent {2} x {1} to {0}> <!!minecraft:tell @s Notice cancelled>
 ```
 
-* The dialog applies `-str` to both inputs, then each row's `-field-iv` check. A block-wide `-iv:alias` also checks every input. Invalid fields are identified by number and label. On a failed check, the form opens again and earlier prompt answers stay in place.
+* The dialog applies `-str` to both inputs, then each row's `-field-iv` check. A block-wide `-iv:alias` also checks every input. On a failed check, the form reopens and earlier prompt answers stay in place.
+* Errors identify the field by number and include static labels. If the label contains a placeholder such as `%player_name%`, the error uses the field number alone.
 * Answers are numbered from zero. The recipient is `{0}`, item is `{1}` and count is `{2}`. Title and body rows take no answer slots.
 * `<!...>` runs on completion. `<!!...>` runs on cancellation. The form has its own 60-second timeout.
 
