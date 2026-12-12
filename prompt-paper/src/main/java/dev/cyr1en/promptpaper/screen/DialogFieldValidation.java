@@ -43,8 +43,12 @@ final class DialogFieldValidation {
     return fields.isEmpty() || fields.size() == count;
   }
 
-  /** The block check has already normalized the answer and applied any inherited validator. */
+  /** A null answer means the shared check already reported its reason. Identify the row too. */
   boolean validate(CommandPrompter plugin, Player player, int index, String answer) {
+    if (answer == null) {
+      if (fields.size() > 1) player.sendMessage(fieldError(plugin, player, index));
+      return false;
+    }
     if (fields.isEmpty()) return true;
     var field = fields.get(index);
     if (field.alias() == null || field.alias().equals(blockAlias)) return true;
@@ -53,17 +57,7 @@ final class DialogFieldValidation {
     var validator = loader.getPromptConfig().getInputValidator(field.alias(), player, plugin);
     if (validator.validate(answer)) return true;
 
-    var error =
-        loader
-            .getI18n()
-            .get(
-                "validation.dialog_field",
-                player,
-                Placeholder.of("index", Integer.toString(index + 1)));
-    // A label can be player-authored. Never interpolate it into a MiniMessage or PAPI template.
-    var label =
-        PlainTextComponentSerializer.plainText().serialize(ComponentUtil.mini(field.label()));
-    if (!label.isBlank()) error = error.append(Component.text(" (" + label + ")"));
+    var error = fieldError(plugin, player, index);
     var detail = validator.messageOnFail();
     if (detail != null && !detail.isBlank()) {
       var expanded = PapiTextUtil.expandForPlayer(plugin, player, detail);
@@ -71,5 +65,21 @@ final class DialogFieldValidation {
     }
     player.sendMessage(error);
     return false;
+  }
+
+  private Component fieldError(CommandPrompter plugin, Player player, int index) {
+    var error =
+        plugin
+            .getConfigLoader()
+            .getI18n()
+            .get(
+                "validation.dialog_field",
+                player,
+                Placeholder.of("index", Integer.toString(index + 1)));
+    // A label can be player-authored. Never interpolate it into a MiniMessage or PAPI template.
+    var label =
+        PlainTextComponentSerializer.plainText()
+            .serialize(ComponentUtil.mini(fields.get(index).label()));
+    return label.isBlank() ? error : error.append(Component.text(" (" + label + ")"));
   }
 }

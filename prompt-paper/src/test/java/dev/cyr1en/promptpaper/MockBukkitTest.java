@@ -173,6 +173,8 @@ public abstract class MockBukkitTest {
     // call sites that send a message directly to a Player)
     when(i18n.get(eq("validation.invalid_integer"), any(Player.class)))
         .thenReturn(Component.text("Please enter a valid integer."));
+    when(i18n.get(eq("validation.dialog_field"), any(Player.class), any(Placeholder[].class)))
+        .thenReturn(Component.text("Check field."));
     when(i18n.get(eq("validation.invalid_string"), any(Player.class)))
         .thenReturn(Component.text("Input cannot be empty."));
     when(i18n.get(eq("prompt.error.session_active"), any(Player.class)))

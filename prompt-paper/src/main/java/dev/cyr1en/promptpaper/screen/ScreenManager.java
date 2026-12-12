@@ -1545,7 +1545,7 @@ public class ScreenManager {
     int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
       var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
-      if (answer == null || !fields.validate(plugin, player, answers.size(), answer)) {
+      if (!fields.validate(plugin, player, answers.size(), answer)) {
         reshowAfterRejectedAnswer(player, tag);
         return;
       }

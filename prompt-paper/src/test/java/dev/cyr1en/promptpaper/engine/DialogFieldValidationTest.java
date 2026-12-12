@@ -138,18 +138,35 @@ class DialogFieldValidationTest extends MockBukkitTest {
     assertEquals("order shop Alex 2 done", result.assembledCommand());
   }
 
-  @Test
-  void failingBlockCheckStillRejectsTheFormBeforeTheFieldCheck() {
+  @ParameterizedTest
+  @ValueSource(strings = {INLINE_FIELDS, "<@form>"})
+  void failingBlockCheckIdentifiesTheRowAndSkipsItsAdditionalValidator(String prompt) {
+    registerForm();
     var player = createPlayer();
+    when(i18n.get("validation.dialog_field", player, Placeholder.of("index", "1")))
+        .thenReturn(Component.text("Check field 1"));
     var common = validator(player, "common");
     when(common.messageOnFail()).thenReturn("Blocked");
     var field = validator(player, "name");
     validator(player, "count");
-    manager.startSession(player, "order " + INLINE_FIELDS);
+    manager.startSession(player, "order " + prompt);
     current.answer("Alex", "2");
     assertEquals("Blocked", player.nextMessage());
+    assertEquals("Check field 1 (Name)", player.nextMessage());
     assertTrue(engine.getSession(player).orElseThrow().answers().isEmpty());
     verifyNoInteractions(field);
+  }
+
+  @Test
+  void sharedTypeFailureIdentifiesTheSecondFieldEvenWithoutRowValidators() {
+    var player = createPlayer();
+    when(i18n.get("validation.dialog_field", player, Placeholder.of("index", "2")))
+        .thenReturn(Component.text("Check field 2"));
+    manager.startSession(player, "order <d:text:Item && d:body:Note && d:text:Count -str>");
+    current.answer("Book", " ");
+    assertEquals("Input cannot be empty.", player.nextMessage());
+    assertEquals("Check field 2 (Count)", player.nextMessage());
+    assertTrue(engine.getSession(player).orElseThrow().answers().isEmpty());
   }
 
   private static final class TestDialog implements DialogScreen {
