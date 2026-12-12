@@ -27,7 +27,6 @@ import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -553,26 +552,22 @@ class ScreenManagerBreakIfTest extends MockBukkitTest {
   @Test
   @DisplayName(
       "FLOW-06: Duplicate callback is discarded by stale check and does not re-evaluate breakIf")
-  void duplicateCallbackDoesNotEvaluateTwice() throws Exception {
+  void duplicateCallbackDoesNotEvaluateTwice() {
     var player = createPlayer("DuplicateUser");
+    var screen = new CallbackScreen();
+    screenManager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
     screenManager.startSession(
         player, "custom_test <a:Reason -breakIf:{0} equals \"skip\"> <!!on_cancel>");
     assertTrue(engine.hasActiveSession(player));
 
-    var session = engine.getSession(player).orElseThrow();
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-
     // First callback triggers breakIf
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("skip"), session.generation());
+    screen.deliver(ScreenResult.answer("skip"));
     performTicks(20);
 
     assertEquals(1, countCapturedCommands("on_cancel"), "Cancel PCM dispatched once");
 
     // Duplicate stale callback
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("skip"), session.generation());
+    screen.deliver(ScreenResult.answer("skip"));
     performTicks(20);
 
     // Cancel PCM count must remain 1, no duplicate actions

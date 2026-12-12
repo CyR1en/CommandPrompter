@@ -22,6 +22,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
@@ -84,9 +85,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     engine = new PromptEngine(plugin, scheduler, null, registry, leaseRegistry);
     lenient().when(plugin.getEngine()).thenReturn(engine);
 
-    screenManager =
-        new ScreenManager(
-            plugin, engine, plugin.getPromptFactory(), scheduler, null, null, null, null);
+    screenManager = new ScreenManager(plugin, engine, new PromptFactory(plugin), scheduler);
     lenient().when(plugin.getScreenManager()).thenReturn(screenManager);
 
     approvalCoordinator =
@@ -1059,16 +1058,14 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
 
   @Test
   @DisplayName("SEC-06: Target with active screen is rejected as busy")
-  void sec06_targetWithActiveScreenRejected() throws Exception {
+  void sec06_targetWithActiveScreenRejected() {
     Player initiator = createPlayer("Alice");
     Player approver = createPlayer("Bob");
 
-    // Put approver into active screen using reflection on activeScreens map
-    var field = ScreenManager.class.getDeclaredField("activeScreens");
-    field.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    var activeScreensMap = (Map<UUID, Object>) field.get(screenManager);
-    activeScreensMap.put(approver.getUniqueId(), mock(dev.cyr1en.promptui.InputScreen.class));
+    screenManager.startSession(approver, "say <answer>");
+    // Isolate the screen check from the session and interaction-lease checks.
+    engine.discard(approver.getUniqueId());
+    assertTrue(screenManager.hasActiveScreen(approver));
 
     ApprovalGateDefinition gate =
         new ApprovalGateDefinition(

@@ -11,7 +11,6 @@ import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,7 +18,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -195,15 +193,18 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
   }
 
   @Test
-  void oldSessionStaleCallbackNeverMatchesNewSessionAba() throws Exception {
+  void oldSessionStaleCallbackNeverMatchesNewSessionAba() {
     var player = createPlayer("AbaSessionUser");
+    screenManager =
+        new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> new CallbackScreen());
     screenManager.startSession(player, "cmd <first>");
     var session1 = engine.getSession(player).orElseThrow();
     long inc1 = session1.incarnation();
     long gen1 = session1.generation();
 
     // Complete session 1
-    screenManager.handleChatInput(player, "ans1");
+    var first = CallbackScreen.current(screenManager, player);
+    first.deliver(ScreenResult.answer("ans1"));
     assertFalse(engine.hasActiveSession(player));
 
     // Start session 2 for the same player
@@ -217,11 +218,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertEquals(0L, gen2, "Both sessions start at generation 0");
 
     // Stale callback from session 1 arrives
-    Method handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class, long.class, long.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("stale_ans"), inc1, gen1, 1L);
+    first.deliver(ScreenResult.answer("stale_ans"));
 
     // Assert session 2 was NOT modified or completed by stale callback from session 1
     var currentSession = engine.getSession(player).orElseThrow();
@@ -232,37 +229,35 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
   }
 
   @Test
-  void validationRetryScreenAttemptTokenDiscardsOldScreenCallbackAba() throws Exception {
+  void validationRetryScreenAttemptTokenDiscardsOldScreenCallbackAba() {
     var player = createPlayer("AbaScreenUser");
+    screenManager =
+        new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> new CallbackScreen());
     // Tag with INTEGER validation: only valid integers will be accepted
     screenManager.startSession(player, "cmd <amount -int>");
     var session = engine.getSession(player).orElseThrow();
     assertEquals(0L, session.generation());
-    long inc = session.incarnation();
 
     // Attempt 1: submit non-integer string -> validation fails, showPrompt re-shows prompt (creates
     // attempt 2)
-    screenManager.handleChatInput(player, "invalid_number");
+    var first = CallbackScreen.current(screenManager, player);
+    first.deliver(ScreenResult.answer("invalid_number"));
 
     // Session generation is still 0 (not advanced because validation failed)
     var sessionAfterFailedValidation = engine.getSession(player).orElseThrow();
     assertEquals(0L, sessionAfterFailedValidation.generation());
     assertTrue(sessionAfterFailedValidation.isActive());
 
-    // An old delayed callback from Attempt 1 arrives with attempt token 1
-    Method handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class, long.class, long.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("123"), inc, 0L, 1L);
+    var second = CallbackScreen.current(screenManager, player);
+    assertNotSame(first, second);
+    first.deliver(ScreenResult.answer("123"));
+    first.fail(new IllegalStateException("late failure"));
 
-    // Attempt 1 callback is discarded because the current attempt token is 2
     var sessionStillAwaiting = engine.getSession(player).orElseThrow();
     assertEquals(0L, sessionStillAwaiting.generation());
     assertTrue(sessionStillAwaiting.isActive());
 
-    // Now Attempt 2 callback arrives (chat input via screenManager)
-    screenManager.handleChatInput(player, "456");
+    second.deliver(ScreenResult.answer("456"));
 
     // Session is completed with attempt 2 answer
     assertFalse(engine.hasActiveSession(player));

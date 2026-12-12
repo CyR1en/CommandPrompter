@@ -665,7 +665,8 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
-  void compoundTagAnswerOverLimitIsRejectedAndReprompted() throws Exception {
+  void compoundTagAnswerOverLimitIsRejectedAndReprompted() {
+    useCallbackScreens();
     when(config.maxAnswerLength()).thenReturn(10);
     var player = createPlayer();
     screenManager.startSession(player, "cmd <first && second>");
@@ -673,10 +674,7 @@ class ScreenManagerTest extends MockBukkitTest {
 
     // Send compound payload where second answer exceeds maxAnswerLength (10)
     String payload = AnswerEncoding.encode(List.of("short", "this_is_longer_than_10"));
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod("handleResult", Player.class, ScreenResult.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(screenManager, player, ScreenResult.answer(payload));
+    CallbackScreen.current(screenManager, player).deliver(ScreenResult.answer(payload));
 
     verify(i18n)
         .get(
@@ -1055,8 +1053,14 @@ class ScreenManagerTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
   }
 
+  private void useCallbackScreens() {
+    screenManager =
+        new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> new CallbackScreen());
+  }
+
   @Test
-  void staleCallbackWithOldGenerationTokenIsDiscarded() throws Exception {
+  void staleCallbackWithOldGenerationTokenIsDiscarded() {
+    useCallbackScreens();
     var player = createPlayer();
     screenManager.startSession(player, "cmd <first> <second>");
     assertTrue(screenManager.hasActiveScreen(player));
@@ -1064,75 +1068,56 @@ class ScreenManagerTest extends MockBukkitTest {
     var sessionBefore = engine.getSession(player).orElseThrow();
     assertEquals(0L, sessionBefore.generation());
 
-    screenManager.handleChatInput(player, "first_ans");
+    var first = CallbackScreen.current(screenManager, player);
+    first.deliver(ScreenResult.answer("first_ans"));
     var sessionAfter = engine.getSession(player).orElseThrow();
     assertEquals(1L, sessionAfter.generation());
     assertEquals(1, sessionAfter.remainingCount());
 
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("stale_ans"), 0L);
+    first.deliver(ScreenResult.answer("stale_ans"));
 
     var sessionUnchanged = engine.getSession(player).orElseThrow();
     assertEquals(1L, sessionUnchanged.generation());
     assertEquals(1, sessionUnchanged.remainingCount());
     assertEquals(List.of("first_ans"), sessionUnchanged.answers());
 
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("second_ans"), 1L);
+    CallbackScreen.current(screenManager, player).deliver(ScreenResult.answer("second_ans"));
     assertFalse(engine.hasActiveSession(player));
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
   @Test
-  void duplicateTerminalCallbacksRejectedSec13() throws Exception {
+  void duplicateTerminalCallbacksRejectedSec13() {
+    useCallbackScreens();
     var player = createPlayer();
     screenManager.startSession(player, "cmd <test>");
-    assertTrue(screenManager.hasActiveScreen(player));
+    var screen = CallbackScreen.current(screenManager, player);
 
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("ans"), 0L);
+    screen.deliver(ScreenResult.answer("ans"));
     assertFalse(engine.hasActiveSession(player));
 
-    handleMethod.invoke(screenManager, player, ScreenResult.answer("ans_duplicate"), 0L);
-    handleMethod.invoke(screenManager, player, ScreenResult.cancel(), 0L);
-
+    screen.deliver(ScreenResult.answer("ans_duplicate"));
+    screen.deliver(ScreenResult.cancel());
     assertFalse(engine.hasActiveSession(player));
   }
 
   @Test
-  void typedCancelReasonsPropagateProperly() throws Exception {
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-
-    var p1 = createPlayer();
-    screenManager.startSession(p1, "cmd <test>");
-    handleMethod.invoke(screenManager, p1, ScreenResult.blankInput(), 0L);
-    assertFalse(engine.hasActiveSession(p1));
-
-    var p2 = createPlayer();
-    screenManager.startSession(p2, "cmd <test>");
-    handleMethod.invoke(screenManager, p2, ScreenResult.manualCancel(), 0L);
-    assertFalse(engine.hasActiveSession(p2));
-
-    var p3 = createPlayer();
-    screenManager.startSession(p3, "cmd <test>");
-    handleMethod.invoke(screenManager, p3, ScreenResult.guiExit(), 0L);
-    assertFalse(engine.hasActiveSession(p3));
+  void typedCancelReasonsPropagateProperly() {
+    useCallbackScreens();
+    for (var cancel :
+        List.of(ScreenResult.blankInput(), ScreenResult.manualCancel(), ScreenResult.guiExit())) {
+      var player = createPlayer();
+      screenManager.startSession(player, "cmd <test>");
+      CallbackScreen.current(screenManager, player).deliver(cancel);
+      assertFalse(engine.hasActiveSession(player));
+    }
   }
 
   // ========================= PlayerExecutor Inline / Scheduled Verification
   // =========================
 
   @Test
-  void handleResultExecutesInlineWhenThreadOwnsPlayer() throws Exception {
+  void handleResultExecutesInlineWhenThreadOwnsPlayer() {
     var inlineExecuted = new java.util.concurrent.atomic.AtomicBoolean(false);
     var customScreenManager =
         new ScreenManager(
@@ -1140,7 +1125,7 @@ class ScreenManagerTest extends MockBukkitTest {
             engine,
             factory,
             scheduler,
-            factory::createFromTag,
+            (p, t, c) -> new CallbackScreen(),
             p ->
                 (task, retired) -> {
                   inlineExecuted.set(true);
@@ -1151,11 +1136,7 @@ class ScreenManagerTest extends MockBukkitTest {
     customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(customScreenManager, player, ScreenResult.answer("inline_ans"), 0L);
+    CallbackScreen.current(customScreenManager, player).deliver(ScreenResult.answer("inline_ans"));
 
     assertTrue(
         inlineExecuted.get(), "PlayerExecutor should execute inline when thread owns player");
@@ -1166,7 +1147,7 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
-  void handleResultExecutesScheduledWhenThreadDoesNotOwnPlayer() throws Exception {
+  void handleResultExecutesScheduledWhenThreadDoesNotOwnPlayer() {
     var scheduledTasks = new java.util.ArrayList<Runnable>();
     var customScreenManager =
         new ScreenManager(
@@ -1174,18 +1155,14 @@ class ScreenManagerTest extends MockBukkitTest {
             engine,
             factory,
             scheduler,
-            factory::createFromTag,
+            (p, t, c) -> new CallbackScreen(),
             p -> (task, retired) -> scheduledTasks.add(task));
 
     var player = createPlayer();
     customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
-    var handleMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleResult", Player.class, ScreenResult.class, long.class);
-    handleMethod.setAccessible(true);
-    handleMethod.invoke(customScreenManager, player, ScreenResult.answer("queued_ans"), 0L);
+    CallbackScreen.current(customScreenManager, player).deliver(ScreenResult.answer("queued_ans"));
 
     assertEquals(
         1, scheduledTasks.size(), "Task must be scheduled when thread does not own player");
@@ -1200,7 +1177,7 @@ class ScreenManagerTest extends MockBukkitTest {
   }
 
   @Test
-  void handleOpenFailureSanitizesC0ControlsInExceptionMessage() throws Exception {
+  void handleOpenFailureSanitizesC0ControlsInExceptionMessage() {
     var loggerSpy = org.mockito.Mockito.spy(pluginLogger);
     org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(loggerSpy);
 
@@ -1210,27 +1187,15 @@ class ScreenManagerTest extends MockBukkitTest {
             engine,
             factory,
             scheduler,
-            factory::createFromTag,
+            (p, t, c) -> new CallbackScreen(),
             p -> (task, retired) -> task.run());
 
     var player = createPlayer("Forger");
     customScreenManager.startSession(player, "cmd <test>");
     assertTrue(customScreenManager.hasActiveScreen(player));
 
-    var session = engine.getSession(player).orElseThrow();
-    var handleFailureMethod =
-        ScreenManager.class.getDeclaredMethod(
-            "handleOpenFailure", Player.class, Throwable.class, long.class, long.class, long.class);
-    handleFailureMethod.setAccessible(true);
-
     var dangerousError = new RuntimeException("bad\u0000error\r\nmessage\u001Fhere");
-    handleFailureMethod.invoke(
-        customScreenManager,
-        player,
-        dangerousError,
-        session.incarnation(),
-        session.generation(),
-        0L);
+    CallbackScreen.current(customScreenManager, player).fail(dangerousError);
 
     assertFalse(customScreenManager.hasActiveScreen(player));
     assertFalse(engine.hasActiveSession(player));

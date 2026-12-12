@@ -457,37 +457,6 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     }
   }
 
-  /** Screen stub that lets the test deliver a result, as an inventory-backed screen does. */
-  private static final class CallbackScreen implements dev.cyr1en.promptui.InputScreen {
-    private java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback;
-    private boolean open;
-
-    private void deliver(dev.cyr1en.promptui.ScreenResult result) {
-      open = false;
-      callback.accept(result);
-    }
-
-    @Override
-    public void open() {
-      open = true;
-    }
-
-    @Override
-    public void close() {
-      open = false;
-    }
-
-    @Override
-    public boolean isOpen() {
-      return open;
-    }
-
-    @Override
-    public void onResult(java.util.function.Consumer<dev.cyr1en.promptui.ScreenResult> callback) {
-      this.callback = callback;
-    }
-  }
-
   /** Screen stub whose open() fails synchronously, as an NMS or provider screen can. */
   private static final class ThrowingScreen implements dev.cyr1en.promptui.InputScreen {
     @Override
