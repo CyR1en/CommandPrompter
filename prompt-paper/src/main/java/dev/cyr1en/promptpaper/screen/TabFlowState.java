@@ -4,64 +4,74 @@ import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
-/**
- * Immutable snapshot of the concrete tab-completion flow for one dialog open.
- *
- * <p>Resolved exactly once at {@link DialogPromptScreen#open()} time from a single completion
- * lookup via {@link #resolveOnce}. Every downstream decision for the new-model (JSON preset) path —
- * the fallback body notice, the injected text input, the dialog type/actions, and the effective
- * answer arity — reads this snapshot instead of re-consulting the completion service, so a
- * completion service that changes its answers between calls can never desync the rendered inputs
- * from the encoded result arity.
- *
- * <p>Package-private and Paper-free so the once-per-open contract can be unit tested without
- * loading the Paper-bound {@code DialogPromptScreen}.
- */
-record TabFlowState(List<String> completions, boolean fallback) {
+/** One player's completion snapshot for a single dialog open. Searches never query Bukkit again. */
+record TabFlowState(List<String> completions, boolean fallback, int maxButtons) {
 
   TabFlowState {
     completions = List.copyOf(completions);
   }
 
-  /**
-   * Resolves the concrete flow for a dialog-type config, invoking the completion lookup at most
-   * once. Only a {@code multi_action} dialog with a {@code tab_completion} source has a tab flow;
-   * every other layout gets an empty, non-fallback snapshot and never calls the supplier.
-   *
-   * @param dialogType the preset dialog-type block
-   * @param maxButtons the configured {@code MaxButtons} threshold; a completion count of zero or
-   *     greater than it falls back to a text input
-   * @param completions the single completion lookup for this open; invoked only for tab-completion
-   *     multi-action dialogs
-   */
   static TabFlowState resolveOnce(
       DialogTypeConfig dialogType, int maxButtons, Supplier<List<String>> completions) {
     if (dialogType.type() != DialogType.MULTI_ACTION
         || dialogType.actionsSource() != ActionsSource.TAB_COMPLETION) {
-      return new TabFlowState(List.of(), false);
+      return new TabFlowState(List.of(), false, maxButtons);
     }
-    var snapshot = completions.get();
-    var frozen = List.copyOf(snapshot);
-    return new TabFlowState(frozen, frozen.isEmpty() || frozen.size() > maxButtons);
+    return resolveOnce(maxButtons, completions);
   }
 
-  /**
-   * Effective answer arity for a multi-action flow built from this snapshot: exactly one, the
-   * clicked button's value or, when the flow fell back to a confirmation layout, the text typed
-   * into the injected input. A multi-action dialog renders no configured input rows.
-   */
+  static TabFlowState resolveOnce(int maxButtons, Supplier<List<String>> completions) {
+    var snapshot = List.copyOf(completions.get());
+    return new TabFlowState(snapshot, snapshot.isEmpty(), maxButtons);
+  }
+
+  boolean searchable() {
+    return completions.size() > maxButtons;
+  }
+
+  Page search(String query) {
+    var needle = query.strip().toLowerCase(Locale.ROOT);
+    var matches =
+        needle.isEmpty()
+            ? completions
+            : completions.stream()
+                .filter(value -> value.toLowerCase(Locale.ROOT).contains(needle))
+                .toList();
+    return new Page(query, matches, maxButtons, 0);
+  }
+
+  /** A filtered page keeps the original spelling and order of the server's suggestions. */
+  record Page(String query, List<String> matches, int size, int offset) {
+    List<String> visible() {
+      return matches.subList(offset, offset + Math.min(size, matches.size() - offset));
+    }
+
+    boolean hasPrevious() {
+      return offset > 0;
+    }
+
+    boolean hasNext() {
+      return matches.size() - offset > size;
+    }
+
+    Page previous() {
+      return hasPrevious() ? new Page(query, matches, size, offset - size) : this;
+    }
+
+    Page next() {
+      return hasNext() ? new Page(query, matches, size, offset + size) : this;
+    }
+  }
+
+  /** Search and navigation produce no answers. Both a selection and manual entry submit one. */
   int multiActionArity() {
     return 1;
   }
 
-  /**
-   * Which answers of the fallback layout the player typed: its one answer, the injected text input.
-   * {@code null} when the flow did not fall back, because the buttons then submit a value the
-   * dialog offered.
-   */
-  boolean[] typedAnswers() {
-    return fallback ? new boolean[] {true} : null;
+  boolean[] typedAnswers(boolean manualEntry) {
+    return fallback || manualEntry ? new boolean[] {true} : null;
   }
 }

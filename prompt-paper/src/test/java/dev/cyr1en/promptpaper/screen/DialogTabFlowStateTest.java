@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -69,7 +70,7 @@ class DialogTabFlowStateTest {
   }
 
   @Test
-  void fallbackSnapshotKeepsTheArityAtOneAnswer() {
+  void largePresetSnapshotIsSearchableAndKeepsTheArityAtOneAnswer() {
     var calls = new AtomicInteger();
     var state =
         TabFlowState.resolveOnce(
@@ -77,25 +78,27 @@ class DialogTabFlowStateTest {
             MAX_BUTTONS,
             () -> {
               calls.incrementAndGet();
-              return List.of("a", "b", "c", "d", "e", "f"); // 6 > 5 → fallback
+              return List.of("a", "b", "c", "d", "e", "f");
             });
 
     assertEquals(1, calls.get());
-    assertTrue(state.fallback());
+    assertFalse(state.fallback());
+    assertTrue(state.searchable());
     assertEquals(6, state.completions().size());
-    assertEquals(
-        1,
-        state.multiActionArity(),
-        "the fallback submits only the injected text input, as the buttons submit one value");
+    assertEquals(1, state.multiActionArity());
+    assertNull(state.typedAnswers(false));
+    assertArrayEquals(new boolean[] {true}, state.typedAnswers(true));
+    assertEquals(List.of("f"), state.search("F").visible());
+    assertEquals(1, calls.get());
   }
 
   @Test
   void fallbackLayoutReportsItsOneInjectedInputAsTyped() {
     var fallback = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, List::of);
-    assertArrayEquals(new boolean[] {true}, fallback.typedAnswers());
+    assertArrayEquals(new boolean[] {true}, fallback.typedAnswers(false));
 
     var buttons = TabFlowState.resolveOnce(multiActionTab(), MAX_BUTTONS, () -> List.of("a", "b"));
-    assertNull(buttons.typedAnswers(), "completion buttons submit a value the dialog offered");
+    assertNull(buttons.typedAnswers(false), "completion buttons submit a value the dialog offered");
   }
 
   @Test
@@ -114,7 +117,36 @@ class DialogTabFlowStateTest {
             multiActionTab(), MAX_BUTTONS, () -> List.of("a", "b", "c", "d", "e"));
 
     assertFalse(state.fallback(), "the MaxButtons threshold is inclusive");
+    assertFalse(state.searchable());
     assertEquals(5, state.completions().size());
+  }
+
+  @Test
+  void inlineSearchPagesFilterTheFrozenSnapshotInOrderAndCanBeCleared() {
+    var source = new ArrayList<>(List.of("Stone", "redSTONE", "coal", "Glowstone", "cancel"));
+    var state = TabFlowState.resolveOnce(2, () -> source);
+    source.clear();
+    assertTrue(state.searchable());
+    var page = state.search(" STone ");
+    assertEquals(List.of("Stone", "redSTONE"), page.visible());
+    assertFalse(page.hasPrevious());
+    assertTrue(page.hasNext());
+    assertEquals(page, page.previous());
+    var last = page.next();
+    assertEquals(" STone ", last.query());
+    assertEquals(List.of("Glowstone"), last.visible());
+    assertFalse(last.hasNext());
+    assertEquals(last, last.next());
+    assertEquals(page, last.previous());
+
+    var empty = state.search("clear me");
+    assertEquals(List.of(), empty.visible());
+    assertFalse(empty.hasNext());
+    assertFalse(empty.hasPrevious());
+    assertEquals(List.of("coal", "Glowstone"), state.search("").next().visible());
+    assertEquals(List.of("cancel"), state.search("  ").next().next().visible());
+    assertNull(state.typedAnswers(false), "a button named cancel remains an offered answer");
+    assertArrayEquals(new boolean[] {true}, state.typedAnswers(true));
   }
 
   @Test

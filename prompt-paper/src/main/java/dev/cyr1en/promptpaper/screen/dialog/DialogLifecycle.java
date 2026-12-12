@@ -15,6 +15,7 @@ public final class DialogLifecycle {
 
   private Consumer<ScreenResult> callback;
   private boolean open;
+  private long render;
 
   public static boolean isOwner(Player player, Audience audience) {
     return audience instanceof Player responder
@@ -42,6 +43,19 @@ public final class DialogLifecycle {
         .uses(ClickCallback.UNLIMITED_USES)
         .lifetime(lifetime)
         .build();
+  }
+
+  /** Invalidate actions from the previous page, including clicks queued on the player scheduler. */
+  public void beginRender() {
+    render++;
+  }
+
+  public long render() {
+    return render;
+  }
+
+  public boolean isCurrent(long expectedRender) {
+    return open && render == expectedRender;
   }
 
   /** Marks the client dialog as open. */

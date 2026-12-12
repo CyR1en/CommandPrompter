@@ -507,7 +507,7 @@ public record PromptConfig(
         @NodeComment({
           "threshold for the <d:tab:Display> form. When the",
           "completion count is at or below this number, the dialog shows a button",
-          "grid (one per completion). Above this, it falls back to a text input."
+          "grid. Larger lists use this many suggestions per searchable page."
         })
         int dialogTabMaxButtons,
 
