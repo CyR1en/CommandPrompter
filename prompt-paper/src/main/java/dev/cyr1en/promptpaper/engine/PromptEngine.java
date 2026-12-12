@@ -27,6 +27,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import java.util.ArrayList;
@@ -533,7 +534,7 @@ public class PromptEngine {
     var missingPrompts = findMissingPromptPresets(parsed, presetSnapshot);
     var missingPostCmds = findMissingPostCommandPresets(parsed, presetSnapshot);
     parsed = applyPresetSanitize(parsed, presetSnapshot);
-    var missingValidators = findMissingValidators(parsed);
+    var missingValidators = findMissingValidators(parsed, presetSnapshot);
     var missingGates = findMissingGatePresets(parsed, presetSnapshot);
     if (!missingPrompts.isEmpty()
         || !missingPostCmds.isEmpty()
@@ -697,19 +698,12 @@ public class PromptEngine {
 
   ParsedCommand applyPresetSanitize(ParsedCommand parsed, PresetSnapshot snapshot) {
     if (parsed.promptTags().stream().noneMatch(PromptTag::isPreset)) return parsed;
-    var registry = plugin != null ? plugin.getPresetRegistry() : null;
     var adjustedTags =
         parsed.promptTags().stream()
             .map(
                 tag -> {
                   if (!tag.isPreset()) return tag;
-                  // Fail-fast above already rejected unknown ids; fall back defensively.
-                  var definition =
-                      snapshot != null
-                          ? snapshot.getPrompt(tag.displayText()).orElse(null)
-                          : registry != null
-                              ? registry.getPrompt(tag.displayText()).orElse(null)
-                              : null;
+                  var definition = presetDefinition(tag.displayText(), snapshot);
                   var sanitize = definition != null ? definition.sanitize() : tag.sanitize();
                   var timeout = definition != null ? definition.timeout() : null;
                   return definition != null && definition.behavior() != null
@@ -1232,29 +1226,18 @@ public class PromptEngine {
 
   // Preset validation (fail-fast)
 
-  /**
-   * Returns the list of preset prompt ids that appear in {@code parsed} but are not registered in
-   * the plugin's {@code PresetRegistry}. Order matches the order of occurrence in the parsed
-   * command.
-   */
-  private List<String> findMissingPromptPresets(ParsedCommand parsed, PresetSnapshot snapshot) {
+  /** Resolve against the captured generation, using the live registry only without a snapshot. */
+  private PromptDefinition presetDefinition(String id, PresetSnapshot snapshot) {
+    if (snapshot != null) return snapshot.getPrompt(id).orElse(null);
     var registry = plugin != null ? plugin.getPresetRegistry() : null;
-    if (registry == null && snapshot == null) {
-      return parsed.promptTags().stream()
-          .filter(PromptTag::isPreset)
-          .map(PromptTag::displayText)
-          .toList();
-    }
-    // The session is built from the captured snapshot, so the live registry is consulted only when
-    // there is no snapshot.
+    return registry != null ? registry.getPrompt(id).orElse(null) : null;
+  }
+
+  private List<String> findMissingPromptPresets(ParsedCommand parsed, PresetSnapshot snapshot) {
     return parsed.promptTags().stream()
         .filter(PromptTag::isPreset)
         .map(PromptTag::displayText)
-        .filter(
-            id ->
-                snapshot != null
-                    ? snapshot.getPrompt(id).isEmpty()
-                    : registry.getPrompt(id).isEmpty())
+        .filter(id -> presetDefinition(id, snapshot) == null)
         .toList();
   }
 
@@ -1303,16 +1286,25 @@ public class PromptEngine {
    * Returns the list of validator aliases that appear in {@code parsed} but are not configured in
    * {@code PromptConfig}. Order matches occurrence order.
    */
-  private List<String> findMissingValidators(ParsedCommand parsed) {
+  private List<String> findMissingValidators(ParsedCommand parsed, PresetSnapshot snapshot) {
     var configLoader = plugin.getConfigLoader();
     if (configLoader == null) return List.of();
     var promptConfig = configLoader.getPromptConfig();
     if (promptConfig == null) return List.of();
     var missing = new ArrayList<String>();
     for (var tag : parsed.promptTags()) {
+      if (tag.isPreset()) {
+        var definition = presetDefinition(tag.displayText(), snapshot);
+        if (definition != null) {
+          for (var alias : definition.validatorAliases()) {
+            checkMissingValidator(alias, promptConfig, missing);
+          }
+          continue;
+        }
+      }
       checkMissingValidator(tag.validatorAlias(), promptConfig, missing);
-      if (tag.subTags() != null) {
-        for (var subTag : tag.subTags()) {
+      for (var subTag : tag.subTags()) {
+        if (!Objects.equals(subTag.validatorAlias(), tag.validatorAlias())) {
           checkMissingValidator(subTag.validatorAlias(), promptConfig, missing);
         }
       }

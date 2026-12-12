@@ -16,7 +16,16 @@ import java.util.Objects;
 public record ExecutionPlanDefinition(
     CompiledTemplate primaryCommandTemplate,
     List<PreDispatchGateSpec> preDispatchGates,
-    List<PostActionSpec> postActions) {
+    List<PostActionSpec> postActions,
+    boolean hasSensitiveInput) {
+
+  /** Plans created without input metadata retain the configured completed-command feedback. */
+  public ExecutionPlanDefinition(
+      CompiledTemplate primaryCommandTemplate,
+      List<PreDispatchGateSpec> preDispatchGates,
+      List<PostActionSpec> postActions) {
+    this(primaryCommandTemplate, preDispatchGates, postActions, false);
+  }
 
   public static final int MAX_GATES = 16;
   public static final int MAX_POST_ACTIONS = 64;

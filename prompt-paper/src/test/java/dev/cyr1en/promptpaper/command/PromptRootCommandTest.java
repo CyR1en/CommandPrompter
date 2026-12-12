@@ -12,11 +12,14 @@ import static org.mockito.Mockito.when;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import java.util.List;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class PromptRootCommandTest {
 
@@ -62,9 +65,66 @@ class PromptRootCommandTest {
 
     new PromptRootCommand(plugin).sendHelp(player);
 
-    for (var command : java.util.List.of("migrate", "preset")) {
+    for (var command : List.of("migrate", "preset")) {
       verify(configLoader.getI18n()).get("command." + command + ".help", player);
     }
+  }
+
+  @Test
+  void ordinaryPlayerSeesOnlyPermittedActionsAndLocalizedHeader() {
+    var player = mock(Player.class);
+    when(player.hasPermission("promptpaper.cancel")).thenReturn(true);
+    when(player.hasPermission("promptpaper.version")).thenReturn(true);
+    assertEquals(
+        List.of(
+            "command.help.header",
+            "command.cancel.help",
+            "command.approval.help",
+            "command.version.help"),
+        helpKeys(player));
+  }
+
+  @Test
+  void permissionlessPlayerCanStillAnswerAnApproval() {
+    assertEquals(
+        List.of("command.help.header", "command.approval.help"), helpKeys(mock(Player.class)));
+  }
+
+  @Test
+  void consoleDoesNotSeePlayerOnlyActionsEvenWithAdmin() {
+    var console = mock(CommandSender.class);
+    when(console.hasPermission("promptpaper.admin")).thenReturn(true);
+    var keys = helpKeys(console);
+    assertTrue(
+        keys.containsAll(
+            List.of(
+                "command.help.header",
+                "command.reload.help",
+                "command.version.help",
+                "command.migrate.help",
+                "command.preset.help")));
+    assertFalse(keys.contains("command.cancel.help"));
+    assertFalse(keys.contains("command.approval.help"));
+    verify(configLoader.getI18n()).get("command.help.header", (Player) null);
+  }
+
+  @Test
+  void individualAdminCommandsDoNotGrantOtherHelpEntries() {
+    var sender = mock(CommandSender.class);
+    when(sender.hasPermission("promptpaper.preset")).thenReturn(true);
+    when(sender.hasPermission("promptpaper.reload")).thenReturn(true);
+    assertEquals(
+        List.of("command.help.header", "command.reload.help", "command.preset.help"),
+        helpKeys(sender));
+  }
+
+  private List<String> helpKeys(CommandSender sender) {
+    when(configLoader.getI18n().get(anyString(), nullable(Player.class)))
+        .thenAnswer(call -> Component.text(call.<String>getArgument(0)));
+    new PromptRootCommand(plugin).sendHelp(sender);
+    var message = ArgumentCaptor.forClass(Component.class);
+    verify(sender).sendMessage(message.capture());
+    return PlainTextComponentSerializer.plainText().serialize(message.getValue()).lines().toList();
   }
 
   @Test
@@ -94,7 +154,7 @@ class PromptRootCommandTest {
     var root = new PromptRootCommand(plugin);
     var node = root.build();
     var ordinary = mock(CommandSender.class);
-    for (var name : java.util.List.of("approve", "deny")) {
+    for (var name : List.of("approve", "deny")) {
       var child = node.getChild(name);
       assertNotNull(child, name);
       assertTrue(child.canUse(sourceOf(ordinary)), name + " must be usable without permissions");

@@ -57,6 +57,8 @@ public class CommandLineParser {
   private static final Logger LOG = Logger.getLogger(CommandLineParser.class.getName());
   private static final Pattern PCM_TARGET = Pattern.compile("(?<!\\S)@(console|player)(?=\\s|$)");
   private static final Pattern ANSWER_REF = Pattern.compile("\\{(\\d+)}");
+  private static final Pattern FIELD_VALIDATOR =
+      Pattern.compile("(?<!\\S)-field-iv(?![A-Za-z0-9_])(\\S*)");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
   private static final String DISPLAY_ESCAPABLE = "&:";
@@ -198,6 +200,7 @@ public class CommandLineParser {
       Pattern intFlag,
       Pattern strFlag,
       Pattern allowArgs,
+      Pattern sensitive,
       Pattern timeout,
       Pattern title) {}
 
@@ -226,6 +229,7 @@ public class CommandLineParser {
         Pattern.compile(before + "-int" + after),
         Pattern.compile(before + "-str" + after),
         Pattern.compile(before + "-" + PromptTag.ALLOW_ARGS_FLAG + after),
+        Pattern.compile(before + "-" + PromptTag.SENSITIVE_FLAG + after),
         Pattern.compile(before + "-timeout(?![A-Za-z0-9_])" + value),
         Pattern.compile("(?<!\\S)-t(?:" + after + "|:(?:" + unquoted + "|" + quoted + ")*+)"));
   }
@@ -793,11 +797,11 @@ public class CommandLineParser {
     var newRemainder = stripFlags(flagSet.ds(), remainder, false);
     var sanitize = remainder.length() == newRemainder.length();
     remainder = newRemainder;
-    var allowArgs = false;
+    Map<String, String> flags = Map.of();
     if (builtIn) {
-      var withoutAllowArgs = stripFlags(flagSet.allowArgs(), remainder, false);
-      allowArgs = remainder.length() != withoutAllowArgs.length();
-      remainder = withoutAllowArgs;
+      var extracted = extractInputFlags(remainder, flagSet);
+      flags = extracted.flags();
+      remainder = extracted.remainingContent();
     }
     var timeout = extractTimeout(remainder, flagSet);
     if (timeout != null) {
@@ -811,10 +815,15 @@ public class CommandLineParser {
     var title = extractTitle(remainder, flagSet);
     remainder = stripTitleFlag(remainder, title, flagSet);
 
+    if (promptType == BuiltInPromptType.DIALOG
+        && !flagMatches(FIELD_VALIDATOR, remainder).isEmpty()) {
+      throw new IllegalArgumentException(
+          "Use -iv for a single input. -field-iv requires a compound dialog.");
+    }
+
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
     if (filter == null) warnIfTrailingKind(key, remainder);
 
-    Map<String, String> flags = allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of();
     if (!builtIn) {
       var flagResult = extractTrailingCustomFlags(remainder);
       remainder = flagResult.remainingContent();
@@ -1128,9 +1137,8 @@ public class CommandLineParser {
     var flagSet = standardFlags;
     var contentWithoutDs = stripFlags(flagSet.ds(), contentWithoutBreakIf, false);
     var sanitize = contentWithoutBreakIf.length() == contentWithoutDs.length();
-    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), contentWithoutDs, false);
-    var allowArgs = contentWithoutDs.length() != withoutAllowArgs.length();
-    contentWithoutDs = withoutAllowArgs;
+    var inputFlags = extractInputFlags(contentWithoutDs, flagSet);
+    contentWithoutDs = inputFlags.remainingContent();
     var timeout = extractTimeout(contentWithoutDs, flagSet);
     if (timeout != null) {
       contentWithoutDs = stripFlags(flagSet.timeout(), contentWithoutDs, true);
@@ -1210,13 +1218,13 @@ public class CommandLineParser {
             false,
             title,
             timeout,
-            allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of(),
+            inputFlags.flags(),
             breakIf));
   }
 
   /**
    * Parse one sub-content of a compound block. Reuses the standard key/filter/display extraction
-   * but skips the flag detection — block-level flags have already been extracted by the caller.
+   * after the block flags have been extracted. A field check supplements the block validator.
    */
   private PromptTag buildSubTag(
       String subContent,
@@ -1225,7 +1233,22 @@ public class CommandLineParser {
       String validatorAlias,
       PromptTag.AnswerType type) {
     var content = splitTagContent(subContent, true);
-    var displayText = unescapeDisplay(content.remainder());
+    var text = content.remainder();
+    var matches = flagMatches(FIELD_VALIDATOR, text);
+    if (!matches.isEmpty()) {
+      if (matches.size() > 1) throw new IllegalArgumentException("Duplicate -field-iv flag in row");
+      var value = matches.getFirst().group(1);
+      if (!value.startsWith(":") || value.length() == 1) {
+        throw new IllegalArgumentException("Expected -field-iv:alias on a dialog input");
+      }
+      var kind = filterKind(content.filter());
+      if (kind.equals("title") || kind.equals("body")) {
+        throw new IllegalArgumentException("Layout rows cannot have a field validator");
+      }
+      validatorAlias = value.substring(1);
+      text = stripFlags(FIELD_VALIDATOR, text, true);
+    }
+    var displayText = unescapeDisplay(text);
     return new PromptTag(
         fullTag,
         content.key(),
@@ -1240,7 +1263,7 @@ public class CommandLineParser {
         null,
         Map.of(),
         null,
-        config.escape().equals("\\") ? content.remainder() : displayText);
+        config.escape().equals("\\") ? text : displayText);
   }
 
   /**
@@ -1366,6 +1389,16 @@ public class CommandLineParser {
       throw new IllegalArgumentException("Duplicate -timeout flag in tag");
     }
     return val;
+  }
+
+  private CustomFlagsResult extractInputFlags(String content, FlagSet flagSet) {
+    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), content, false);
+    var stripped = stripFlags(flagSet.sensitive(), withoutAllowArgs, false);
+    if (stripped.length() == content.length()) return new CustomFlagsResult(content, Map.of());
+    var flags = new LinkedHashMap<String, String>();
+    if (withoutAllowArgs.length() != content.length()) flags.put(PromptTag.ALLOW_ARGS_FLAG, "true");
+    if (stripped.length() != withoutAllowArgs.length()) flags.put(PromptTag.SENSITIVE_FLAG, "true");
+    return new CustomFlagsResult(stripped, Map.copyOf(flags));
   }
 
   private String extractValidator(String content, FlagSet flagSet) {
@@ -1520,11 +1553,13 @@ public class CommandLineParser {
    * or empty filter returns {@code false}.
    */
   static boolean isTabFilter(String filter) {
-    if (filter == null || filter.isEmpty()) return false;
-    var base = filter;
-    var bracket = base.indexOf('[');
-    if (bracket >= 0) base = base.substring(0, bracket);
-    return base.trim().toLowerCase(Locale.ROOT).equals("tab");
+    return filterKind(filter).equals("tab");
+  }
+
+  private static String filterKind(String filter) {
+    if (filter == null) return "";
+    int bracket = filter.indexOf('[');
+    return (bracket >= 0 ? filter.substring(0, bracket) : filter).trim().toLowerCase(Locale.ROOT);
   }
 
   /**

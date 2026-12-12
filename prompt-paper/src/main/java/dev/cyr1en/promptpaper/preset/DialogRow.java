@@ -17,6 +17,7 @@ import java.util.Objects;
  * @param inputType the kind of input ({@code text}, {@code number}, or {@code choice})
  * @param constraints the optional constraint list (choices for {@code choice}, range for {@code
  *     number}, ignored for {@code text}); may be {@code null} when not provided
+ * @param validatorAlias optional additional check for this input after block validation
  */
 public record DialogRow(
     String label,
@@ -24,13 +25,33 @@ public record DialogRow(
     List<JsonElement> constraints,
     @SerializedName("max_length") Integer maxLength,
     @SerializedName("max_lines") Integer maxLines,
-    @SerializedName("width") Integer width) {
+    @SerializedName("width") Integer width,
+    @SerializedName("validator") String validatorAlias) {
 
   /** Canonical constructor with null-checks. */
   public DialogRow {
     Objects.requireNonNull(label, "label must not be null");
     Objects.requireNonNull(inputType, "input_type must not be null");
     constraints = constraints == null ? List.of() : List.copyOf(constraints);
+    if (validatorAlias != null && validatorAlias.isBlank()) {
+      throw new IllegalArgumentException("Dialog input validator must not be blank");
+    }
+  }
+
+  /** Existing definitions without per-field validation. */
+  public DialogRow(
+      String label,
+      InputType inputType,
+      List<JsonElement> constraints,
+      Integer maxLength,
+      Integer maxLines,
+      Integer width) {
+    this(label, inputType, constraints, maxLength, maxLines, width, null);
+  }
+
+  public DialogRow(
+      String label, InputType inputType, List<JsonElement> constraints, String validatorAlias) {
+    this(label, inputType, constraints, null, null, null, validatorAlias);
   }
 
   /** Legacy constructor without the new text constraints. */

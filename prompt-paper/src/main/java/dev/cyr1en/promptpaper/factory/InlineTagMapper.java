@@ -215,6 +215,11 @@ public final class InlineTagMapper {
     for (var sub : sourceRows) {
       var c = DialogConstraints.from(sub.filter(), defaults);
       var label = sub.displayText();
+      // Rows inherit the block alias unless they declare their own field check.
+      var validator =
+          java.util.Objects.equals(sub.validatorAlias(), tag.validatorAlias())
+              ? null
+              : sub.validatorAlias();
       switch (c.kind()) {
         case TITLE -> {
           if (!foundTitle) dialogTitle = label;
@@ -239,7 +244,8 @@ public final class InlineTagMapper {
                     List.of(),
                     c.maxLength(),
                     c.multilineMaxLines(),
-                    c.width()));
+                    c.width(),
+                    validator));
         case NUMBER ->
             rows.add(
                 new DialogRow(
@@ -249,15 +255,17 @@ public final class InlineTagMapper {
                         new JsonPrimitive(c.min()),
                         new JsonPrimitive(c.max()),
                         new JsonPrimitive(c.step()),
-                        new JsonPrimitive(c.initial()))));
+                        new JsonPrimitive(c.initial())),
+                    validator));
         case CHOICE ->
             rows.add(
                 c.options().isEmpty()
-                    ? new DialogRow(label, InputType.TEXT, List.of())
+                    ? new DialogRow(label, InputType.TEXT, List.of(), validator)
                     : new DialogRow(
                         label,
                         InputType.CHOICE,
-                        c.options().stream().<JsonElement>map(JsonPrimitive::new).toList()));
+                        c.options().stream().<JsonElement>map(JsonPrimitive::new).toList(),
+                        validator));
         case TAB -> {
           tab = true;
           tabMaxButtons = c.maxButtons();

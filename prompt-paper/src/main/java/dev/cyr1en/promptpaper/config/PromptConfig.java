@@ -107,7 +107,7 @@ import org.bukkit.entity.Player;
         "Compound form split sub-tags with ' && ' inside a single <d:...> block",
         "  <d:choice[set,add]:Sub && d:num[0,24]:Value>",
         "  renders ONE dialog with TWO input rows; block-level flags (-ds, -iv:alias, ...)",
-        "  apply to the whole block."
+        "  apply to the whole block. Add -field-iv:alias on a row for an additional check."
       }),
   @SectionComment(
       path = "DialogUI.Confirm-Button",
@@ -507,7 +507,7 @@ public record PromptConfig(
         @NodeComment({
           "threshold for the <d:tab:Display> form. When the",
           "completion count is at or below this number, the dialog shows a button",
-          "grid (one per completion). Above this, it falls back to a text input."
+          "grid. Larger lists use this many suggestions per searchable page."
         })
         int dialogTabMaxButtons,
 

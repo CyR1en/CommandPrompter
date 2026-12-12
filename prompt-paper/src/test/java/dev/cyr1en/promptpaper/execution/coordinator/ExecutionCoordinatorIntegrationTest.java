@@ -37,6 +37,9 @@ import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
+import dev.cyr1en.promptpaper.preset.PresetConfig;
+import dev.cyr1en.promptpaper.preset.PresetGson;
+import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -51,6 +54,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 @DisplayName("Execution Coordinator and Runtime Integration Tests (Phase 5.3)")
@@ -2330,6 +2335,63 @@ class ExecutionCoordinatorIntegrationTest extends MockBukkitTest {
             org.mockito.ArgumentMatchers.eq("prompt.error.command_failed"),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(Placeholder[].class));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<s:PIN -sensitive>", "<@pin_prompt>"})
+  void sensitiveInputReachesDispatchAndPostActionsWithoutEchoingEvenARewrite(String prompt)
+      throws Exception {
+    var player = createPlayer("Sensitive");
+    org.mockito.Mockito.when(config.showCompleted()).thenReturn(true);
+    var presets = org.mockito.Mockito.mock(PresetRegistry.class);
+    org.mockito.Mockito.when(plugin.getPresetRegistry()).thenReturn(presets);
+    try (var stream = getClass().getResourceAsStream("/presets.json")) {
+      assertNotNull(stream);
+      var bundled =
+          PresetGson.presetGson()
+              .fromJson(
+                  new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8),
+                  PresetConfig.class);
+      var pin =
+          bundled.prompts().stream()
+              .filter(p -> p.id().equals("pin_prompt"))
+              .findFirst()
+              .orElseThrow();
+      org.mockito.Mockito.when(presets.getSnapshot())
+          .thenReturn(new PresetSnapshot(Map.of(pin.id(), pin), Map.of(), Map.of(), Map.of()));
+    }
+
+    var log = new ArrayList<String>();
+    registerMockCommand("after", true, log);
+    var dispatcher =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            (request, callback) -> {
+              log.add(request.command());
+              callback.onComplete(DispatchOutcome.success("rewritten 1234"));
+            },
+            immediateActionDispatcher,
+            p -> (task, retired) -> task.run());
+    assertTrue(engine.intercept(player, "login <User> " + prompt + " <!after {1}>").isPresent());
+    assertTrue(engine.submit(player, "Alex").isEmpty());
+    var artifacts = engine.getInceptionArtifacts(player.getUniqueId()).orElseThrow();
+    var result = engine.submit(player, "1234").orElseThrow();
+    var completion =
+        InputCompletion.of(
+            player.getUniqueId(),
+            artifacts.incarnation(),
+            artifacts.generation(),
+            result,
+            artifacts.planDefinition(),
+            artifacts.presetSnapshot(),
+            DispatchContextSnapshot.player(),
+            artifacts.originalPostCommands());
+    var instance = dispatcher.coordinate(player, completion, result).orElseThrow();
+    assertEquals(ExecutionStage.COMPLETED, instance.getStage());
+    assertEquals(List.of("login Alex 1234", "after 1234"), log);
+    assertNull(player.nextMessage());
   }
 
   @Test

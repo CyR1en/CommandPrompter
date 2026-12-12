@@ -243,7 +243,7 @@ class PromptPresentationExpanderTest {
   void dialogExpandsPresentationFieldsButNeverConstraintsOrReturnValues() {
     var body = new DialogBodyConfig(DialogBodyType.PLAIN_MESSAGE, "body %a%", null, 1);
     var item = new DialogBodyConfig(DialogBodyType.ITEM, null, "STONE", 3, 64, "mypack:%keep_b%");
-    var textRow = new DialogRow("label %b%", InputType.TEXT, null);
+    var textRow = new DialogRow("label %b%", InputType.TEXT, null, "validator_%keep%");
     var numRow =
         new DialogRow(
             "num %c%",
@@ -272,6 +272,7 @@ class PromptPresentationExpanderTest {
     assertEquals(3, out.base().body().get(1).amount());
     assertEquals(64, out.base().body().get(1).width());
     assertEquals("[label %b%]", out.base().inputs().get(0).label());
+    assertEquals("validator_%keep%", out.base().inputs().get(0).validatorAlias());
     assertEquals("[num %c%]", out.base().inputs().get(1).label());
     assertEquals("[act %d%]", out.dialogType().actions().get(0).label());
     assertEquals("[act tip %e%]", out.dialogType().actions().get(0).tooltip());

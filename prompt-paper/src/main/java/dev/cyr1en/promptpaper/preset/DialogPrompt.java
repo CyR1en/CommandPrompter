@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.preset;
 
 import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.TitleConfig;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -87,6 +88,15 @@ public record DialogPrompt(
   public List<DialogRow> renderedInputs() {
     if (dialogType.type() == DialogType.MULTI_ACTION || base == null) return List.of();
     return base.inputs();
+  }
+
+  @Override
+  public List<String> validatorAliases() {
+    var aliases = new ArrayList<>(PromptDefinition.super.validatorAliases());
+    for (var row : renderedInputs()) {
+      if (row.validatorAlias() != null) aliases.add(row.validatorAlias());
+    }
+    return List.copyOf(aliases);
   }
 
   /**

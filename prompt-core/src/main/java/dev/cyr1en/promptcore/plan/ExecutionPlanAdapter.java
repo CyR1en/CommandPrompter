@@ -2,6 +2,7 @@ package dev.cyr1en.promptcore.plan;
 
 import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.PostCommandMeta;
+import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
 import dev.cyr1en.promptcore.logic.transform.LiteralSegment;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
@@ -62,7 +63,11 @@ public final class ExecutionPlanAdapter {
     var postActions =
         parsedCommand.postCmds().stream().map(pcm -> toPostActionSpec(pcm, syntax, false)).toList();
 
-    return new ExecutionPlanDefinition(primaryCompiled, gates, postActions);
+    return new ExecutionPlanDefinition(
+        primaryCompiled,
+        gates,
+        postActions,
+        parsedCommand.promptTags().stream().anyMatch(PromptTag::sensitive));
   }
 
   /**

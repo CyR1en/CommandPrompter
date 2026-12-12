@@ -33,6 +33,7 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.DialogBase.DialogAfterAction;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import java.util.ArrayList;
@@ -80,18 +81,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    */
   private int effectiveAnswerCount = -1;
 
-  /**
-   * Concrete tab-completion flow for the current preset open, resolved exactly once at {@link
-   * #open()} time via {@link TabFlowState#resolveOnce}. {@code null} until opened. Every preset
-   * render/result decision reads this snapshot; the completion service is never consulted again
-   * during the open.
-   */
   private TabFlowState tabFlowState;
-
-  /**
-   * Whether an inline {@code d:tab} prompt opened as a text field instead of completion buttons.
-   */
-  private boolean inlineTabFallback;
+  private TabPageActions<DialogResponseView, DialogAction> tabActions;
+  private boolean manualTabEntry;
 
   /** Builds a dialog screen from a parsed inline {@link PromptTag}. */
   public DialogPromptScreen(
@@ -141,9 +133,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    *
    * <p>When the dialog type is {@code multi_action} with an {@code actions_source} of {@link
    * ActionsSource#TAB_COMPLETION}, the screen looks up completions via {@link TabCompletionService}
-   * and appends them as buttons after any static {@code actions} defined in the config. If the
-   * completion count is zero or exceeds the configured {@code MaxButtons} threshold, the screen
-   * falls back to a confirmation layout with a single text input.
+   * and offers searchable pages above the configured {@code MaxButtons} threshold. Without any
+   * suggestions it falls back to a single text input.
    */
   public DialogPromptScreen(
       CommandPrompter plugin,
@@ -212,6 +203,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   @Override
   public void open() {
+    lifecycle.beginRender();
+    clearTabActions();
+    manualTabEntry = false;
     if (dialogPrompt != null) {
       // Decide the concrete fallback/completion flow once, from a single
       // completion lookup, before anything is rendered or counted. All
@@ -224,7 +218,11 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
                   : dialogConfig.tab().maxButtons(),
               this::tabCompletions);
       effectiveAnswerCount = computePresetAnswerCount();
-      openFromDialogPrompt();
+      if (tabFlowState.searchable()) {
+        showTabPage(tabFlowState.search(""));
+      } else {
+        openFromDialogPrompt();
+      }
     } else if (kind == DialogInputKind.TAB) {
       effectiveAnswerCount = 1;
       openTab();
@@ -243,16 +241,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     return effectiveAnswerCount;
   }
 
-  /**
-   * Reports the tab-completion fallbacks, where the player types into a text field although the tag
-   * or preset declares completion buttons. Every other flow is the declared one.
-   */
+  /** Only the explicit manual submit and the empty-list fallback are typed answers. */
   @Override
   public boolean[] typedAnswers() {
-    if (dialogPrompt != null) {
-      return tabFlowState != null ? tabFlowState.typedAnswers() : null;
-    }
-    return kind == DialogInputKind.TAB && inlineTabFallback ? new boolean[] {true} : null;
+    return tabFlowState != null ? tabFlowState.typedAnswers(manualTabEntry) : null;
   }
 
   /** One answer per answer-bearing inline row; TITLE/BODY layout rows never submit. */
@@ -305,63 +297,122 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   private void openTab() {
-    plugin
-        .getPluginLogger()
-        .debug(
-            "Opening d:tab prompt for "
-                + player.getName()
-                + " partial=\""
-                + (context != null ? context.partialCommand() : "")
-                + "\"");
-
-    var constraints = DialogConstraints.from(rows.get(0).filter(), dialogConfig);
-    int maxButtons = constraints.maxButtons();
-    var completions = tabCompletions();
-
-    plugin
-        .getPluginLogger()
-        .debug("d:tab resolved " + completions.size() + " completions (max=" + maxButtons + ")");
-
-    // Fall back to text input if there are no options.
-    inlineTabFallback = completions.isEmpty() || completions.size() > maxButtons;
-    Dialog dialog =
-        inlineTabFallback
-            ? buildTabFallbackDialog(completions.size())
-            : buildTabMultiActionDialog(completions);
-
-    player.showDialog(dialog);
+    int maxButtons = DialogConstraints.from(rows.get(0).filter(), dialogConfig).maxButtons();
+    tabFlowState = TabFlowState.resolveOnce(maxButtons, this::tabCompletions);
+    if (tabFlowState.searchable()) {
+      showTabPage(tabFlowState.search(""));
+      return;
+    }
+    player.showDialog(
+        tabFlowState.fallback()
+            ? buildTabFallbackDialog()
+            : buildTabMultiActionDialog(tabFlowState.completions()));
     lifecycle.opened();
   }
 
+  private Component tabTitle() {
+    return tag != null && !tag.displayText().isBlank()
+        ? ComponentUtil.mini(tag.displayText())
+        : ComponentUtil.mini(effectiveTitle());
+  }
+
   private Dialog buildTabMultiActionDialog(List<String> completions) {
-    String titleStr =
-        customTitle != null
-            ? customTitle
-            : (tag != null && tag.displayText() != null && !tag.displayText().isEmpty()
-                ? tag.displayText()
-                : presentation.title(null));
-    var title = ComponentUtil.mini(titleStr);
-
-    var buttons = new ArrayList<ActionButton>(completions.size());
-    for (var completion : completions) {
-      var label = Component.text(completion);
-      var button =
-          ActionButton.builder(label)
-              .tooltip(label)
-              .width(DEFAULT_BUTTON_WIDTH)
-              .action(playerAction(view -> onTabClick(completion)))
-              .build();
-      buttons.add(button);
-    }
-
+    var buttons = completions.stream().map(this::buildCompletionActionButton).toList();
     return Dialog.create(
         factory ->
             factory
                 .empty()
-                .base(promptBase(title).build())
+                .base(promptBase(tabTitle()).build())
                 .type(
                     io.papermc.paper.registry.data.dialog.type.DialogType.multiAction(
-                        List.copyOf(buttons), buildExitButton(), 1)));
+                        buttons, buildExitButton(), 1)));
+  }
+
+  /** Inline and preset searches replace only the displayed page, retaining the prompt deadline. */
+  private void showTabPage(TabFlowState.Page page) {
+    if (tabActions == null) tabActions = new TabPageActions<>(DialogResponseView::getText);
+    tabActions.beginPage();
+    var i18n = plugin.getConfigLoader().getI18n();
+    var dt = dialogPrompt != null ? dialogPrompt.dialogType() : null;
+    var bodies = new ArrayList<DialogBody>();
+    if (dt != null) bodies.addAll(buildBodyFromDialogPrompt());
+    var visible = page.visible();
+    var notice =
+        visible.isEmpty()
+            ? i18n.get("dialog.search.empty", player)
+            : i18n.get(
+                "dialog.search.results",
+                player,
+                Placeholder.of("first", String.valueOf(page.offset() + 1)),
+                Placeholder.of("last", String.valueOf(page.offset() + visible.size())),
+                Placeholder.of("count", String.valueOf(page.matches().size())));
+    bodies.add(DialogBody.plainMessage(notice));
+    var input =
+        DialogInputBuilder.buildText(
+            DialogConstraints.from(null, dialogConfig),
+            i18n.get("dialog.search.input", player),
+            tabActions.inputKey(),
+            page.query());
+
+    var buttons = new ArrayList<ActionButton>();
+    buttons.add(searchButton("dialog.search.filter", this::filterTab));
+    buttons.add(searchButton("dialog.search.submit", this::submitManualTab));
+    for (var completion : visible) buttons.add(buildCompletionActionButton(completion));
+    if (page.hasPrevious()) {
+      buttons.add(searchButton("dialog.search.previous", view -> replaceTabPage(page.previous())));
+    }
+    if (page.hasNext()) {
+      buttons.add(searchButton("dialog.search.next", view -> replaceTabPage(page.next())));
+    }
+    var exit = dt == null ? buildExitButton() : buildExitButton(dt);
+    int columns = dt != null && dt.columns() != null && dt.columns() > 0 ? dt.columns() : 1;
+    player.showDialog(
+        Dialog.create(
+            factory ->
+                factory
+                    .empty()
+                    .base(promptBase(tabTitle()).body(bodies).inputs(List.of(input)).build())
+                    .type(
+                        io.papermc.paper.registry.data.dialog.type.DialogType.multiAction(
+                            List.copyOf(buttons), exit, columns))));
+    lifecycle.opened();
+  }
+
+  private ActionButton searchButton(String key, Consumer<DialogResponseView> action) {
+    return ActionButton.builder(plugin.getConfigLoader().getI18n().get(key, player))
+        .width(DEFAULT_BUTTON_WIDTH)
+        .action(playerAction(action))
+        .build();
+  }
+
+  private void filterTab(DialogResponseView view) {
+    var query = view.getText(tabActions.inputKey());
+    if (!DialogConstraints.from(null, dialogConfig).acceptsText(query)) {
+      rejectResponse();
+      return;
+    }
+    replaceTabPage(tabFlowState.search(query));
+  }
+
+  private void replaceTabPage(TabFlowState.Page page) {
+    lifecycle.beginRender();
+    try {
+      showTabPage(page);
+    } catch (RuntimeException e) {
+      warn("Unable to update completion dialog for " + player.getUniqueId());
+      finish(ScreenResult.error());
+    }
+  }
+
+  private void submitManualTab(DialogResponseView view) {
+    var answer =
+        readOneAnswer(view, DialogConstraints.from(null, dialogConfig), tabActions.inputKey());
+    if (answer == null) {
+      rejectResponse();
+      return;
+    }
+    manualTabEntry = true;
+    finish(ScreenResult.answer(answer));
   }
 
   private void onTabClick(String completion) {
@@ -377,16 +428,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         .build();
   }
 
-  private Dialog buildTabFallbackDialog(int completionCount) {
+  private Dialog buildTabFallbackDialog() {
     var title = ComponentUtil.mini(effectiveTitle());
-    var i18n = plugin.getConfigLoader().getI18n();
-    Component notice =
-        completionCount == 0
-            ? i18n.get("dialog.no_options", player)
-            : i18n.get(
-                "dialog.too_many_options",
-                player,
-                Placeholder.of("count", String.valueOf(completionCount)));
+    var notice = tabFallbackNotice();
     var label = Component.text(tag.displayText());
     var input = DialogInputBuilder.buildText(DialogConstraints.from(null, dialogConfig), label);
     return buildDialogWithButtons(title, List.of(DialogBody.plainMessage(notice)), List.of(input));
@@ -406,19 +450,36 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   private DialogAction playerAction(Consumer<DialogResponseView> action) {
+    if (tabActions != null) return tabActions.bind(action, this::registerPlayerAction);
+    long render = lifecycle.render();
+    return registerPlayerAction(
+        view -> {
+          if (lifecycle.isCurrent(render)) action.accept(view);
+        });
+  }
+
+  private DialogAction registerPlayerAction(Consumer<DialogResponseView> action) {
     return DialogAction.customClick(
-        (view, audience) -> {
-          if (!DialogLifecycle.isOwner(player, audience)) return;
-          player
-              .getScheduler()
-              .run(
-                  plugin,
-                  task -> {
-                    if (lifecycle.isOpen()) action.accept(view);
-                  },
-                  null);
-        },
-        clickOptions);
+        onPlayerThread(plugin, player, lifecycle, action), clickOptions);
+  }
+
+  // A cleared search slot can outlive its screen in Paper. Don't capture the completion snapshot.
+  private static DialogActionCallback onPlayerThread(
+      CommandPrompter plugin,
+      Player player,
+      DialogLifecycle lifecycle,
+      Consumer<DialogResponseView> action) {
+    return (view, audience) -> {
+      if (!DialogLifecycle.isOwner(player, audience)) return;
+      player
+          .getScheduler()
+          .run(
+              plugin,
+              task -> {
+                if (lifecycle.isOpen()) action.accept(view);
+              },
+              null);
+    };
   }
 
   private Dialog buildDialogWithButtons(
@@ -761,8 +822,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    *
    * <ul>
    *   <li>If {@code actions_source} is {@code tab_completion}, completions are looked up and
-   *       appended after any static {@code actions}. If completions are empty or exceed the {@code
-   *       MaxButtons} threshold, a confirmation fallback layout is returned.
+   *       appended after any static {@code actions}. If completions are empty, a confirmation
+   *       fallback layout is returned. Searchable pages are handled separately.
    *   <li>Otherwise, the static {@code actions} list is used as-is.
    * </ul>
    */
@@ -928,32 +989,25 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
    * here.
    */
   private List<String> tabCompletions() {
-    if (context == null || !context.hasCompletions()) {
+    if (context == null
+        || !context.hasCompletions()
+        || !DialogLifecycle.isOwner(player, context.player())) {
       return List.of();
     }
-    return tabCompletionService.complete(context.player(), context.partialCommand());
+    return tabCompletionService.complete(player, context.partialCommand());
   }
 
   /**
    * True when the new path is in a tab-completion fallback state — i.e. the completion count at
-   * open time was zero or exceeded the configured threshold. The fallback injects a text input and
-   * a body notice; the dialog type is built as confirmation. Reads the open-time snapshot; never
-   * consults the completion service.
+   * open time was zero. The fallback injects a text input and a body notice; the dialog type is
+   * built as confirmation. Reads the open-time snapshot; never consults the completion service.
    */
   private boolean needsTabFallbackNotice() {
     return tabFlowState != null && tabFlowState.fallback();
   }
 
-  /** Localized body notice for the tab-completion fallback, based on the open-time snapshot. */
   private Component tabFallbackNotice() {
-    var i18n = plugin.getConfigLoader().getI18n();
-    var completions = tabFlowState.completions();
-    return completions.isEmpty()
-        ? i18n.get("dialog.no_options", player)
-        : i18n.get(
-            "dialog.too_many_options",
-            player,
-            Placeholder.of("count", String.valueOf(completions.size())));
+    return plugin.getConfigLoader().getI18n().get("dialog.no_options", player);
   }
 
   /**
@@ -1016,7 +1070,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     lifecycle.finish(result, this::closeClientDialog);
   }
 
+  private void clearTabActions() {
+    if (tabActions != null) tabActions.clear();
+    tabActions = null;
+  }
+
   private void closeClientDialog() {
+    clearTabActions();
     try {
       player.closeDialog();
     } catch (RuntimeException e) {

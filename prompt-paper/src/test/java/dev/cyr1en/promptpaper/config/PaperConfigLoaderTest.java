@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.cyr1en.promptcore.config.ConfigurationException;
 import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
@@ -71,6 +72,36 @@ class PaperConfigLoaderTest {
     var text = Files.readString(file);
     assertTrue(text.contains(from), () -> "missing <" + from + "> in:\n" + text);
     Files.writeString(file, text.replace(from, to));
+  }
+
+  @Test
+  void warningsAreOptInOrderedAndDistinctAndInvalidReloadsAreAtomic() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("config.yml");
+    var defaults = Files.readString(file);
+    assertTrue(loader.getConfig().promptTimeoutWarnings().isEmpty());
+    var node = "Prompt-Timeout-Warnings: []";
+    assertTrue(defaults.contains(node));
+    Files.writeString(file, defaults.replace(node, ""));
+    loader.reload();
+    assertTrue(loader.getConfig().promptTimeoutWarnings().isEmpty());
+    assertFalse(Files.readString(file).contains(node));
+    Files.writeString(file, defaults.replace(node, "Prompt-Timeout-Warnings: [2, 10, 2, 5]"));
+    loader.reload();
+    var published = loader.getConfig();
+    assertEquals(List.of(10, 5, 2), published.promptTimeoutWarnings());
+
+    Files.writeString(file, defaults.replace(node, "Prompt-Timeout-Warnings: 30"));
+    assertThrows(ConfigurationException.class, loader::reload);
+    assertSame(published, loader.getConfig());
+
+    for (var invalid : List.of("[0]", "[-1]", "[1.5]", "[3601]", "[bad]")) {
+      Files.writeString(file, defaults.replace(node, "Prompt-Timeout-Warnings: " + invalid));
+      var error = assertThrows(IllegalArgumentException.class, loader::reload, invalid);
+      assertTrue(error.getMessage().contains("Prompt-Timeout-Warnings"), error::getMessage);
+      assertSame(published, loader.getConfig());
+    }
   }
 
   @Test

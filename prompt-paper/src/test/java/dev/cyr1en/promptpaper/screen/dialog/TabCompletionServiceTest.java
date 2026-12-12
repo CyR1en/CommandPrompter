@@ -49,6 +49,30 @@ class TabCompletionServiceTest extends MockBukkitTest {
   }
 
   @Test
+  void completionsOnlyIncludeSuggestionsOfferedToTheRequestingPlayer() {
+    var first = createPlayer();
+    var second = createPlayer();
+    server
+        .getCommandMap()
+        .register(
+            "test",
+            new Command("options") {
+              @Override
+              public boolean execute(CommandSender sender, String label, String[] args) {
+                return true;
+              }
+
+              @Override
+              public List<String> tabComplete(CommandSender sender, String alias, String[] args) {
+                return sender == first ? List.of("one", "two", "three") : List.of("two");
+              }
+            });
+    var service = new TabCompletionService();
+    assertEquals(List.of("one", "two", "three"), service.complete(first, "options "));
+    assertEquals(List.of("two"), service.complete(second, "options "));
+  }
+
+  @Test
   void completionContextRequiresBothPlayerAndNonEmptyPartialCommand() {
     var player = mock(Player.class);
     assertTrue(new DialogCompletionContext(player, "/cmd ").hasCompletions());

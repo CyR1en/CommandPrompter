@@ -109,6 +109,7 @@ public class ScreenManager {
   private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
 
   private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
+  private final PromptTimeoutWarnings timeoutWarnings = new PromptTimeoutWarnings();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
   private volatile ExecutionCoordinator executionCoordinator;
@@ -615,11 +616,21 @@ public class ScreenManager {
           untilCallbacksExpire ? DialogLifecycle.callbackLifetimeSeconds() : configuredTimeout;
       java.util.function.BooleanSupplier stillApplies =
           untilCallbacksExpire ? () -> showsBuiltInDialog(shownScreen) : () -> true;
+      Runnable startTimeout =
+          () -> {
+            scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
+            // Callback expiry alone is not a configured prompt timeout.
+            timeoutWarnings.start(
+                plugin,
+                player,
+                configuredTimeout,
+                () -> verifyAttempt(player, snapshot),
+                engine::isReloadInProgress);
+          };
       if (screen instanceof TitleWrapperScreen titleWrapper) {
-        titleWrapper.setOnDelegateOpen(
-            () -> scheduleTimeout(player, timeoutSecs, snapshot, stillApplies));
+        titleWrapper.setOnDelegateOpen(startTimeout);
       } else {
-        scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
+        startTimeout.run();
       }
       // Scheduling can fail synchronously if the player has just retired.
       if (verifyAttempt(player, snapshot)) screen.open();
@@ -997,7 +1008,9 @@ public class ScreenManager {
       long expectedIncarnation,
       long expectedGeneration) {
     var rawAnswers = decodeAnswers(rawPayload, expected);
-    if (rawAnswers == null) {
+    var fields =
+        new DialogFieldValidation(tag, tag.isPreset() ? presetDefinition(player, tag) : null);
+    if (rawAnswers == null || !fields.acceptsCount(expected)) {
       plugin.getPluginLogger().warn("Malformed dialog payload for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
       return;
@@ -1006,7 +1019,7 @@ public class ScreenManager {
     int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
       var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
-      if (answer == null) {
+      if (!fields.validate(plugin, player, answers.size(), answer)) {
         reshowAfterRejectedAnswer(player, tag);
         return;
       }
@@ -1181,6 +1194,7 @@ public class ScreenManager {
   private void releaseDerivedResources(UUID uuid) {
     lifecycle.clearRetries(uuid);
     itemSelections.remove(uuid);
+    timeoutWarnings.cancel(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
     }
@@ -1407,6 +1421,7 @@ public class ScreenManager {
   }
 
   private void cancelTimeout(Player player) {
+    timeoutWarnings.cancel(player.getUniqueId());
     cancelTimeout(player.getUniqueId());
   }
 

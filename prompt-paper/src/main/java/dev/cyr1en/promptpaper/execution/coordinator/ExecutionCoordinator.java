@@ -1368,8 +1368,11 @@ public class ExecutionCoordinator {
         return;
       }
 
-      sendCompletedCommand(
-          player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
+      // A listener may have rewritten the command. Redacting individual arguments is unreliable.
+      if (completion.compiledPlan() == null || !completion.compiledPlan().hasSensitiveInput()) {
+        sendCompletedCommand(
+            player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
+      }
 
       runPostActions(
           player,

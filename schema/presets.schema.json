@@ -64,6 +64,11 @@
           "minimum": 1,
           "maximum": 3600
         },
+        "sensitive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Suppress completed-command feedback for the entire command, including rewrites."
+        },
         "flags": {
           "type": "object",
           "additionalProperties": {
@@ -365,6 +370,7 @@
       "properties": {
         "label": { "type": "string", "minLength": 1 },
         "input_type": { "type": "string", "enum": ["text", "number", "choice"] },
+        "validator": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Input-Validation alias for this field, in addition to the prompt's behavior.validator." },
         "constraints": {
           "type": "array",
           "items": { "type": ["string", "number"] }

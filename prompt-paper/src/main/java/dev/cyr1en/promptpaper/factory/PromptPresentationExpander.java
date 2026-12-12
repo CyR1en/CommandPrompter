@@ -387,7 +387,8 @@ final class PromptPresentationExpander {
         row.constraints(),
         row.maxLength(),
         row.maxLines(),
-        row.width());
+        row.width(),
+        row.validatorAlias());
   }
 
   private DialogTypeConfig expandDialogType(Player player, DialogTypeConfig dt) {

@@ -73,6 +73,24 @@ class PromptDefinitionDeserializerTest {
   }
 
   @Test
+  void sensitiveMustBeABoolean() {
+    var prompt =
+        """
+        {"type":"sign","id":"pin","prompt_text":"PIN","behavior":{"sensitive":%s}}
+        """;
+    for (var value : List.of("\"true\"", "1", "null", "{}")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> gson.fromJson(prompt.formatted(value), PromptDefinition.class),
+          value);
+    }
+    assertTrue(
+        gson.fromJson(prompt.formatted(true), PromptDefinition.class).behavior().sensitive());
+    assertFalse(
+        gson.fromJson(prompt.formatted(false), PromptDefinition.class).behavior().sensitive());
+  }
+
+  @Test
   void sanitizeMustBeABoolean() {
     for (String value :
         List.of("\"yes\"", "\"on\"", "\"1\"", "\"true \"", "\"TRUE\"", "1", "null")) {

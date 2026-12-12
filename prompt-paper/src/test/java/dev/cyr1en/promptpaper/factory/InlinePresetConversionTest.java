@@ -60,6 +60,19 @@ class InlinePresetConversionTest {
   }
 
   @Test
+  void savedSensitivePromptKeepsItsBehaviorAndOtherFlags() {
+    var saved = convert("<ask:PIN -sensitive -allowargs -timeout:10>");
+    var options = saved.behavior();
+    assertTrue(options.sensitive());
+    assertEquals(Map.of("allowargs", "true"), options.flags());
+    var tag = options.apply(PARSER.parse("<@saved>").promptTags().getFirst(), true, null);
+    assertTrue(tag.sensitive());
+    assertTrue(tag.allowsArgs());
+    assertEquals(10, tag.timeout());
+    assertFalse(convert("<ask:Public -allowargs>").behavior().sensitive());
+  }
+
+  @Test
   void everyBuiltInTypeRoundTripsThroughJson() {
     for (var entry :
         Map.of(

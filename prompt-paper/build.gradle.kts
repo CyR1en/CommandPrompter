@@ -82,6 +82,7 @@ tasks.processResources {
 }
 
 tasks.named<Test>("test") {
+    inputs.file(rootProject.file("README.md")).withPathSensitivity(PathSensitivity.RELATIVE)
     jvmArgs("-Dnet.bytebuddy.experimental=true")
 }
 

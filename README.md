@@ -9,15 +9,104 @@
   <a href="https://ko-fi.com/cyr1en"><img src="https://img.shields.io/badge/Kofi-Support_Development-f5a97f?style=for-the-badge&logo=Kofi&logoColor=cad3f5&labelColor=363a4f"></a>
 </p>
 
-CommandPrompter is a powerful tool that enhances the command prompting experience and menu creation in your Minecraft server. With its customizable configuration options, CommandPrompter allows you to tailor the command prompting process to suit your server's specific requirements.
+CommandPrompter turns missing command arguments into prompts on Paper. Players can type an answer, pick a suggestion or fill out a dialog. A menu can start the same flow for whoever clicked its button.
 
-Features:
-* **Easy to use** - designed to be used within minutes after installation.
-* **Multiple prompts** - allows you to choose different [prompts](https://cyr1en.gitbook.io/commandprompter/prompts/) for your menus.
-* **Multi language support** - supports utf-8 characters to support a wide range of languages.
-* **Input validations** - never worry about miss inputs anymore.
-* **Console delegate** - a robust way to prompt a player via console.
-* **Post command** - expands your command by incorporation post commands.
+## Try it in game
+
+With the default configuration, grant the player `promptpaper.use` and make sure they can run `/minecraft:tell`. Then try this in game.
+
+```text
+/minecraft:tell <d:tab[5]:Recipient> <Message -str>
+```
+
+Pick a recipient, then type a message in chat. The command runs after both answers arrive. Type `cancel` in a text prompt to stop. Run `/cmdp` in game or from the console to see the commands you can use. Only players see cancel and approval actions.
+
+The dialog uses **the player's tab completions** for the command so far. Up to five suggestions appear as buttons. Longer lists have pages, a case-insensitive search and a **Use typed value** button. No matches? Edit the filter or submit a value directly. With no suggestions at all, the dialog opens a text field. Only the final selection or typed value counts as an answer.
+
+Omit `[5]` to use `DialogUI.Defaults.Tab.MaxButtons` in `prompt-config.yml`. In a `multi_action` preset, set `actions_source` to `tab_completion` and `max_buttons` to the page size inside `dialog_type`.
+
+## Start a prompt from a menu
+
+Paste one of these blocks into an existing menu item. Both send a private message back to the clicker so you can test without changing inventory or permissions. The menu supplies the player's name and the server console runs `consoledelegate`. Leave off the leading slash.
+
+### DeluxeMenus
+
+Use [DeluxeMenus click actions](https://wiki.helpch.at/helpchat-plugins/deluxemenus/options-and-configurations/actions) with the [PlaceholderAPI Player expansion](https://github.com/PlaceholderAPI/PlaceholderAPI/wiki/Placeholders#player) for `%player_name%`.
+
+```yaml
+left_click_commands:
+  - '[close]'
+  - '[console] consoledelegate %player_name% minecraft:tell %player_name% Team preference <d:choice[Blue,Gold]:Team -iv:ss>'
+```
+
+### zMenu
+
+Use the [zMenu button options](https://github.com/Maxlego08/zMenu-Documentation/blob/english/configurations/buttons.md#console-commands) with its built-in `%player%` placeholder.
+
+```yaml
+close-inventory: true
+console-commands:
+  - 'consoledelegate %player% minecraft:tell %player% Party size <How many players? -iv:is>'
+```
+
+`consoledelegate` requires a console sender with `promptpaper.consoledelegate`. Keep the command and target under menu control. Delegated answers default to one argument with no leading `@`. Validate every answer before using console privileges. The bundled `ss` (letters and spaces) and `is` (digits) aliases are samples under `Input-Validation` in `prompt-config.yml`. If you removed them, use your own aliases.
+
+## Combine prompts and follow-up commands
+
+### Delivery notice
+
+This sends a notice and a receipt without moving items. Paste the entire line as a player.
+
+```text
+/minecraft:tell <d:tab[5]:Recipient> Delivery <d:title:Delivery && d:text:Item -field-iv:ss && d:text:Count -field-iv:is -str -timeout:60> <!minecraft:tell @s Sent {2} x {1} to {0}> <!!minecraft:tell @s Notice cancelled>
+```
+
+* The dialog applies `-str` to both inputs, then each row's `-field-iv` check. A block-wide `-iv:alias` also checks every input. On a failed check, the form reopens and earlier prompt answers stay in place.
+* Errors identify the field by number and include static labels. If the label contains a placeholder such as `%player_name%`, the error uses the field number alone.
+* Answers are numbered from zero. The recipient is `{0}`, item is `{1}` and count is `{2}`. Title and body rows take no answer slots.
+* `<!...>` runs on completion. `<!!...>` runs on cancellation. The form has its own 60-second timeout.
+
+### Reusable dialog
+
+Add this object to the `prompts` array in `presets.json`, run `/cmdp reload` and use `<@delivery>` in place of the entire `<d:title:Delivery ...>` block above.
+
+```json
+{
+  "type": "dialog",
+  "id": "delivery",
+  "title": "Delivery",
+  "sanitize": true,
+  "behavior": { "answer_type": "STRING", "timeout": 60 },
+  "base": {
+    "inputs": [
+      { "label": "Item", "input_type": "text", "validator": "ss" },
+      { "label": "Count", "input_type": "text", "validator": "is" }
+    ]
+  },
+  "dialog_type": {
+    "type": "confirmation",
+    "confirm_action": { "label": "Send" },
+    "cancel_action": { "label": "Cancel" }
+  }
+}
+```
+
+Use `behavior.validator` for a shared check and `base.inputs[].validator` for individual fields. The [preset schema](schema/presets.schema.json) describes the available options.
+
+## Sensitive responses and timeouts
+
+* Add `-sensitive` to a prompt such as `<s:PIN -sensitive>`, or set `"sensitive": true` inside a preset's `behavior`. This suppresses CommandPrompter's entire `Show-Complete-Command` message, even after a command rewrite. New installs include it on `pin_prompt`. Update an existing PIN preset explicitly.
+* **The actual command and follow-up actions still receive the answer.** This option does not mask the input screen, chat, approval text, error details, server logs or messages from other plugins. Keep sensitive values out of public actions.
+* Warnings are off by default. In `config.yml`, set the seconds remaining at which players should be reminded, then run `/cmdp reload`.
+
+```yaml
+Prompt-Timeout: 60
+Prompt-Timeout-Warnings: [30, 10, 5]
+```
+
+Use whole seconds from 1 to 3600. Each warning appears once per attempt. The plugin skips values at or above the current timeout. An empty list (`[]`) or a disabled timeout turns off reminders.
+
+Select a bundled language with `Locale` in `config.yml`. Override `prompt.timeout_warning` in `plugins/CommandPrompterPaper/locales/messages_<locale>.properties` and keep `%seconds%` in the translation.
 
 ## Building
 

@@ -68,6 +68,26 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void fieldValidatorsMustExistBeforeSavingAndRoundTripInInputOrder() throws Exception {
+    var source =
+        "add form <d:title:Order && d:text:Name -field-iv:name && d:body:Note && d:num[1,3]:Count -field-iv:count && d:choice[A,B]:Kind -field-iv:kind -iv:common>";
+    when(promptConfig.hasValidator("common")).thenReturn(true);
+    when(promptConfig.hasValidator("name")).thenReturn(true);
+    when(promptConfig.hasValidator("count")).thenReturn(true);
+    assertEquals(0, run(source));
+    assertTrue(registry.getPrompt("form").isEmpty());
+
+    when(promptConfig.hasValidator("kind")).thenReturn(true);
+    assertEquals(1, run(source));
+    registry.reload();
+    var saved = assertInstanceOf(DialogPrompt.class, registry.getPrompt("form").orElseThrow());
+    assertEquals(java.util.List.of("common", "name", "count", "kind"), saved.validatorAliases());
+    assertEquals(
+        java.util.List.of("Name", "Count", "Kind"),
+        saved.renderedInputs().stream().map(DialogRow::label).toList());
+  }
+
+  @Test
   void savedChatPreservesConfiguredCancellationControls() throws Exception {
     var player = createPlayer();
     var tag = new CommandLineParser().parse("<What is your name?>").promptTags().getFirst();

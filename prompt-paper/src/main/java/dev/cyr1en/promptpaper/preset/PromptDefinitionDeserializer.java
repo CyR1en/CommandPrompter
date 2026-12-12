@@ -98,6 +98,9 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
     if (behavior.has("answer_type")) {
       dev.cyr1en.promptcore.PromptTag.AnswerType.valueOf(behavior.get("answer_type").getAsString());
     }
+    if (behavior.has("sensitive")) {
+      PresetGson.readBoolean(behavior.get("sensitive"), "behavior.sensitive");
+    }
     if (behavior.has("timeout"))
       PresetGson.readInteger(behavior.get("timeout"), "behavior.timeout");
     if (behavior.has("flags")) {
@@ -254,7 +257,24 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
         }
       }
     }
+    validateInputAliases(obj.get("base"));
     return context.deserialize(obj, DialogPrompt.class);
+  }
+
+  /** Gson would otherwise silently coerce a numeric or boolean validator alias to a string. */
+  private static void validateInputAliases(JsonElement base) {
+    if (base == null || !base.isJsonObject()) return;
+    var inputs = base.getAsJsonObject().get("inputs");
+    if (inputs == null || !inputs.isJsonArray()) return;
+    for (var input : inputs.getAsJsonArray()) {
+      if (!input.isJsonObject() || !input.getAsJsonObject().has("validator")) continue;
+      var validator = input.getAsJsonObject().get("validator");
+      if (!validator.isJsonPrimitive()
+          || !validator.getAsJsonPrimitive().isString()
+          || validator.getAsString().isBlank()) {
+        throw new IllegalArgumentException("Dialog input validator must be a non-blank string");
+      }
+    }
   }
 
   /** {@code true} when {@code obj} has a member named {@code name} that is not JSON null. */
