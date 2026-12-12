@@ -34,6 +34,7 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
             new VersionCommand(plugin),
             new MigrateCommand(plugin),
             new PresetCommand(plugin),
+            new StudioCommand(plugin),
             doctor);
   }
 
@@ -92,6 +93,9 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
           message
               .appendNewline()
               .append(plugin.getConfigLoader().getI18n().get("command.doctor.help", context));
+    }
+    if (available.contains("studio")) {
+      message = message.appendNewline().append(i18n.get("command.studio.help", context));
     }
     sender.sendMessage(message);
   }

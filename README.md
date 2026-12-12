@@ -93,6 +93,12 @@ Add this object to the `prompts` array in `presets.json`, run `/cmdp reload` and
 
 Use `behavior.validator` for a shared check and `base.inputs[].validator` for individual fields. The [preset schema](schema/presets.schema.json) describes the available options.
 
+## Edit live presets
+
+Run `cmdp studio` in the server console, open the one-time link and run the approval command shown in [Preset Studio](https://cmdp.cyr1en.dev). Edit a preset, review the changes and choose **Publish changes**. New prompts use the updated file immediately. Commands and approval gates require another console check.
+
+Use `cmdp studio stop` to disconnect. See the [live editing guide](docs/studio.md) for permissions, backups and self-hosting.
+
 ## Sensitive responses and timeouts
 
 * Add `-sensitive` to a prompt such as `<s:PIN -sensitive>`, or set `"sensitive": true` inside a preset's `behavior`. This suppresses CommandPrompter's entire `Show-Complete-Command` message, even after a command rewrite. New installs include it on `pin_prompt`. Update an existing PIN preset explicitly.

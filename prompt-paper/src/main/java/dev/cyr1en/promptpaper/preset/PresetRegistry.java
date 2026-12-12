@@ -284,6 +284,12 @@ public class PresetRegistry {
     REMOVE
   }
 
+  public static final class EditConflict extends IllegalStateException {
+    public EditConflict() {
+      super("presets.json changed during the edit; retry the command");
+    }
+  }
+
   /** Serializes edits with reloads and publishes only after the validated file is replaced. */
   public synchronized void editPrompt(Edit edit, String id, JsonObject definition) {
     if (id == null || id.isBlank())
@@ -291,7 +297,6 @@ public class PresetRegistry {
     if (edit != Edit.REMOVE && (definition == null || !id.equals(readId(definition)))) {
       throw new IllegalArgumentException("Preset definition must have the requested ID");
     }
-    java.nio.file.Path temporary = null;
     try {
       ensureFileExists();
       byte[] original;
@@ -356,33 +361,86 @@ public class PresetRegistry {
       var prepared = parseDocument(bytes, syntax);
       // Write through a symlinked presets.json to the file it shares, keep its permissions, and
       // force the data to disk before the rename.
-      var target = promptsFile.toPath().toRealPath();
+      replaceDocument(promptsFile.toPath().toRealPath(), original, bytes, prepared, () -> {});
+    } catch (IOException | JsonParseException e) {
+      throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);
+    }
+  }
+
+  /** Validates Studio input with exactly the syntax and adapters used at reload time. */
+  synchronized PresetSnapshot prepareEdit(byte[] bytes) {
+    return parseDocument(bytes, syntaxSupplier.get());
+  }
+
+  /** Resolve references against the same live configuration used by in-game preset edits. */
+  synchronized void validateEditReferences(PresetSnapshot next) {
+    if (!(plugin instanceof CommandPrompter cp)) return;
+    var config = cp.getConfigLoader().getPromptConfig();
+    var catalog = cp.getItemCatalogRegistry().getSnapshot();
+    var checked = new HashSet<String>();
+    for (var prompt : next.prompts().values()) {
+      if (prompt.equals(snapshot.prompts().get(prompt.id()))) continue;
+      for (var alias : prompt.validatorAliases()) {
+        if (checked.add(alias) && !config.hasValidator(alias)) {
+          throw new IllegalArgumentException(
+              "Unknown validator '"
+                  + alias
+                  + "' on preset '"
+                  + prompt.id()
+                  + "'. Check Input-Validation on the server.");
+        }
+      }
+      if (prompt instanceof ItemPrompt item
+          && item.source() == dev.cyr1en.promptcore.ItemSource.CATALOG
+          && !catalog.hasCategory(item.category())) {
+        throw new IllegalArgumentException(
+            "Unknown item catalog '" + item.category() + "' on preset '" + item.id() + "'.");
+      }
+    }
+  }
+
+  /** Both editors share the same final compare, atomic move and snapshot publication. */
+  synchronized void replaceDocument(
+      java.nio.file.Path target,
+      byte[] original,
+      byte[] bytes,
+      PresetSnapshot prepared,
+      Runnable authorize)
+      throws IOException {
+    if (prepared.generation() != snapshot.generation() + 1) {
+      throw new EditConflict();
+    }
+    java.nio.file.Path temporary = null;
+    try {
       temporary = Files.createTempFile(target.getParent(), ".presets-", ".json.tmp");
       Files.copy(
           target,
           temporary,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS,
           StandardCopyOption.REPLACE_EXISTING,
           StandardCopyOption.COPY_ATTRIBUTES);
       try (var channel =
           FileChannel.open(
-              temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+              temporary,
+              StandardOpenOption.WRITE,
+              StandardOpenOption.TRUNCATE_EXISTING,
+              java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         var buffer = ByteBuffer.wrap(bytes);
         while (buffer.hasRemaining()) channel.write(buffer);
         channel.force(true);
       }
       // Detect an external edit made while this operation was preparing the document.
       byte[] latest;
-      try (var in = Files.newInputStream(target)) {
+      try (var in = Files.newInputStream(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         latest = in.readNBytes((int) MAX_FILE_SIZE_BYTES + 1);
       }
       if (!java.util.Arrays.equals(original, latest)) {
-        throw new IllegalStateException("presets.json changed during the edit; retry the command");
+        throw new EditConflict();
       }
+      authorize.run();
       Files.move(
           temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
       publishReload(prepared);
-    } catch (IOException | JsonParseException e) {
-      throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);
     } finally {
       if (temporary != null) {
         try {
@@ -592,24 +650,36 @@ public class PresetRegistry {
    * @throws IOException if the text is not JSON at that strictness
    * @throws IllegalArgumentException if an object repeats a key
    */
-  private static void checkJsonText(String text, Strictness strictness) throws IOException {
+  static void checkJsonText(String text, Strictness strictness) throws IOException {
     // A StringReader holds no resources, so the reader is left open to report where it stopped.
     var reader = new JsonReader(new StringReader(text));
     reader.setStrictness(strictness);
     Deque<Set<String>> objects = new ArrayDeque<>();
+    int depth = 0;
     try {
       while (reader.peek() != JsonToken.END_DOCUMENT) {
+        if (strictness == Strictness.STRICT && depth > 64) {
+          throw new IOException("JSON nesting exceeds 64 levels");
+        }
         switch (reader.peek()) {
           case BEGIN_OBJECT -> {
+            depth++;
             reader.beginObject();
             objects.push(new HashSet<>());
           }
           case END_OBJECT -> {
+            depth--;
             reader.endObject();
             objects.pop();
           }
-          case BEGIN_ARRAY -> reader.beginArray();
-          case END_ARRAY -> reader.endArray();
+          case BEGIN_ARRAY -> {
+            depth++;
+            reader.beginArray();
+          }
+          case END_ARRAY -> {
+            depth--;
+            reader.endArray();
+          }
           case NAME -> {
             var name = reader.nextName();
             if (!objects.peek().add(name)) {

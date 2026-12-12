@@ -16,6 +16,7 @@ import java.util.List;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,12 +43,21 @@ class PromptRootCommandTest {
     var root = new PromptRootCommand(plugin);
     var node = root.build();
     assertNotNull(node);
-    assertEquals(8, node.getChildren().size());
+    assertEquals(9, node.getChildren().size());
+    assertNotNull(node.getChild("studio"));
     assertNotNull(node.getChild("doctor"));
     assertNotNull(node.getChild("approve"));
     assertNotNull(node.getChild("deny"));
     assertNull(node.getChild("patch"));
     assertNotNull(node.getChild("preset"));
+  }
+
+  @Test
+  void studioHelpIsExclusiveToTheConsole() {
+    var player = mock(Player.class);
+    when(player.hasPermission("promptpaper.admin")).thenReturn(true);
+    assertFalse(helpKeys(player).contains("command.studio.help"));
+    assertTrue(helpKeys(mock(ConsoleCommandSender.class)).contains("command.studio.help"));
   }
 
   @Test

@@ -31,6 +31,7 @@ import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.util.Scheduler;
@@ -66,6 +67,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private volatile HookManager hookManager;
   private ChatInputRouter chatInputRouter;
   private PresetRegistry presetRegistry;
+  private StudioBridge studio;
   private ItemCatalogRegistry itemCatalogRegistry;
   private PromptFactory promptFactory;
   private Scheduler scheduler;
@@ -283,6 +285,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   }
 
   private void initCommands() {
+    studio =
+        new StudioBridge(
+            presetRegistry,
+            getServer().getName() + " " + getServer().getMinecraftVersion(),
+            () -> !activeLifecycle || engine.isReloadInProgress(),
+            message -> getLogger().info("[Studio] " + message));
     getLifecycleManager()
         .registerEventHandler(
             LifecycleEvents.COMMANDS,
@@ -336,6 +344,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   @Override
   public void onDisable() {
     activeLifecycle = false;
+    if (studio != null) studio.close();
     if (chatInputRouter != null) {
       chatInputRouter.detach();
       chatInputRouter = null;
@@ -465,6 +474,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   public PresetRegistry getPresetRegistry() {
     return presetRegistry;
+  }
+
+  public StudioBridge getStudio() {
+    return studio;
   }
 
   public ItemCatalogRegistry getItemCatalogRegistry() {
