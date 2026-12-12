@@ -14,7 +14,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -25,12 +24,11 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
   private final StudioPresetStore store;
   private final String server;
   private final Consumer<String> console;
-  private final Predicate<StudioConnection> current;
+  private final StudioPresetStore.Lease lease;
   private final Consumer<StudioConnection> finished;
   private final ScheduledExecutorService worker =
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofPlatform().daemon().name("CommandPrompter-Studio").factory());
-  private final AtomicBoolean closed = new AtomicBoolean();
   private final ByteArrayOutputStream fragments = new ByteArrayOutputStream();
   private volatile HttpClient client;
   private volatile WebSocket socket;
@@ -49,7 +47,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
     this.store = store;
     this.server = server;
     this.console = console;
-    this.current = current;
+    this.lease = new StudioPresetStore.Lease(() -> current.test(this));
     this.finished = finished;
   }
 
@@ -64,7 +62,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
                   .connectTimeout(Duration.ofSeconds(10))
                   .followRedirects(HttpClient.Redirect.NEVER)
                   .build();
-          if (closed.get()) {
+          if (lease.closed()) {
             client.shutdownNow();
             return;
           }
@@ -75,7 +73,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
                   .buildAsync(uri, this)
                   .orTimeout(12, TimeUnit.SECONDS)
                   .join();
-          if (closed.get()) {
+          if (lease.closed()) {
             socket.abort();
             return;
           }
@@ -105,13 +103,13 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
 
   @Override
   public void onOpen(WebSocket webSocket) {
-    if (closed.get()) webSocket.abort();
+    if (lease.closed()) webSocket.abort();
     else webSocket.request(1);
   }
 
   @Override
   public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
-    if (closed.get() || data.remaining() > MAX_FRAME - fragments.size()) {
+    if (lease.closed() || data.remaining() > MAX_FRAME - fragments.size()) {
       close();
       return null;
     }
@@ -128,7 +126,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
     submit(
         () -> {
           accept(message);
-          if (!closed.get()) webSocket.request(1);
+          if (!lease.closed()) webSocket.request(1);
         });
     return null;
   }
@@ -143,7 +141,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
           new StudioSession(
               store,
               server,
-              () -> !closed.get() && current.test(this),
+              lease,
               this::sendEncrypted,
               console,
               this::close,
@@ -161,7 +159,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
   }
 
   private void sendEncrypted(String text) {
-    if (!exchanged || closed.get()) return;
+    if (!exchanged || lease.closed()) return;
     try {
       send(cipher.encrypt(text));
     } catch (GeneralSecurityException e) {
@@ -203,11 +201,11 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
   }
 
   private void run(Task task) {
-    if (closed.get()) return;
+    if (lease.closed()) return;
     try {
       task.run();
     } catch (Exception failure) {
-      if (!closed.get()) {
+      if (!lease.closed()) {
         console.accept(
             session == null
                 ? "Studio could not connect. Check outbound WebSocket access to " + origin + "."
@@ -219,7 +217,7 @@ final class StudioConnection implements WebSocket.Listener, AutoCloseable {
 
   @Override
   public void close() {
-    if (!closed.compareAndSet(false, true)) return;
+    if (!lease.revoke()) return;
     finished.accept(this);
     var active = socket;
     if (active != null) active.abort();

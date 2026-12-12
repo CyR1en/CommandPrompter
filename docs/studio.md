@@ -6,7 +6,7 @@ Use a CommandPrompterPaper build that includes `cmdp studio`. Replace the plugin
 
 1. In the server console, run `cmdp studio`. Open the link within two minutes, or paste it into **Connect server** in an existing Studio tab.
 2. Confirm the hostname. Run the `cmdp studio approve` command shown in **your own tab** in the same console. One wrong code invalidates the invitation. Anyone you approve can read the entire preset file and edit prompts.
-3. Studio opens a separate working copy of `presets.json`. Check that the eight-character server ID matches the console. The ID changes when the plugin restarts. Edit a prompt or choose **Import → Use local library** to bring in your saved presets. Your local workspace stays separate.
+3. Studio opens a separate working copy of `presets.json`. Check that the eight-character server ID matches the console. The ID changes when the plugin restarts. Under **Import**, choose **Selected preset** or **Local library** to bring in your saved work. Merging updates matching IDs and keeps other presets. Your local workspace stays separate.
 4. Choose **Publish**, review the differences, then choose **Publish changes**. The plugin checks the file revision and runs its preset parser with the server's current template syntax. It saves the previous bytes as `presets.before-studio.json`, replaces the file atomically and publishes the new registry snapshot. New prompts pick up the edits without a full reload.
 5. Changes to post-commands, conditional commands or approval gates need a second check. Read the command, its execution identity and any argument substitutions. Compare the revision shown in Studio with the one in the console. Only then run the one-time `cmdp studio apply` command. The request expires in two minutes. **Cancel request** leaves the file alone.
 
@@ -14,7 +14,7 @@ If another editor, `cmdp preset` or a direct file edit changes the file, Studio 
 
 ## Stop and recover
 
-- `cmdp studio status` reports the active session. `cmdp studio stop` revokes it. A reload, shutdown or lost connection also ends access. Only one browser can be paired at a time. Sessions expire after 15 minutes of inactivity or one hour total.
+- `cmdp studio status` reports the active session. `cmdp studio stop` revokes it. If a publish has entered its final file replacement, the command waits for that replacement to finish. No later write can start from this session. A reload, shutdown or lost connection also ends access. Only one browser can be paired at a time. Sessions expire after 15 minutes of inactivity or one hour total.
 - A disconnected draft stays in its original tab. Reconnect with a fresh link or export it before closing the tab. If a connection breaks while publishing, compare the server copy before retrying.
 - To reverse a publish in the current session, open **Server connection → Restore previous draft**. Review and publish it. For recovery from disk, disconnect first, back up the current file, copy `plugins/CommandPrompterPaper/presets.before-studio.json` over `presets.json` and run `cmdp reload`. A full reload ends active prompts. Each Studio publish replaces this one backup.
 - Studio accepts regular UTF-8 JSON files up to 1 MiB, with at most 256 entries per category. Resolve duplicate keys, comments, unsupported fields and symbolic links on disk before editing. Server-side validation can reject a draft that the browser accepts.

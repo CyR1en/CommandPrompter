@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Locale;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -25,7 +24,7 @@ final class StudioSession {
 
   private final StudioPresetStore store;
   private final String server;
-  private final BooleanSupplier authorized;
+  private final StudioPresetStore.Lease lease;
   private final Consumer<String> send;
   private final Consumer<String> console;
   private final Runnable disconnect;
@@ -45,14 +44,14 @@ final class StudioSession {
   StudioSession(
       StudioPresetStore store,
       String server,
-      BooleanSupplier authorized,
+      StudioPresetStore.Lease lease,
       Consumer<String> send,
       Consumer<String> console,
       Runnable disconnect,
       LongSupplier clock) {
     this.store = store;
     this.server = server;
-    this.authorized = authorized;
+    this.lease = lease;
     this.send = send;
     this.console = console;
     this.disconnect = disconnect;
@@ -96,6 +95,7 @@ final class StudioSession {
       safely(
           () -> {
             var change = store.prepare(expected, message.substring(70));
+            if (!valid()) return;
             if (change.changesActions()) {
               var nonce = new byte[6];
               RANDOM.nextBytes(nonce);
@@ -136,6 +136,7 @@ final class StudioSession {
     absolute = clock.getAsLong() + MAX_SECONDS;
     touch();
     safely(this::snapshot);
+    if (ended) return;
     if (base == null) {
       end("unavailable");
       return;
@@ -200,6 +201,7 @@ final class StudioSession {
 
   private void snapshot() throws IOException {
     var document = store.read();
+    if (!valid()) return;
     base = document.revision();
     changed = false;
     nextCheck = clock.getAsLong() + 5;
@@ -212,13 +214,7 @@ final class StudioSession {
   }
 
   private void commit(StudioPresetStore.Change change) throws IOException {
-    store.commit(
-        change,
-        () -> {
-          if (ended || !authorized.getAsBoolean() || clock.getAsLong() >= expires) {
-            throw new IllegalStateException("Studio session revoked");
-          }
-        });
+    store.commit(change, lease, () -> !ended && clock.getAsLong() < expires);
     base = change.revision();
     changed = false;
     var result = event("saved");
@@ -242,7 +238,7 @@ final class StudioSession {
 
   private boolean valid() {
     if (ended) return false;
-    if (!authorized.getAsBoolean() || clock.getAsLong() >= expires) {
+    if (!lease.active() || clock.getAsLong() >= expires) {
       end("expired");
       return false;
     }

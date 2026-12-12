@@ -361,7 +361,8 @@ public class PresetRegistry {
       var prepared = parseDocument(bytes, syntax);
       // Write through a symlinked presets.json to the file it shares, keep its permissions, and
       // force the data to disk before the rename.
-      replaceDocument(promptsFile.toPath().toRealPath(), original, bytes, prepared, () -> {});
+      replaceDocument(
+          promptsFile.toPath().toRealPath(), original, bytes, prepared, Replacement::apply);
     } catch (IOException | JsonParseException e) {
       throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);
     }
@@ -399,13 +400,23 @@ public class PresetRegistry {
     }
   }
 
+  @FunctionalInterface
+  interface Replacement {
+    void apply() throws IOException;
+  }
+
+  @FunctionalInterface
+  interface Publication {
+    void publish(Replacement replacement) throws IOException;
+  }
+
   /** Both editors share the same final compare, atomic move and snapshot publication. */
   synchronized void replaceDocument(
       java.nio.file.Path target,
       byte[] original,
       byte[] bytes,
       PresetSnapshot prepared,
-      Runnable authorize)
+      Publication publication)
       throws IOException {
     if (prepared.generation() != snapshot.generation() + 1) {
       throw new EditConflict();
@@ -437,10 +448,16 @@ public class PresetRegistry {
       if (!java.util.Arrays.equals(original, latest)) {
         throw new EditConflict();
       }
-      authorize.run();
-      Files.move(
-          temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      publishReload(prepared);
+      var staged = temporary;
+      publication.publish(
+          () -> {
+            Files.move(
+                staged,
+                target,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+            publishReload(prepared);
+          });
     } finally {
       if (temporary != null) {
         try {

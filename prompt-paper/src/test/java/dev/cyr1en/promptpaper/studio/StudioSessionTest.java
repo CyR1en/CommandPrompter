@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.StudioPresetStore;
 import java.io.IOException;
@@ -26,6 +27,7 @@ class StudioSessionTest {
   private final List<String> logs = new ArrayList<>();
   private long time = 1;
   private boolean active = true;
+  private Runnable duringRead = () -> {};
   private StudioSession session;
   private PresetRegistry registry;
   private String revision;
@@ -34,7 +36,14 @@ class StudioSessionTest {
   @BeforeEach
   void prepare(@TempDir Path directory) throws IOException {
     file = Files.writeString(directory.resolve("presets.json"), EMPTY);
-    registry = new PresetRegistry(file.toFile(), null);
+    registry =
+        new PresetRegistry(
+            file.toFile(),
+            null,
+            () -> {
+              duringRead.run();
+              return TemplateSyntax.DEFAULT;
+            });
     registry.reload();
     var store = new StudioPresetStore(registry);
     revision = store.revision();
@@ -42,7 +51,7 @@ class StudioSessionTest {
         new StudioSession(
             store,
             "Paper 26.2",
-            () -> active,
+            new StudioPresetStore.Lease(() -> active),
             sent::add,
             logs::add,
             () -> active = false,
@@ -101,6 +110,29 @@ class StudioSessionTest {
     session.approve(code);
     assertFalse(active);
     last("ended");
+  }
+
+  @Test
+  void expiryDuringInitialReadNeverSendsTheFileOrAnnouncesAConnection() {
+    var code = hello();
+    duringRead = () -> time += 901;
+    session.approve(code);
+    assertFalse(active);
+    assertEquals("expired", last("ended").get("reason").getAsString());
+    assertEquals(2, sent.size());
+    assertFalse(String.join("\n", sent).contains("prompts"));
+    assertFalse(String.join("\n", logs).contains("Studio connected"));
+  }
+
+  @Test
+  void revocationDuringRefreshNeverDisclosesTheNewSnapshot() {
+    pair();
+    sent.clear();
+    duringRead = () -> active = false;
+    session.receive("read");
+    last("ended");
+    assertEquals(1, sent.size());
+    assertFalse(sent.getFirst().contains("prompts"));
   }
 
   @Test

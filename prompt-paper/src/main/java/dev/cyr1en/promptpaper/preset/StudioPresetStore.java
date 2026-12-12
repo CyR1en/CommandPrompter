@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 /**
  * File boundary for Studio. The peer can supply a revision and a document, never a path. A prepared
@@ -43,6 +44,36 @@ public final class StudioPresetStore {
   }
 
   public record Document(String revision, String text, UUID instance, boolean pendingActions) {}
+
+  /** One per connection. Revocation waits only for a final file swap already in progress. */
+  public static final class Lease {
+    private final BooleanSupplier owner;
+    private volatile boolean closed;
+
+    public Lease(BooleanSupplier owner) {
+      this.owner = owner;
+    }
+
+    public boolean active() {
+      return !closed && owner.getAsBoolean();
+    }
+
+    public boolean closed() {
+      return closed;
+    }
+
+    public synchronized boolean revoke() {
+      if (closed) return false;
+      closed = true;
+      return true;
+    }
+
+    private void check(BooleanSupplier withinDeadline) {
+      if (!active() || !withinDeadline.getAsBoolean()) {
+        throw new IllegalStateException("Studio session revoked");
+      }
+    }
+  }
 
   /** Matches Studio's short label for this plugin lifetime, without exposing a host or IP. */
   public String serverId() {
@@ -134,33 +165,94 @@ public final class StudioPresetStore {
     return true;
   }
 
-  /** The revocation check runs again immediately before the atomic move. */
-  public void commit(Change change, Runnable authorize) throws IOException {
+  /** Serialize the final swap with revoke, keeping parsing, copying and fsync off that lock. */
+  public void commit(Change change, Lease lease, BooleanSupplier withinDeadline)
+      throws IOException {
     synchronized (registry) {
-      authorize.run();
+      lease.check(withinDeadline);
       if (change.snapshot.generation() != registry.snapshot().generation() + 1
           || !Arrays.equals(change.original, readBytes())) {
         throw new PresetRegistry.EditConflict();
       }
-      backup(change.original);
-      registry.replaceDocument(file, change.original, change.next, change.snapshot, authorize);
+      var staged = Files.createTempFile(file.getParent(), ".studio-backup-", ".tmp");
+      try {
+        writeBackup(staged, change.original);
+        registry.replaceDocument(
+            file,
+            change.original,
+            change.next,
+            change.snapshot,
+            replacement -> {
+              synchronized (lease) {
+                lease.check(withinDeadline);
+                publish(
+                    staged,
+                    () -> {
+                      lease.check(withinDeadline);
+                      replacement.apply();
+                    });
+              }
+            });
+      } finally {
+        cleanup(staged);
+      }
     }
   }
 
-  private void backup(byte[] original) throws IOException {
+  private static void writeBackup(Path staged, byte[] original) throws IOException {
+    try (var out = FileChannel.open(staged, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+      var buffer = ByteBuffer.wrap(original);
+      while (buffer.hasRemaining()) out.write(buffer);
+      out.force(true);
+    }
+  }
+
+  /** Keep the last good backup until both the file and registry have been published. */
+  private void publish(Path staged, PresetRegistry.Replacement replacement) throws IOException {
     var backup = file.resolveSibling("presets.before-studio.json");
-    var temporary = Files.createTempFile(file.getParent(), ".studio-backup-", ".tmp");
-    try {
-      try (var out =
-          FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-        var buffer = ByteBuffer.wrap(original);
-        while (buffer.hasRemaining()) out.write(buffer);
-        out.force(true);
+    Path previous = null;
+    if (!Files.notExists(backup, LinkOption.NOFOLLOW_LINKS)) {
+      if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IOException("Studio backup must be a regular file.");
       }
+      previous =
+          Files.move(
+              backup,
+              file.resolveSibling(".studio-previous-" + UUID.randomUUID() + ".tmp"),
+              StandardCopyOption.ATOMIC_MOVE);
+    }
+    boolean installed = false;
+    try {
       Files.move(
-          temporary, backup, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } finally {
+          staged, backup, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      installed = true;
+      replacement.apply();
+    } catch (IOException | RuntimeException | Error failure) {
+      try {
+        if (previous != null) {
+          Files.move(
+              previous,
+              backup,
+              StandardCopyOption.ATOMIC_MOVE,
+              StandardCopyOption.REPLACE_EXISTING);
+        } else if (installed) {
+          Files.deleteIfExists(backup);
+        }
+      } catch (IOException | RuntimeException rollback) {
+        failure.addSuppressed(rollback);
+      }
+      throw failure;
+    }
+    if (previous != null) cleanup(previous);
+  }
+
+  private static void cleanup(Path temporary) {
+    try {
       Files.deleteIfExists(temporary);
+    } catch (IOException | SecurityException ignored) {
+      // A failed cleanup must not make a successful publish appear to have failed.
+      System.getLogger(StudioPresetStore.class.getName())
+          .log(System.Logger.Level.WARNING, "Could not remove a temporary Studio backup.");
     }
   }
 
