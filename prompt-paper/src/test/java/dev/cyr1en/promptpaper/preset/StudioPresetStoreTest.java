@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,6 +110,38 @@ class StudioPresetStoreTest {
     assertEquals(3, calls.get());
     assertEquals(EMPTY, Files.readString(backup));
     assertEquals(SIGN, Files.readString(file));
+    assertEquals(1, registry.promptCount());
+    try (var files = Files.list(directory)) {
+      assertEquals(2, files.count());
+    }
+  }
+
+  @Test
+  void directEditDuringBackupRotationWinsAndKeepsThePreviousBackup() throws IOException {
+    store.commit(store.prepare(store.revision(), SIGN), lease, () -> true);
+    var change = store.prepare(store.revision(), EMPTY);
+    var external = SIGN.replace("入力", "External edit");
+    var injected = new AtomicBoolean();
+    assertThrows(
+        PresetRegistry.EditConflict.class,
+        () ->
+            store.commit(
+                change,
+                lease,
+                () -> {
+                  try {
+                    if (Files.readString(backup).equals(SIGN)
+                        && injected.compareAndSet(false, true)) {
+                      Files.writeString(file, external);
+                    }
+                  } catch (IOException e) {
+                    throw new AssertionError(e);
+                  }
+                  return true;
+                }));
+    assertTrue(injected.get());
+    assertEquals(external, Files.readString(file));
+    assertEquals(EMPTY, Files.readString(backup));
     assertEquals(1, registry.promptCount());
     try (var files = Files.list(directory)) {
       assertEquals(2, files.count());

@@ -189,6 +189,12 @@ public final class StudioPresetStore {
                     staged,
                     () -> {
                       lease.check(withinDeadline);
+                      // The registry's first comparison predates both backup renames. An
+                      // independent writer may have changed the file while those ran.
+                      if (!Arrays.equals(change.original, readBytes())) {
+                        throw new PresetRegistry.EditConflict();
+                      }
+                      lease.check(withinDeadline);
                       replacement.apply();
                     });
               }
