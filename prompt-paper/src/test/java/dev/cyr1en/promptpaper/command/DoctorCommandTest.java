@@ -437,7 +437,7 @@ class DoctorCommandTest extends MockBukkitTest {
     when(plugin.getDataFolder()).thenReturn(link.toFile());
     command.execute(sender, true);
     var replies = messages(sender, 2);
-    assertTrue(replies.contains("Export failed"));
+    assertTrue(replies.contains("Could not confirm that the report was saved"));
     assertFalse(replies.contains(data.toString()));
     assertFalse(replies.contains("private_"));
     try (var files = Files.list(target)) {

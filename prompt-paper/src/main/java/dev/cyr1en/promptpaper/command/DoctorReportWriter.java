@@ -6,7 +6,6 @@ import static java.nio.file.StandardOpenOption.WRITE;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import java.io.Closeable;
 import java.io.IOException;
 import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
@@ -15,12 +14,13 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Set;
 
 /** Opens the plugin data folder once for an export, including any filename retries. */
-final class DoctorReportWriter implements Closeable {
+final class DoctorReportWriter {
   private static final Gson JSON = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
   static final int MAX_ATTEMPTS = 32;
 
@@ -28,18 +28,29 @@ final class DoctorReportWriter implements Closeable {
   private final SecureDirectoryStream<Path> directory;
   private final Object folderKey;
 
-  DoctorReportWriter(Path dataFolder) throws IOException {
-    folder = dataFolder.toAbsolutePath().normalize();
+  static String export(Path dataFolder, DoctorReport report, long timestamp) throws IOException {
+    var folder = dataFolder.toAbsolutePath().normalize();
     if (folder.getParent() == null) throw new IOException("Missing plugin directory parent");
-    // The server's plugins directory is trusted. Open its child without following a replacement
-    // link.
-    try (var parent = Files.newDirectoryStream(folder.getParent())) {
-      directory =
-          parent instanceof SecureDirectoryStream<Path> secure
-              ? secure.newDirectoryStream(folder.getFileName(), NOFOLLOW_LINKS)
-              : null;
+    // The server's plugins directory is trusted. Close its child first, even on failure.
+    try (var parent = Files.newDirectoryStream(folder.getParent());
+        var directory =
+            parent instanceof SecureDirectoryStream<Path> secure
+                ? secure.newDirectoryStream(folder.getFileName(), NOFOLLOW_LINKS)
+                : null) {
+      return new DoctorReportWriter(folder, directory).write(report, timestamp);
     }
-    folderKey = directory == null ? readFolderKey() : null;
+  }
+
+  DoctorReportWriter(Path folder, SecureDirectoryStream<Path> directory) throws IOException {
+    this.folder = folder;
+    this.directory = directory;
+    folderKey =
+        directory == null
+            ? readFolderKey()
+            : directory
+                .getFileAttributeView(BasicFileAttributeView.class)
+                .readAttributes()
+                .fileKey();
   }
 
   String write(DoctorReport report, long timestamp) throws IOException {
@@ -58,6 +69,8 @@ final class DoctorReportWriter implements Closeable {
         if (directory == null) checkFolder();
         writer.write(contents);
       }
+      // A pinned directory can be renamed while the file is open. Only report a confirmed save.
+      checkFolder();
       return name;
     }
     throw new IOException("No unused doctor report filename");
@@ -81,10 +94,5 @@ final class DoctorReportWriter implements Closeable {
     var attributes = Files.readAttributes(folder, BasicFileAttributes.class, NOFOLLOW_LINKS);
     if (!attributes.isDirectory()) throw new IOException("Plugin data directory unavailable");
     return attributes.fileKey();
-  }
-
-  @Override
-  public void close() throws IOException {
-    if (directory != null) directory.close();
   }
 }

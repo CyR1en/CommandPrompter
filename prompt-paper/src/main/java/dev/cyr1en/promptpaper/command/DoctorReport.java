@@ -265,8 +265,6 @@ record DoctorReport(
   }
 
   String export(Path dataFolder) throws IOException {
-    try (var writer = new DoctorReportWriter(dataFolder)) {
-      return writer.write(this, System.currentTimeMillis());
-    }
+    return DoctorReportWriter.export(dataFolder, this, System.currentTimeMillis());
   }
 }
