@@ -65,6 +65,8 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
                 server.createInventory(
                     call.<InventoryHolder>getArgument(0), call.<Integer>getArgument(1)));
 
+    // During disable Paper owns every entity, even though the plugin cannot schedule more work.
+    bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(any(Player.class))).thenReturn(true);
     when(promptConfig.getScreenMappings())
         .thenReturn(
             Map.of(

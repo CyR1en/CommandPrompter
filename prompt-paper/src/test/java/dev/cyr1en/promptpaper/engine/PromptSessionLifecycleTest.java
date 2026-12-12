@@ -1,16 +1,22 @@
 package dev.cyr1en.promptpaper.engine;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptcore.CancelReason;
+import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.command.ReloadCommand;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
+import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -187,7 +193,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     assertTrue(programmaticCloseInvoked.get(), "screen.close() must be invoked");
     assertFalse(
         hasActiveScreenDuringClose.get(),
-        "activeScreens must already be cleared during screen.close()");
+        "The attempt must already be unlinked during screen.close()");
     assertFalse(engine.hasActiveSession(player));
     assertEquals(1, cancelPcmCount.get(), "Cancel PCM must execute exactly once");
   }
@@ -260,6 +266,187 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     second.deliver(ScreenResult.answer("456"));
 
     // Session is completed with attempt 2 answer
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void anOpenExceptionAfterAnInlineAnswerCannotCancelTheNextPrompt() {
+    var first =
+        new CallbackScreen() {
+          @Override
+          public void open() {
+            deliver(ScreenResult.answer("ok"));
+            throw new IllegalStateException("old screen threw after answering");
+          }
+        };
+    var second = new CallbackScreen();
+    var player = createPlayer();
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, tag, context) -> tag.displayText().equals("first") ? first : second);
+
+    manager.startSession(player, "cmd <first> <second -timeout:1>");
+    assertSame(second, manager.getActiveScreen(player));
+    assertEquals(List.of("ok"), engine.getSession(player).orElseThrow().answers());
+    performTicks(20);
+    assertFalse(second.isOpen());
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void aRefusedTimeoutDiscardsTheSessionWithoutOpeningOrClosingTheScreen() {
+    var player = spy(createPlayer());
+    doReturn(mock(EntityScheduler.class)).when(player).getScheduler();
+    var screen = mock(InputScreen.class);
+    var manager = new ScreenManager(plugin, engine, factory, scheduler, (p, t, c) -> screen);
+
+    manager.startSession(player, "cmd <first -timeout:1>");
+
+    verify(screen, never()).open();
+    verify(screen, never()).close();
+    assertFalse(manager.hasActiveScreen(player));
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  private record Pending(Runnable task, Runnable retired) {}
+
+  @Test
+  void cancelledTitleCannotOpenItsDelegateOrRetireANewerScreen() {
+    var queue = new ArrayList<Pending>();
+    var player = spy(createPlayer());
+    var entity = mock(EntityScheduler.class);
+    doReturn(entity).when(player).getScheduler();
+    when(entity.runDelayed(eq(plugin), any(), any(), anyLong()))
+        .thenAnswer(
+            call -> {
+              Consumer<ScheduledTask> callback = call.getArgument(1);
+              var task = mock(ScheduledTask.class);
+              queue.add(new Pending(() -> callback.accept(task), call.getArgument(2)));
+              return task;
+            });
+    var delegate = mock(InputScreen.class);
+    var title =
+        new TitleWrapperScreen(
+            delegate, new TitleConfig("Title", null, 10), player, scheduler, plugin);
+    var next = new CallbackScreen();
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, tag, context) -> tag.displayText().equals("old") ? title : next);
+    when(plugin.getScreenManager()).thenReturn(manager);
+    manager.startSession(player, "cmd <old>");
+    assertEquals(1, queue.size(), "the title opens before the answer timer starts");
+    manager.cancelAll(player, false);
+    manager.startSession(player, "cmd <new -timeout:5>");
+    assertSame(next, manager.getActiveScreen(player));
+
+    queue.getFirst().task().run();
+    queue.getFirst().retired().run();
+
+    verify(delegate, never()).open();
+    assertSame(next, manager.getActiveScreen(player));
+    assertTrue(engine.hasActiveSession(player));
+    assertEquals(2, queue.size());
+    queue.getLast().task().run();
+    assertFalse(next.isOpen());
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void queuedResultsAndRetirementsCannotAffectASessionStartedAfterReload() {
+    var queue = new ArrayList<Pending>();
+    var player = createPlayer();
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, t, c) -> new CallbackScreen(),
+            p -> (task, retired) -> queue.add(new Pending(task, retired)));
+    when(plugin.getEngine()).thenReturn(engine);
+    when(plugin.getScreenManager()).thenReturn(manager);
+    when(configLoader.prepareReload())
+        .thenReturn(new PaperConfigLoader.PreparedReload(config, promptConfig, i18n));
+
+    manager.startSession(player, "cmd <old>");
+    var old = CallbackScreen.current(manager, player);
+    old.deliver(ScreenResult.answer("late"));
+    old.fail(new IllegalStateException("late open failure"));
+    assertEquals(2, queue.size());
+    assertTrue(engine.hasActiveSession(player));
+
+    new ReloadCommand(plugin).executeReload(server.getConsoleSender());
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(manager.hasActiveScreen(player));
+    manager.startSession(player, "cmd <new -timeout:1>");
+    var current = CallbackScreen.current(manager, player);
+
+    queue.getFirst().task().run();
+    queue.getLast().retired().run();
+    assertSame(current, manager.getActiveScreen(player));
+    assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());
+    performTicks(20);
+    assertFalse(current.isOpen());
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void queuedDuplicateAndOpenFailureAfterAcceptedAnswerCannotConsumeAnotherRow() {
+    var queue = new ArrayList<Pending>();
+    var player = createPlayer();
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, t, c) -> new CallbackScreen(),
+            p -> (task, retired) -> queue.add(new Pending(task, retired)));
+    manager.startSession(player, "cmd <first> <second>");
+    var first = CallbackScreen.current(manager, player);
+    first.deliver(ScreenResult.answer("one"));
+    first.deliver(ScreenResult.answer("duplicate"));
+    first.fail(new IllegalStateException("late open failure"));
+
+    assertEquals(List.of(), engine.getSession(player).orElseThrow().answers());
+    assertEquals(3, queue.size());
+    queue.forEach(work -> work.task().run());
+
+    assertEquals(List.of("one"), engine.getSession(player).orElseThrow().answers());
+    assertNotSame(first, manager.getActiveScreen(player));
+    assertTrue(manager.hasActiveScreen(player));
+  }
+
+  @Test
+  void disableOnAnotherRegionRetiresWithoutCallingScreenClose() {
+    var player = createPlayer();
+    var screen = mock(InputScreen.class);
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, t, c) -> screen,
+            p ->
+                dev.cyr1en.promptpaper.custom.PlayerExecutor.forPlayer(
+                    plugin, p, ignored -> false));
+    manager.startSession(player, "cmd <first>");
+    assertTrue(manager.hasActiveScreen(player));
+    when(plugin.isEnabled()).thenReturn(false);
+
+    manager.teardownBuiltInScreens();
+
+    verify(screen, never()).close();
+    assertFalse(manager.hasActiveScreen(player));
     assertFalse(engine.hasActiveSession(player));
   }
 }

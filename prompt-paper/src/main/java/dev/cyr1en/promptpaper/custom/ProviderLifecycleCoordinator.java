@@ -157,42 +157,37 @@ public class ProviderLifecycleCoordinator {
                 + " active player(s)"));
 
     for (UUID playerUuid : affectedPlayerUuids) {
+      var handle = screenManager.getActiveScreenHandle(playerUuid);
+      if (handle == null || !providerIds.contains(handle.providerId())) continue;
+      // An old executor can retire after a reconnect or reload. Do not discard a new screen.
+      Runnable discard =
+          () -> {
+            if (screenManager.getActiveScreenHandle(playerUuid) == handle) {
+              screenManager.discardState(playerUuid);
+            }
+          };
       Player player = Bukkit.getPlayer(playerUuid);
       if (player == null) {
-        screenManager.discardState(playerUuid);
+        discard.run();
         continue;
       }
 
       try {
-        PlayerExecutor executor = playerExecutorFactory.apply(player);
-        executor.execute(
-            () -> {
-              if (!player.isOnline() || !playerUuid.equals(player.getUniqueId())) {
-                screenManager.discardState(playerUuid);
-                return;
-              }
-              teardownPlayerSession(player, providerIds);
-            },
-            () -> {
-              screenManager.discardState(playerUuid);
-            });
+        playerExecutorFactory
+            .apply(player)
+            .execute(
+                () -> {
+                  if (screenManager.getActiveScreenHandle(playerUuid) != handle) return;
+                  if (!player.isOnline() || !playerUuid.equals(player.getUniqueId())) {
+                    discard.run();
+                    return;
+                  }
+                  screenManager.teardownCustomProvider(player, handle);
+                },
+                discard);
       } catch (Throwable t) {
-        screenManager.discardState(playerUuid);
+        discard.run();
       }
     }
-  }
-
-  private void teardownPlayerSession(Player player, Set<Long> providerIds) {
-    ActiveScreenHandle activeHandle = screenManager.getActiveScreenHandle(player.getUniqueId());
-    if (activeHandle == null) {
-      return;
-    }
-
-    Long providerId = activeHandle.providerId();
-    if (providerId == null || !providerIds.contains(providerId)) {
-      return;
-    }
-
-    screenManager.teardownCustomProvider(player, activeHandle);
   }
 }

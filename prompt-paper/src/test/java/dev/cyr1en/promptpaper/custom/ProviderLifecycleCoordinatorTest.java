@@ -358,6 +358,28 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     assertEquals(0, stub.closeCalls.get());
   }
 
+  @Test
+  void queuedProviderRetirementLeavesReplacementSessionAlone() {
+    registry.registerScreen(pluginA, "old_screen", (p, context) -> new StrictProviderStub());
+    var player = createPlayer();
+    screenManager.startSession(player, "say <old_screen:Question>");
+    getExecutor(player).runAll();
+    var old = screenManager.getActiveScreenHandle(player.getUniqueId());
+    assertTrue(old.isCustom());
+
+    coordinator.onProviderDisable(pluginA);
+    screenManager.discardState(player.getUniqueId());
+    screenManager.startSession(player, "say <replacement>");
+    var current = screenManager.getActiveScreen(player);
+
+    getExecutor(player).retireAll();
+    screenManager.teardownCustomProvider(player, old);
+
+    assertTrue(engine.hasActiveSession(player));
+    assertTrue(screenManager.hasChatScreen(player));
+    assertSame(current, screenManager.getActiveScreen(player));
+  }
+
   // =========================================================================
   // Test Provider Stub
   // =========================================================================

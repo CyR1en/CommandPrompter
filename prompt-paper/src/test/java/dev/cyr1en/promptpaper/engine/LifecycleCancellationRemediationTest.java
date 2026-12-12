@@ -6,8 +6,6 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.command.ReloadCommand;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
-import dev.cyr1en.promptpaper.custom.ActiveScreenHandle;
-import dev.cyr1en.promptpaper.custom.CustomScreenHandle;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
@@ -252,34 +250,16 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
   @DisplayName("Provider teardown seam performs DISCARD_ONLY on custom screen sessions")
   void providerTeardownPerformsDiscardOnly() {
     var player = createPlayer("ProviderUser");
-    var customHandle =
-        new CustomScreenHandle() {
-          @Override
-          public long providerId() {
-            return 100L;
-          }
-
-          @Override
-          public String key() {
-            return "custom_prov";
-          }
-
-          @Override
-          public String ownerName() {
-            return "DummyPlugin";
-          }
-
-          @Override
-          public dev.cyr1en.promptpaper.custom.ProviderState state() {
-            return dev.cyr1en.promptpaper.custom.ProviderState.ACTIVE;
-          }
-        };
-
-    var dummyScreen = org.mockito.Mockito.mock(dev.cyr1en.promptui.InputScreen.class);
-    var activeHandle =
-        new ActiveScreenHandle(player.getUniqueId(), dummyScreen, 1L, 1L, 0L, 0, customHandle);
-
-    screenManager.startSession(player, "cmd <p1> <!!:10lifecyclelog CustomOnCancel>");
+    var provider = org.mockito.Mockito.mock(org.bukkit.plugin.Plugin.class);
+    org.mockito.Mockito.when(provider.getName()).thenReturn("DummyPlugin");
+    org.mockito.Mockito.when(provider.isEnabled()).thenReturn(true);
+    engine
+        .getScreenKeyResolver()
+        .customRegistry()
+        .registerScreen(provider, "custom_prov", (p, context) -> new CallbackScreen());
+    screenManager.startSession(player, "cmd <custom_prov:p1> <!!:10lifecyclelog CustomOnCancel>");
+    var activeHandle = screenManager.getActiveScreenHandle(player.getUniqueId());
+    assertTrue(activeHandle.isCustom());
     assertTrue(engine.hasActiveSession(player));
 
     // Teardown provider
