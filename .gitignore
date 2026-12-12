@@ -129,6 +129,8 @@ testserver/
 AGENTS.md
 docs/*
 !docs/custom-screens.md
+!docs/paper-smoke.md
+__pycache__/
 
 .condegraph/
 .lcm/

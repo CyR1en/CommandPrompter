@@ -130,6 +130,7 @@ tasks.build {
 // =============================================================================
 //
 // Tasks:
+//   - paperSmoke    : verify the packaged plugin on pinned, disposable servers (docs/paper-smoke.md).
 //   - prepareServer : ensure <rootDir>/testserver/<version>/ exists with a
 //                     current Paper jar and accepted EULA.
 //   - stopServer    : stop only the process recorded in the selected server root.
@@ -144,6 +145,7 @@ tasks.build {
 //   (v2 /download endpoint is being sunset 2026-07-01 — already returns 404)
 
 val paperApiBase = "https://fill.papermc.io/v3/projects/paper"
+val paperUserAgent = "CommandPrompter-test-server/3.1 (https://github.com/CyR1en/CommandPrompter)"
 val paperJarPattern = Regex("""paper-(.+)-(\d+)\.jar""")
 val serverPidFileName = ".commandprompter-server.properties"
 
@@ -175,7 +177,7 @@ fun httpGet(url: String): String {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 60_000
-            setRequestProperty("User-Agent", "CommandPrompter-test-server/3.1")
+            setRequestProperty("User-Agent", paperUserAgent)
         }
     return conn.inputStream.bufferedReader().use { it.readText() }
 }
@@ -355,7 +357,7 @@ fun downloadFile(
         (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 120_000
-            setRequestProperty("User-Agent", "CommandPrompter-test-server/3.1")
+            setRequestProperty("User-Agent", paperUserAgent)
         }
     try {
         if (conn.responseCode !in 200..299) {
@@ -387,6 +389,53 @@ fun downloadFile(
     } finally {
         conn.disconnect()
         Files.deleteIfExists(temporary)
+    }
+}
+
+// Match the prompt-ui dev bundles. Pin the server:default hashes from Paper's v3 build
+// metadata so cached runs need no API lookup and a newer build cannot silently replace a pin.
+data class SmokeBuild(val version: String, val build: Int, val checksum: String)
+
+val smokeBuilds =
+    listOf(
+        SmokeBuild("26.1.2", 74, "1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7"),
+        SmokeBuild("26.2", 92, "059d00bbce0fa1707739618b3276f5c80b9655dc0f964306fa799a9c7cb01cc2"),
+        SmokeBuild("26.3", 134, "16c5494aed1015de4e7c6e5aefece74e0b398f733bd3fcd8975c820598c19bca"),
+    )
+
+tasks.register<Exec>("paperSmoke") {
+    group = "verification"
+    description = "Run the packaged plugin on loopback Paper servers. Requires PAPER_SMOKE_EULA=true."
+    val pluginOverride = providers.gradleProperty("paperSmokePlugin").orNull?.let { rootProject.file(it) }
+    val packagedPlugin = tasks.shadowJar.flatMap { it.archiveFile }
+    if (pluginOverride == null) dependsOn(tasks.shadowJar)
+
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val harness = rootProject.file("scripts/paper_smoke.py")
+    val logs = layout.buildDirectory.dir("reports/paper-smoke")
+    val cache = gradle.gradleUserHomeDir.resolve("caches/commandprompter/paper-smoke")
+    val offline = gradle.startParameter.isOffline
+    val version = providers.gradleProperty("paperVersion").orNull
+    val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    doFirst {
+        check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/paper-smoke.md." }
+        val selected = smokeBuilds.filter { version == null || it.version == version }
+        require(selected.isNotEmpty()) { "No pinned smoke build for $version. Choose ${smokeBuilds.map { it.version }}." }
+        val servers = selected.map { pin ->
+            val file = cache.resolve("paper-${pin.version}-${pin.build}.jar")
+            if (!isReadableJar(file) || sha256(file) != pin.checksum) {
+                check(!offline) { "Missing or invalid Paper jar $file. Retry without --offline." }
+                downloadFile("https://fill-data.papermc.io/v1/objects/${pin.checksum}/${file.name}", file, pin.checksum)
+            }
+            file
+        }
+        commandLine(
+            "python3", harness,
+            "--java", launcher.get().executablePath.asFile,
+            "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--logs", logs.get().asFile,
+        )
+        args(servers)
     }
 }
 
