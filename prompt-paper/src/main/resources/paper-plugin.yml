@@ -25,6 +25,7 @@ permissions:
     description: Master permission for CommandPrompter commands
     children:
       promptpaper.reload: true
+      promptpaper.doctor: true
       promptpaper.migrate: true
       promptpaper.preset: true
       promptpaper.cancel: true
@@ -35,6 +36,9 @@ permissions:
       promptpaper.pcm.console: true
   promptpaper.reload:
     description: Allows using /commandprompter reload
+  promptpaper.doctor:
+    description: Allows viewing diagnostics and exporting a sanitized local report
+    default: op
   promptpaper.preset:
     description: Allows creating, updating, and removing prompt presets
     default: op

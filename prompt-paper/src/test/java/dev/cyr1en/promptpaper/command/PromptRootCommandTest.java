@@ -39,7 +39,8 @@ class PromptRootCommandTest {
     var root = new PromptRootCommand(plugin);
     var node = root.build();
     assertNotNull(node);
-    assertEquals(7, node.getChildren().size());
+    assertEquals(8, node.getChildren().size());
+    assertNotNull(node.getChild("doctor"));
     assertNotNull(node.getChild("approve"));
     assertNotNull(node.getChild("deny"));
     assertNull(node.getChild("patch"));

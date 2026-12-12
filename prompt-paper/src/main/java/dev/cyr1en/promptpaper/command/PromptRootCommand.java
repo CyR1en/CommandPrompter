@@ -21,9 +21,11 @@ import org.bukkit.entity.Player;
 public class PromptRootCommand extends PromptCommand implements Command<CommandSourceStack> {
 
   private final List<PromptCommand> children;
+  private final DoctorCommand doctor;
 
   public PromptRootCommand(CommandPrompter plugin) {
     super(plugin, "commandprompter", null, null, "Main CommandPrompter command", List.of("cmdp"));
+    doctor = new DoctorCommand(plugin);
     this.children =
         List.of(
             new ReloadCommand(plugin),
@@ -32,7 +34,8 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
             ApprovalAnswerCommand.deny(plugin),
             new VersionCommand(plugin),
             new MigrateCommand(plugin),
-            new PresetCommand(plugin));
+            new PresetCommand(plugin),
+            doctor);
   }
 
   @Override
@@ -76,6 +79,12 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
           message
               .appendNewline()
               .append(plugin.getConfigLoader().getI18n().get("command.preset.help", context));
+    }
+    if (doctor.allowed(sender)) {
+      message =
+          message
+              .appendNewline()
+              .append(plugin.getConfigLoader().getI18n().get("command.doctor.help", context));
     }
     sender.sendMessage(message);
   }
