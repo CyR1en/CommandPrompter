@@ -101,15 +101,15 @@ class DoctorCommandTest extends MockBukkitTest {
     verify(plugin, never()).getPresetRegistry();
     verify(plugin, never()).getScheduler();
 
-    var help = plain(translations.get("command.doctor.help"));
-    assertTrue(help.contains("/cmdp doctor [export]"));
     for (String permission : List.of("promptpaper.doctor", "promptpaper.admin")) {
-      clearInvocations(player);
+      clearInvocations(player, translations);
       when(player.hasPermission(permission)).thenReturn(true);
       assertTrue(node.canUse(source));
       assertTrue(node.getChild("export").canUse(source));
       root.sendHelp(player);
-      assertTrue(messages(player, 1).contains(help));
+      verify(translations).get("command.doctor.help", player);
+      var help = messages(player, 1);
+      assertTrue(help.contains("/cmdp doctor [export] - Vérifier le plugin actif"), help);
       when(player.hasPermission(permission)).thenReturn(false);
     }
   }
