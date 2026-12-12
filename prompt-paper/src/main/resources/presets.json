@@ -37,6 +37,7 @@
     {
       "type": "sign",
       "id": "pin_prompt",
+      "behavior": { "sensitive": true },
       "prompt_text": "Enter your 4 digit PIN:",
       "sanitize": true,
       "default_lines": [

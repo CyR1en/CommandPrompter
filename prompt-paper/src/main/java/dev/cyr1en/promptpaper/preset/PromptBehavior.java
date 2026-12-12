@@ -4,6 +4,7 @@ import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompiler;
+import java.util.HashMap;
 import java.util.Map;
 
 /** Execution options persisted with a prompt, independent of its presentation type. */
@@ -12,7 +13,17 @@ public record PromptBehavior(
     @SerializedName("answer_type") PromptTag.AnswerType answerType,
     Integer timeout,
     Map<String, String> flags,
-    @SerializedName("break_if") String breakIf) {
+    @SerializedName("break_if") String breakIf,
+    boolean sensitive) {
+
+  public PromptBehavior(
+      String validatorAlias,
+      PromptTag.AnswerType answerType,
+      Integer timeout,
+      Map<String, String> flags,
+      String breakIf) {
+    this(validatorAlias, answerType, timeout, flags, breakIf, false);
+  }
 
   public PromptBehavior {
     answerType = answerType == null ? PromptTag.AnswerType.NONE : answerType;
@@ -32,15 +43,23 @@ public record PromptBehavior(
         && tag.timeout() == null
         && tag.flags().isEmpty()
         && tag.breakIf() == null) return null;
+    var flags = new HashMap<>(tag.flags());
+    if (tag.sensitive()) flags.remove(PromptTag.SENSITIVE_FLAG);
     return new PromptBehavior(
         tag.validatorAlias(),
         tag.type(),
         tag.timeout(),
-        tag.flags(),
-        tag.breakIf() == null ? null : tag.breakIf().source());
+        flags,
+        tag.breakIf() == null ? null : tag.breakIf().source(),
+        tag.sensitive());
   }
 
   public PromptTag apply(PromptTag tag, boolean sanitize, Integer fallbackTimeout) {
+    var effectiveFlags = flags;
+    if (sensitive) {
+      effectiveFlags = new HashMap<>(flags);
+      effectiveFlags.put(PromptTag.SENSITIVE_FLAG, "true");
+    }
     return new PromptTag(
         tag.rawTag(),
         tag.key(),
@@ -53,7 +72,7 @@ public record PromptBehavior(
         tag.preset(),
         tag.title(),
         timeout != null ? timeout : fallbackTimeout,
-        flags,
+        effectiveFlags,
         breakIf == null
             ? null
             : ConditionCompiler.compile(breakIf, ConditionCompileOptions.forPreset()));

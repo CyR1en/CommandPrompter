@@ -198,6 +198,7 @@ public class CommandLineParser {
       Pattern intFlag,
       Pattern strFlag,
       Pattern allowArgs,
+      Pattern sensitive,
       Pattern timeout,
       Pattern title) {}
 
@@ -226,6 +227,7 @@ public class CommandLineParser {
         Pattern.compile(before + "-int" + after),
         Pattern.compile(before + "-str" + after),
         Pattern.compile(before + "-" + PromptTag.ALLOW_ARGS_FLAG + after),
+        Pattern.compile(before + "-" + PromptTag.SENSITIVE_FLAG + after),
         Pattern.compile(before + "-timeout(?![A-Za-z0-9_])" + value),
         Pattern.compile("(?<!\\S)-t(?:" + after + "|:(?:" + unquoted + "|" + quoted + ")*+)"));
   }
@@ -793,11 +795,11 @@ public class CommandLineParser {
     var newRemainder = stripFlags(flagSet.ds(), remainder, false);
     var sanitize = remainder.length() == newRemainder.length();
     remainder = newRemainder;
-    var allowArgs = false;
+    Map<String, String> flags = Map.of();
     if (builtIn) {
-      var withoutAllowArgs = stripFlags(flagSet.allowArgs(), remainder, false);
-      allowArgs = remainder.length() != withoutAllowArgs.length();
-      remainder = withoutAllowArgs;
+      var extracted = extractInputFlags(remainder, flagSet);
+      flags = extracted.flags();
+      remainder = extracted.remainingContent();
     }
     var timeout = extractTimeout(remainder, flagSet);
     if (timeout != null) {
@@ -814,7 +816,6 @@ public class CommandLineParser {
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
     if (filter == null) warnIfTrailingKind(key, remainder);
 
-    Map<String, String> flags = allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of();
     if (!builtIn) {
       var flagResult = extractTrailingCustomFlags(remainder);
       remainder = flagResult.remainingContent();
@@ -1128,9 +1129,8 @@ public class CommandLineParser {
     var flagSet = standardFlags;
     var contentWithoutDs = stripFlags(flagSet.ds(), contentWithoutBreakIf, false);
     var sanitize = contentWithoutBreakIf.length() == contentWithoutDs.length();
-    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), contentWithoutDs, false);
-    var allowArgs = contentWithoutDs.length() != withoutAllowArgs.length();
-    contentWithoutDs = withoutAllowArgs;
+    var inputFlags = extractInputFlags(contentWithoutDs, flagSet);
+    contentWithoutDs = inputFlags.remainingContent();
     var timeout = extractTimeout(contentWithoutDs, flagSet);
     if (timeout != null) {
       contentWithoutDs = stripFlags(flagSet.timeout(), contentWithoutDs, true);
@@ -1210,7 +1210,7 @@ public class CommandLineParser {
             false,
             title,
             timeout,
-            allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of(),
+            inputFlags.flags(),
             breakIf));
   }
 
@@ -1366,6 +1366,16 @@ public class CommandLineParser {
       throw new IllegalArgumentException("Duplicate -timeout flag in tag");
     }
     return val;
+  }
+
+  private CustomFlagsResult extractInputFlags(String content, FlagSet flagSet) {
+    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), content, false);
+    var stripped = stripFlags(flagSet.sensitive(), withoutAllowArgs, false);
+    if (stripped.length() == content.length()) return new CustomFlagsResult(content, Map.of());
+    var flags = new LinkedHashMap<String, String>();
+    if (withoutAllowArgs.length() != content.length()) flags.put(PromptTag.ALLOW_ARGS_FLAG, "true");
+    if (stripped.length() != withoutAllowArgs.length()) flags.put(PromptTag.SENSITIVE_FLAG, "true");
+    return new CustomFlagsResult(stripped, Map.copyOf(flags));
   }
 
   private String extractValidator(String content, FlagSet flagSet) {

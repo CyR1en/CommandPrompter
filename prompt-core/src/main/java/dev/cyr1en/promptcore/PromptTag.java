@@ -83,6 +83,9 @@ public record PromptTag(
    */
   public static final String ALLOW_ARGS_FLAG = "allowargs";
 
+  /** Opt out of echoing the completed command when this prompt contributes an answer. */
+  public static final String SENSITIVE_FLAG = "sensitive";
+
   /** Describes an optional type constraint on the answer value. */
   public enum AnswerType {
     /** No type constraint — accept any string. */
@@ -339,6 +342,11 @@ public record PromptTag(
   public boolean allowsArgs() {
     var value = flags.get(ALLOW_ARGS_FLAG);
     return value != null && "true".equalsIgnoreCase(value.trim());
+  }
+
+  /** Whether the completed command could disclose sensitive input. */
+  public boolean sensitive() {
+    return "true".equalsIgnoreCase(flags.get(SENSITIVE_FLAG));
   }
 
   /** Whether this tag has an attached breakIf condition. */

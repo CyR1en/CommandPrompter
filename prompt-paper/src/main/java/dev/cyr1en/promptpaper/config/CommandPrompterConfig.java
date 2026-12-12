@@ -98,7 +98,8 @@ public record CommandPrompterConfig(
         @NodeName("Show-Complete-Command")
         @NodeDefault("true")
         @NodeComment({
-          "Should CommandPrompter send the completed command to the player after it runs?"
+          "Should CommandPrompter send the completed command to the player after it runs?",
+          "Commands containing a sensitive prompt always skip this message."
         })
         boolean showCompleted,
     @ConfigNode

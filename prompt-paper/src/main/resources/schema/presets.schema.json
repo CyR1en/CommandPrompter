@@ -64,6 +64,11 @@
           "minimum": 1,
           "maximum": 3600
         },
+        "sensitive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Suppress completed-command feedback for the entire command, including rewrites."
+        },
         "flags": {
           "type": "object",
           "additionalProperties": {

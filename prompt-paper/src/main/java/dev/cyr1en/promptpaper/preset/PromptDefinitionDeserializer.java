@@ -98,6 +98,9 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
     if (behavior.has("answer_type")) {
       dev.cyr1en.promptcore.PromptTag.AnswerType.valueOf(behavior.get("answer_type").getAsString());
     }
+    if (behavior.has("sensitive")) {
+      PresetGson.readBoolean(behavior.get("sensitive"), "behavior.sensitive");
+    }
     if (behavior.has("timeout"))
       PresetGson.readInteger(behavior.get("timeout"), "behavior.timeout");
     if (behavior.has("flags")) {
