@@ -110,4 +110,24 @@ class DialogPromptTest {
                 true)
             .renderedInputs());
   }
+
+  @Test
+  void dialogValidatorsRejectMissingOrMalformedAliasesAndIgnoreUnrenderedRows() {
+    var gson = PresetGson.presetGson();
+    var json =
+        """
+        {"type":"dialog","id":"form","title":"Form",
+        "base":{"inputs":[{"input_type":"text","label":"Name","validator":%s}]},
+        "behavior":{"validator":"common"},
+        "dialog_type":{"type":"multi_action","columns":1,"actions_source":"tab_completion"}}
+        """;
+    for (var value : List.of("true", "1", "null", "\" \"", "[]")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> gson.fromJson(json.formatted(value), PromptDefinition.class),
+          value);
+    }
+    var ignored = gson.fromJson(json.formatted("\"unknown\""), PromptDefinition.class);
+    assertEquals(List.of("common"), ignored.validatorAliases());
+  }
 }

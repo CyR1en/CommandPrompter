@@ -110,12 +110,14 @@ public final class PresetCommand extends PromptCommand {
           }
           var tag = parsed.promptTags().getFirst();
           var config = plugin.getConfigLoader().getPromptConfig();
-          if (tag.validatorAlias() != null && !config.hasValidator(tag.validatorAlias())) {
-            throw new IllegalArgumentException("Unknown validator: " + tag.validatorAlias());
-          }
           var definition =
               InlineTagMapper.toPromptDefinition(
                   tag, config.getScreenMappings(), id, config.dialogConfig());
+          for (var alias : definition.validatorAliases()) {
+            if (!config.hasValidator(alias)) {
+              throw new IllegalArgumentException("Unknown validator: " + alias);
+            }
+          }
           if (tag.isCompound() && !(definition instanceof DialogPrompt)) {
             throw new IllegalArgumentException("Compound presets must use a dialog prompt type");
           }

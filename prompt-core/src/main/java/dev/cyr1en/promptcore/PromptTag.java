@@ -36,10 +36,11 @@ import java.util.Objects;
  * produces a {@code PromptTag} with two {@code subTags} — one per {@code &&}-separated row. The
  * outer tag's {@code key}, {@code filter}, {@code displayText}, {@code sanitize}, {@code
  * validatorAlias}, and {@code type} are the <b>block-level</b> values; the individual input rows
- * live in {@code subTags()}. Block-level flags are extracted from whichever sub-segment of the
- * original tag contains them, but typically the user writes them at the end of the compound block.
- * The block-level {@code filter} and {@code displayText} are empty for compound tags — they have no
- * row-level meaning.
+ * live in {@code subTags()}. A row inherits the block validator unless it specifies an additional
+ * {@code -field-iv:alias}, in which case its own {@code validatorAlias} identifies that check.
+ * Block-level flags are extracted from whichever sub-segment of the original tag contains them, but
+ * typically the user writes them at the end of the compound block. The block-level {@code filter}
+ * and {@code displayText} are empty for compound tags — they have no row-level meaning.
  *
  * @param rawTag the complete original tag including delimiters (e.g. {@code <a:text>})
  * @param key the prompt type key (empty string for chat prompts); for compound tags, the first

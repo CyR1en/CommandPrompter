@@ -57,6 +57,8 @@ public class CommandLineParser {
   private static final Logger LOG = Logger.getLogger(CommandLineParser.class.getName());
   private static final Pattern PCM_TARGET = Pattern.compile("(?<!\\S)@(console|player)(?=\\s|$)");
   private static final Pattern ANSWER_REF = Pattern.compile("\\{(\\d+)}");
+  private static final Pattern FIELD_VALIDATOR =
+      Pattern.compile("(?<!\\S)-field-iv(?![A-Za-z0-9_])(\\S*)");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
   private static final String DISPLAY_ESCAPABLE = "&:";
@@ -813,6 +815,12 @@ public class CommandLineParser {
     var title = extractTitle(remainder, flagSet);
     remainder = stripTitleFlag(remainder, title, flagSet);
 
+    if (promptType == BuiltInPromptType.DIALOG
+        && !flagMatches(FIELD_VALIDATOR, remainder).isEmpty()) {
+      throw new IllegalArgumentException(
+          "Use -iv for a single input. -field-iv requires a compound dialog.");
+    }
+
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
     if (filter == null) warnIfTrailingKind(key, remainder);
 
@@ -1216,7 +1224,7 @@ public class CommandLineParser {
 
   /**
    * Parse one sub-content of a compound block. Reuses the standard key/filter/display extraction
-   * but skips the flag detection — block-level flags have already been extracted by the caller.
+   * after the block flags have been extracted. A field check supplements the block validator.
    */
   private PromptTag buildSubTag(
       String subContent,
@@ -1225,7 +1233,22 @@ public class CommandLineParser {
       String validatorAlias,
       PromptTag.AnswerType type) {
     var content = splitTagContent(subContent, true);
-    var displayText = unescapeDisplay(content.remainder());
+    var text = content.remainder();
+    var matches = flagMatches(FIELD_VALIDATOR, text);
+    if (!matches.isEmpty()) {
+      if (matches.size() > 1) throw new IllegalArgumentException("Duplicate -field-iv flag in row");
+      var value = matches.getFirst().group(1);
+      if (!value.startsWith(":") || value.length() == 1) {
+        throw new IllegalArgumentException("Expected -field-iv:alias on a dialog input");
+      }
+      var kind = filterKind(content.filter());
+      if (kind.equals("title") || kind.equals("body")) {
+        throw new IllegalArgumentException("Layout rows cannot have a field validator");
+      }
+      validatorAlias = value.substring(1);
+      text = stripFlags(FIELD_VALIDATOR, text, true);
+    }
+    var displayText = unescapeDisplay(text);
     return new PromptTag(
         fullTag,
         content.key(),
@@ -1240,7 +1263,7 @@ public class CommandLineParser {
         null,
         Map.of(),
         null,
-        config.escape().equals("\\") ? content.remainder() : displayText);
+        config.escape().equals("\\") ? text : displayText);
   }
 
   /**
@@ -1530,11 +1553,13 @@ public class CommandLineParser {
    * or empty filter returns {@code false}.
    */
   static boolean isTabFilter(String filter) {
-    if (filter == null || filter.isEmpty()) return false;
-    var base = filter;
-    var bracket = base.indexOf('[');
-    if (bracket >= 0) base = base.substring(0, bracket);
-    return base.trim().toLowerCase(Locale.ROOT).equals("tab");
+    return filterKind(filter).equals("tab");
+  }
+
+  private static String filterKind(String filter) {
+    if (filter == null) return "";
+    int bracket = filter.indexOf('[');
+    return (bracket >= 0 ? filter.substring(0, bracket) : filter).trim().toLowerCase(Locale.ROOT);
   }
 
   /**

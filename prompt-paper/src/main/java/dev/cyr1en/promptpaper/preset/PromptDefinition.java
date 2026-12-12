@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.preset;
 
 import dev.cyr1en.promptcore.TitleConfig;
+import java.util.List;
 
 /**
  * Common interface for every prompt definition loaded from {@code presets.json}.
@@ -27,6 +28,13 @@ public sealed interface PromptDefinition
 
   /** Optional execution options shared by every structured preset type. */
   PromptBehavior behavior();
+
+  /** Validator aliases used by this preset, in validation order. */
+  default List<String> validatorAliases() {
+    var options = behavior();
+    if (options == null || options.validatorAlias() == null) return List.of();
+    return List.of(options.validatorAlias());
+  }
 
   /** Optional top-level timeout in seconds, used when behavior does not override it. */
   default Integer timeout() {

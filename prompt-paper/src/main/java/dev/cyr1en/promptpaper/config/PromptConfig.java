@@ -107,7 +107,7 @@ import org.bukkit.entity.Player;
         "Compound form split sub-tags with ' && ' inside a single <d:...> block",
         "  <d:choice[set,add]:Sub && d:num[0,24]:Value>",
         "  renders ONE dialog with TWO input rows; block-level flags (-ds, -iv:alias, ...)",
-        "  apply to the whole block."
+        "  apply to the whole block. Add -field-iv:alias on a row for an additional check."
       }),
   @SectionComment(
       path = "DialogUI.Confirm-Button",

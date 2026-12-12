@@ -1523,7 +1523,9 @@ public class ScreenManager {
       long expectedIncarnation,
       long expectedGeneration) {
     var rawAnswers = decodeAnswers(rawPayload, expected);
-    if (rawAnswers == null) {
+    var fields =
+        new DialogFieldValidation(tag, tag.isPreset() ? presetDefinition(player, tag) : null);
+    if (rawAnswers == null || !fields.acceptsCount(expected)) {
       plugin.getPluginLogger().warn("Malformed dialog payload for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
       return;
@@ -1532,7 +1534,7 @@ public class ScreenManager {
     int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
       var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
-      if (answer == null) {
+      if (answer == null || !fields.validate(plugin, player, answers.size(), answer)) {
         reshowAfterRejectedAnswer(player, tag);
         return;
       }
