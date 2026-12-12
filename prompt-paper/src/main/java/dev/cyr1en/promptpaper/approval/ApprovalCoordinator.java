@@ -1200,6 +1200,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     return Optional.ofNullable(Bukkit.getPlayerExact(targetNameOrUuid));
   }
 
+  /** Pending requests only, excluding reservations for future gates. */
+  public int pendingApprovalCount() {
+    return pendingByTarget.size();
+  }
+
   /**
    * The players who currently hold an approval request to answer. A snapshot only: callers notify
    * them outside this coordinator's monitor.

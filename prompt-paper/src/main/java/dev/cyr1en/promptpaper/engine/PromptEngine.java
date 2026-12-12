@@ -1185,6 +1185,11 @@ public class PromptEngine {
     return Optional.empty();
   }
 
+  /** Completed and cancelled sessions are removed as part of their atomic update. */
+  public int activeSessionCount() {
+    return sessions.size();
+  }
+
   /** Returns whether the player has an active (non-complete, non-cancelled) session. */
   public boolean hasActiveSession(Player player) {
     var session = sessions.get(player.getUniqueId());

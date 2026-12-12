@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import org.bukkit.Bukkit;
@@ -166,6 +167,11 @@ public class PromptFactory {
   /** Number of loaded providers (exposed for tests and diagnostics). */
   public int providerCount() {
     return providers.size();
+  }
+
+  /** Target of the provider selected at startup, empty when no provider matched. */
+  public Optional<String> selectedProviderTarget() {
+    return providers.stream().findFirst().map(ScreenProvider::getTargetVersion);
   }
 
   /** Convenience overload that defaults the completion context to {@code null}. */
