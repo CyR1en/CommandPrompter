@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.engine;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,6 +24,7 @@ import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationGuiHolder;
 import dev.cyr1en.promptpaper.screen.item.ItemScreenHolder;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptui.gui.Gui;
+import java.util.ArrayList;
 import java.util.Map;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -65,7 +67,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
                 server.createInventory(
                     call.<InventoryHolder>getArgument(0), call.<Integer>getArgument(1)));
 
-    // During disable Paper owns every entity, even though the plugin cannot schedule more work.
+    // Paper's main thread and Folia's normal shutdown thread both own the players.
     bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(any(Player.class))).thenReturn(true);
     when(promptConfig.getScreenMappings())
         .thenReturn(
@@ -123,14 +125,16 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
     return top == null || top.getType() == InventoryType.CRAFTING ? null : top;
   }
 
-  private static boolean clickTopSlot(Player player, int slot) {
+  private static boolean clickTopSlot(Player player, int slot, ClickType click) {
     var event =
         new InventoryClickEvent(
             player.getOpenInventory(),
             InventoryType.SlotType.CONTAINER,
             slot,
-            ClickType.LEFT,
-            InventoryAction.PICKUP_ALL);
+            click,
+            click == ClickType.SHIFT_LEFT
+                ? InventoryAction.MOVE_TO_OTHER_INVENTORY
+                : InventoryAction.PICKUP_ALL);
     Bukkit.getPluginManager().callEvent(event);
     return event.isCancelled();
   }
@@ -147,6 +151,55 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
     assertNull(top(player), "item picker left open");
     assertFalse(screenManager.hasActiveScreen(player));
     assertFalse(engine.hasActiveSession(player));
+  }
+
+  @Test
+  void itemPickerClosesOnTheOwningRegionWhenShutdownWorkCanStillRun() {
+    var pending = new ArrayList<Runnable>();
+    var manager =
+        new ScreenManager(
+            plugin,
+            engine,
+            new PromptFactory(plugin),
+            scheduler,
+            null,
+            p -> (task, retired) -> pending.add(task));
+    when(plugin.getScreenManager()).thenReturn(manager);
+    var player = createPlayer("RegionUser");
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND_BLOCK, 64));
+    manager.startSession(player, "say <i:Pick>");
+    assertInstanceOf(ItemScreenHolder.class, top(player).getHolder());
+
+    manager.teardownBuiltInScreens();
+
+    assertEquals(1, pending.size());
+    assertInstanceOf(ItemScreenHolder.class, top(player).getHolder());
+    assertTrue(clickTopSlot(player, 27, ClickType.SHIFT_LEFT), "guard the copied hotbar stack");
+    pending.getFirst().run();
+    assertNull(top(player));
+    assertFalse(manager.hasActiveScreen(player));
+  }
+
+  @Test
+  void liveDisableClosesOnlyThePickersOwnedByTheCurrentRegion() {
+    var local = createPlayer("Local");
+    var remote = createPlayer("Remote");
+    screenManager.startSession(local, "say <i:Pick>");
+    screenManager.startSession(remote, "msg <p:Who?> hi");
+    var foreignInventory = top(remote);
+    assertInstanceOf(ItemScreenHolder.class, top(local).getHolder());
+    assertTrue(Gui.getGui(foreignInventory) != null);
+    bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(remote)).thenReturn(false);
+
+    disablePlugin();
+
+    assertNull(top(local));
+    assertFalse(screenManager.hasActiveScreen(local));
+    assertFalse(screenManager.hasActiveScreen(remote));
+    // A disabled plugin cannot schedule the foreign close. Simulate returning to the owner.
+    bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(remote)).thenReturn(true);
+    assertEquals(foreignInventory, top(remote));
+    remote.closeInventory();
   }
 
   @Test
@@ -168,7 +221,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
     screenManager.startSession(player, "say <c:Proceed? -mode:gui>");
     performOneTick();
     assertInstanceOf(ConfirmationGuiHolder.class, top(player).getHolder());
-    assertTrue(clickTopSlot(player, 0), "the open GUI guards its slots");
+    assertTrue(clickTopSlot(player, 0, ClickType.LEFT), "the open GUI guards its slots");
 
     disablePlugin();
 

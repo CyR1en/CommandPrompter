@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongPredicate;
 import java.util.stream.Collectors;
 import org.bukkit.entity.Player;
 
@@ -78,8 +79,10 @@ final class ScreenLifecycle {
         .collect(Collectors.toUnmodifiableSet());
   }
 
-  List<ActiveScreenHandle> customScreens() {
-    return active.values().stream().filter(ActiveScreenHandle::isCustom).toList();
+  List<ActiveScreenHandle> customScreens(LongPredicate providers) {
+    return active.values().stream()
+        .filter(handle -> handle.isCustom() && providers.test(handle.providerId()))
+        .toList();
   }
 
   /** Only called on the player's scheduler, after any hop from a screen callback. */

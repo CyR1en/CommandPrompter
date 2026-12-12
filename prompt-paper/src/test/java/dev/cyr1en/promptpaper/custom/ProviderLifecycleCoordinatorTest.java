@@ -359,6 +359,31 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
   }
 
   @Test
+  void oneOwnerWithMultipleRegistrationsRetiresOnlyTheCapturedAttempts() {
+    registry.registerScreen(pluginA, "first", (p, context) -> new StrictProviderStub());
+    registry.registerScreen(pluginA, "second", (p, context) -> new StrictProviderStub());
+    var first = createPlayer("First");
+    var second = createPlayer("Second");
+    screenManager.startSession(first, "say <first:Question>");
+    screenManager.startSession(second, "say <second:Question>");
+    getExecutor(first).runAll();
+    getExecutor(second).runAll();
+
+    var screens = spy(screenManager);
+    var shutdown =
+        new ProviderLifecycleCoordinator(
+            registry, screens, auditEvents::add, player -> (task, retired) -> retired.run());
+    shutdown.onProviderDisable(pluginA);
+
+    assertFalse(engine.hasActiveSession(first));
+    assertFalse(engine.hasActiveSession(second));
+    assertTrue(auditEvents.getLast().detail().contains("2 active player(s)"));
+    // A UUID-only discard after checking the handle would race a reconnect.
+    verify(screens, never()).discardState(any(UUID.class));
+    verify(screens, never()).getActivePlayersForProvider(anyLong());
+  }
+
+  @Test
   void queuedProviderRetirementLeavesReplacementSessionAlone() {
     registry.registerScreen(pluginA, "old_screen", (p, context) -> new StrictProviderStub());
     var player = createPlayer();

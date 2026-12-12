@@ -46,3 +46,9 @@ python3 -B -m unittest discover -s scripts -p 'test_paper_smoke.py'
 Live CI is off by default. A repository administrator who has accepted the EULA for the CI environment can set the Actions repository variable `PAPER_SMOKE_EULA` to `true`. The workflow then runs a separate job for each pin against the same uploaded build artifact on pull requests to `development` or `release`, pushes to `release`, and manual **Run workflow** invocations. Failed jobs upload their console logs. Remove the variable to disable live CI.
 
 These are console smoke tests. Player interactions, retries, concurrent callbacks and Folia scheduler retirement are covered by the Java regression tests.
+
+## Folia shutdown and live plugin disable
+
+Use `commandprompter reload` for configuration changes and a server restart to replace the plugin. During [normal Folia shutdown](https://docs.papermc.io/folia/reference/overview/#server-shutdown-process), Folia stops region ticks before disabling plugins. Its [entity ownership check](https://github.com/PaperMC/Folia/blob/4e39ccda910bb159c647468e9c05276eb69f9c0e/folia-server/paper-patches/features/0001-Region-Threading-Base.patch#L158-L190) recognizes the shutdown thread. CommandPrompter closes owned screens inline while inventory listeners are still registered.
+
+**Avoid hot-unloading CommandPrompter with players online.** Disabling only the plugin while regions continue ticking can leave an open picker without its click guard. Once the plugin is disabled, the entity scheduler can reject new tasks. Cleanup then discards the prompt state, but cannot guarantee closing an inventory owned by another region. Closing a custom screen provider while CommandPrompter stays enabled can still use the player's scheduler.

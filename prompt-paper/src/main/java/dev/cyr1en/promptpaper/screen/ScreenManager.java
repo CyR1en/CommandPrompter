@@ -43,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongPredicate;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -1204,38 +1205,21 @@ public class ScreenManager {
       engine.getScreenKeyResolver().customRegistry().unregisterAllAndGet();
     }
 
-    for (var handle : lifecycle.customScreens()) {
-      UUID uuid = handle.playerUuid();
-      Player player = Bukkit.getPlayer(uuid);
-      if (player == null) {
-        discardAttempt(handle);
-        continue;
-      }
+    var teardown = new CustomScreenTeardown(this, playerExecutorFactory);
+    customScreens(id -> true).forEach(teardown::schedule);
+  }
 
-      try {
-        var executor = playerExecutorFactory.apply(player);
-        executor.execute(
-            () -> {
-              if (lifecycle.active(uuid) != handle) return;
-              if (!player.isOnline() || !uuid.equals(player.getUniqueId())) {
-                discardAttempt(handle);
-                return;
-              }
-              teardownCustomProvider(player, handle);
-            },
-            () -> discardAttempt(handle));
-      } catch (Throwable t) {
-        discardAttempt(handle);
-      }
-    }
+  List<ActiveScreenHandle> customScreens(LongPredicate providers) {
+    return lifecycle.customScreens(providers);
   }
 
   /**
    * Tears down any remaining built-in active screens across online players during host shutdown.
    *
-   * <p>Paper owns all players during disable. Close their screens before listeners are
-   * unregistered. On Folia a region that no longer accepts work for the disabled plugin can only
-   * discard state.
+   * <p>Paper's main thread and Folia's normal shutdown thread own the players, so the executor
+   * closes their screens inline before listeners are unregistered. When only this plugin is
+   * disabled on a running Folia server, a foreign region may reject new work. In that case we can
+   * discard state but cannot safely close its inventory. See docs/paper-smoke.md.
    */
   public void teardownBuiltInScreens() {
     for (var player : Bukkit.getOnlinePlayers()) {
@@ -1270,10 +1254,13 @@ public class ScreenManager {
   public void teardownCustomProvider(Player player, ActiveScreenHandle activeHandle) {
     var uuid = player.getUniqueId();
     if (activeHandle == null
-        || lifecycle.active(uuid) != activeHandle
+        || !uuid.equals(activeHandle.playerUuid())
         || !teardownInProgress.add(uuid)) return;
     try {
-      unlinkAndInvalidateScreen(uuid, true);
+      var screen = lifecycle.take(activeHandle);
+      if (screen == null) return;
+      cancelTimeout(uuid);
+      ScreenLifecycle.invalidate(screen, true);
       var dispatchContext = takeDispatchContext(uuid);
       releaseDerivedResources(uuid);
       engine.cancel(

@@ -5,10 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
@@ -24,6 +26,7 @@ import dev.cyr1en.promptui.pane.OutlinePane;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -228,7 +231,11 @@ class GuiLifecycleTest extends MockBukkitTest {
     assertFalse(Gui.getGuis().contains(gui));
     assertTrue(Gui.getActiveGuis().contains(gui));
 
-    new GuiListener(plugin).closeAll();
+    // MockBukkit does not implement the ownership check used during server shutdown.
+    try (var bukkit = mockStatic(Bukkit.class, CALLS_REAL_METHODS)) {
+      bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(player)).thenReturn(true);
+      new GuiListener(plugin).closeAll();
+    }
 
     assertFalse(gui.hasViewers());
     assertFalse(Gui.getActiveGuis().contains(gui));
