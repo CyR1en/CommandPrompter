@@ -16,6 +16,7 @@ import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
+import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
@@ -82,6 +83,9 @@ class DoctorCommandTest extends MockBukkitTest {
 
   @Test
   void permissionGuardsBothLiteralsHelpAndDirectExecution() {
+    var translations =
+        spy(new PaperI18n("fr_FR", data.toFile(), getClass().getClassLoader(), plugin.getLogger()));
+    when(configLoader.getI18n()).thenReturn(translations);
     var root = new PromptRootCommand(plugin);
     var source = mock(CommandSourceStack.class);
     var player = mock(Player.class);
@@ -90,20 +94,22 @@ class DoctorCommandTest extends MockBukkitTest {
     assertFalse(node.canUse(source));
     assertFalse(node.getChild("export").canUse(source));
     root.sendHelp(player);
-    verify(i18n, never()).get("command.doctor.help", player);
+    verify(translations, never()).get("command.doctor.help", player);
+    assertFalse(messages(player, 1).contains("/cmdp doctor"));
     assertEquals(0, command.execute(player, false));
     assertEquals(0, command.execute(player, true));
     verify(plugin, never()).getPresetRegistry();
     verify(plugin, never()).getScheduler();
 
+    var help = plain(translations.get("command.doctor.help"));
+    assertTrue(help.contains("/cmdp doctor [export]"));
     for (String permission : List.of("promptpaper.doctor", "promptpaper.admin")) {
       clearInvocations(player);
       when(player.hasPermission(permission)).thenReturn(true);
-      when(i18n.get("command.doctor.help", player)).thenReturn(Component.text("localized help"));
       assertTrue(node.canUse(source));
       assertTrue(node.getChild("export").canUse(source));
       root.sendHelp(player);
-      assertTrue(messages(player, 1).contains("localized help"));
+      assertTrue(messages(player, 1).contains(help));
       when(player.hasPermission(permission)).thenReturn(false);
     }
   }
