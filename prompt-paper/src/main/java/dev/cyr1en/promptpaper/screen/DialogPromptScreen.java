@@ -33,6 +33,7 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.DialogBase.DialogAfterAction;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import java.util.ArrayList;
@@ -81,7 +82,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   private int effectiveAnswerCount = -1;
 
   private TabFlowState tabFlowState;
-  private TabFlowState.Page tabPage;
+  private TabPageActions<DialogResponseView, DialogAction> tabActions;
   private boolean manualTabEntry;
 
   /** Builds a dialog screen from a parsed inline {@link PromptTag}. */
@@ -203,6 +204,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   @Override
   public void open() {
     lifecycle.beginRender();
+    clearTabActions();
     manualTabEntry = false;
     if (dialogPrompt != null) {
       // Decide the concrete fallback/completion flow once, from a single
@@ -328,7 +330,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   /** Inline and preset searches replace only the displayed page, retaining the prompt deadline. */
   private void showTabPage(TabFlowState.Page page) {
-    tabPage = page;
+    if (tabActions == null) tabActions = new TabPageActions<>(DialogResponseView::getText);
+    tabActions.beginPage();
     var i18n = plugin.getConfigLoader().getI18n();
     var dt = dialogPrompt != null ? dialogPrompt.dialogType() : null;
     var bodies = new ArrayList<DialogBody>();
@@ -348,7 +351,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         DialogInputBuilder.buildText(
             DialogConstraints.from(null, dialogConfig),
             i18n.get("dialog.search.input", player),
-            DialogInputBuilder.FALLBACK_INPUT_KEY,
+            tabActions.inputKey(),
             page.query());
 
     var buttons = new ArrayList<ActionButton>();
@@ -356,11 +359,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     buttons.add(searchButton("dialog.search.submit", this::submitManualTab));
     for (var completion : visible) buttons.add(buildCompletionActionButton(completion));
     if (page.hasPrevious()) {
-      buttons.add(
-          searchButton("dialog.search.previous", view -> replaceTabPage(tabPage.previous())));
+      buttons.add(searchButton("dialog.search.previous", view -> replaceTabPage(page.previous())));
     }
     if (page.hasNext()) {
-      buttons.add(searchButton("dialog.search.next", view -> replaceTabPage(tabPage.next())));
+      buttons.add(searchButton("dialog.search.next", view -> replaceTabPage(page.next())));
     }
     var exit = dt == null ? buildExitButton() : buildExitButton(dt);
     int columns = dt != null && dt.columns() != null && dt.columns() > 0 ? dt.columns() : 1;
@@ -384,7 +386,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   private void filterTab(DialogResponseView view) {
-    var query = view.getText(DialogInputBuilder.FALLBACK_INPUT_KEY);
+    var query = view.getText(tabActions.inputKey());
     if (!DialogConstraints.from(null, dialogConfig).acceptsText(query)) {
       rejectResponse();
       return;
@@ -404,10 +406,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   private void submitManualTab(DialogResponseView view) {
     var answer =
-        readOneAnswer(
-            view,
-            DialogConstraints.from(null, dialogConfig),
-            DialogInputBuilder.FALLBACK_INPUT_KEY);
+        readOneAnswer(view, DialogConstraints.from(null, dialogConfig), tabActions.inputKey());
     if (answer == null) {
       rejectResponse();
       return;
@@ -451,20 +450,36 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   private DialogAction playerAction(Consumer<DialogResponseView> action) {
+    if (tabActions != null) return tabActions.bind(action, this::registerPlayerAction);
     long render = lifecycle.render();
+    return registerPlayerAction(
+        view -> {
+          if (lifecycle.isCurrent(render)) action.accept(view);
+        });
+  }
+
+  private DialogAction registerPlayerAction(Consumer<DialogResponseView> action) {
     return DialogAction.customClick(
-        (view, audience) -> {
-          if (!DialogLifecycle.isOwner(player, audience)) return;
-          player
-              .getScheduler()
-              .run(
-                  plugin,
-                  task -> {
-                    if (lifecycle.isCurrent(render)) action.accept(view);
-                  },
-                  null);
-        },
-        clickOptions);
+        onPlayerThread(plugin, player, lifecycle, action), clickOptions);
+  }
+
+  // A cleared search slot can outlive its screen in Paper. Don't capture the completion snapshot.
+  private static DialogActionCallback onPlayerThread(
+      CommandPrompter plugin,
+      Player player,
+      DialogLifecycle lifecycle,
+      Consumer<DialogResponseView> action) {
+    return (view, audience) -> {
+      if (!DialogLifecycle.isOwner(player, audience)) return;
+      player
+          .getScheduler()
+          .run(
+              plugin,
+              task -> {
+                if (lifecycle.isOpen()) action.accept(view);
+              },
+              null);
+    };
   }
 
   private Dialog buildDialogWithButtons(
@@ -1055,7 +1070,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     lifecycle.finish(result, this::closeClientDialog);
   }
 
+  private void clearTabActions() {
+    if (tabActions != null) tabActions.clear();
+    tabActions = null;
+  }
+
   private void closeClientDialog() {
+    clearTabActions();
     try {
       player.closeDialog();
     } catch (RuntimeException e) {
