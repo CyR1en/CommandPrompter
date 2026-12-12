@@ -84,6 +84,8 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         return;
       }
     }
+    // No Studio commit may overlap a staged configuration or outlive its template syntax.
+    if (plugin.getStudio() != null) plugin.getStudio().stop();
     // Read and validate everything before tearing anything down, so a typo in a file rejects the
     // reload while every session, approval and delayed post-command is still intact.
     PreparedGeneration prepared;
