@@ -5,7 +5,6 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptui.ComponentUtil;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
@@ -56,22 +55,30 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
    */
   public void sendHelp(CommandSender sender) {
     Player context = sender instanceof Player p ? p : null;
-    var msg =
-        """
-                <gold>CommandPrompterPaper</gold> <gray>-</gray> \
-                <white>Making Commands More Interactive!</white>
-                <gold>/commandprompter cancel</gold> <gray>- Cancel your active prompt</gray>
-                <gold>/commandprompter approve|deny</gold> <gray>- Answer an approval request</gray>
-                <gold>/commandprompter reload</gold> <gray>- Reload configuration</gray>
-                <gold>/commandprompter version</gold> <gray>- Show plugin version</gray>""";
-    var message = ComponentUtil.mini(msg);
-    if (sender.hasPermission("promptpaper.migrate") || sender.hasPermission("promptpaper.admin")) {
+    var available =
+        children.stream().filter(child -> child.allowed(sender)).map(PromptCommand::name).toList();
+    var i18n = plugin.getConfigLoader().getI18n();
+    var message = i18n.get("command.help.header", context);
+    // These commands accept console calls to explain why only players can use them.
+    if (context != null && available.contains("cancel")) {
+      message = message.appendNewline().append(i18n.get("command.cancel.help", context));
+    }
+    if (context != null && available.contains("approve") && available.contains("deny")) {
+      message = message.appendNewline().append(i18n.get("command.approval.help", context));
+    }
+    if (available.contains("reload")) {
+      message = message.appendNewline().append(i18n.get("command.reload.help", context));
+    }
+    if (available.contains("version")) {
+      message = message.appendNewline().append(i18n.get("command.version.help", context));
+    }
+    if (available.contains("migrate")) {
       message =
           message
               .appendNewline()
               .append(plugin.getConfigLoader().getI18n().get("command.migrate.help", context));
     }
-    if (sender.hasPermission("promptpaper.preset") || sender.hasPermission("promptpaper.admin")) {
+    if (available.contains("preset")) {
       message =
           message
               .appendNewline()
