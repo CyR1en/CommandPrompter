@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -83,6 +84,21 @@ class PaperSmokeTest(unittest.TestCase):
         for mode, reason in [("no-disable", "during disable"), ("crash", "with 9 during shutdown")]:
             with self.subTest(mode=mode), self.assertRaisesRegex(smoke.SmokeFailure, reason):
                 self.run_console(mode)
+
+    def test_shutdown_drains_output_flushed_between_eof_and_exit(self):
+        self.run_console("happy")
+
+        # Replay a complete session and force the JVM's last write to race the EOF check.
+        def observe_exit():
+            with self.log.open("ab") as console:
+                console.write(b"[ERROR] Final save failed\n")
+            return 0
+
+        child = SimpleNamespace(stdin=io.BytesIO(), poll=observe_exit, returncode=0)
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+            smoke.SmokeFailure, "shutdown failed: .*Final save failed"
+        ):
+            smoke.exercise(child, self.log, "26.2-92", "3.4.0", startup=3, command=1, shutdown=3)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal handling")
     def test_unresponsive_process_is_killed_and_reaped(self):

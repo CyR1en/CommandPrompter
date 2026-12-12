@@ -70,10 +70,13 @@ def exercise(process, log, pin, version, startup=240, command=30, shutdown=60):
             while time.monotonic() < deadline:
                 position = output.tell()
                 raw = output.readline()
-                if not raw.endswith(b"\n") and process.poll() is None:
+                if not raw.endswith(b"\n"):
                     output.seek(position)
-                    time.sleep(0.1)
-                    continue
+                    if process.poll() is None:
+                        time.sleep(0.1)
+                        continue
+                    # The JVM may have flushed its last line between the read and exit.
+                    raw = output.readline()
                 if not raw:
                     if pattern is None and process.returncode == 0:
                         return
