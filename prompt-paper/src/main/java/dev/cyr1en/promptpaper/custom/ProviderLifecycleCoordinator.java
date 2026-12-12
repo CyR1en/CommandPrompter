@@ -2,15 +2,14 @@ package dev.cyr1en.promptpaper.custom;
 
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.screen.CustomScreenTeardown;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.InputScreen;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Function;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
@@ -32,9 +31,8 @@ import org.bukkit.plugin.Plugin;
 public class ProviderLifecycleCoordinator {
 
   private final CustomScreenRegistry registry;
-  private final ScreenManager screenManager;
+  private final CustomScreenTeardown teardown;
   private final CustomScreenAuditLogger auditLogger;
-  private final Function<Player, PlayerExecutor> playerExecutorFactory;
 
   /**
    * Constructs a new {@link ProviderLifecycleCoordinator} with an injected player executor factory.
@@ -50,12 +48,13 @@ public class ProviderLifecycleCoordinator {
       CustomScreenAuditLogger auditLogger,
       Function<Player, PlayerExecutor> playerExecutorFactory) {
     this.registry = Objects.requireNonNull(registry, "registry");
-    this.screenManager = Objects.requireNonNull(screenManager, "screenManager");
     this.auditLogger = auditLogger != null ? auditLogger : CustomScreenAuditLogger.noop();
-    this.playerExecutorFactory =
-        playerExecutorFactory != null
-            ? playerExecutorFactory
-            : player -> PlayerExecutor.forPlayer(null, player);
+    this.teardown =
+        new CustomScreenTeardown(
+            Objects.requireNonNull(screenManager, "screenManager"),
+            playerExecutorFactory != null
+                ? playerExecutorFactory
+                : player -> PlayerExecutor.forPlayer(null, player));
   }
 
   /**
@@ -106,8 +105,7 @@ public class ProviderLifecycleCoordinator {
    *
    * <ol>
    *   <li>Atomically unregisters and detaches all screen factories for the provider.
-   *   <li>Snapshots cached provider IDs, keys, owner names, and all active player UUIDs owned by
-   *       the provider.
+   *   <li>Snapshots the exact active screen attempts owned by those registrations.
    *   <li>Schedules teardown tasks on each active player's entity scheduler.
    *   <li>On player scheduler: re-checks active handle ownership, cancels session with {@link
    *       CancelReason#MANUAL}, unlinks state, calls {@link CustomScreenAdapter#teardownDetach()},
@@ -133,15 +131,8 @@ public class ProviderLifecycleCoordinator {
     }
 
     Set<Long> providerIds = new HashSet<>();
-    Set<UUID> affectedPlayerUuids = new HashSet<>();
-
-    for (CustomScreenRegistration reg : unregistered) {
-      providerIds.add(reg.providerId());
-      Set<UUID> playerUuids = screenManager.getActivePlayersForProvider(reg.providerId());
-      if (playerUuids != null && !playerUuids.isEmpty()) {
-        affectedPlayerUuids.addAll(playerUuids);
-      }
-    }
+    for (var registration : unregistered) providerIds.add(registration.providerId());
+    var affected = teardown.forProviders(providerIds);
 
     String safeOwnerName = CustomScreenAuditLogger.sanitize(ownerPlugin.getName());
     auditLogger.onAuditEvent(
@@ -153,46 +144,9 @@ public class ProviderLifecycleCoordinator {
             "Teardown started: "
                 + unregistered.size()
                 + " screen(s), "
-                + affectedPlayerUuids.size()
+                + affected.size()
                 + " active player(s)"));
 
-    for (UUID playerUuid : affectedPlayerUuids) {
-      Player player = Bukkit.getPlayer(playerUuid);
-      if (player == null) {
-        screenManager.discardState(playerUuid);
-        continue;
-      }
-
-      try {
-        PlayerExecutor executor = playerExecutorFactory.apply(player);
-        executor.execute(
-            () -> {
-              if (!player.isOnline() || !playerUuid.equals(player.getUniqueId())) {
-                screenManager.discardState(playerUuid);
-                return;
-              }
-              teardownPlayerSession(player, providerIds);
-            },
-            () -> {
-              screenManager.discardState(playerUuid);
-            });
-      } catch (Throwable t) {
-        screenManager.discardState(playerUuid);
-      }
-    }
-  }
-
-  private void teardownPlayerSession(Player player, Set<Long> providerIds) {
-    ActiveScreenHandle activeHandle = screenManager.getActiveScreenHandle(player.getUniqueId());
-    if (activeHandle == null) {
-      return;
-    }
-
-    Long providerId = activeHandle.providerId();
-    if (providerId == null || !providerIds.contains(providerId)) {
-      return;
-    }
-
-    screenManager.teardownCustomProvider(player, activeHandle);
+    affected.forEach(teardown::schedule);
   }
 }

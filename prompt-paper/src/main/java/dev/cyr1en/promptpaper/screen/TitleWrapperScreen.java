@@ -44,7 +44,7 @@ public class TitleWrapperScreen implements InputScreen {
   private CancellableTask pendingTask;
   private Runnable onDelegateOpen;
   private Consumer<Throwable> openFailureCallback;
-  private boolean open;
+  private volatile boolean open;
 
   /**
    * @param delegate the underlying prompt screen to open after the title expires
@@ -117,6 +117,8 @@ public class TitleWrapperScreen implements InputScreen {
             .runDelayed(
                 plugin,
                 scheduledTask -> {
+                  // A cancelled task may already have been queued on the player's region.
+                  if (!open) return;
                   pendingTask = null;
                   try {
                     delegate.open();
@@ -153,7 +155,9 @@ public class TitleWrapperScreen implements InputScreen {
 
   private void clearRetiredState(UUID uuid) {
     var screenManager = plugin.getScreenManager();
-    if (screenManager != null) screenManager.discardState(uuid);
+    if (screenManager == null) return;
+    var handle = screenManager.getActiveScreenHandle(uuid);
+    if (handle != null && handle.screen() == this) screenManager.discardAttempt(handle);
   }
 
   void invalidateCallbacks() {

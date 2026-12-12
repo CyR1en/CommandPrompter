@@ -1,6 +1,8 @@
 name: Java CI
 
 on:
+  workflow_dispatch:
+
   push:
     branches:
       - release
@@ -17,11 +19,15 @@ on:
 jobs:
   build:
     if: github.event_name != 'release'
-    
+    outputs:
+      version: ${{ steps.build-version.outputs.version }}
+
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+      - name: Test the Paper smoke harness without a server
+        run: python3 -B -m unittest discover -s scripts -p 'test_paper_smoke.py'
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
@@ -37,6 +43,44 @@ jobs:
         with:
           name: CommandPrompter
           path: prompt-paper/build/libs/CommandPrompterPaper-${{ steps.build-version.outputs.version }}.jar
+
+  paper-smoke:
+    needs: build
+    if: vars.PAPER_SMOKE_EULA == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        paper: ['26.1.2', '26.2', '26.3']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: CommandPrompter
+          path: plugin
+      - name: Exercise the packaged plugin on Paper ${{ matrix.paper }}
+        env:
+          PAPER_SMOKE_EULA: ${{ vars.PAPER_SMOKE_EULA }}
+          PLUGIN_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          ./gradlew :prompt-paper:paperSmoke -PpaperVersion=${{ matrix.paper }} \
+            "-PpaperSmokePlugin=plugin/CommandPrompterPaper-$PLUGIN_VERSION.jar"
+      - name: Upload Paper console on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-${{ matrix.paper }}-console
+          path: prompt-paper/build/reports/paper-smoke/*.log
 
   publish:
     if: github.event_name == 'release'

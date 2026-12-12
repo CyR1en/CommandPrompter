@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -18,6 +20,7 @@ import static org.mockito.Mockito.when;
 import java.util.Comparator;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
@@ -286,7 +289,10 @@ class GuiLifecycleTest {
     field.setAccessible(true);
     assertNotNull(field.get(null));
 
-    Gui.closeAllGuis();
+    try (var bukkit = mockStatic(Bukkit.class)) {
+      bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(player)).thenReturn(true);
+      Gui.closeAllGuis();
+    }
 
     verify(player).closeInventory();
     assertFalse(gui.isViewer(player));
@@ -294,6 +300,30 @@ class GuiLifecycleTest {
     assertNull(field.get(null));
     anvil();
     assertNotNull(field.get(null), "a GUI built afterwards registers a fresh listener");
+  }
+
+  @Test
+  void pluginDisableDoesNotCloseOrRestoreAnInventoryOwnedByAnotherRegion() {
+    var gui = openAnvil();
+    var other = mock(Player.class);
+    when(other.getInventory()).thenReturn(mock(PlayerInventory.class));
+    gui.markViewer(other);
+    gui.getHumanEntityCache().storeAndClear(other);
+    clearInvocations(other);
+
+    try (var bukkit = mockStatic(Bukkit.class)) {
+      bukkit.when(Bukkit::getOnlinePlayers).thenReturn(Set.of(player, other));
+      bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(player)).thenReturn(true);
+      bukkit.when(() -> Bukkit.isOwnedByCurrentRegion(other)).thenReturn(false);
+      Gui.closeAllGuis();
+    }
+
+    verify(player).closeInventory();
+    verify(other, never()).closeInventory();
+    verify(other, never()).getInventory();
+    verify(gui.getInventory(), never()).getViewers();
+    assertFalse(gui.hasViewers());
+    assertNull(Gui.getGui(gui.getInventory()));
   }
 
   private AnvilGui openAnvil() {

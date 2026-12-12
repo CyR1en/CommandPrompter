@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -198,13 +199,17 @@ public final class GuiListener implements Listener {
   public void closeAll() {
     Set<Gui> guis = new HashSet<>(Gui.getGuis());
     guis.addAll(Gui.getActiveGuis());
+    // On a live Folia plugin disable, a platform inventory may belong to another region.
+    // Use only our own tracking there. Normal server shutdown owns all players.
+    boolean ownsAll = Bukkit.getOnlinePlayers().stream().allMatch(Bukkit::isOwnedByCurrentRegion);
     for (Gui gui : guis) {
       Set<HumanEntity> viewers = new HashSet<>(gui.getViewers());
-      Inventory guiInventory = gui.getInventory();
-      if (guiInventory != null) {
-        viewers.addAll(new HashSet<>(guiInventory.getViewers()));
+      if (ownsAll) {
+        var inventory = gui.getInventory();
+        if (inventory != null) viewers.addAll(inventory.getViewers());
       }
       for (HumanEntity viewer : viewers) {
+        if (!Bukkit.isOwnedByCurrentRegion(viewer)) continue;
         try {
           viewer.closeInventory();
         } finally {
@@ -214,7 +219,10 @@ public final class GuiListener implements Listener {
       }
       // A close event is not guaranteed during plugin shutdown. Restore
       // any cached entity not present in the platform viewer list too.
-      gui.getHumanEntityCache().restoreAll();
+      var cache = gui.getHumanEntityCache();
+      for (var cached : cache.getCachedEntities()) {
+        if (Bukkit.isOwnedByCurrentRegion(cached)) cache.restoreAndForget(cached);
+      }
       Gui.removeInventories(gui);
       gui.removeViewerAll();
     }

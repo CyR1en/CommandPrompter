@@ -31,7 +31,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -756,20 +755,11 @@ class ConfirmationFlowIntegrationTest extends MockBukkitTest {
     assertTrue(nonceRegistry.contains(binding0.nonce()));
     assertTrue(nonceRegistry.contains(binding1.nonce()));
 
-    // Simulate answering prompt 0 and advancing to prompt 1
-    var submitted = engine.submitAnswers(player, List.of("true"), 1);
-    assertFalse(submitted.isPresent(), "Non-terminal submission must not finish session");
-
-    // Advance in screen manager
-    try {
-      var handleSubmittedMethod =
-          ScreenManager.class.getDeclaredMethod(
-              "handleSubmitted", Player.class, java.util.Optional.class);
-      handleSubmittedMethod.setAccessible(true);
-      handleSubmittedMethod.invoke(screenManager, player, submitted);
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
+    rateLimiter.tryAcquire(player.getUniqueId());
+    var first = (ConfirmationPromptScreen) screenManager.getActiveScreen(player);
+    first.handleOutcome(ConfirmationOutcome.confirmed());
+    assertEquals(1, engine.getSession(player).orElseThrow().currentIndex());
+    assertEquals(1, rateLimiter.attemptCount(player.getUniqueId()));
 
     // Nonce for prompt 0 must be invalidated, prompt 1 nonce must remain active!
     assertFalse(

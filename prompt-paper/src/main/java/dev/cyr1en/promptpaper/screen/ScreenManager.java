@@ -3,8 +3,6 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.i18n.Placeholder;
-import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
-import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -20,8 +18,6 @@ import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
-import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
-import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateLimits;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
@@ -29,15 +25,13 @@ import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
+import dev.cyr1en.promptpaper.preset.PromptDefinition;
+import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
-import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
-import dev.cyr1en.promptpaper.util.CancellableTask;
-import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
-import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
@@ -47,8 +41,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongPredicate;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -98,30 +93,17 @@ public class ScreenManager {
   private final PromptFactory factory;
   private final Scheduler scheduler;
   private final ScreenCreator screenCreator;
+  private final ScreenAnswerValidator validator;
+  private final ScreenResultRouter resultRouter;
   private final Function<Player, PlayerExecutor> playerExecutorFactory;
-  private final Map<UUID, ActiveScreenHandle> activeScreenHandles;
-  private final Map<Long, Set<UUID>> providerToActivePlayers;
-  private final Map<UUID, InputScreen> activeScreens;
-  private final Map<UUID, Long> activeScreenAttempts;
-  private final AtomicLong screenAttemptSequence;
-  private final Map<UUID, CancellableTask> timeoutTasks;
-  private final Map<UUID, Long> timeoutTokens;
-  private final AtomicLong timeoutSequence;
+  private final ScreenLifecycle lifecycle;
+  private final ScreenTimeouts timeouts;
   private final Map<UUID, DispatchMode> dispatchModes;
   private final Map<UUID, String> attachmentKeys;
   private final Set<UUID> teardownInProgress;
 
-  /**
-   * Answers rejected in a row for the same prompt. A screen that answers by itself (a custom
-   * provider that picks a default in {@code open()}) would otherwise be re-shown and re-rejected
-   * forever.
-   */
-  private final Map<UUID, RejectedAnswers> rejectedAnswers = new ConcurrentHashMap<>();
-
-  /** Far more rejected answers in a row than a player typing by hand ever produces. */
+  /** Maximum retries for a screen that supplies invalid answers from open(). */
   public static final int MAX_CONSECUTIVE_REJECTED_ANSWERS = 20;
-
-  private record RejectedAnswers(long incarnation, long generation, int promptIndex, int count) {}
 
   /** Verified item snapshots of a session's slot-format item answers, by answer index. */
   private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
@@ -132,10 +114,6 @@ public class ScreenManager {
   private volatile ExecutionCoordinator executionCoordinator;
   private static final java.util.regex.Pattern C0_CONTROLS =
       java.util.regex.Pattern.compile("[\\u0000-\\u001F\\u007F]");
-  private static final java.util.regex.Pattern ASCII_INTEGER =
-      java.util.regex.Pattern.compile("-?[0-9]+");
-  private static final java.util.regex.Pattern LINE_BREAKS =
-      java.util.regex.Pattern.compile("\\r\\n|[\\r\\n]");
 
   public ScreenManager(
       CommandPrompter plugin, PromptEngine engine, PromptFactory factory, Scheduler scheduler) {
@@ -194,20 +172,16 @@ public class ScreenManager {
     this.engine = engine;
     this.factory = factory;
     this.scheduler = scheduler;
+    this.validator = new ScreenAnswerValidator(plugin, engine);
+    this.resultRouter = new ScreenResultRouter(plugin, this::presetDefinition);
     this.screenCreator =
         screenCreator != null ? screenCreator : (factory != null ? factoryCreator(factory) : null);
     this.playerExecutorFactory =
         playerExecutorFactory != null
             ? playerExecutorFactory
             : p -> PlayerExecutor.forPlayer(plugin, p);
-    this.activeScreenHandles = new ConcurrentHashMap<>();
-    this.providerToActivePlayers = new ConcurrentHashMap<>();
-    this.activeScreens = new ConcurrentHashMap<>();
-    this.activeScreenAttempts = new ConcurrentHashMap<>();
-    this.screenAttemptSequence = new AtomicLong();
-    this.timeoutTasks = new ConcurrentHashMap<>();
-    this.timeoutTokens = new ConcurrentHashMap<>();
-    this.timeoutSequence = new AtomicLong();
+    this.lifecycle = new ScreenLifecycle(plugin, engine);
+    this.timeouts = new ScreenTimeouts(plugin);
     this.dispatchModes = new ConcurrentHashMap<>();
     this.attachmentKeys = new ConcurrentHashMap<>();
     this.teardownInProgress = ConcurrentHashMap.newKeySet();
@@ -258,70 +232,11 @@ public class ScreenManager {
   }
 
   public ActiveScreenHandle getActiveScreenHandle(UUID uuid) {
-    if (uuid == null) return null;
-    return activeScreenHandles.get(uuid);
+    return lifecycle.active(uuid);
   }
 
   public Set<UUID> getActivePlayersForProvider(long providerId) {
-    var set = providerToActivePlayers.get(providerId);
-    return set != null ? Set.copyOf(set) : Set.of();
-  }
-
-  private boolean linkActiveScreen(
-      UUID uuid,
-      InputScreen screen,
-      long attemptToken,
-      long incarnation,
-      long generation,
-      int promptIndex,
-      CustomScreenHandle customHandle) {
-    if (customHandle != null && !customHandle.isActive()) {
-      return false;
-    }
-    unlinkActiveScreen(uuid);
-    var handle =
-        new ActiveScreenHandle(
-            uuid, screen, attemptToken, incarnation, generation, promptIndex, customHandle);
-    activeScreenHandles.put(uuid, handle);
-    activeScreens.put(uuid, screen);
-    activeScreenAttempts.put(uuid, attemptToken);
-    if (customHandle != null) {
-      // Add and remove under the map's per-key lock, so a concurrent unlink cannot drop the set
-      // this player is being added to.
-      providerToActivePlayers.compute(
-          customHandle.providerId(),
-          (id, players) -> {
-            var set = players != null ? players : ConcurrentHashMap.<UUID>newKeySet();
-            set.add(uuid);
-            return set;
-          });
-      if (!customHandle.isActive()) {
-        unlinkActiveScreen(uuid);
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private InputScreen unlinkActiveScreen(UUID uuid) {
-    if (uuid == null) return null;
-    activeScreenAttempts.remove(uuid);
-    var removedScreen = activeScreens.remove(uuid);
-    var removedHandle = activeScreenHandles.remove(uuid);
-    if (removedHandle != null) {
-      if (removedHandle.providerId() != null) {
-        providerToActivePlayers.computeIfPresent(
-            removedHandle.providerId(),
-            (id, players) -> {
-              players.remove(uuid);
-              return players.isEmpty() ? null : players;
-            });
-      }
-      if (removedScreen == null) {
-        removedScreen = removedHandle.screen();
-      }
-    }
-    return removedScreen;
+    return lifecycle.playersForProvider(providerId);
   }
 
   public boolean verifyAttempt(SessionVerificationSnapshot snapshot) {
@@ -331,18 +246,7 @@ public class ScreenManager {
   }
 
   private boolean verifyAttempt(Player player, SessionVerificationSnapshot snapshot) {
-    var sessionOpt = engine.getSession(player);
-    if (sessionOpt.isEmpty()) return false;
-    var session = sessionOpt.get();
-    if (!session.isActive()) return false;
-    if (session.incarnation() != snapshot.expectedIncarnation()) return false;
-    if (session.generation() != snapshot.expectedGeneration()) return false;
-    if (snapshot.promptIndex() >= 0 && session.currentIndex() != snapshot.promptIndex())
-      return false;
-    var activeHandle = activeScreenHandles.get(snapshot.playerUuid());
-    if (activeHandle == null || activeHandle.attemptToken() != snapshot.attemptToken())
-      return false;
-    return true;
+    return lifecycle.currentSession(player, snapshot) != null;
   }
 
   /**
@@ -568,13 +472,8 @@ public class ScreenManager {
     var sessionOpt = engine.getSession(player);
     if (sessionOpt.isEmpty() || !sessionOpt.get().isActive()) return;
     var session = sessionOpt.get();
-    long expectedIncarnation = session.incarnation();
-    long expectedGeneration = session.generation();
-    int currentPromptIndex = session.currentIndex();
-    long attemptToken = screenAttemptSequence.incrementAndGet();
-    var snapshot =
-        new SessionVerificationSnapshot(
-            uuid, expectedIncarnation, expectedGeneration, currentPromptIndex, attemptToken);
+    var snapshot = lifecycle.nextAttempt(uuid, session);
+    boolean linked = false;
 
     // Re-resolve the screen key immediately before creation
     var resolution = engine.getScreenKeyResolver().resolve(tag.key());
@@ -633,7 +532,7 @@ public class ScreenManager {
                 playerExecutor,
                 snapshot,
                 this::verifyAttempt,
-                () -> discardState(uuid));
+                () -> discardAttempt(snapshot));
 
         if (expandedTag.title() != null) {
           screen = new TitleWrapperScreen(adapter, expandedTag.title(), player, scheduler, plugin);
@@ -662,22 +561,13 @@ public class ScreenManager {
                   + " screen="
                   + screen.getClass().getSimpleName()
                   + " inc="
-                  + expectedIncarnation
+                  + snapshot.expectedIncarnation()
                   + " gen="
-                  + expectedGeneration
+                  + snapshot.expectedGeneration()
                   + " attempt="
-                  + attemptToken);
+                  + snapshot.attemptToken());
 
-      boolean linked =
-          linkActiveScreen(
-              uuid,
-              screen,
-              attemptToken,
-              expectedIncarnation,
-              expectedGeneration,
-              currentPromptIndex,
-              customHandle);
-
+      linked = lifecycle.link(snapshot, screen, customHandle);
       if (!linked) {
         plugin
             .getPluginLogger()
@@ -687,16 +577,9 @@ public class ScreenManager {
                     + "' became inactive during screen linking for player "
                     + player.getName()
                     + "; failing closed");
-        if (screen instanceof TitleWrapperScreen wrapper) {
-          wrapper.invalidateCallbacks();
-          if (wrapper.delegate() instanceof CustomScreenAdapter customAdapter) {
-            customAdapter.teardownDetach();
-          }
-        } else if (screen instanceof CustomScreenAdapter customAdapter) {
-          customAdapter.teardownDetach();
-        }
+        ScreenLifecycle.invalidate(screen, true);
         cancelTimeout(uuid);
-        unlinkActiveScreen(uuid);
+        lifecycle.unlink(uuid);
         var dispatchContext = takeDispatchContext(uuid);
         // As in teardown: release before the cancel, which starts the on-cancel actions that a
         // later executionCoordinator.cancel would stop again.
@@ -711,11 +594,11 @@ public class ScreenManager {
 
       screen.onResult(
           result ->
-              handleResult(player, result, expectedIncarnation, expectedGeneration, attemptToken));
+              onPlayer(
+                  player, snapshot, current -> handleResult(player, current, snapshot, result)));
       screen.onOpenFailure(
           error ->
-              handleOpenFailure(
-                  player, error, expectedIncarnation, expectedGeneration, attemptToken));
+              onPlayer(player, snapshot, current -> handleOpenFailure(player, snapshot, error)));
 
       var confirmation = unwrapConfirmationScreen(screen);
       int configuredTimeout =
@@ -738,37 +621,18 @@ public class ScreenManager {
       } else {
         scheduleTimeout(player, timeoutSecs, snapshot, stillApplies);
       }
-      screen.open();
+      // Scheduling can fail synchronously if the player has just retired.
+      if (verifyAttempt(player, snapshot)) screen.open();
     } catch (Throwable e) {
-      cancelTimeout(uuid);
-      unlinkActiveScreen(uuid);
-      if (screen instanceof TitleWrapperScreen wrapper) {
-        wrapper.invalidateCallbacks();
-        if (wrapper.delegate() instanceof CustomScreenAdapter customAdapter) {
-          customAdapter.teardownDetach();
-        }
-      } else if (screen instanceof PlayerUIScreen playerUIScreen) {
-        playerUIScreen.invalidateCallbacks();
-      } else if (screen instanceof CustomScreenAdapter customAdapter) {
-        customAdapter.teardownDetach();
+      // A screen can synchronously answer in open() and then throw. Its successor owns the
+      // timeout and the session in that case.
+      if (!linked || verifyAttempt(player, snapshot)) {
+        ScreenLifecycle.invalidate(screen, true);
+        teardown(player, CancelReason.ERROR, true, false);
       }
-      var dispatchContext = takeDispatchContext(uuid);
-      // As in teardown: release before the cancel, which starts the on-cancel actions that a
-      // later executionCoordinator.cancel would stop again.
-      releaseDerivedResources(uuid);
-      if (screen != null) {
-        try {
-          screen.close();
-        } catch (Exception ignored) {
-          // The owning player may already be retired after an open failure.
-        }
-      }
-      engine.cancel(player, CancelReason.ERROR, dispatchContext);
-      var safeMsg =
-          e.getMessage() != null
-              ? C0_CONTROLS.matcher(e.getMessage()).replaceAll("")
-              : e.getClass().getSimpleName();
-      plugin.getPluginLogger().err("Unable to open prompt screen for " + uuid + ": " + safeMsg);
+      plugin
+          .getPluginLogger()
+          .err("Unable to open prompt screen for " + uuid + ": " + safeMessage(e));
       // The failure is fully handled here. Rethrowing it would make the callers discard the
       // player's state again, which cancels the on-cancel actions just started.
       if (e instanceof Error error) throw error;
@@ -812,232 +676,98 @@ public class ScreenManager {
     return new DialogCompletionContext(player, partial);
   }
 
-  /** Routes chat on the player's executor, retaining the screen that received the message. */
+  /** Routes chat on the player's executor, retaining the attempt that received the message. */
   public void handleChatInput(Player player, String input) {
-    var chatScreen = getChatScreen(player);
+    var handle = getActiveScreenHandle(player.getUniqueId());
+    if (handle == null) return;
+    var chatScreen = chatScreen(handle.screen());
     if (chatScreen == null) return;
     playerExecutorFactory
         .apply(player)
         .execute(
             () -> {
-              if (getChatScreen(player) != chatScreen) return;
+              if (lifecycle.active(handle.playerUuid()) != handle || !chatScreen.isOpen()) return;
               cancelTimeout(player);
               chatScreen.handleInput(input);
-            });
+            },
+            () -> discardAttempt(handle));
   }
 
-  /**
-   * Processes a screen result: validates the answer, handles compound payloads, and either advances
-   * the session or dispatches the command.
-   *
-   * <p>Dialog screens (inline compound, inline single, or JSON preset) are detected and unwrapped
-   * before they are removed from the active-screens map and their result is routed through one
-   * arity-aware batch handler, regardless of whether the parsed tag is compound.
-   */
-  private void handleResult(Player player, ScreenResult result) {
-    var session = engine.getSession(player).orElse(null);
-    var inc = session != null ? session.incarnation() : -1L;
-    var gen = session != null ? session.generation() : -1L;
-    var attempt = activeScreenAttempts.getOrDefault(player.getUniqueId(), -1L);
-    handleResult(player, result, inc, gen, attempt);
-  }
-
-  private void handleResult(Player player, ScreenResult result, long expectedGeneration) {
-    var session = engine.getSession(player).orElse(null);
-    var inc = session != null ? session.incarnation() : -1L;
-    var attempt = activeScreenAttempts.getOrDefault(player.getUniqueId(), -1L);
-    handleResult(player, result, inc, expectedGeneration, attempt);
-  }
-
-  private void handleResult(
-      Player player,
-      ScreenResult result,
-      long expectedIncarnation,
-      long expectedGeneration,
-      long attemptToken) {
+  /** Both success and open failure may originate off-region. Check the attempt after the hop. */
+  private void onPlayer(
+      Player player, SessionVerificationSnapshot snapshot, Consumer<PromptSession> callback) {
     try {
-      var executor = playerExecutorFactory.apply(player);
-      executor.execute(
-          () ->
-              handleResultOnPlayerScheduler(
-                  player, result, expectedIncarnation, expectedGeneration, attemptToken),
-          () -> discardState(player.getUniqueId()));
-    } catch (Error error) {
-      throw error;
-    } catch (Throwable t) {
+      playerExecutorFactory
+          .apply(player)
+          .execute(
+              () -> {
+                var current = lifecycle.currentSession(player, snapshot);
+                if (current == null) return;
+                if (isDisconnecting(player)) {
+                  discardDisconnecting(player);
+                  return;
+                }
+                try {
+                  callback.accept(current);
+                } catch (RuntimeException failure) {
+                  // Validation may have already consumed the handle. Drop only the failed session.
+                  if (engine.getSession(player).orElse(null) == current)
+                    discardState(snapshot.playerUuid());
+                  plugin
+                      .getPluginLogger()
+                      .debug(
+                          "Unable to process screen callback for "
+                              + snapshot.playerUuid()
+                              + ": "
+                              + safeMessage(failure));
+                }
+              },
+              () -> discardAttempt(snapshot));
+    } catch (Exception e) {
       plugin
           .getPluginLogger()
           .debug(
-              "Unable to schedule handleResult for "
-                  + player.getUniqueId()
+              "Unable to schedule screen callback for "
+                  + snapshot.playerUuid()
                   + ": "
-                  + t.getMessage());
-      discardState(player.getUniqueId());
+                  + safeMessage(e));
+      discardAttempt(snapshot);
     }
+  }
+
+  private static String safeMessage(Throwable error) {
+    return error.getMessage() != null
+        ? C0_CONTROLS.matcher(error.getMessage()).replaceAll("")
+        : error.getClass().getSimpleName();
   }
 
   private void handleOpenFailure(
-      Player player,
-      Throwable error,
-      long expectedIncarnation,
-      long expectedGeneration,
-      long attemptToken) {
-    var uuid = player.getUniqueId();
-    try {
-      var executor = playerExecutorFactory.apply(player);
-      executor.execute(
-          () ->
-              handleOpenFailureOnPlayerScheduler(
-                  player, error, expectedIncarnation, expectedGeneration, attemptToken),
-          () -> discardState(uuid));
-    } catch (Error err) {
-      throw err;
-    } catch (Throwable t) {
-      var safeMsg =
-          t.getMessage() != null
-              ? C0_CONTROLS.matcher(t.getMessage()).replaceAll("")
-              : t.getClass().getSimpleName();
-      plugin
-          .getPluginLogger()
-          .debug("Unable to schedule handleOpenFailure for " + uuid + ": " + safeMsg);
-      discardState(uuid);
-    }
-  }
-
-  private void handleOpenFailureOnPlayerScheduler(
-      Player player,
-      Throwable error,
-      long expectedIncarnation,
-      long expectedGeneration,
-      long attemptToken) {
-    var sessionOpt = engine.getSession(player);
-    if (sessionOpt.isEmpty()) {
-      plugin.getPluginLogger().debug("No session for " + player.getName() + " on open failure");
-      return;
-    }
-    var session = sessionOpt.get();
-    if (!session.isActive()
-        || (expectedIncarnation >= 0 && session.incarnation() != expectedIncarnation)
-        || session.generation() != expectedGeneration) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Discarding stale open failure for "
-                  + player.getName()
-                  + " (expected inc="
-                  + expectedIncarnation
-                  + ", gen="
-                  + expectedGeneration
-                  + "; current inc="
-                  + session.incarnation()
-                  + ", gen="
-                  + session.generation()
-                  + ", state="
-                  + session.state()
-                  + ")");
-      return;
-    }
-    var currentAttempt = activeScreenAttempts.get(player.getUniqueId());
-    if (attemptToken > 0
-        && (currentAttempt == null || currentAttempt.longValue() != attemptToken)) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Discarding stale screen attempt on open failure for "
-                  + player.getName()
-                  + " (expected attempt="
-                  + attemptToken
-                  + ", current attempt="
-                  + currentAttempt
-                  + ")");
-      return;
-    }
-
-    if (isDisconnecting(player)) {
-      discardDisconnecting(player);
-      return;
-    }
-
-    var errorDetail = "";
-    if (error != null) {
-      var msg = error.getMessage();
-      errorDetail =
-          ": "
-              + (msg != null
-                  ? C0_CONTROLS.matcher(msg).replaceAll("")
-                  : error.getClass().getSimpleName());
-    }
-
+      Player player, SessionVerificationSnapshot snapshot, Throwable error) {
     plugin
         .getPluginLogger()
         .debug(
             "Screen open failure for "
                 + player.getName()
                 + " inc="
-                + expectedIncarnation
+                + snapshot.expectedIncarnation()
                 + " gen="
-                + expectedGeneration
+                + snapshot.expectedGeneration()
                 + " attempt="
-                + attemptToken
-                + errorDetail);
-
+                + snapshot.attemptToken()
+                + (error != null ? ": " + safeMessage(error) : ""));
     teardown(player, CancelReason.ERROR, true, false);
   }
 
-  private void handleResultOnPlayerScheduler(
+  private void handleResult(
       Player player,
-      ScreenResult result,
-      long expectedIncarnation,
-      long expectedGeneration,
-      long attemptToken) {
-    var sessionOpt = engine.getSession(player);
-    if (sessionOpt.isEmpty()) {
-      plugin.getPluginLogger().debug("No session for " + player.getName() + " on result");
-      return;
-    }
-    var session = sessionOpt.get();
-    if (!session.isActive()
-        || (expectedIncarnation >= 0 && session.incarnation() != expectedIncarnation)
-        || session.generation() != expectedGeneration) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Discarding stale callback for "
-                  + player.getName()
-                  + " (expected inc="
-                  + expectedIncarnation
-                  + ", gen="
-                  + expectedGeneration
-                  + "; current inc="
-                  + session.incarnation()
-                  + ", gen="
-                  + session.generation()
-                  + ", state="
-                  + session.state()
-                  + ")");
-      return;
-    }
-    var currentAttempt = activeScreenAttempts.get(player.getUniqueId());
-    if (attemptToken > 0
-        && (currentAttempt == null || currentAttempt.longValue() != attemptToken)) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Discarding stale screen attempt for "
-                  + player.getName()
-                  + " (expected attempt="
-                  + attemptToken
-                  + ", current attempt="
-                  + currentAttempt
-                  + ")");
-      return;
-    }
-
-    if (isDisconnecting(player)) {
-      discardDisconnecting(player);
-      return;
-    }
-
+      PromptSession session,
+      SessionVerificationSnapshot snapshot,
+      ScreenResult result) {
+    var screen = lifecycle.take(snapshot);
+    if (screen == null) return;
+    cancelTimeout(player);
+    long expectedIncarnation = snapshot.expectedIncarnation();
+    long expectedGeneration = snapshot.expectedGeneration();
     plugin
         .getPluginLogger()
         .debug(
@@ -1052,83 +782,30 @@ public class ScreenManager {
                 + " gen="
                 + expectedGeneration
                 + " attempt="
-                + attemptToken);
-
-    cancelTimeout(player);
-    var screen = unlinkActiveScreen(player.getUniqueId());
-    var confirmationScreen = unwrapConfirmationScreen(screen);
-    var dialogScreen = unwrapDialogScreen(screen);
-
-    if (confirmationScreen != null) {
-      handleConfirmationResult(
-          player, confirmationScreen, result, expectedIncarnation, expectedGeneration);
-      return;
-    }
-
-    if (result.cancelled()) {
-      var reason = result.cancelReason() != null ? result.cancelReason() : CancelReason.GUI_EXIT;
-      teardown(player, reason, false, true);
-      return;
-    }
-
-    var tagOpt = session.currentPrompt();
-    if (tagOpt.isEmpty()) return;
-    var tag = tagOpt.get();
-
-    var cancelKeyword = plugin.getConfigLoader().getConfig().cancelKeyword();
-    boolean isCancelKeyword = false;
-    if (result.answer() != null && cancelKeyword != null && !cancelKeyword.isBlank()) {
-      List<String> decoded;
-      if (dialogScreen != null) {
-        // Dialog payloads are decoded with the screen's effective arity
-        // (which may be 0, 1, or N and is not the tag's compound shape).
-        decoded = decodeAnswers(result.answer(), dialogScreen.effectiveAnswerCount());
-      } else if (tag.isCompound()) {
-        decoded = decodeAnswers(result.answer(), answerBearingTags(tag).size());
-      } else {
-        decoded = List.of(result.answer());
+                + snapshot.attemptToken());
+    var tag = session.currentPrompt().orElseThrow();
+    switch (resultRouter.route(player, tag, screen, result)) {
+      case ScreenResultRouter.Cancel(var reason) -> teardown(player, reason, false, true);
+      case ScreenResultRouter.Confirmation(var answers) -> {
+        if (checkBreakIf(player, tag, answers)) return;
+        var submitted = engine.submitAnswers(player, answers, answers.size());
+        handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
       }
-      if (decoded != null) {
-        var typed = typedAnswers(player, tag, screen, dialogScreen, decoded.size());
-        for (int i = 0; i < decoded.size(); i++) {
-          if (!typed[i]) continue;
-          var cleanAns = C0_CONTROLS.matcher(decoded.get(i)).replaceAll("");
-          if (ComponentUtil.stripColor(cleanAns).trim().equalsIgnoreCase(cancelKeyword)) {
-            isCancelKeyword = true;
-            break;
-          }
-        }
-      }
+      case ScreenResultRouter.Batch(var expected) ->
+          handleBatchResult(
+              player, tag, result.answer(), expected, expectedIncarnation, expectedGeneration);
+      case ScreenResultRouter.Single ignored ->
+          handleSingleResult(player, tag, screen, result, expectedIncarnation, expectedGeneration);
     }
+  }
 
-    if (isCancelKeyword) {
-      teardown(player, CancelReason.MANUAL, false, true);
-      return;
-    }
-
-    if (dialogScreen != null) {
-      handleBatchResult(
-          player,
-          tag,
-          result.answer(),
-          dialogScreen.effectiveAnswerCount(),
-          expectedIncarnation,
-          expectedGeneration);
-      return;
-    }
-
-    // Compound dialogs encode multiple sub-answers with control characters (RS/US).
-    if (tag.isCompound()) {
-      handleBatchResult(
-          player,
-          tag,
-          result.answer(),
-          answerBearingTags(tag).size(),
-          expectedIncarnation,
-          expectedGeneration);
-      return;
-    }
-
+  private void handleSingleResult(
+      Player player,
+      PromptTag tag,
+      InputScreen screen,
+      ScreenResult result,
+      long expectedIncarnation,
+      long expectedGeneration) {
     int answerIndex = nextAnswerIndex(player);
     var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex);
     if (cleanAnswer == null) {
@@ -1144,72 +821,6 @@ public class ScreenManager {
     recordItemSelection(player, screen, answerIndex);
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
-  }
-
-  /**
-   * Which answers of a result the player typed as free text. The cancel keyword applies only to
-   * those: a value the player picked from options the plugin offered (a player head, an item, a
-   * dialog button, a choice or a number) is submitted even when it equals the keyword. Those
-   * screens have their own cancel or exit controls.
-   */
-  private boolean[] typedAnswers(
-      Player player, PromptTag tag, InputScreen screen, DialogScreen dialog, int count) {
-    var typed = new boolean[count];
-    var inner = screen instanceof TitleWrapperScreen wrapper ? wrapper.delegate() : screen;
-    if (inner instanceof PlayerUIScreen
-        || inner instanceof dev.cyr1en.promptpaper.screen.item.ItemPromptScreen) {
-      return typed;
-    }
-    if (dialog == null) {
-      java.util.Arrays.fill(typed, true);
-      return typed;
-    }
-    // A tab-completion prompt that could not show buttons opened as a text field. Only the opened
-    // screen knows that, so it overrides what the tag or preset declares.
-    var opened = dialog.typedAnswers();
-    if (opened != null && opened.length == count) {
-      return opened.clone();
-    }
-    if (tag.isPreset()) {
-      // Preset dialogs: only a confirmation layout reads its input rows; a multi-action layout
-      // submits the clicked button's value.
-      var definition = presetDefinition(player, tag);
-      if (definition instanceof DialogPrompt dialogPrompt
-          && dialogPrompt.dialogType().type()
-              == dev.cyr1en.promptpaper.preset.DialogType.CONFIRMATION
-          && dialogPrompt.base() != null) {
-        var rows = dialogPrompt.base().inputs();
-        for (int i = 0; i < count && i < rows.size(); i++) {
-          typed[i] = rows.get(i).inputType() == dev.cyr1en.promptpaper.preset.InputType.TEXT;
-        }
-      }
-      return typed;
-    }
-    if (!tag.isCompound()) {
-      // A single d:tab row shows completion buttons; only a text row is typed.
-      java.util.Arrays.fill(typed, DialogInputKind.parse(tag.filter()) == DialogInputKind.TEXT);
-      return typed;
-    }
-    // Inside a compound dialog a tab row is rendered as a text input.
-    var rows = answerBearingTags(tag);
-    for (int i = 0; i < count && i < rows.size(); i++) {
-      var kind = DialogInputKind.parse(rows.get(i).filter());
-      typed[i] = kind == DialogInputKind.TEXT || kind == DialogInputKind.TAB;
-    }
-    return typed;
-  }
-
-  /** The session's captured preset definition, or the live one when the capture lacks it. */
-  private dev.cyr1en.promptpaper.preset.PromptDefinition presetDefinition(
-      Player player, PromptTag tag) {
-    var id = tag.displayText();
-    var captured =
-        engine
-            .getInceptionArtifacts(player.getUniqueId())
-            .flatMap(artifacts -> artifacts.presetSnapshot().getPrompt(id));
-    if (captured.isPresent()) return captured.get();
-    var registry = plugin.getPresetRegistry();
-    return registry != null ? registry.getPrompt(id).orElse(null) : null;
   }
 
   /**
@@ -1239,94 +850,10 @@ public class ScreenManager {
         dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY);
   }
 
-  public static dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen
-      unwrapConfirmationScreen(InputScreen screen) {
-    if (screen instanceof TitleWrapperScreen wrapper) {
-      screen = wrapper.delegate();
-    }
-    if (screen instanceof CustomScreenAdapter adapter) {
-      screen = adapter.delegate();
-    }
-    return screen
-            instanceof
-            dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation
+  public static ConfirmationPromptScreen unwrapConfirmationScreen(InputScreen screen) {
+    return ScreenResultRouter.unwrap(screen) instanceof ConfirmationPromptScreen confirmation
         ? confirmation
         : null;
-  }
-
-  private void handleConfirmationResult(
-      Player player,
-      dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmationScreen,
-      ScreenResult result,
-      long expectedIncarnation,
-      long expectedGeneration) {
-    var outcome =
-        confirmationScreen
-            .lastOutcome()
-            .orElseGet(
-                () -> {
-                  if (result.cancelled()) {
-                    return dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome.cancelled(
-                        result.cancelReason() != null
-                            ? result.cancelReason()
-                            : CancelReason.GUI_EXIT);
-                  }
-                  return dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome.declined();
-                });
-
-    plugin
-        .getPluginLogger()
-        .debug(
-            "Confirmation outcome for "
-                + player.getName()
-                + ": "
-                + outcome.getClass().getSimpleName()
-                + " (valueMode="
-                + confirmationScreen.isValueMode()
-                + ")");
-
-    var tagOpt =
-        engine
-            .getSession(player)
-            .flatMap(dev.cyr1en.promptcore.session.PromptSession::currentPrompt);
-    var tag = tagOpt.orElse(null);
-
-    switch (outcome) {
-      case dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome.Confirmed confirmed -> {
-        if (confirmationScreen.isValueMode()) {
-          var candidate = List.of("true");
-          if (checkBreakIf(player, tag, candidate)) return;
-          var submitted = engine.submitAnswers(player, candidate, 1);
-          handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
-        } else {
-          var candidate = List.<String>of();
-          if (checkBreakIf(player, tag, candidate)) return;
-          var submitted = engine.submitAnswers(player, candidate, 0);
-          handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
-        }
-      }
-      case dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome.Declined declined -> {
-        if (confirmationScreen.isValueMode()) {
-          var candidate = List.of("false");
-          if (checkBreakIf(player, tag, candidate)) return;
-          var submitted = engine.submitAnswers(player, candidate, 1);
-          handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
-        } else {
-          teardown(player, CancelReason.MANUAL, false, true);
-        }
-      }
-      case dev.cyr1en.promptpaper.screen.confirmation.ConfirmationOutcome.Cancelled cancelled -> {
-        teardown(player, cancelled.reason(), false, true);
-      }
-    }
-  }
-
-  private void handleSubmitted(
-      Player player, java.util.Optional<dev.cyr1en.promptcore.SessionResult> submitted) {
-    var session = engine.getSession(player).orElse(null);
-    long inc = session != null ? session.incarnation() : -1L;
-    long gen = session != null ? session.generation() : -1L;
-    handleSubmitted(player, submitted, inc, gen);
   }
 
   private void handleSubmitted(
@@ -1335,6 +862,7 @@ public class ScreenManager {
       long expectedIncarnation,
       long expectedGeneration) {
     var uuid = player.getUniqueId();
+    lifecycle.clearRetries(uuid);
     if (submitted.isPresent()) {
       var sessionResult = submitted.get();
       if (plugin.getNonceRegistry() != null) {
@@ -1343,8 +871,6 @@ public class ScreenManager {
       if (plugin.getRateLimiter() != null) {
         plugin.getRateLimiter().reset(uuid);
       }
-      cancelTimeout(uuid);
-      unlinkActiveScreen(uuid);
 
       plugin.getPluginLogger().debug("Session complete for " + player.getName());
       var dispatchSnapshot = takeDispatchContextSnapshot(uuid);
@@ -1422,9 +948,7 @@ public class ScreenManager {
       screen = wrapper.delegate();
     }
     if (screen instanceof DialogScreen) return true;
-    if (screen
-        instanceof
-        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation) {
+    if (screen instanceof ConfirmationPromptScreen confirmation) {
       var view =
           confirmation
               .activeView()
@@ -1438,80 +962,30 @@ public class ScreenManager {
     return false;
   }
 
-  /**
-   * Unwraps a {@link TitleWrapperScreen} (if any) and returns the underlying screen when it is a
-   * {@link DialogScreen}; otherwise {@code null}. Works through the loadable UI-API marker so the
-   * Paper-bound dialog screen class is never referenced here.
-   */
-  private static DialogScreen unwrapDialogScreen(InputScreen screen) {
-    if (screen instanceof TitleWrapperScreen wrapper) {
-      screen = wrapper.delegate();
-    }
-    if (screen instanceof CustomScreenAdapter adapter) {
-      screen = adapter.delegate();
-    }
-    return screen instanceof DialogScreen dialog ? dialog : null;
-  }
-
-  /**
-   * Shows the prompt again after its answer was rejected. It is shown on a later scheduler hop, not
-   * inline, so a screen that answers from {@code open()} cannot recurse; after {@link
-   * #MAX_CONSECUTIVE_REJECTED_ANSWERS} rejections in a row for the same prompt the session is
-   * cancelled with an error.
-   */
   private void reshowAfterRejectedAnswer(Player player, PromptTag tag) {
     var uuid = player.getUniqueId();
-    var session = engine.getSession(player).orElse(null);
-    if (session == null || !session.isActive()) return;
-    long incarnation = session.incarnation();
-    long generation = session.generation();
-    int promptIndex = session.currentIndex();
-    var rejected =
-        rejectedAnswers.compute(
-            uuid,
-            (key, previous) ->
-                previous != null
-                        && previous.incarnation() == incarnation
-                        && previous.generation() == generation
-                        && previous.promptIndex() == promptIndex
-                    ? new RejectedAnswers(
-                        incarnation, generation, promptIndex, previous.count() + 1)
-                    : new RejectedAnswers(incarnation, generation, promptIndex, 1));
-    if (rejected.count() > MAX_CONSECUTIVE_REJECTED_ANSWERS) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "Cancelling the prompt for "
-                  + player.getName()
-                  + ": its screen returned "
-                  + MAX_CONSECUTIVE_REJECTED_ANSWERS
-                  + " rejected answers in a row");
-      teardown(player, CancelReason.ERROR, true, true);
-      return;
-    }
-    Runnable reshow =
-        () -> {
-          var current = engine.getSession(player).orElse(null);
-          if (current == null
-              || !current.isActive()
-              || current.incarnation() != incarnation
-              || current.generation() != generation
-              || current.currentIndex() != promptIndex
-              || hasActiveScreen(player)) {
-            return;
-          }
-          showPrompt(player, tag);
-        };
-    try {
-      var task =
-          player.getScheduler().run(plugin, ignored -> reshow.run(), () -> discardState(uuid));
-      if (task == null) discardState(uuid);
-    } catch (Throwable t) {
-      plugin
-          .getPluginLogger()
-          .debug("Unable to schedule the prompt again for " + uuid + ": " + t.getMessage());
-      discardState(uuid);
-    }
+    if (lifecycle.retry(player, () -> showPrompt(player, tag), () -> discardState(uuid))) return;
+    plugin
+        .getPluginLogger()
+        .warn(
+            "Cancelling the prompt for "
+                + player.getName()
+                + ": its screen returned "
+                + MAX_CONSECUTIVE_REJECTED_ANSWERS
+                + " rejected answers in a row");
+    teardown(player, CancelReason.ERROR, true, true);
+  }
+
+  /** The session's captured preset definition, or the live one when the capture lacks it. */
+  private PromptDefinition presetDefinition(Player player, PromptTag tag) {
+    var id = tag.displayText();
+    var captured =
+        engine
+            .getInceptionArtifacts(player.getUniqueId())
+            .flatMap(artifacts -> artifacts.presetSnapshot().getPrompt(id));
+    if (captured.isPresent()) return captured.get();
+    var registry = plugin.getPresetRegistry();
+    return registry != null ? registry.getPrompt(id).orElse(null) : null;
   }
 
   /** Validates all answer-bearing dialog rows before submitting the batch. */
@@ -1544,84 +1018,10 @@ public class ScreenManager {
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
 
-  /**
-   * Evaluates the current prompt tag's breakIf condition against the combined accepted and
-   * candidate answers before submission. If the condition is met (true), cancels the session with
-   * MANUAL reason. If an evaluation error occurs, fails closed with ERROR reason.
-   *
-   * @param player the command sender
-   * @param tag the current prompt tag
-   * @param candidateAnswers candidate answers ready for submission
-   * @return true if the flow was broken/terminated, false to continue normal submission
-   */
   private boolean checkBreakIf(Player player, PromptTag tag, List<String> candidateAnswers) {
-    if (tag == null || tag.breakIf() == null) {
-      return false;
-    }
-    var session = engine.getSession(player).orElse(null);
-    var existingAnswers = session != null ? session.answers() : List.<String>of();
-    var combinedAnswers =
-        new java.util.ArrayList<String>(existingAnswers.size() + candidateAnswers.size());
-    combinedAnswers.addAll(existingAnswers);
-    combinedAnswers.addAll(candidateAnswers);
-    var immutableCombined = java.util.Collections.unmodifiableList(combinedAnswers);
-    try {
-      var bindings = ConditionBindings.ofAnswers(immutableCombined);
-      if (tag.breakIf().hasPapiRefs()) {
-        var resolver = ExecutionCoordinator.defaultPapiResolver(plugin, player);
-        bindings =
-            ConditionBindings.custom(
-                bindings::getAnswer,
-                placeholder -> {
-                  java.util.Optional<String> resolved;
-                  try {
-                    resolved = resolver.resolve(placeholder);
-                  } catch (Throwable failure) {
-                    throw new ConditionEvaluationException(
-                        "PlaceholderAPI resolution failed", failure);
-                  }
-                  var value =
-                      resolved.orElseThrow(
-                          () ->
-                              new ConditionEvaluationException(
-                                  "PlaceholderAPI value is unavailable"));
-                  if (value.length() > ActionTemplateLimits.MAX_INPUT_LENGTH) {
-                    throw new ConditionEvaluationException(
-                        "PlaceholderAPI value exceeds the length limit");
-                  }
-                  if (C0_CONTROLS.matcher(value).find()) {
-                    throw new ConditionEvaluationException(
-                        "PlaceholderAPI value contains a control character");
-                  }
-                  return resolved;
-                });
-      }
-      boolean shouldBreak = tag.breakIf().evaluate(bindings);
-      if (shouldBreak) {
-        plugin
-            .getPluginLogger()
-            .debug("BreakIf condition met for " + player.getName() + ": " + tag.breakIf().source());
-        teardown(player, CancelReason.MANUAL, false, true);
-        return true;
-      }
-      return false;
-    } catch (Throwable t) {
-      var msg =
-          t.getMessage() != null
-              ? C0_CONTROLS.matcher(t.getMessage()).replaceAll("")
-              : t.getClass().getSimpleName();
-      if (msg.length() > 128) {
-        msg = msg.substring(0, 128);
-      }
-      plugin
-          .getPluginLogger()
-          .warn(
-              "BreakIf evaluation failed for %s: %s",
-              player.getName(),
-              tag.breakIf().hasPapiRefs() ? "invalid condition or PlaceholderAPI value" : msg);
-      teardown(player, CancelReason.ERROR, false, true);
-      return true;
-    }
+    var reason = validator.breakReason(player, tag, candidateAnswers);
+    reason.ifPresent(cancel -> teardown(player, cancel, false, true));
+    return reason.isPresent();
   }
 
   /**
@@ -1633,18 +1033,15 @@ public class ScreenManager {
    * the tag itself, so validation falls back to the block-level constraints exactly as before.
    */
   public static List<PromptTag> answerBearingTags(PromptTag tag) {
-    if (!tag.isCompound()) return List.of(tag);
-    return tag.subTags().stream()
-        .filter(sub -> DialogInputKind.parse(sub.filter()).isAnswerBearing())
-        .toList();
+    return ScreenResultRouter.answerBearingTags(tag);
   }
 
   /**
    * Decodes a compound payload via {@link AnswerEncoding#decode}. Returns null if the payload is
    * malformed.
    */
-  static java.util.List<String> decodeAnswers(String payload, int expected) {
-    return dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding.decode(payload, expected);
+  static List<String> decodeAnswers(String payload, int expected) {
+    return AnswerEncoding.decode(payload, expected);
   }
 
   /**
@@ -1688,143 +1085,24 @@ public class ScreenManager {
    * @param answerIndex the index this answer gets in the session's answers
    */
   private String validateAnswer(Player player, String rawAnswer, PromptTag tag, int answerIndex) {
-    // A command has no line breaks: a multiline dialog row's breaks separate words, so they become
-    // spaces before the remaining control characters are stripped.
-    var singleLine = LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" ");
-    var cleanAnswer = C0_CONTROLS.matcher(singleLine).replaceAll("");
-    var i18n = plugin.getConfigLoader().getI18n();
-    int maxLen =
-        plugin != null
-                && plugin.getConfigLoader() != null
-                && plugin.getConfigLoader().getConfig() != null
-            ? plugin.getConfigLoader().getConfig().maxAnswerLength()
-            : 256;
-    if (cleanAnswer.length() > maxLen) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Answer length ("
-                  + cleanAnswer.length()
-                  + ") exceeds maximum ("
-                  + maxLen
-                  + ") for "
-                  + player.getName());
-      player.sendMessage(
-          i18n.get(
-              "validation.answer_too_long", player, Placeholder.of("max", String.valueOf(maxLen))));
-      return null;
-    }
-    if (isUnsafeConsoleAnswer(player, cleanAnswer, tag, answerIndex)) {
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Console-bound answer rejected (empty, whitespace or selector) for "
-                  + player.getName());
-      player.sendMessage(i18n.get("validation.delegated_single_argument", player));
-      return null;
-    }
-    var answer = tag.sanitize() ? PromptSession.sanitize(cleanAnswer) : cleanAnswer;
-    switch (tag.type()) {
-      case INTEGER -> {
-        try {
-          // parseInt also accepts '+' and non-ASCII digits, which the answer is then dispatched
-          // with and command parsers reject.
-          if (!ASCII_INTEGER.matcher(answer).matches()) throw new NumberFormatException(answer);
-          Integer.parseInt(answer);
-        } catch (NumberFormatException e) {
-          plugin.getPluginLogger().debug("Integer validation failed for " + player.getName());
-          player.sendMessage(i18n.get("validation.invalid_integer", player));
-          return null;
-        }
-      }
-      case STRING -> {
-        if (answer.isBlank()) {
-          plugin
-              .getPluginLogger()
-              .debug("String validation failed (blank) for " + player.getName());
-          player.sendMessage(i18n.get("validation.invalid_string", player));
-          return null;
-        }
-      }
-      case NONE -> {}
-    }
-
-    if (tag.validatorAlias() != null && !tag.validatorAlias().isBlank()) {
-      var config = plugin.getConfigLoader().getPromptConfig();
-      var validator = config.getInputValidator(tag.validatorAlias(), player, plugin);
-      var valid = validator.validate(answer);
-      plugin
-          .getPluginLogger()
-          .debug(
-              "Validator "
-                  + tag.validatorAlias()
-                  + " for "
-                  + player.getName()
-                  + ": valid="
-                  + valid);
-      if (!valid) {
-        var msg = validator.messageOnFail();
-        if (msg != null && !msg.isBlank()) {
-          var expanded = PapiTextUtil.expandForPlayer(plugin, player, msg);
-          if (!expanded.isBlank()) player.sendMessage(ComponentUtil.mini(expanded));
-        }
-        return null;
-      }
-    }
-    return answer;
-  }
-
-  /**
-   * Whether the answer must be one literal argument and is not ({@link ConsoleAnswerRule}). That
-   * holds for every answer in a session started by {@code /consoledelegate} or {@code
-   * /playerdelegate}, whose answers are dispatched with console or temporarily elevated
-   * permissions, unless the tag carries {@code -allowargs}; and, whoever typed the command, for
-   * every answer a preset action that runs as console references, unless that action sets {@code
-   * allow_args}. {@code -allowargs} on the tag does not lift the second.
-   */
-  private boolean isUnsafeConsoleAnswer(
-      Player player, String answer, PromptTag tag, int answerIndex) {
-    boolean delegated = dispatchModes.containsKey(player.getUniqueId()) && !tag.allowsArgs();
-    if (!delegated && !consoleGuardedAnswerIndices(player).contains(answerIndex)) return false;
-    return ConsoleAnswerRule.isUnsafe(answer, tag.sanitize());
-  }
-
-  /** The answer indices that console preset actions of the player's session reference. */
-  private Set<Integer> consoleGuardedAnswerIndices(Player player) {
-    var artifacts = engine.getInceptionArtifacts(player.getUniqueId()).orElse(null);
-    if (artifacts == null) return Set.of();
-    var templateSyntax =
-        plugin != null
-                && plugin.getConfigLoader() != null
-                && plugin.getConfigLoader().getConfig() != null
-            ? plugin.getConfigLoader().getConfig().templateSyntax()
-            : dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT;
-    return ConsoleAnswerRule.guardedAnswerIndices(
-        artifacts.presetSnapshot(),
-        artifacts.originalPostCommands(),
-        artifacts.planDefinition() != null
-            ? artifacts.planDefinition().preDispatchGates()
-            : List.of(),
-        templateSyntax);
+    return validator.validate(
+        player, rawAnswer, tag, answerIndex, dispatchModes.containsKey(player.getUniqueId()));
   }
 
   public boolean hasActiveScreen(Player player) {
-    return activeScreenHandles.containsKey(player.getUniqueId())
-        || activeScreens.containsKey(player.getUniqueId());
+    return getActiveScreenHandle(player.getUniqueId()) != null;
   }
 
   public InputScreen getActiveScreen(Player player) {
-    var handle = activeScreenHandles.get(player.getUniqueId());
-    if (handle != null) return handle.screen();
-    return activeScreens.get(player.getUniqueId());
+    var handle = getActiveScreenHandle(player.getUniqueId());
+    return handle != null ? handle.screen() : null;
   }
 
   public boolean hasChatScreen(Player player) {
-    return getChatScreen(player) != null;
+    return chatScreen(getActiveScreen(player)) != null;
   }
 
-  private ChatPromptScreen getChatScreen(Player player) {
-    var screen = getActiveScreen(player);
+  private static ChatPromptScreen chatScreen(InputScreen screen) {
     if (screen instanceof TitleWrapperScreen wrapper) {
       screen = wrapper.delegate();
     }
@@ -1872,8 +1150,22 @@ public class ScreenManager {
 
   /** Clears state after a player scheduler retires without invoking player APIs. */
   public void discardState(UUID uuid) {
-    if (uuid == null) return;
-    unlinkAndInvalidateScreen(uuid, true);
+    if (uuid != null) discardState(uuid, lifecycle.unlink(uuid));
+  }
+
+  private void discardAttempt(SessionVerificationSnapshot snapshot) {
+    var screen = lifecycle.take(snapshot);
+    if (screen != null) discardState(snapshot.playerUuid(), screen);
+  }
+
+  void discardAttempt(ActiveScreenHandle handle) {
+    var screen = lifecycle.take(handle);
+    if (screen != null) discardState(handle.playerUuid(), screen);
+  }
+
+  private void discardState(UUID uuid, InputScreen screen) {
+    cancelTimeout(uuid);
+    ScreenLifecycle.invalidate(screen, true);
     takeDispatchContext(uuid);
     releaseDerivedResources(uuid);
     engine.discard(uuid);
@@ -1881,22 +1173,13 @@ public class ScreenManager {
 
   private InputScreen unlinkAndInvalidateScreen(UUID uuid, boolean detachCustomProvider) {
     cancelTimeout(uuid);
-    var screen = unlinkActiveScreen(uuid);
-    if (screen instanceof TitleWrapperScreen wrapper) {
-      wrapper.invalidateCallbacks();
-      if (detachCustomProvider && wrapper.delegate() instanceof CustomScreenAdapter adapter) {
-        adapter.teardownDetach();
-      }
-    } else if (detachCustomProvider && screen instanceof CustomScreenAdapter adapter) {
-      adapter.teardownDetach();
-    } else if (screen instanceof PlayerUIScreen playerUIScreen) {
-      playerUIScreen.invalidateCallbacks();
-    }
+    var screen = lifecycle.unlink(uuid);
+    ScreenLifecycle.invalidate(screen, detachCustomProvider);
     return screen;
   }
 
   private void releaseDerivedResources(UUID uuid) {
-    rejectedAnswers.remove(uuid);
+    lifecycle.clearRetries(uuid);
     itemSelections.remove(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
@@ -1922,55 +1205,39 @@ public class ScreenManager {
       engine.getScreenKeyResolver().customRegistry().unregisterAllAndGet();
     }
 
-    List<ActiveScreenHandle> customHandles = new java.util.ArrayList<>();
-    for (ActiveScreenHandle handle : activeScreenHandles.values()) {
-      if (handle.customHandle() != null) {
-        customHandles.add(handle);
-      }
-    }
+    var teardown = new CustomScreenTeardown(this, playerExecutorFactory);
+    customScreens(id -> true).forEach(teardown::schedule);
+  }
 
-    for (ActiveScreenHandle handle : customHandles) {
-      UUID uuid = handle.playerUuid();
-      Player player = Bukkit.getPlayer(uuid);
-      if (player == null) {
-        discardState(uuid);
-        continue;
-      }
-
-      try {
-        var executor = playerExecutorFactory.apply(player);
-        executor.execute(
-            () -> {
-              if (!player.isOnline() || !uuid.equals(player.getUniqueId())) {
-                discardState(uuid);
-                return;
-              }
-              teardownCustomProvider(player, handle);
-            },
-            () -> discardState(uuid));
-      } catch (Throwable t) {
-        discardState(uuid);
-      }
-    }
+  List<ActiveScreenHandle> customScreens(LongPredicate providers) {
+    return lifecycle.customScreens(providers);
   }
 
   /**
    * Tears down any remaining built-in active screens across online players during host shutdown.
    *
-   * <p>Runs synchronously: by the time {@code onDisable} runs the plugin is already disabled, so
-   * the player schedulers refuse new tasks. Paper calls {@code onDisable} on the main thread, which
-   * owns every player, and the screens must be closed before Bukkit unregisters the listeners that
-   * guard their inventories.
+   * <p>Paper's main thread and Folia's normal shutdown thread own the players, so the executor
+   * closes their screens inline before listeners are unregistered. When only this plugin is
+   * disabled on a running Folia server, a foreign region may reject new work. In that case we can
+   * discard state but cannot safely close its inventory. See docs/paper-smoke.md.
    */
   public void teardownBuiltInScreens() {
     for (var player : Bukkit.getOnlinePlayers()) {
-      var uuid = player.getUniqueId();
-      if (hasActiveScreen(player)) {
-        try {
-          cancelAll(player, dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY, false);
-        } catch (Throwable t) {
-          discardState(uuid);
-        }
+      var handle = lifecycle.active(player.getUniqueId());
+      if (handle == null || handle.isCustom()) continue;
+      try {
+        playerExecutorFactory
+            .apply(player)
+            .execute(
+                () -> {
+                  if (lifecycle.active(handle.playerUuid()) == handle) {
+                    cancelAll(
+                        player, dev.cyr1en.promptpaper.engine.CancellationMode.DISCARD_ONLY, false);
+                  }
+                },
+                () -> discardAttempt(handle));
+      } catch (Throwable t) {
+        discardAttempt(handle);
       }
     }
   }
@@ -1986,9 +1253,14 @@ public class ScreenManager {
    */
   public void teardownCustomProvider(Player player, ActiveScreenHandle activeHandle) {
     var uuid = player.getUniqueId();
-    if (!teardownInProgress.add(uuid)) return;
+    if (activeHandle == null
+        || !uuid.equals(activeHandle.playerUuid())
+        || !teardownInProgress.add(uuid)) return;
     try {
-      unlinkAndInvalidateScreen(uuid, true);
+      var screen = lifecycle.take(activeHandle);
+      if (screen == null) return;
+      cancelTimeout(uuid);
+      ScreenLifecycle.invalidate(screen, true);
       var dispatchContext = takeDispatchContext(uuid);
       releaseDerivedResources(uuid);
       engine.cancel(
@@ -2117,42 +1389,21 @@ public class ScreenManager {
     if (!verifyAttempt(player, snapshot)) return;
     cancelTimeout(player);
     if (timeoutSecs <= 0) return;
-    var uuid = player.getUniqueId();
-    var token = timeoutSequence.incrementAndGet();
-    timeoutTokens.put(uuid, token);
     plugin
         .getPluginLogger()
         .debug("Scheduling timeout for " + player.getName() + " in " + timeoutSecs + "s");
-    try {
-      var task =
-          player
-              .getScheduler()
-              .runDelayed(
-                  plugin,
-                  scheduledTask -> {
-                    if (!timeoutTokens.remove(uuid, token)) return;
-                    timeoutTasks.remove(uuid);
-                    if (verifyAttempt(player, snapshot) && stillApplies.getAsBoolean()) {
-                      plugin.getPluginLogger().debug("Timeout triggered for " + player.getName());
-                      teardown(player, CancelReason.TIMEOUT, true, false);
-                      if (plugin.getConfigLoader().getConfig().showCancelled()) {
-                        player.sendMessage(
-                            plugin.getConfigLoader().getI18n().get("prompt.timed_out", player));
-                      }
-                    }
-                  },
-                  () -> discardTimeoutState(uuid, token),
-                  timeoutSecs * 20L);
-      if (task == null) {
-        discardTimeoutState(uuid, token);
-      } else if (timeoutTokens.get(uuid) == token) {
-        timeoutTasks.put(uuid, task::cancel);
-      } else {
-        task.cancel();
-      }
-    } catch (Throwable t) {
-      discardTimeoutState(uuid, token);
-    }
+    timeouts.schedule(
+        player,
+        timeoutSecs,
+        () -> {
+          if (!verifyAttempt(player, snapshot) || !stillApplies.getAsBoolean()) return;
+          plugin.getPluginLogger().debug("Timeout triggered for " + player.getName());
+          teardown(player, CancelReason.TIMEOUT, true, false);
+          if (plugin.getConfigLoader().getConfig().showCancelled()) {
+            player.sendMessage(plugin.getConfigLoader().getI18n().get("prompt.timed_out", player));
+          }
+        },
+        () -> discardAttempt(snapshot));
   }
 
   private void cancelTimeout(Player player) {
@@ -2160,14 +1411,6 @@ public class ScreenManager {
   }
 
   private void cancelTimeout(UUID uuid) {
-    timeoutTokens.remove(uuid);
-    var task = timeoutTasks.remove(uuid);
-    if (task != null) task.cancel();
-  }
-
-  private void discardTimeoutState(UUID uuid, long token) {
-    if (timeoutTokens.remove(uuid, token)) {
-      discardState(uuid);
-    }
+    timeouts.cancel(uuid);
   }
 }

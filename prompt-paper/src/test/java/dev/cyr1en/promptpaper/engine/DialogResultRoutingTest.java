@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.engine;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -25,28 +26,17 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptui.DialogScreen;
-import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
-import java.lang.reflect.Method;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
-import java.util.function.Consumer;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Issue #78 / #92: {@link ScreenManager#handleResult} must route dialog screen results through the
- * arity-aware batch path — a JSON preset dialog may submit 0, 1, or N answers even though its
- * parsed {@code PromptTag} is non-compound.
- *
- * <p>The manager detects dialog screens through the loadable UI-API {@link DialogScreen} marker
- * (whose {@code effectiveAnswerCount()} carries the arity decided at open time), so the Paper-bound
- * dialog screen class is never loaded here. A fake {@link DialogScreen} is injected into the
- * manager's active-screens map and the private {@code handleResult} is driven via reflection — no
- * {@code NoClassDefFoundError} is involved in the assertions.
+ * A JSON preset dialog can submit 0, 1, or N answers even though its tag is non-compound. Exercise
+ * the actual callbacks with a {@link DialogScreen} whose arity and input types are known at open
+ * time.
  */
 class DialogResultRoutingTest extends MockBukkitTest {
 
@@ -65,7 +55,6 @@ class DialogResultRoutingTest extends MockBukkitTest {
 
     engine = new PromptEngine(plugin, scheduler);
     factory = new PromptFactory(plugin);
-    screenManager = new ScreenManager(plugin, engine, factory, scheduler);
   }
 
   // ------------------------------------------------------------------
@@ -73,14 +62,11 @@ class DialogResultRoutingTest extends MockBukkitTest {
   // ------------------------------------------------------------------
 
   @Test
-  void zeroAnswerPresetConsumesPromptWithoutShiftingAnswers() throws Exception {
+  void zeroAnswerPresetConsumesPromptWithoutShiftingAnswers() {
     registerPreset("d0", confirmation(List.of()));
     var player = createPlayer();
-    engine.intercept(player, "/cmd <@d0> <next>");
-    assertTrue(engine.getSession(player).isPresent());
-
-    injectActiveScreen(player, new FakeDialogScreen(0));
-    invokeHandleResult(player, ScreenResult.answer(AnswerEncoding.encode(List.of())));
+    openDialog(player, "/cmd <@d0> <next>", 0)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of())));
 
     var session = engine.getSession(player).orElseThrow();
     assertEquals(1, session.currentIndex(), "zero-answer preset must advance the prompt ordinal");
@@ -97,13 +83,11 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void singleAnswerPresetRoutesThroughBatch() throws Exception {
+  void singleAnswerPresetRoutesThroughBatch() {
     registerPreset("d1", confirmation(List.of(new DialogRow("A", InputType.TEXT, List.of()))));
     var player = createPlayer();
-    engine.intercept(player, "/cmd <@d1> <next>");
-
-    injectActiveScreen(player, new FakeDialogScreen(1));
-    invokeHandleResult(player, ScreenResult.answer(AnswerEncoding.encode(List.of("a"))));
+    openDialog(player, "/cmd <@d1> <next>", 1)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("a"))));
 
     var session = engine.getSession(player).orElseThrow();
     assertEquals(1, session.currentIndex());
@@ -115,7 +99,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void twoAnswerPresetRoutesAllAnswersThroughBatch() throws Exception {
+  void twoAnswerPresetRoutesAllAnswersThroughBatch() {
     registerPreset(
         "d2",
         confirmation(
@@ -123,10 +107,8 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 new DialogRow("A", InputType.TEXT, List.of()),
                 new DialogRow("B", InputType.TEXT, List.of()))));
     var player = createPlayer();
-    engine.intercept(player, "/cmd <@d2> <next>");
-
-    injectActiveScreen(player, new FakeDialogScreen(2));
-    invokeHandleResult(player, ScreenResult.answer(AnswerEncoding.encode(List.of("a", "b"))));
+    openDialog(player, "/cmd <@d2> <next>", 2)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("a", "b"))));
 
     var session = engine.getSession(player).orElseThrow();
     assertEquals(1, session.currentIndex());
@@ -141,7 +123,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void multiAnswerPresetWithPostCommandKeepsRealAnswerIndexes() throws Exception {
+  void multiAnswerPresetWithPostCommandKeepsRealAnswerIndexes() {
     registerPreset(
         "d3",
         confirmation(
@@ -150,10 +132,8 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 new DialogRow("B", InputType.TEXT, List.of()),
                 new DialogRow("C", InputType.TEXT, List.of()))));
     var player = createPlayer();
-    engine.intercept(player, "/cmd <@d3> <next> <!log {0} {1} {2} {3}>");
-
-    injectActiveScreen(player, new FakeDialogScreen(3));
-    invokeHandleResult(player, ScreenResult.answer(AnswerEncoding.encode(List.of("a", "b", "c"))));
+    openDialog(player, "/cmd <@d3> <next> <!log {0} {1} {2} {3}>", 3)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("a", "b", "c"))));
 
     SessionResult completed = engine.submit(player, "d").orElseThrow();
     assertEquals("/cmd a b c d", completed.assembledCommand());
@@ -166,7 +146,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void dialogCancelKeywordInsidePayloadCancelsSession() throws Exception {
+  void dialogCancelKeywordInsidePayloadCancelsSession() {
     registerPreset(
         "d2c",
         confirmation(
@@ -174,10 +154,8 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 new DialogRow("A", InputType.TEXT, List.of()),
                 new DialogRow("B", InputType.TEXT, List.of()))));
     var player = createPlayer();
-    engine.intercept(player, "/cmd <@d2c> <next>");
-
-    injectActiveScreen(player, new FakeDialogScreen(2));
-    invokeHandleResult(player, ScreenResult.answer(AnswerEncoding.encode(List.of("cancel", "b"))));
+    openDialog(player, "/cmd <@d2c> <next>", 2)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("cancel", "b"))));
 
     assertFalse(
         engine.hasActiveSession(player),
@@ -186,7 +164,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void multiActionButtonWhoseValueIsTheCancelKeywordIsSubmitted() throws Exception {
+  void multiActionButtonWhoseValueIsTheCancelKeywordIsSubmitted() {
     registerPreset(
         "trade",
         new DialogPrompt(
@@ -206,42 +184,33 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 null),
             true));
     var player = createPlayer();
-    engine.intercept(player, "/trade <@trade> <next>");
-
-    injectActiveScreen(player, new FakeDialogScreen(1));
-    invokeHandleResult(player, ScreenResult.answer("cancel"));
+    openDialog(player, "/trade <@trade> <next>", 1).deliver(ScreenResult.answer("cancel"));
 
     // The player clicked a button the preset offers; the cancel keyword is for typed text.
     assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
   }
 
   @Test
-  void tabPromptThatFellBackToATextFieldHonoursTheCancelKeyword() throws Exception {
+  void tabPromptThatFellBackToATextFieldHonoursTheCancelKeyword() {
     var player = createPlayer();
-    engine.intercept(player, "/say <d:tab:Message> <next>");
-
-    // No completions, so the dialog opened as a text field and the player typed the keyword.
-    injectActiveScreen(player, new FakeDialogScreen(1, new boolean[] {true}));
-    invokeHandleResult(player, ScreenResult.answer("cancel"));
+    openDialog(player, "/say <d:tab:Message> <next>", 1, true)
+        .deliver(ScreenResult.answer("cancel"));
 
     assertFalse(engine.hasActiveSession(player), "a typed cancel keyword must cancel the session");
     assertFalse(screenManager.hasActiveScreen(player));
   }
 
   @Test
-  void tabCompletionButtonWhoseValueIsTheCancelKeywordIsSubmitted() throws Exception {
+  void tabCompletionButtonWhoseValueIsTheCancelKeywordIsSubmitted() {
     var player = createPlayer();
-    engine.intercept(player, "/say <d:tab:Message> <next>");
-
-    injectActiveScreen(player, new FakeDialogScreen(1));
-    invokeHandleResult(player, ScreenResult.answer("cancel"));
+    openDialog(player, "/say <d:tab:Message> <next>", 1).deliver(ScreenResult.answer("cancel"));
 
     // The player clicked a completion the dialog offered; the keyword is for typed text.
     assertEquals(List.of("cancel"), engine.getSession(player).orElseThrow().answers());
   }
 
   @Test
-  void presetTabFallbackHonoursTheCancelKeywordInItsInjectedTextInput() throws Exception {
+  void presetTabFallbackHonoursTheCancelKeywordInItsInjectedTextInput() {
     registerPreset(
         "pick",
         new DialogPrompt(
@@ -259,17 +228,13 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 null),
             true));
     var player = createPlayer();
-    engine.intercept(player, "/trade <@pick> <next>");
-
-    // The fallback layout has no configured rows, only the injected text input.
-    injectActiveScreen(player, new FakeDialogScreen(1, new boolean[] {true}));
-    invokeHandleResult(player, ScreenResult.answer("cancel"));
+    openDialog(player, "/trade <@pick> <next>", 1, true).deliver(ScreenResult.answer("cancel"));
 
     assertFalse(engine.hasActiveSession(player), "a typed cancel keyword must cancel the session");
   }
 
   @Test
-  void multiActionPresetWithIgnoredInputsSubmitsOneAnswerInBothLayouts() throws Exception {
+  void multiActionPresetWithIgnoredInputsSubmitsOneAnswerInBothLayouts() {
     // base.inputs on a multi_action preset are not rendered, so neither the completion buttons nor
     // the text-field fallback shift the answers that follow.
     registerPreset(
@@ -291,17 +256,14 @@ class DialogResultRoutingTest extends MockBukkitTest {
             true));
 
     var buttons = createPlayer();
-    engine.intercept(buttons, "/give <@give> <next>");
-    injectActiveScreen(buttons, new FakeDialogScreen(1));
-    invokeHandleResult(buttons, ScreenResult.answer("diamond"));
+    openDialog(buttons, "/give <@give> <next>", 1).deliver(ScreenResult.answer("diamond"));
     var buttonSession = engine.getSession(buttons).orElseThrow();
     assertEquals(1, buttonSession.currentIndex());
     assertEquals(List.of("diamond"), buttonSession.answers());
 
     var fallback = createPlayer();
-    engine.intercept(fallback, "/give <@give> <next>");
-    injectActiveScreen(fallback, new FakeDialogScreen(1, new boolean[] {true}));
-    invokeHandleResult(fallback, ScreenResult.answer(AnswerEncoding.encode(List.of("diamond"))));
+    openDialog(fallback, "/give <@give> <next>", 1, true)
+        .deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("diamond"))));
     var fallbackSession = engine.getSession(fallback).orElseThrow();
     assertEquals(1, fallbackSession.currentIndex());
     assertEquals(List.of("diamond"), fallbackSession.answers());
@@ -316,7 +278,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
    * payload advances.
    */
   @Test
-  void malformedDialogPayloadIsRejectedAndPromptReshownWithoutError() throws Exception {
+  void malformedDialogPayloadIsRejectedAndPromptReshownWithoutError() {
     registerPreset(
         "d2m",
         confirmation(
@@ -325,39 +287,20 @@ class DialogResultRoutingTest extends MockBukkitTest {
                 new DialogRow("B", InputType.TEXT, List.of()))));
     var player = createPlayer();
 
-    var replacementScreensOpened = new java.util.concurrent.atomic.AtomicInteger();
-    var customScreenManager =
-        new ScreenManager(
-            plugin,
-            engine,
-            factory,
-            scheduler,
-            (p, tag, ctx) -> {
-              replacementScreensOpened.incrementAndGet();
-              return new FakeDialogScreen(2);
-            });
-
-    engine.intercept(player, "/cmd <@d2m> <next>");
-    var initialScreen = new FakeDialogScreen(2);
-    injectActiveScreen(customScreenManager, player, initialScreen);
-
+    var initial = openDialog(player, "/cmd <@d2m> <next>", 2);
     // Unframed single answer is not a valid two-answer payload.
-    // It is rejected and showPrompt() re-shows a replacement screen.
-    invokeHandleResult(customScreenManager, player, ScreenResult.answer("a"));
+    initial.deliver(ScreenResult.answer("a"));
 
     // Prompt remains unconsumed at index 0, session remains active, replacement screen is opened
     var session = engine.getSession(player).orElseThrow();
     assertEquals(
         0, session.currentIndex(), "Prompt must remain unconsumed after malformed payload");
     assertTrue(engine.hasActiveSession(player), "Session must remain active for retry");
-    assertTrue(customScreenManager.hasActiveScreen(player), "Replacement screen must be active");
-    assertEquals(1, replacementScreensOpened.get(), "Replacement screen must have been opened");
+    var replacement = CallbackScreen.current(screenManager, player);
+    assertNotSame(initial, replacement);
+    assertTrue(replacement.isOpen());
 
-    // Now provide valid payload to verify session progresses normally
-    invokeHandleResult(
-        customScreenManager,
-        player,
-        ScreenResult.answer(AnswerEncoding.encode(List.of("valA", "valB"))));
+    replacement.deliver(ScreenResult.answer(AnswerEncoding.encode(List.of("valA", "valB"))));
 
     var sessionAfterValid = engine.getSession(player).orElseThrow();
     assertEquals(
@@ -368,7 +311,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
   }
 
   @Test
-  void dialogAnswerOverLimitRejectsAndKeepsSessionActive() throws Exception {
+  void dialogAnswerOverLimitRejectsAndKeepsSessionActive() {
     registerPreset(
         "d2len",
         confirmation(
@@ -378,18 +321,9 @@ class DialogResultRoutingTest extends MockBukkitTest {
     when(config.maxAnswerLength()).thenReturn(10);
     var player = createPlayer();
 
-    var customScreenManager =
-        new ScreenManager(
-            plugin, engine, factory, scheduler, (p, tag, ctx) -> new FakeDialogScreen(2));
-
-    engine.intercept(player, "/cmd <@d2len>");
-    injectActiveScreen(customScreenManager, player, new FakeDialogScreen(2));
-
-    // Sub-answer 2 exceeds maxAnswerLength (10)
-    invokeHandleResult(
-        customScreenManager,
-        player,
-        ScreenResult.answer(AnswerEncoding.encode(List.of("short", "this_is_longer_than_10"))));
+    openDialog(player, "/cmd <@d2len>", 2)
+        .deliver(
+            ScreenResult.answer(AnswerEncoding.encode(List.of("short", "this_is_longer_than_10"))));
 
     verify(i18n)
         .get(
@@ -400,7 +334,7 @@ class DialogResultRoutingTest extends MockBukkitTest {
     assertEquals(
         0, session.currentIndex(), "Prompt must remain unconsumed after length validation failure");
     assertTrue(engine.hasActiveSession(player), "Session must remain active for retry");
-    assertTrue(customScreenManager.hasActiveScreen(player), "Screen must be re-shown");
+    assertTrue(screenManager.hasActiveScreen(player), "Screen must be re-shown");
   }
 
   // ------------------------------------------------------------------
@@ -428,46 +362,23 @@ class DialogResultRoutingTest extends MockBukkitTest {
         true);
   }
 
-  private void injectActiveScreen(Player player, InputScreen screen) throws Exception {
-    injectActiveScreen(screenManager, player, screen);
-  }
-
-  @SuppressWarnings("unchecked")
-  private void injectActiveScreen(ScreenManager sm, Player player, InputScreen screen)
-      throws Exception {
-    var field = ScreenManager.class.getDeclaredField("activeScreens");
-    field.setAccessible(true);
-    ((Map<UUID, InputScreen>) field.get(sm)).put(player.getUniqueId(), screen);
-  }
-
-  private void invokeHandleResult(Player player, ScreenResult result) throws Exception {
-    invokeHandleResult(screenManager, player, result);
-  }
-
-  private void invokeHandleResult(ScreenManager sm, Player player, ScreenResult result)
-      throws Exception {
-    Method method =
-        ScreenManager.class.getDeclaredMethod("handleResult", Player.class, ScreenResult.class);
-    method.setAccessible(true);
-    try {
-      method.invoke(sm, player, result);
-    } catch (java.lang.reflect.InvocationTargetException e) {
-      var cause = e.getCause();
-      if (cause instanceof RuntimeException re) throw re;
-      if (cause instanceof Error err) throw err;
-      throw e;
-    }
+  private CallbackScreen openDialog(Player player, String command, int arity, boolean... typed) {
+    screenManager =
+        new ScreenManager(
+            plugin,
+            engine,
+            factory,
+            scheduler,
+            (p, tag, context) -> new FakeDialogScreen(arity, typed.length == 0 ? null : typed));
+    screenManager.startSession(player, command);
+    return CallbackScreen.current(screenManager, player);
   }
 
   /** A Paper-free {@link DialogScreen} carrying a fixed effective arity. */
-  private static final class FakeDialogScreen implements DialogScreen {
+  private static final class FakeDialogScreen extends CallbackScreen implements DialogScreen {
 
     private final int effectiveAnswerCount;
     private final boolean[] typedAnswers;
-
-    FakeDialogScreen(int effectiveAnswerCount) {
-      this(effectiveAnswerCount, null);
-    }
 
     /**
      * {@code typedAnswers} stands for a flow that fell back to text fields; null is as declared.
@@ -485,20 +396,6 @@ class DialogResultRoutingTest extends MockBukkitTest {
     @Override
     public boolean[] typedAnswers() {
       return typedAnswers;
-    }
-
-    @Override
-    public void onResult(Consumer<ScreenResult> callback) {}
-
-    @Override
-    public void open() {}
-
-    @Override
-    public void close() {}
-
-    @Override
-    public boolean isOpen() {
-      return true;
     }
   }
 }
