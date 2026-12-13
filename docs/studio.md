@@ -1,8 +1,18 @@
-# Edit a running server with Preset Studio
+# CommandPrompter Studio
 
-Use a CommandPrompterPaper build that includes `cmdp studio`. Replace the plugin JAR with the server stopped, then start it normally. Pairing requires console access and an outbound secure WebSocket connection to [cmdp.cyr1en.dev](https://cmdp.cyr1en.dev) on port 443. You can leave RCON disabled without opening any new inbound ports.
+Use [Studio](https://cmdp.cyr1en.dev) to edit configuration files in your browser or [pair with the server](#pair-and-publish) to publish presets. Pairing gives Studio access to `presets.json` only. It never reads or writes the server's YAML files.
+
+## Install configuration files
+
+1. Back up `config.yml` and `prompt-config.yml` from `plugins/CommandPrompterPaper/`. In **Configuration** (**Config** on phones), choose **Import** and select your current files. Starting from the defaults would replace your existing settings.
+2. Edit general settings such as timeouts, permissions and syntax in `config.yml`. Use `prompt-config.yml` for screens, validators and custom mappings. Press **/** to search both files, or switch to **YAML** to edit the current section directly.
+3. Choose **Export** and review any reported issues. Download one file or choose **Both files** and extract `commandprompter-config.zip`. Review the changes against your backups, especially permissions and input validators.
+4. Copy the edited YAML files into `plugins/CommandPrompterPaper/`. Save any open server preset draft before running `cmdp reload` in the console. Reloading disconnects Studio even if validation fails. A successful reload also ends active prompts.
+5. Check the console for warnings and try a prompt that uses the changed settings. To undo the changes, restore the backed-up files and run `cmdp reload` again.
 
 ## Pair and publish
+
+Use a CommandPrompterPaper build that includes `cmdp studio`. Replace the plugin JAR with the server stopped, then start it normally. Pairing requires console access and an outbound secure WebSocket connection to [cmdp.cyr1en.dev](https://cmdp.cyr1en.dev) on port 443. You can leave RCON disabled without opening any new inbound ports.
 
 1. In the server console, run `cmdp studio`. Open the link within two minutes, or paste it into **Connect server** in an existing Studio tab.
 2. Confirm the hostname. Run the `cmdp studio approve` command shown in **your own tab** in the same console. One wrong code invalidates the invitation. Anyone you approve can read the entire preset file and edit prompts.

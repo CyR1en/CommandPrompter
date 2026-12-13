@@ -93,9 +93,21 @@ Add this object to the `prompts` array in `presets.json`, run `/cmdp reload` and
 
 Use `behavior.validator` for a shared check and `base.inputs[].validator` for individual fields. The [preset schema](schema/presets.schema.json) describes the available options.
 
+## Edit configuration in Studio
+
+Open [CommandPrompter Studio](https://cmdp.cyr1en.dev), choose **Configuration** and import your server's `config.yml` and `prompt-config.yml`. No pairing is needed. Use **General** to set [timeout warnings](#sensitive-responses-and-timeouts) in `config.yml`. In **Player picker**, try a custom title and a three-row inventory. The preview updates as you edit these settings in `prompt-config.yml`.
+
+```yaml
+PlayerUI:
+  Custom-Title: 'Choose a teammate'
+  Size: 27
+```
+
+[Export and install the YAML files](docs/studio.md#install-configuration-files) to apply the changes. **Publish** only updates `presets.json`.
+
 ## Edit live presets
 
-Run `cmdp studio` in the server console, open the one-time link and run the approval command shown in [Preset Studio](https://cmdp.cyr1en.dev). Edit a preset, review the changes and choose **Publish changes**. New prompts use the updated file immediately. Commands and approval gates require another console check.
+Run `cmdp studio` in the server console, open the one-time link and run the approval command shown in [CommandPrompter Studio](https://cmdp.cyr1en.dev). Edit a preset, review the changes and choose **Publish changes**. New prompts use the updated file immediately. Commands and approval gates require another console check.
 
 Use `cmdp studio stop` to disconnect. See the [live editing guide](docs/studio.md) for permissions, backups and self-hosting.
 
