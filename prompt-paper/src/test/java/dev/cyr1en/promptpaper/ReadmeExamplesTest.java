@@ -187,9 +187,16 @@ class ReadmeExamplesTest extends MockBukkitTest {
   }
 
   @Test
-  void warningExampleLoadsWithTheDocumentedThresholds() {
+  void studioExamplesReloadTimeoutWarningsAndThePlayerPickerTogether() throws IOException {
     var loader = plugin.getConfigLoader();
+    Files.writeString(
+        directory.resolve("prompt-config.yml"), example("Edit configuration in Studio", "yaml"));
+    loader.reload();
+
     assertEquals(60, loader.getConfig().promptTimeout());
     assertEquals(List.of(30, 10, 5), loader.getConfig().promptTimeoutWarnings());
+    var picker = loader.getPromptConfig().playerUi();
+    assertEquals("Choose a teammate", picker.customTitle());
+    assertEquals(27, picker.size());
   }
 }
