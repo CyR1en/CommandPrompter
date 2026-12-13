@@ -45,8 +45,6 @@ class ReadmeExamplesTest extends MockBukkitTest {
         Files.exists(Path.of("README.md")) ? Path.of("README.md") : Path.of("../README.md");
     readme = Files.readString(filePath).replace("\r\n", "\n");
     when(plugin.getDataFolder()).thenReturn(directory.toFile());
-    Files.writeString(
-        directory.resolve("config.yml"), example("Sensitive responses and timeouts", "yaml"));
     var loader = new PaperConfigLoader(plugin);
     when(plugin.getConfigLoader()).thenReturn(loader);
     var file = directory.resolve("presets.json");
@@ -93,6 +91,11 @@ class ReadmeExamplesTest extends MockBukkitTest {
     int start = readme.indexOf(fence, section);
     assertTrue(start > section, heading);
     return readme.substring(start + fence.length(), readme.indexOf("\n```", start));
+  }
+
+  private void writeTimeoutExample() throws IOException {
+    Files.writeString(
+        directory.resolve("config.yml"), example("Sensitive responses and timeouts", "yaml"));
   }
 
   private void answerDialog(String... answers) {
@@ -157,7 +160,10 @@ class ReadmeExamplesTest extends MockBukkitTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void inlineAndSavedDeliveryFormsHaveTheSameAnswerOrderAndActions(boolean preset) {
+  void inlineAndSavedDeliveryFormsHaveTheSameAnswerOrderAndActions(boolean preset)
+      throws IOException {
+    writeTimeoutExample();
+    plugin.getConfigLoader().reload();
     var command = example("Delivery notice", "text").substring(1);
     var form = engine.getParser().parse(command).promptTags().get(1);
     if (preset) command = command.replace(form.rawTag(), "<@delivery>");
@@ -189,6 +195,12 @@ class ReadmeExamplesTest extends MockBukkitTest {
   @Test
   void studioExamplesReloadTimeoutWarningsAndThePlayerPickerTogether() throws IOException {
     var loader = plugin.getConfigLoader();
+    assertEquals(300, loader.getConfig().promptTimeout());
+    assertTrue(loader.getConfig().promptTimeoutWarnings().isEmpty());
+    assertEquals("", loader.getPromptConfig().playerUi().customTitle());
+    assertEquals(54, loader.getPromptConfig().playerUi().size());
+
+    writeTimeoutExample();
     Files.writeString(
         directory.resolve("prompt-config.yml"), example("Edit configuration in Studio", "yaml"));
     loader.reload();
