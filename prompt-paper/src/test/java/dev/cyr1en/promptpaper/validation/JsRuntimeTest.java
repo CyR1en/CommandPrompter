@@ -7,6 +7,7 @@ import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -429,6 +431,80 @@ class JsRuntimeTest {
       assertTrue(script.fastPath(), answer);
     }
     assertEquals(new Threw(), run(script, "7", null));
+  }
+
+  /** Holds the shared engine on a thread of its own until closed, as a script that runs does. */
+  private static final class BusyEngine implements AutoCloseable {
+    private final CountDownLatch free = new CountDownLatch(1);
+    private final Thread holder;
+
+    BusyEngine(JsRuntime runtime) throws InterruptedException {
+      var busy = new CountDownLatch(1);
+      holder =
+          Thread.ofPlatform()
+              .daemon()
+              .name("busy engine")
+              .start(
+                  () ->
+                      runtime.whenFree(
+                          Duration.ofMinutes(1),
+                          () -> {
+                            busy.countDown();
+                            try {
+                              free.await();
+                            } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                            }
+                          }));
+      assertTrue(busy.await(1, TimeUnit.MINUTES));
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+      free.countDown();
+      holder.join(TimeUnit.MINUTES.toMillis(1));
+    }
+  }
+
+  @Test
+  void aBatchWaitsOnlyItsLimitForABusyEngine() throws Exception {
+    var runtime = new JsRuntime();
+    var ran = new AtomicBoolean();
+    try (var busy = new BusyEngine(runtime)) {
+      var batch =
+          new FutureTask<>(() -> runtime.whenFree(Duration.ofMillis(20), () -> ran.set(true)));
+      Thread.ofPlatform().daemon().start(batch);
+      assertFalse(batch.get(30, TimeUnit.SECONDS));
+      assertFalse(ran.get());
+    }
+    assertTrue(runtime.whenFree(Duration.ofMillis(20), () -> ran.set(true)));
+    assertTrue(ran.get());
+  }
+
+  @Test
+  void anInterruptedBatchRunsNothingAndKeepsTheInterrupt() {
+    var runtime = new JsRuntime();
+    Thread.currentThread().interrupt();
+    try {
+      assertFalse(runtime.whenFree(Duration.ofMinutes(1), () -> fail("the thread is interrupted")));
+    } finally {
+      assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+    }
+  }
+
+  @Test
+  void aBatchThatThrowsLeavesTheEngineFree() throws Exception {
+    var runtime = new JsRuntime();
+    Runnable broken =
+        () -> {
+          throw new IllegalStateException("boom");
+        };
+    assertThrows(
+        IllegalStateException.class, () -> runtime.whenFree(Duration.ofMillis(20), broken));
+
+    var next = new FutureTask<>(() -> runtime.whenFree(Duration.ofSeconds(30), () -> {}));
+    Thread.ofPlatform().daemon().start(next);
+    assertTrue(next.get(1, TimeUnit.MINUTES));
   }
 
   /** A lock that a failed call kept would stop every later compile on another thread. */

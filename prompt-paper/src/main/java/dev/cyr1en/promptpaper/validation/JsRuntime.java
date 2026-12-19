@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.validation;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -110,6 +112,29 @@ public final class JsRuntime {
     lock.lock();
     try {
       return compileLocked(name, source);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Runs a batch of {@link #compile} calls while this thread holds the shared engine, so the batch
+   * waits once. It waits at most {@code limit} for a thread that uses the engine, which is as long
+   * as that thread's script runs.
+   *
+   * @return {@code false}, having run nothing, when the engine was still in use after the limit or
+   *     this thread was interrupted
+   */
+  public boolean whenFree(Duration limit, Runnable compiles) {
+    try {
+      if (!lock.tryLock(limit.toNanos(), TimeUnit.NANOSECONDS)) return false;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+    try {
+      compiles.run();
+      return true;
     } finally {
       lock.unlock();
     }
