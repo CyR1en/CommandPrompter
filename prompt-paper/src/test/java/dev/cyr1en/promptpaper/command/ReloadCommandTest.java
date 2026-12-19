@@ -28,11 +28,17 @@ import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.SlowFastPathCall;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -44,6 +50,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ReloadCommandTest extends MockBukkitTest {
 
@@ -434,6 +441,63 @@ class ReloadCommandTest extends MockBukkitTest {
     cmd.executeReload(sender);
 
     assertFalse(realEngine.isReloadInProgress());
+  }
+
+  /**
+   * On Folia a reload runs beside answers. Its compile waits while the shared engine answers a
+   * script, and another script may run a preset command, which needs the preset registry.
+   */
+  @Test
+  void aReloadThatWaitsForABusyScriptEngineLeavesThePresetRegistryFree(@TempDir Path folder)
+      throws Exception {
+    var file = folder.resolve("prompt-config.yml");
+    var range = "Input-Validation:\n  Range: {Alias: range, JS-Expression: '%prompt_input% > 1'}\n";
+    when(plugin.getDataFolder()).thenReturn(folder.toFile());
+    Files.writeString(file, range);
+    var js = new JsRuntime();
+    var realLoader = new PaperConfigLoader(plugin, js);
+    realLoader.awaitValidators();
+    when(plugin.getConfigLoader()).thenReturn(realLoader);
+    var realEngine = new PromptEngine(plugin, scheduler);
+    when(plugin.getEngine()).thenReturn(realEngine);
+    Files.writeString(file, range.replace("> 1", "> 2"));
+
+    try (var slow = SlowFastPathCall.start(js)) {
+      var reload =
+          Thread.ofPlatform()
+              .daemon()
+              .name("reload")
+              .start(() -> cmd.executeReload(mock(CommandSender.class)));
+      while (!waitsToCompile(reload)) {
+        assertTrue(reload.isAlive(), "the reload ended before it was seen waiting for the engine");
+        Thread.sleep(1);
+      }
+      var presetCommand =
+          new FutureTask<>(
+              () -> {
+                synchronized (registry) {
+                  return slow.isRunning();
+                }
+              });
+      Thread.ofPlatform().daemon().name("preset command").start(presetCommand);
+      assertTrue(
+          presetCommand.get(1, TimeUnit.MINUTES),
+          "the preset registry was free while the reload waited for the engine");
+      reload.join(TimeUnit.MINUTES.toMillis(5));
+      assertFalse(reload.isAlive());
+    }
+    var validators = realLoader.snapshot().validators();
+    assertTrue(validators.bind("range", null, plugin).validate("3"));
+    assertFalse(validators.bind("range", null, plugin).validate("2"));
+  }
+
+  private static boolean waitsToCompile(Thread thread) {
+    return thread.getState() == Thread.State.WAITING
+        && Arrays.stream(thread.getStackTrace())
+            .anyMatch(
+                frame ->
+                    frame.getClassName().equals(JsRuntime.class.getName())
+                        && frame.getMethodName().equals("compile"));
   }
 
   @Test

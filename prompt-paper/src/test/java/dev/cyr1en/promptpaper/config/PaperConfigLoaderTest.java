@@ -630,8 +630,23 @@ class PaperConfigLoaderTest {
     assertFalse(js.absent());
 
     writeValidators(RANGE);
-    loader.prepareReload();
-    assertTrue(js.absent(), "a prepared reload has asked for its scripts");
+    var prepared = loader.prepareReload();
+    assertFalse(js.absent(), "reading a reload compiles nothing");
+    loader.compileValidators(prepared);
+    assertTrue(js.absent(), "compiling a prepared reload has asked for its scripts");
+  }
+
+  @Test
+  void aReloadCompilesItsScripts() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var js = JsRuntime.withoutEngine();
+    var loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    writeValidators(RANGE);
+
+    loader.reload();
+
+    assertTrue(js.absent(), "the reload has asked for its scripts");
   }
 
   @Test
