@@ -1454,6 +1454,52 @@ class ItemPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("A prompt closed from the former menu's close event does not stay on screen")
+  void testPromptClosedDuringItsOwnOpenIsNotLeftOnScreen() {
+    // Paper fires the close event of a showing menu from inside openInventory, before it shows
+    // the new inventory. A plugin that cancels the player's prompt in that event, as
+    // /commandprompter cancel does, closes this screen while its inventory is not showing yet.
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var cancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            opening.get().close();
+            return super.openInventory(inventory);
+          }
+        };
+    server.addPlayer(cancellingPlayer);
+    cancellingPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND_BLOCK, 64));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-while-opening",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, cancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    // Nothing of the prompt may stay on screen: no listener is left to block a click on its
+    // copies of the player's items.
+    assertNotEquals(screen.getInventory(), cancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
   @DisplayName("Clicks on matching inventory remain cancelled even after screen is closed")
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));

@@ -218,15 +218,19 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     populateInventory();
 
-    // When another plugin cancels InventoryOpenEvent or the player cannot view the inventory,
-    // nothing is shown. Treat it as an open failure so the prompt does not wait unseen until
-    // timeout. Paper returns null for it only when no menu was showing. It closes a showing menu
-    // before it fires the event, and then returns the player's own inventory view. So the open
-    // counts only when this inventory is the view's top inventory, as in ConfirmationGuiView.
+    // When another plugin cancels InventoryOpenEvent, nothing is shown. Treat it as an open
+    // failure so the prompt does not wait unseen until timeout. Paper returns null for it only
+    // when no menu was showing. It closes a showing menu before it fires the event, and then
+    // returns the player's own inventory view. So the open counts only when this inventory is the
+    // view's top inventory, as in ConfirmationGuiView.
     var opened = player.openInventory(inventory);
     if (opened == null || !inventory.equals(opened.getTopInventory())) {
       throw new IllegalStateException("Inventory opening was cancelled");
     }
+    // Paper fires the close event of a showing menu from inside openInventory. A plugin that
+    // cancels this prompt there closes the screen before its inventory shows. The inventory would
+    // then stay on screen with no listener left to block a click on its copies of the items.
+    if (!open) closeInventoryIfCurrent();
   }
 
   private ItemUiConfig resolveItemUiConfig() {
