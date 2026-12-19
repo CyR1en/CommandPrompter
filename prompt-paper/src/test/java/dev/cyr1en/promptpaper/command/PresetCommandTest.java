@@ -71,13 +71,13 @@ class PresetCommandTest extends MockBukkitTest {
   void fieldValidatorsMustExistBeforeSavingAndRoundTripInInputOrder() throws Exception {
     var source =
         "add form <d:title:Order && d:text:Name -field-iv:name && d:body:Note && d:num[1,3]:Count -field-iv:count && d:choice[A,B]:Kind -field-iv:kind -iv:common>";
-    when(promptConfig.hasValidator("common")).thenReturn(true);
-    when(promptConfig.hasValidator("name")).thenReturn(true);
-    when(promptConfig.hasValidator("count")).thenReturn(true);
+    when(validators.has("common")).thenReturn(true);
+    when(validators.has("name")).thenReturn(true);
+    when(validators.has("count")).thenReturn(true);
     assertEquals(0, run(source));
     assertTrue(registry.getPrompt("form").isEmpty());
 
-    when(promptConfig.hasValidator("kind")).thenReturn(true);
+    when(validators.has("kind")).thenReturn(true);
     assertEquals(1, run(source));
     registry.reload();
     var saved = assertInstanceOf(DialogPrompt.class, registry.getPrompt("form").orElseThrow());

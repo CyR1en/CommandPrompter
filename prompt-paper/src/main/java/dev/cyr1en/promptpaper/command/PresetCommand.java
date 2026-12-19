@@ -109,12 +109,13 @@ public final class PresetCommand extends PromptCommand {
             throw new IllegalArgumentException("Supply exactly one complete inline prompt");
           }
           var tag = parsed.promptTags().getFirst();
-          var config = plugin.getConfigLoader().getPromptConfig();
+          var snapshot = plugin.getConfigLoader().snapshot();
+          var config = snapshot.promptConfig();
           var definition =
               InlineTagMapper.toPromptDefinition(
                   tag, config.getScreenMappings(), id, config.dialogConfig());
           for (var alias : definition.validatorAliases()) {
-            if (!config.hasValidator(alias)) {
+            if (!snapshot.validators().has(alias)) {
               throw new IllegalArgumentException("Unknown validator: " + alias);
             }
           }
@@ -129,7 +130,7 @@ public final class PresetCommand extends PromptCommand {
               }
             }
           }
-          var gson = PresetGson.presetGson(plugin.getConfigLoader().getConfig().templateSyntax());
+          var gson = PresetGson.presetGson(snapshot.config().templateSyntax());
           json = gson.toJsonTree(definition).getAsJsonObject();
           if (definition instanceof ChatPrompt) {
             json.add(

@@ -79,8 +79,8 @@ class DialogFieldValidationTest extends MockBukkitTest {
 
   private InputValidator validator(Player player, String alias) {
     var validator = mock(InputValidator.class);
-    when(promptConfig.hasValidator(alias)).thenReturn(true);
-    when(promptConfig.getInputValidator(alias, player, plugin)).thenReturn(validator);
+    when(validators.has(alias)).thenReturn(true);
+    when(validators.bind(alias, player, plugin)).thenReturn(validator);
     return validator;
   }
 

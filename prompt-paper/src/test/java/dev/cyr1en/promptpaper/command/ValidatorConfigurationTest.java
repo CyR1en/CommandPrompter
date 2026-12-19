@@ -42,11 +42,11 @@ class ValidatorConfigurationTest extends MockBukkitTest {
   /** The only access this test has to the validator API. */
   private record Validators(PaperConfigLoader loader, CommandPrompter plugin) {
     boolean has(String alias) {
-      return loader.getPromptConfig().hasValidator(alias);
+      return loader.snapshot().validators().has(alias);
     }
 
     InputValidator validator(String alias, Player player) {
-      return loader.getPromptConfig().getInputValidator(alias, player, plugin);
+      return loader.snapshot().validators().bind(alias, player, plugin);
     }
   }
 

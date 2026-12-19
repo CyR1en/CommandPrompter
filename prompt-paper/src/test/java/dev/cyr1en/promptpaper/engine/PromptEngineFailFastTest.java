@@ -225,7 +225,7 @@ class PromptEngineFailFastTest extends MockBukkitTest {
 
   @Test
   void commandWithKnownValidatorStartsSession() {
-    when(promptConfig.hasValidator("req")).thenReturn(true);
+    when(validators.has("req")).thenReturn(true);
     var result = engine.intercept(createPlayer(), "/cmd <a:why -iv:req>");
     assertTrue(result.isPresent());
   }
@@ -234,7 +234,7 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   void commandWithUnknownValidatorFailsFast() {
     var player = createPlayer();
     var i18n = plugin.getConfigLoader().getI18n();
-    when(promptConfig.hasValidator("unknown_val")).thenReturn(false);
+    when(validators.has("unknown_val")).thenReturn(false);
 
     var result = engine.intercept(player, "/cmd <a:why -iv:unknown_val>");
 
@@ -246,7 +246,7 @@ class PromptEngineFailFastTest extends MockBukkitTest {
   void compoundCommandWithUnknownValidatorFailsFast() {
     var player = createPlayer();
     var i18n = plugin.getConfigLoader().getI18n();
-    when(promptConfig.hasValidator("bad_val")).thenReturn(false);
+    when(validators.has("bad_val")).thenReturn(false);
 
     var result = engine.intercept(player, "/cmd <d:choice[a,b]:One && d:text:Two -iv:bad_val>");
 

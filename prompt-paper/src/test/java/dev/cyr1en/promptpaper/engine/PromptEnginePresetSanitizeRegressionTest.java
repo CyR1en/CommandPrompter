@@ -66,7 +66,7 @@ class PromptEnginePresetSanitizeRegressionTest extends MockBukkitTest {
     when(registry.getPrompt("saved")).thenReturn(Optional.of(definition));
     var player = createPlayer();
     assertTrue(engine.interceptResult(player, "say <@saved>").isRejectedFailClosed());
-    when(promptConfig.hasValidator("whole")).thenReturn(true);
+    when(validators.has("whole")).thenReturn(true);
     assertTrue(engine.intercept(player, "say <@saved>").isPresent());
     var tag = engine.getSession(player).orElseThrow().parsedCommand().promptTags().getFirst();
     assertTrue(tag.isPreset());

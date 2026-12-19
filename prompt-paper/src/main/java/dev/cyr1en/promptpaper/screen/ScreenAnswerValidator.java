@@ -8,6 +8,7 @@ import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
@@ -51,8 +52,9 @@ final class ScreenAnswerValidator {
     // spaces before the remaining control characters are stripped.
     var singleLine = LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" ");
     var cleanAnswer = stripControls(singleLine);
-    var i18n = plugin.getConfigLoader().getI18n();
-    var settings = plugin.getConfigLoader().getConfig();
+    var snapshot = plugin.getConfigLoader().snapshot();
+    var i18n = snapshot.i18n();
+    var settings = snapshot.config();
     int maxLen = settings != null ? settings.maxAnswerLength() : 256;
     if (cleanAnswer.length() > maxLen) {
       plugin
@@ -69,7 +71,7 @@ final class ScreenAnswerValidator {
               "validation.answer_too_long", player, Placeholder.of("max", String.valueOf(maxLen))));
       return null;
     }
-    if (isUnsafeConsoleAnswer(player, cleanAnswer, tag, answerIndex, delegated)) {
+    if (isUnsafeConsoleAnswer(player, cleanAnswer, tag, answerIndex, delegated, settings)) {
       plugin
           .getPluginLogger()
           .debug(
@@ -105,8 +107,7 @@ final class ScreenAnswerValidator {
     }
 
     if (tag.validatorAlias() != null && !tag.validatorAlias().isBlank()) {
-      var config = plugin.getConfigLoader().getPromptConfig();
-      var validator = config.getInputValidator(tag.validatorAlias(), player, plugin);
+      var validator = snapshot.validators().bind(tag.validatorAlias(), player, plugin);
       var valid = validator.validate(answer);
       plugin
           .getPluginLogger()
@@ -138,18 +139,22 @@ final class ScreenAnswerValidator {
    * allow_args}. {@code -allowargs} on the tag does not lift the second.
    */
   private boolean isUnsafeConsoleAnswer(
-      Player player, String answer, PromptTag tag, int answerIndex, boolean delegated) {
+      Player player,
+      String answer,
+      PromptTag tag,
+      int answerIndex,
+      boolean delegated,
+      CommandPrompterConfig settings) {
     boolean guarded =
         (delegated && !tag.allowsArgs())
-            || consoleGuardedAnswerIndices(player).contains(answerIndex);
+            || consoleGuardedAnswerIndices(player, settings).contains(answerIndex);
     return guarded && ConsoleAnswerRule.isUnsafe(answer, tag.sanitize());
   }
 
   /** The answer indices that console preset actions of the player's session reference. */
-  private Set<Integer> consoleGuardedAnswerIndices(Player player) {
+  private Set<Integer> consoleGuardedAnswerIndices(Player player, CommandPrompterConfig settings) {
     var artifacts = engine.getInceptionArtifacts(player.getUniqueId()).orElse(null);
     if (artifacts == null) return Set.of();
-    var settings = plugin.getConfigLoader().getConfig();
     var templateSyntax = settings != null ? settings.templateSyntax() : TemplateSyntax.DEFAULT;
     return ConsoleAnswerRule.guardedAnswerIndices(
         artifacts.presetSnapshot(),

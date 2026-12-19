@@ -15,6 +15,9 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -330,8 +333,8 @@ class PaperConfigLoaderTest {
   void samplesAreSeededOnFirstCreationAndStayDeletedOnceRemoved() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
-    assertTrue(loader.getPromptConfig().hasValidator("is"));
-    assertTrue(loader.getPromptConfig().hasValidator("ss"));
+    assertTrue(loader.snapshot().validators().has("is"));
+    assertTrue(loader.snapshot().validators().has("ss"));
     assertEquals(
         java.util.List.of(
             "bukkit.command.gamemode",
@@ -358,8 +361,8 @@ class PaperConfigLoaderTest {
     var promptFile = Files.readString(tempDir.resolve("prompt-config.yml"));
     assertFalse(promptFile.contains("Integer-Sample"), promptFile);
     assertFalse(promptFile.contains("Alpha-Sample"), promptFile);
-    assertFalse(loader.getPromptConfig().hasValidator("ss"));
-    var validator = loader.getPromptConfig().getInputValidator("is", null, null);
+    assertFalse(loader.snapshot().validators().has("ss"));
+    var validator = loader.snapshot().validators().bind("is", null, null);
     assertTrue(
         validator instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator,
         String.valueOf(validator));
@@ -378,22 +381,22 @@ class PaperConfigLoaderTest {
             + "  Quoted:\n    Alias: quoted\n    Online-Player: \"true\"\n",
         StandardCharsets.UTF_8);
     loader.reload();
-    var config = loader.getPromptConfig();
+    var validators = loader.snapshot().validators();
 
     // A validator whose only check is the flag must still resolve.
-    assertTrue(config.hasValidator("target"));
+    assertTrue(validators.has("target"));
     assertTrue(
-        config.getInputValidator("target", null, null)
+        validators.bind("target", null, null)
             instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
     // With a regex next to it, both checks apply.
     assertTrue(
-        config.getInputValidator("staff", null, null)
+        validators.bind("staff", null, null)
             instanceof dev.cyr1en.promptpaper.validation.CompoundedValidator);
     assertTrue(
-        config.getInputValidator("plain", null, null)
+        validators.bind("plain", null, null)
             instanceof dev.cyr1en.promptpaper.validation.RegexValidator);
     assertTrue(
-        config.getInputValidator("quoted", null, null)
+        validators.bind("quoted", null, null)
             instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
   }
 
@@ -594,9 +597,9 @@ class PaperConfigLoaderTest {
             Regex: '[A-Za-z]+'
         """);
     var promptCfg = new RecordConfigLoader(tempDir.toFile()).getConfig(PromptConfig.class);
-    assertTrue(promptCfg.hasValidator("words"));
+    var validators = ValidatorSet.read(promptCfg.rawConfig(), new JsRuntime(), warning -> {});
+    assertTrue(validators.has("words"));
     assertEquals(
-        "[A-Za-z]+",
-        promptCfg.getInputValidationValue("Input-Validation", "Alias", "words", "Regex"));
+        "[A-Za-z]+", ((RegexValidator) validators.bind("words", null, null)).regex().pattern());
   }
 }

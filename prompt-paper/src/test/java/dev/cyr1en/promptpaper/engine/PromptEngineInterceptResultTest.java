@@ -224,7 +224,7 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
   @Test
   @DisplayName("Missing validator alias returns REJECTED_FAIL_CLOSED")
   void testMissingValidatorAliasRejects() {
-    when(promptConfig.hasValidator("unknown_val")).thenReturn(false);
+    when(validators.has("unknown_val")).thenReturn(false);
     var player = createPlayer("ValUser");
 
     var result = engine.interceptResult(player, "/cmd <a:why -iv:unknown_val>");
