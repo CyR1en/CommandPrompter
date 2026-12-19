@@ -81,7 +81,8 @@ class ReloadCommandTest extends MockBukkitTest {
         .thenReturn(Component.text("Failed to reload."));
     when(loader.getI18n()).thenReturn(reloadI18n);
     when(loader.getConfig()).thenReturn(config);
-    preparedConfig = new PaperConfigLoader.PreparedReload(config, promptConfig, reloadI18n);
+    preparedConfig =
+        new PaperConfigLoader.PreparedReload(config, promptConfig, reloadI18n, validators);
     preparedParser = new CommandLineParser();
     preparedPresets = PresetSnapshot.empty();
     preparedCatalog = CatalogSnapshot.empty();

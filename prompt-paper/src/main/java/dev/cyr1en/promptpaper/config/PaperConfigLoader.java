@@ -8,6 +8,8 @@ import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.io.File;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +54,7 @@ public class PaperConfigLoader {
 
   private final CommandPrompter plugin;
   private final RecordConfigLoader configManager;
+  private final JsRuntime js;
   private volatile ConfigSnapshot snapshot;
 
   /**
@@ -61,7 +64,16 @@ public class PaperConfigLoader {
    * @param plugin the owning plugin
    */
   public PaperConfigLoader(CommandPrompter plugin) {
+    this(plugin, new JsRuntime());
+  }
+
+  /**
+   * Creates the loader as {@link #PaperConfigLoader(CommandPrompter)} does, with the runtime that
+   * compiles the JS validators of every generation it loads.
+   */
+  public PaperConfigLoader(CommandPrompter plugin, JsRuntime js) {
     this.plugin = plugin;
+    this.js = js;
     this.configManager =
         new RecordConfigLoader(
             plugin.getDataFolder(), warning -> plugin.getLogger().warning(warning));
@@ -70,11 +82,15 @@ public class PaperConfigLoader {
 
   /** Fully parsed configuration generation that has not yet been published. */
   public record PreparedReload(
-      CommandPrompterConfig config, PromptConfig promptConfig, PaperI18n i18n) {
+      CommandPrompterConfig config,
+      PromptConfig promptConfig,
+      PaperI18n i18n,
+      ValidatorSet validators) {
     public PreparedReload {
       Objects.requireNonNull(config, "config");
       Objects.requireNonNull(promptConfig, "promptConfig");
       Objects.requireNonNull(i18n, "i18n");
+      Objects.requireNonNull(validators, "validators");
     }
   }
 
@@ -121,6 +137,10 @@ public class PaperConfigLoader {
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());
 
+    var newValidators =
+        ValidatorSet.read(
+            newPromptConfig.rawConfig(), js, warning -> plugin.getLogger().warning(warning));
+
     var newI18n =
         new PaperI18n(
             newConfig.locale(),
@@ -132,7 +152,7 @@ public class PaperConfigLoader {
               return hooks != null ? hooks.placeholders().expandLocale(player, text) : text;
             });
     plugin.getLogger().fine("i18n reloaded for locale=" + newConfig.locale());
-    return new PreparedReload(newConfig, newPromptConfig, newI18n);
+    return new PreparedReload(newConfig, newPromptConfig, newI18n, newValidators);
   }
 
   /**
@@ -172,7 +192,9 @@ public class PaperConfigLoader {
     Objects.requireNonNull(prepared, "prepared");
     Objects.requireNonNull(publishRuntimeSnapshots, "publishRuntimeSnapshots");
 
-    var published = new ConfigSnapshot(prepared.config(), prepared.promptConfig(), prepared.i18n());
+    var published =
+        new ConfigSnapshot(
+            prepared.config(), prepared.promptConfig(), prepared.i18n(), prepared.validators());
     var customRegistry = customRegistry();
     if (customRegistry != null) {
       customRegistry.validateMappingsAndPublish(

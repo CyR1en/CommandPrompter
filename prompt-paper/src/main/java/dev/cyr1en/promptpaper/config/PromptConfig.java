@@ -23,12 +23,9 @@ import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
-import dev.cyr1en.promptpaper.validation.CompoundedValidator;
 import dev.cyr1en.promptpaper.validation.InputValidator;
-import dev.cyr1en.promptpaper.validation.JSExprValidator;
-import dev.cyr1en.promptpaper.validation.NoopValidator;
-import dev.cyr1en.promptpaper.validation.OnlinePlayerValidator;
-import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -1167,34 +1164,7 @@ public record PromptConfig(
    * @throws IllegalArgumentException if alias is non-blank but no validator is configured
    */
   public InputValidator getInputValidator(String alias, Player player, CommandPrompter plugin) {
-    if (alias == null || alias.isBlank()) return new NoopValidator();
-
-    var validators = findValidators(alias, player, plugin);
-    if (validators.length == 1) return validators[0];
-    else if (validators.length > 1) {
-      return new CompoundedValidator(alias, getIVErrMessage(alias), player, validators);
-    }
-
-    throw new IllegalArgumentException("Unknown validator alias: " + alias);
-  }
-
-  /** Builds validators from the YAML entries matching the given alias. */
-  private InputValidator[] findValidators(String alias, Player player, CommandPrompter plugin) {
-    var list = new ArrayList<InputValidator>();
-
-    var jsExpr = getIVValue("Alias", alias, "JS-Expression");
-    if (jsExpr != null && !jsExpr.isBlank())
-      list.add(new JSExprValidator(alias, jsExpr, getIVErrMessage(alias), player, plugin));
-
-    var regex = findIVRegexCheckInConfig(alias);
-    if (regex != null && !regex.isBlank())
-      list.add(new RegexValidator(alias, Pattern.compile(regex), getIVErrMessage(alias), player));
-
-    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
-    if (isPlayer)
-      list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player, plugin));
-
-    return list.toArray(new InputValidator[0]);
+    return ValidatorSet.read(rawConfig, new JsRuntime(), warning -> {}).bind(alias, player, plugin);
   }
 
   /**
@@ -1203,10 +1173,6 @@ public record PromptConfig(
    */
   private String getIVValue(String key, String keyVal, String query) {
     return getInputValidationValue("Input-Validation", key, keyVal, query);
-  }
-
-  private String getIVErrMessage(String alias) {
-    return getIVValue("Alias", alias, "Err-Message");
   }
 
   private String findIVRegexCheckInConfig(String alias) {

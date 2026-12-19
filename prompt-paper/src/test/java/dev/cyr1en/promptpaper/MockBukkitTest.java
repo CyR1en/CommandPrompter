@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
+import dev.cyr1en.promptpaper.config.ConfigSnapshot;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
@@ -20,6 +21,7 @@ import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -39,6 +41,7 @@ public abstract class MockBukkitTest {
   protected PaperConfigLoader configLoader;
   protected CommandPrompterConfig config;
   protected PromptConfig promptConfig;
+  protected ValidatorSet validators;
   protected PaperI18n i18n;
   protected HookManager.TestHookManager hooks;
 
@@ -98,6 +101,16 @@ public abstract class MockBukkitTest {
                 "Cancel this action"));
 
     when(configLoader.getPromptConfig()).thenReturn(promptConfig);
+    validators = mock(ValidatorSet.class);
+    // Follows whatever a test makes the single getters return.
+    when(configLoader.snapshot())
+        .thenAnswer(
+            call ->
+                new ConfigSnapshot(
+                    configLoader.getConfig(),
+                    configLoader.getPromptConfig(),
+                    configLoader.getI18n(),
+                    validators));
     when(plugin.getConfigLoader()).thenReturn(configLoader);
 
     i18n = mock(PaperI18n.class);
