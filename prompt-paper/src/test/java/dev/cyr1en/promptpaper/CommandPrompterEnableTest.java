@@ -77,6 +77,7 @@ class CommandPrompterEnableTest {
     var engineWarnings = warnings.stream().filter(w -> w.contains("JavaScript engine")).toList();
     assertEquals(1, engineWarnings.size(), warnings::toString);
     assertTrue(engineWarnings.getFirst().contains("range"), warnings::toString);
+    assertTrue(engineWarnings.getFirst().contains("libraries/org/openjdk"), warnings::toString);
   }
 
   private static List<String> captureWarnings(CommandPrompter plugin) {

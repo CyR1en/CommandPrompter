@@ -65,9 +65,9 @@ Input-Validation:
 
 The JavaScript engine is not part of the plugin jar.
 
-* The first server start with a JS validator downloads the engine from Maven Central, through the mirror Paper uses for plugin libraries. The server keeps it in its `libraries` folder.
+* The first server start with a JS validator downloads the engine from Maven Central, through the mirror Paper uses for plugin libraries. The server keeps it in its `libraries` folder and starts without the network after that. A start waits at most 30 seconds for the download.
 * **Adding the first JS validator needs a server restart.** If the engine is not loaded, `/cmdp reload` refuses the change and the previous configuration stays active.
-* Without the engine, for example when the download fails, JS validators reject every answer. Everything else works. The console names the affected validators at startup.
+* Without the engine, for example when the download fails, JS validators reject every answer. Everything else works. The console names the affected validators at startup and says what to do. A server with no internet access can copy `libraries/org/openjdk` and `libraries/org/ow2` from a server that has the engine.
 
 ## Combine prompts and follow-up commands
 

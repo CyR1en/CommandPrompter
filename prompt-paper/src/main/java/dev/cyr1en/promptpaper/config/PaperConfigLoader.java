@@ -124,12 +124,14 @@ public class PaperConfigLoader {
     plugin
         .getLogger()
         .warning(
-            "The JavaScript engine is not loaded ("
-                + js.buildFailure()
-                + "), so these JS validators reject every answer: "
+            "The JavaScript engine is not loaded, so these JS validators reject every answer: "
                 + listed(validators.jsAliases())
                 + ". Everything else works. Restart the server with access to Maven Central to"
-                + " download the engine.");
+                + " download the engine. If that does not help, delete the server's"
+                + " libraries/org/openjdk and libraries/org/ow2 folders before the restart. A"
+                + " server without that access can copy those two folders from a server that has"
+                + " the engine. Cause: "
+                + js.buildFailure());
   }
 
   private static String listed(Set<String> aliases) {
@@ -308,7 +310,8 @@ public class PaperConfigLoader {
     var refusal =
         "the JavaScript engine is not loaded, so these new JS validators cannot run: "
             + listed(added)
-            + ". Restart the server to load the engine.";
+            + ". Restart the server, because the engine is loaded only when it starts. If JS"
+            + " validators still fail after that, the console says what to do.";
     plugin.getLogger().warning("Reload refused: " + refusal + " Cause: " + js.buildFailure());
     throw new IllegalStateException(refusal);
   }

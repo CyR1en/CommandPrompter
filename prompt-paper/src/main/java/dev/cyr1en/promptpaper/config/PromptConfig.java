@@ -78,7 +78,8 @@ import org.bukkit.Material;
         "",
         "A validator can also use JS-Expression, a JavaScript expression that must return true.",
         "The first server start with one downloads the JavaScript engine from Maven Central.",
-        "Adding the first one needs a server restart. A reload refuses it.",
+        "The engine is loaded when the server starts with one in this file. On a server that",
+        "started without one, a reload refuses a new one until a restart.",
         "Without the engine, JS validators reject every answer. Everything else works."
       }),
   @SectionComment(
