@@ -63,8 +63,8 @@ public class PaperConfigLoader {
   /**
    * Creates the loader and immediately loads all config files. Values the loader clamps into range
    * are logged as warnings on every load, at startup and on reload. JS validators compile on a
-   * background thread, because the first one builds the script engine. Until then an answer
-   * compiles the one it needs. See {@link #awaitValidators()}.
+   * background thread, because the first one builds the script engine. An answer never waits for
+   * that thread. See {@link #awaitValidators()}.
    *
    * @param plugin the owning plugin
    */

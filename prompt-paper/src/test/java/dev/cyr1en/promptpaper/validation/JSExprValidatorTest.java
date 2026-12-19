@@ -228,4 +228,31 @@ class JSExprValidatorTest extends MockBukkitTest {
     var v = validator("x", "true", "Bad JS!", null, plugin);
     assertEquals("Bad JS!", v.messageOnFail());
   }
+
+  @Test
+  void theEngineAScriptSeesHoldsTheServer() {
+    var bound = validator("server", "engine.get('BukkitServer') != null", "fail", null, plugin);
+    assertTrue(bound.validate("x"));
+  }
+
+  @Test
+  void anAnswerToAScriptNotYetCompiledDoesNotWaitForASlowFastPathCall() throws Exception {
+    var expression =
+        new JsExpression("range", "%prompt_input% >= 1 && %prompt_input% <= 64", runtime);
+    var validator = new JSExprValidator(expression, "fail", null, plugin);
+    try (var slow = SlowFastPathCall.start(runtime)) {
+      assertTrue(validator.validate("64"));
+      assertFalse(validator.validate("65"));
+      assertTrue(slow.isRunning());
+    }
+    assertTrue(expression.script(expression.source()).fastPath());
+    assertTrue(validator.validate("64"));
+    assertFalse(validator.validate("65"));
+  }
+
+  @Test
+  void aScriptThatNeverStopsCallingItselfRejectsTheAnswer() {
+    var endless = validator("endless", "(function f() { return f() })()", "fail", null, plugin);
+    assertFalse(assertDoesNotThrow(() -> endless.validate("x")));
+  }
 }

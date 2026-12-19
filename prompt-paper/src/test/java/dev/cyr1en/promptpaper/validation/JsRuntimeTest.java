@@ -3,14 +3,20 @@ package dev.cyr1en.promptpaper.validation;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,7 +38,7 @@ class JsRuntimeTest {
       return new Validator(expression, true, false);
     }
 
-    static Validator newScope(String expression) {
+    static Validator ownEngine(String expression) {
       return new Validator(expression, false, false);
     }
   }
@@ -44,39 +50,39 @@ class JsRuntimeTest {
       List.of(
           Validator.fast(RANGE),
           Validator.fast(LENGTH),
-          Validator.newScope("var n = %prompt_input% * 2; n >= 2 && n <= 128"),
+          Validator.ownEngine("var n = %prompt_input% * 2; n >= 2 && n <= 128"),
           Validator.fast("/^[0-9]{1,3}$/.test('%prompt_input%')"),
           Validator.fast("parseInt(%prompt_input%) % 2 == 0"),
           Validator.fast("Math.floor(%prompt_input%) == %prompt_input% && %prompt_input% > 0"),
           Validator.fast("'%prompt_input%'.toLowerCase().indexOf('admin') < 0"),
           Validator.fast(
               "'%prompt_input%'.length > 5 ? %prompt_input% > 100 : %prompt_input% < 100"),
-          Validator.newScope("BukkitPlayer == null || BukkitPlayer.getName().length() >= 3"),
-          Validator.newScope("BukkitServer != null && %prompt_input% > 0"),
+          Validator.ownEngine("BukkitPlayer == null || BukkitPlayer.getName().length() >= 3"),
+          Validator.ownEngine("BukkitServer != null && %prompt_input% > 0"),
           Validator.fast("/^[0-9]+$/g.test('%prompt_input%')"),
-          Validator.newScope("%prompt_input% > 010"),
-          Validator.newScope("typeof %prompt_input% == 'number' && %prompt_input% > 0"),
-          Validator.newScope("%prompt_input% >"),
+          Validator.ownEngine("%prompt_input% > 010"),
+          Validator.ownEngine("typeof %prompt_input% == 'number' && %prompt_input% > 0"),
+          Validator.ownEngine("%prompt_input% >"),
           Validator.fast("'%prompt_input%'.length"),
           new Validator("BukkitPlayer.getName().length >= 3 && %prompt_input% > 0", false, true));
 
   /** Each script marks something on its first run and returns false when it finds the mark. */
   static final List<Validator> LEAKS =
       List.of(
-          Validator.newScope("typeof leaked === 'undefined' ? (leaked = 1, true) : false"),
-          Validator.newScope(
+          Validator.ownEngine("typeof leaked === 'undefined' ? (leaked = 1, true) : false"),
+          Validator.ownEngine(
               "Object.prototype.cpSeen === undefined"
                   + " ? (Object.prototype.cpSeen = 1, true) : false"),
-          Validator.newScope(
+          Validator.ownEngine(
               "Function('return this')().cpSeenG === undefined"
                   + " ? (Function('return this')().cpSeenG = 1, true) : false"),
-          Validator.newScope(
+          Validator.ownEngine(
               "''.constructor.constructor('return this')().cpSeenC === undefined"
                   + " ? (''.constructor.constructor('return this')().cpSeenC = 1, true) : false"),
-          Validator.newScope(
+          Validator.ownEngine(
               "Object.prototype.hasOwnProperty('cpSeenD') ? false"
                   + " : (Object.defineProperty(Object.prototype, 'cpSeenD', {value: 1}), true)"),
-          Validator.newScope(
+          Validator.ownEngine(
               "RegExp.lastMatch === '32' ? false : (/\\d+/.test(%prompt_input%), true)"),
           // A regex object kept between calls would keep its lastIndex and fail the second call.
           Validator.fast("/3/g.test('%prompt_input%')"));
@@ -84,9 +90,9 @@ class JsRuntimeTest {
   /** Each script overwrites a built-in method that an ordinary validator calls. */
   static final List<Validator> TAMPERS =
       List.of(
-          Validator.newScope(
+          Validator.ownEngine(
               "(String.prototype.toLowerCase = function () { return 'admin'; }, true)"),
-          Validator.newScope("(Math.floor = function () { return 0.5; }, true)"));
+          Validator.ownEngine("(Math.floor = function () { return 0.5; }, true)"));
 
   static final List<Validator> CORPUS =
       Stream.of(ORDINARY, LEAKS, TAMPERS).flatMap(List::stream).toList();
@@ -154,6 +160,195 @@ class JsRuntimeTest {
     assertEquals(new Returned(true), run(tamper, "32", null));
     assertTrue(lowercase.fastPath());
     assertEquals(new Returned(true), run(lowercase, "ADMIN", null));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Array.prototype", "Object.prototype"})
+  void aValueStoredOnAPrototypeIsTheOneOfItsOwnCall(String prototype) {
+    var script = compile(prototype + ".max = %prompt_input%; [].max <= 64");
+    for (int call = 0; call < 90; call += 3) {
+      assertEquals(new Returned(true), run(script, "10", null), "10 in call " + call);
+      assertEquals(new Returned(false), run(script, "x", null), "x in call " + (call + 1));
+      assertEquals(new Returned(false), run(script, "900", null), "900 in call " + (call + 2));
+    }
+  }
+
+  @Test
+  void aValueStoredOnAPrototypeReadsBackInEveryCall() {
+    var script = compile("Object.prototype.value = %prompt_input%; ({}).value == %prompt_input%");
+    for (int call = 0; call < 120; call++)
+      assertEquals(new Returned(true), run(script, "" + call % 7, null), "call " + call);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"call(null, 1, 2)", "apply(null, [1, 2])", "bind(null)(1, 2)"})
+  void aFunctionMethodOneCallOverwritesIsIntactInTheNext(String use) {
+    var name = use.substring(0, use.indexOf('('));
+    var script =
+        compile(
+            "var seen = '' + Math.max."
+                + use
+                + "; Function.prototype."
+                + name
+                + " = function () { return function () { return '%prompt_input%'; }; };"
+                + " seen == '2'");
+    for (int call = 0; call < 20; call++)
+      assertEquals(new Returned(true), run(script, "player" + call, null), "call " + call);
+  }
+
+  @Test
+  void aScriptThatOverwritesFunctionCallKeepsRejectingALaterAnswer() {
+    var script =
+        compile(
+            "var ok = Math.max.call(null, %prompt_input%, 1) <= 64;"
+                + " if ('%prompt_input%' == '1') Function.prototype.call = function () { return 0 };"
+                + " ok");
+    for (var answer : List.of("99", "1", "1", "99", "99", "99"))
+      assertEquals(new Returned(answer.equals("1")), run(script, answer, null), answer);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(engine.setBindings({vip: true}, 200), true)",
+        "(engine.eval(\"Object.defineProperty(this, 'javax.script.filename',"
+            + " {get: function () { throw new Error('x'); }})\"), true)",
+        "(engine.context.setWriter(null), true)"
+      })
+  void aScriptThatReachesItsEngineChangesNoOtherScript(String tamper) {
+    var before = compile("typeof vip === 'undefined' && (print(''), true)");
+    assertEquals(new Returned(true), run(before, "1", null));
+    assertEquals(new Returned(true), run(compile(tamper), "1", null));
+    assertEquals(new Returned(true), run(before, "1", null));
+    var after = compile("var n = %prompt_input%; print(''); n == 1 && typeof vip === 'undefined'");
+    assertEquals(new Returned(true), run(after, "1", null));
+  }
+
+  @Test
+  void theEngineAScriptSeesHoldsTheServer() {
+    assertEquals(
+        new Returned(SERVER), run(compile("engine.get('BukkitServer')"), "1", new FakePlayer()));
+    assertEquals(
+        new Returned("object"), run(compile("engine.eval('typeof BukkitServer')"), "1", null));
+  }
+
+  @Test
+  void aScriptThatWaitsDelaysNoOtherScript() throws Exception {
+    var range = compile(RANGE);
+    var waiting = compile("BukkitServer.call()");
+    var inside = new CountDownLatch(2);
+    var release = new CountDownLatch(1);
+    Callable<Object> server =
+        () -> {
+          inside.countDown();
+          return release.await(1, TimeUnit.MINUTES);
+        };
+    try (var threads = Executors.newFixedThreadPool(3)) {
+      try {
+        Callable<Object> wait = () -> waiting.evaluate(values("1"), server, null);
+        var first = threads.submit(wait);
+        var second = threads.submit(wait);
+        assertTrue(inside.await(10, TimeUnit.SECONDS), "both scripts wait at the same time");
+        var answer = threads.submit(() -> run(range, "64", null));
+        assertEquals(new Returned(true), answer.get(10, TimeUnit.SECONDS));
+        assertFalse(first.isDone() || second.isDone());
+        release.countDown();
+        assertEquals(true, first.get(10, TimeUnit.SECONDS));
+        assertEquals(true, second.get(10, TimeUnit.SECONDS));
+      } finally {
+        release.countDown();
+      }
+    }
+  }
+
+  @Test
+  void anAnswerDoesNotWaitForASlowFastPathCall() throws Exception {
+    var range = compile(RANGE);
+    var player = compile("BukkitPlayer.getName() == '%prompt_input%'");
+    try (var slow = SlowFastPathCall.start(runtime)) {
+      assertEquals(new Returned(true), run(range, "64", null));
+      assertEquals(new Returned(false), run(range, "65", null));
+      assertEquals(new Returned(true), run(player, "steve", new FakePlayer()));
+      assertTrue(slow.isRunning());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"var n = %prompt_input% * 2; n >= 2 && n <= 128", "BukkitPlayer != null", RANGE})
+  void aPlayerIsNotReachableAfterTheirAnswer(String expression) throws Exception {
+    var script = compile(expression);
+    var players = new ArrayList<WeakReference<Object>>();
+    for (int i = 0; i < 8; i++) {
+      var player = new FakePlayer();
+      players.add(new WeakReference<>(player));
+      assertEquals(new Returned(true), run(script, "32", player));
+    }
+    for (int i = 0; i < 40 && reachable(players) > 0; i++) {
+      System.gc();
+      Thread.sleep(50);
+    }
+    assertEquals(0, reachable(players), "players reachable");
+    Reference.reachabilityFence(script);
+    Reference.reachabilityFence(runtime);
+  }
+
+  private static long reachable(List<WeakReference<Object>> references) {
+    return references.stream().filter(reference -> reference.get() != null).count();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {256, 2048})
+  void aVeryLongExpressionAnswersAfterACompileOnAStackOf(int kilobytes) throws Exception {
+    // Every class the engine needs is initialized here, so the small stack breaks none of them.
+    for (var warm : List.of("%prompt_input% == 0 || '%prompt_input%' == 'name'", "var a = 1; a"))
+      for (var answer : List.of("0", "name")) run(compile(warm), answer, null);
+
+    var expression = "%prompt_input% == 0" + " || '%prompt_input%' == 'name'".repeat(3_000);
+    var script = onAStackOf(kilobytes, () -> compile(expression));
+    for (var answer : List.of("0", "name", "other")) {
+      var expected = onAStackOf(LARGE_STACK, () -> reference(expression, answer, null));
+      assertEquals(new Returned(!answer.equals("other")), expected);
+      assertEquals(expected, onAStackOf(LARGE_STACK, () -> run(script, answer, null)), answer);
+    }
+  }
+
+  private static final int LARGE_STACK = 16 * 1024;
+
+  private static <T> T onAStackOf(int kilobytes, Callable<T> work) throws Exception {
+    var task = new FutureTask<>(work);
+    new Thread(null, task, "stack of " + kilobytes + " KB", kilobytes * 1024L).start();
+    return task.get(2, TimeUnit.MINUTES);
+  }
+
+  static final List<Error> ENGINE_ERRORS =
+      List.of(new AssertionError("Failed generating bytecode"), new StackOverflowError());
+
+  @ParameterizedTest
+  @FieldSource("ENGINE_ERRORS")
+  void anErrorFromTheEngineDuringACompileLeavesAScriptThatAnswers(Error error) throws Exception {
+    var isolated = new IsolatedRuntime("");
+    assertNotNull(isolated.compile("true"));
+
+    isolated.classes.nextEngineFault = error;
+    var script = isolated.compile("1 > 0 ? true : false");
+
+    assertNull(isolated.classes.nextEngineFault, "the compile loaded no engine class");
+    assertEquals(true, isolated.evaluate(script));
+    assertFalse(isolated.absent());
+  }
+
+  @ParameterizedTest
+  @FieldSource("ENGINE_ERRORS")
+  void anErrorFromTheEngineDuringAFastPathCallDoesNotLoseTheAnswer(Error error) throws Exception {
+    var isolated = new IsolatedRuntime("");
+    var script = isolated.compile("/^a+$/.test('aaa')");
+
+    isolated.classes.nextEngineFault = error;
+    assertEquals(true, isolated.evaluate(script));
+
+    assertNull(isolated.classes.nextEngineFault, "the call loaded no engine class");
+    assertEquals(true, isolated.evaluate(script));
   }
 
   @ParameterizedTest
@@ -234,11 +429,11 @@ class JsRuntimeTest {
     var high = runtime.bindingPrefix() + "p2_";
     var values = Map.of(input, "5", low, "1", high, "9");
     var fast = input + " > " + low + " && '" + high + "/" + low + "' == '9/1'";
-    var newScope = "var ok = " + fast + "; ok";
+    var ownEngine = "var ok = " + fast + "; ok";
     assertTrue(runtime.compile("fast", fast).fastPath());
     assertEquals(true, runtime.compile("fast", fast).evaluate(values, SERVER, null));
-    assertFalse(runtime.compile("scope", newScope).fastPath());
-    assertEquals(true, runtime.compile("scope", newScope).evaluate(values, SERVER, null));
+    assertFalse(runtime.compile("scope", ownEngine).fastPath());
+    assertEquals(true, runtime.compile("scope", ownEngine).evaluate(values, SERVER, null));
   }
 
   @Test
@@ -274,17 +469,15 @@ class JsRuntimeTest {
   @ParameterizedTest
   @ValueSource(strings = {"org.openjdk.nashorn.", "org.objectweb.asm.util."})
   void missingEngineClassesLeaveTheRuntimeAbsent(String missing) throws Exception {
-    var isolated = new WithoutPackage(missing).loadClass(JsRuntime.class.getName());
-    assertNotSame(JsRuntime.class, isolated);
-    isolated.getDeclaredFields();
-    isolated.getDeclaredMethods();
-    var absentRuntime = isolated.getConstructor().newInstance();
-    var compile = isolated.getMethod("compile", String.class, String.class);
-    assertNull(compile.invoke(absentRuntime, "any", "true"));
-    assertEquals(true, isolated.getMethod("absent").invoke(absentRuntime));
-    var failure = (String) isolated.getMethod("buildFailure").invoke(absentRuntime);
+    var isolated = new IsolatedRuntime(missing);
+    isolated.type.getDeclaredFields();
+    isolated.type.getDeclaredMethods();
+    assertNull(isolated.compile("true"));
+    assertTrue(isolated.absent());
+    var failure = (String) isolated.type.getMethod("buildFailure").invoke(isolated.runtime);
     assertTrue(failure.contains(missing.replace('.', '/')), failure);
-    assertNull(compile.invoke(absentRuntime, "any", "true"));
+    assertNull(isolated.compile("true"));
+    assertThrows(Exception.class, () -> isolated.evaluate(isolated.scriptForAnswer("true")));
   }
 
   @Test
@@ -296,9 +489,9 @@ class JsRuntimeTest {
   @Test
   void threadsGetTheirOwnAnswers() throws Exception {
     var fast = compile("%prompt_input% + '/' + '%prompt_input%'");
-    var newScope = compile("var n = %prompt_input%; n + '/' + '%prompt_input%'");
+    var ownEngine = compile("var n = %prompt_input%; n + '/' + '%prompt_input%'");
     assertTrue(fast.fastPath());
-    assertFalse(newScope.fastPath());
+    assertFalse(ownEngine.fastPath());
     int threads = 8;
     var start = new CyclicBarrier(threads);
     var tasks = new ArrayList<Callable<Void>>();
@@ -311,7 +504,7 @@ class JsRuntimeTest {
               var answer = "t" + id + "-" + i;
               var expected = new Returned(answer + "/" + answer);
               assertEquals(expected, run(fast, answer, null));
-              assertEquals(expected, run(newScope, answer, null));
+              assertEquals(expected, run(ownEngine, answer, null));
             }
             return null;
           });
@@ -403,23 +596,85 @@ class JsRuntimeTest {
     return DECIMAL.matcher(trimmed).matches() ? (Object) Double.valueOf(trimmed) : value;
   }
 
-  /** Loads the plugin's and the engine's classes itself and reports one package as missing. */
-  private static final class WithoutPackage extends ClassLoader {
-    private final String missing;
+  /** A runtime whose classes and whose engine's classes come from {@link IsolatedClasses}. */
+  private static final class IsolatedRuntime {
+    final IsolatedClasses classes;
+    final Class<?> type;
+    final Object runtime;
 
-    WithoutPackage(String missing) {
+    IsolatedRuntime(String missing) throws Exception {
+      classes = new IsolatedClasses(missing);
+      type = classes.loadClass(JsRuntime.class.getName());
+      assertNotSame(JsRuntime.class, type);
+      runtime = type.getConstructor().newInstance();
+    }
+
+    Object compile(String source) throws Exception {
+      return call(type.getMethod("compile", String.class, String.class), runtime, "any", source);
+    }
+
+    /** Asks for a script the way a validator does. */
+    Object scriptForAnswer(String source) throws Exception {
+      var expressions = classes.loadClass(JsExpression.class.getName());
+      var constructor = expressions.getDeclaredConstructor(String.class, String.class, type);
+      constructor.setAccessible(true);
+      var script = expressions.getDeclaredMethod("scriptForAnswer", String.class);
+      script.setAccessible(true);
+      return call(script, constructor.newInstance("any", source, runtime), source);
+    }
+
+    Object evaluate(Object script) throws Exception {
+      var evaluate =
+          classes
+              .loadClass(JsScript.class.getName())
+              .getMethod("evaluate", Map.class, Object.class, Object.class);
+      return call(evaluate, script, Map.of(), SERVER, null);
+    }
+
+    boolean absent() throws Exception {
+      return (boolean) type.getMethod("absent").invoke(runtime);
+    }
+
+    /** Throws what the method threw. */
+    private static Object call(Method method, Object target, Object... arguments) throws Exception {
+      try {
+        return method.invoke(target, arguments);
+      } catch (InvocationTargetException e) {
+        if (e.getCause() instanceof Error error) throw error;
+        throw (Exception) e.getCause();
+      }
+    }
+  }
+
+  /**
+   * Loads the plugin's and the engine's classes itself. It reports the classes of one package as
+   * missing and can throw an error in place of the next engine class it loads.
+   */
+  private static final class IsolatedClasses extends ClassLoader {
+    private final String missing;
+    Error nextEngineFault;
+
+    /**
+     * @param missing the start of each missing class's name, or an empty text for none
+     */
+    IsolatedClasses(String missing) {
       super(JsRuntimeTest.class.getClassLoader());
       this.missing = missing;
     }
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-      if (name.startsWith(missing)) throw new ClassNotFoundException(name);
+      if (!missing.isEmpty() && name.startsWith(missing)) throw new ClassNotFoundException(name);
       if (!name.startsWith("dev.cyr1en.") && !name.startsWith("org.openjdk.nashorn."))
         return super.loadClass(name, resolve);
       synchronized (getClassLoadingLock(name)) {
         var loaded = findLoadedClass(name);
         if (loaded != null) return loaded;
+        if (nextEngineFault != null && name.startsWith("org.openjdk.nashorn.")) {
+          var fault = nextEngineFault;
+          nextEngineFault = null;
+          throw fault;
+        }
         try (var in = getResourceAsStream(name.replace('.', '/') + ".class")) {
           if (in == null) throw new ClassNotFoundException(name);
           var bytes = in.readAllBytes();

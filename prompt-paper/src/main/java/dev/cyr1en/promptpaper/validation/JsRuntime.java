@@ -8,10 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.script.Bindings;
-import javax.script.Compilable;
 import javax.script.Invocable;
 import javax.script.ScriptEngine;
 import javax.script.ScriptException;
@@ -32,24 +32,41 @@ import org.openjdk.nashorn.api.tree.Tree;
 import org.openjdk.nashorn.api.tree.UnaryTree;
 
 /**
- * Owns the one JavaScript engine of a server run and compiles validator scripts on it. Scripts
- * cannot load Java classes. Every compile and every evaluation holds one lock, because the engine
- * is not safe for concurrent use.
+ * Runs validator scripts. Scripts cannot load Java classes. Every evaluation does one of two
+ * things:
  *
- * <p>The engine's classes may be missing at run time. Only {@link Nashorn} names them, and it is
- * first touched inside the {@code try} in {@link #engine()}. A field, signature, superclass or
- * catch clause of this class that names an engine type would throw {@link NoClassDefFoundError} at
- * the caller instead.
+ * <ul>
+ *   <li>The fast path calls a function that was compiled once on the engine all such functions
+ *       share. Only a script built from an allow-list of shapes takes it. No such script can store
+ *       anything or see what another stored, so its answer is the one an engine of its own gives.
+ *   <li>Any other evaluation builds a new engine, runs the script's text on it and drops it.
+ *       Nothing is kept between two calls, and the calling thread holds no lock.
+ * </ul>
+ *
+ * <p>Keep it that way. When scripts off the allow-list were compiled once and ran on the shared
+ * engine, later calls got wrong answers, players stayed in memory, and Nashorn's {@code engine}
+ * variable carried state from one validator to another.
+ *
+ * <p>The shared engine is not safe for concurrent use, so one lock guards each compile and each
+ * fast-path call. Only {@link #compile} waits for it. An answer that finds it taken runs on an
+ * engine of its own instead, which takes longer and gives the same answer.
+ *
+ * <p>The engine's classes may be missing at run time. Only {@link Nashorn} names them, and each
+ * first touch of it is inside a {@code try} that catches {@link LinkageError}. A field, signature,
+ * superclass or catch clause of this class that names an engine type would throw {@link
+ * NoClassDefFoundError} at the caller instead.
  */
 public final class JsRuntime {
 
   private static final Pattern DECIMAL =
       Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?");
 
+  private static final String NOT_BUILDABLE = "this runtime was created without an engine";
+
   private final String bindingPrefix =
       "__cp_" + UUID.randomUUID().toString().replace("-", "") + "_";
   private final Pattern valueName = Pattern.compile(bindingPrefix + "(?:input|p\\d+_)");
-  private final Object lock = new Object();
+  private final ReentrantLock lock = new ReentrantLock();
   private final boolean buildable;
   private Nashorn engine;
   private volatile String buildFailure;
@@ -78,23 +95,51 @@ public final class JsRuntime {
   }
 
   /**
-   * Compiles one script. The first call builds the engine. Never throws.
+   * Compiles one script for the fast path, or finds that it cannot take it. The first call builds
+   * the shared engine. Waits while another thread uses that engine. Never throws.
    *
    * @param name the name a syntax error reports
    * @param source the script, with every bound value written as a binding name: {@link
    *     #bindingPrefix()} followed by {@code input} or {@code p<N>_}
-   * @return the script, or {@code null} when there is no engine. A source that does not compile
-   *     yields a script whose {@link JsScript#evaluate} throws.
+   * @return the script, or {@code null} when there is no engine. A script that cannot take the fast
+   *     path for any reason, a syntax error included, runs on an engine of its own per call, and
+   *     {@link JsScript#evaluate} throws what is wrong with it.
    */
   public JsScript compile(String name, String source) {
-    synchronized (lock) {
+    lock.lock();
+    try {
+      return compileLocked(name, source);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Compiles one script as {@link #compile} does, but returns {@code null} at once when another
+   * thread uses the shared engine.
+   */
+  JsScript tryCompile(String name, String source) {
+    if (!lock.tryLock()) return null;
+    try {
+      return compileLocked(name, source);
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** Returns the script on an engine of its own per call. Compiles nothing and takes no lock. */
+  JsScript uncompiled(String name, String source) {
+    return new OwnEngine(name, source);
+  }
+
+  private JsScript compileLocked(String name, String source) {
+    var ownEngine = new OwnEngine(name, source);
+    try {
       var built = engine();
-      if (built == null) return null;
-      try {
-        return built.compile(name, source);
-      } catch (Exception | LinkageError | StackOverflowError e) {
-        return new Uncompiled(e);
-      }
+      return built == null ? null : built.compile(ownEngine);
+    } catch (Throwable notOnTheFastPath) {
+      // Nashorn also throws errors, such as an AssertionError around a stack overflow.
+      return ownEngine;
     }
   }
 
@@ -116,7 +161,7 @@ public final class JsRuntime {
     if (engine == null && !absent) {
       try {
         if (buildable) engine = new Nashorn();
-        else buildFailure = "this runtime was created without an engine";
+        else buildFailure = NOT_BUILDABLE;
       } catch (Exception | LinkageError e) {
         buildFailure = e.toString();
       }
@@ -130,53 +175,86 @@ public final class JsRuntime {
     return DECIMAL.matcher(trimmed).matches() ? (Object) Double.valueOf(trimmed) : value;
   }
 
-  /** Runs a compiled script with its values bound by name. */
-  private interface Body {
-    Object run(Map<String, Object> bound, Object server, Object player) throws Exception;
+  /** Maps each binding name to what the script sees: typed values and the text of each literal. */
+  private Map<String, Object> bind(Map<String, String> values, List<String> literals) {
+    var bound = new HashMap<String, Object>();
+    values.forEach((name, value) -> bound.put(name, typed(value)));
+    for (int i = 0; i < literals.size(); i++) {
+      var text =
+          valueName
+              .matcher(literals.get(i))
+              .replaceAll(m -> Matcher.quoteReplacement(values.getOrDefault(m.group(), m.group())));
+      bound.put(literalName(bindingPrefix, i), text);
+    }
+    return bound;
   }
 
-  /** A script that compiled. {@code literals} holds the text of each rewritten string literal. */
-  private final class Compiled implements JsScript {
-    private final List<String> literals;
-    private final boolean fastPath;
-    private final Body body;
+  private static String literalName(String bindingPrefix, int index) {
+    return bindingPrefix + "literal_" + index;
+  }
 
-    Compiled(List<String> literals, boolean fastPath, Body body) {
+  /**
+   * A script's text with a binding name in place of each string literal that held one. {@code
+   * literals} has the text of each replaced literal.
+   */
+  private record Rewritten(String source, List<String> literals) {}
+
+  /** A function on the shared engine. */
+  private interface SharedFunction {
+    Object call(Map<String, Object> bound) throws Exception;
+  }
+
+  /** A script on the allow-list. */
+  private final class FastPath implements JsScript {
+    private final List<String> literals;
+    private final OwnEngine ownEngine;
+
+    /** Null once the engine failed to run it. */
+    private volatile SharedFunction function;
+
+    FastPath(List<String> literals, SharedFunction function, OwnEngine ownEngine) {
       this.literals = literals;
-      this.fastPath = fastPath;
-      this.body = body;
+      this.function = function;
+      this.ownEngine = ownEngine;
     }
 
     @Override
     public boolean fastPath() {
-      return fastPath;
+      return function != null;
     }
 
     @Override
     public Object evaluate(Map<String, String> values, Object server, Object player)
         throws Exception {
-      var bound = new HashMap<String, Object>();
-      values.forEach((name, value) -> bound.put(name, typed(value)));
-      for (int i = 0; i < literals.size(); i++) {
-        var text =
-            valueName
-                .matcher(literals.get(i))
-                .replaceAll(
-                    m -> Matcher.quoteReplacement(values.getOrDefault(m.group(), m.group())));
-        bound.put(literalName(i), text);
+      var shared = function;
+      if (shared != null && lock.tryLock()) {
+        try {
+          return shared.call(bind(values, literals));
+        } catch (ScriptException thrownByTheScript) {
+          throw thrownByTheScript;
+        } catch (Throwable notOnTheFastPath) {
+          // Nashorn generates a function's code on its first call, so a script that is too long
+          // for one method fails here and not in compile. The script has no effects, so it can run
+          // again.
+          function = null;
+        } finally {
+          lock.unlock();
+        }
       }
-      synchronized (lock) {
-        return body.run(bound, server, player);
-      }
+      return ownEngine.evaluate(values, server, player);
     }
   }
 
-  private String literalName(int index) {
-    return bindingPrefix + "literal_" + index;
-  }
+  /** A script's text, which each call parses and runs on a new engine. */
+  private final class OwnEngine implements JsScript {
+    private final String name;
+    private final String source;
 
-  /** A script that did not compile. Each evaluation throws the reason. */
-  private record Uncompiled(Throwable reason) implements JsScript {
+    OwnEngine(String name, String source) {
+      this.name = name;
+      this.source = source;
+    }
+
     @Override
     public boolean fastPath() {
       return false;
@@ -184,14 +262,21 @@ public final class JsRuntime {
 
     @Override
     public Object evaluate(Map<String, String> values, Object server, Object player)
-        throws ScriptException {
-      var failure = new ScriptException(reason.toString());
-      failure.initCause(reason);
-      throw failure;
+        throws Exception {
+      if (!buildable) throw new ScriptException(NOT_BUILDABLE);
+      try {
+        var rewritten = Nashorn.bindLiterals(name, source, bindingPrefix);
+        var bound = bind(values, rewritten.literals());
+        return Nashorn.evaluateOnNewEngine(rewritten.source(), bound, server, player);
+      } catch (LinkageError | StackOverflowError | AssertionError e) {
+        var failure = new ScriptException(e.toString());
+        failure.initCause(e);
+        throw failure;
+      }
     }
   }
 
-  /** The engine, and the only class that names its types. */
+  /** The shared engine, and the only class that names the engine's types. */
   private final class Nashorn {
 
     private static final Set<String> VALUES = Set.of("undefined", "NaN", "Infinity");
@@ -254,13 +339,9 @@ public final class JsRuntime {
 
     private final Pattern boundName =
         Pattern.compile(bindingPrefix + "(?:input|p\\d+_|literal_\\d+)");
-    private final ScriptEngine engine =
-        new NashornScriptEngineFactory().getScriptEngine(className -> false);
+    private final ScriptEngine engine = newEngine();
 
-    /**
-     * The scope every fast-path function shares. It is not the engine's default scope, because a
-     * script in a scope of its own can reach that one through Nashorn's {@code engine} variable.
-     */
+    /** The scope every fast-path function shares. */
     private final Bindings sharedScope = engine.createBindings();
 
     Nashorn() throws ScriptException {
@@ -269,34 +350,40 @@ public final class JsRuntime {
       engine.eval("true", sharedScope);
     }
 
-    JsScript compile(String name, String source) throws ScriptException {
-      var literals = new ArrayList<String>();
-      var rewritten = bindLiterals(name, source, literals);
-      var params = fastPathParameters(name, rewritten);
-      var function = params == null ? null : strictFunction(params, rewritten);
-      if (function != null) {
-        return new Compiled(
-            literals, true, (bound, server, player) -> call(function, params, bound));
-      }
-      var program = ((Compilable) engine).compile(rewritten);
-      return new Compiled(
-          literals,
-          false,
-          (bound, server, player) -> {
-            var scope = engine.createBindings();
-            scope.put("BukkitServer", server);
-            if (player != null) scope.put("BukkitPlayer", player);
-            scope.putAll(bound);
-            return program.eval(scope);
-          });
+    private static ScriptEngine newEngine() {
+      return new NashornScriptEngineFactory().getScriptEngine(className -> false);
+    }
+
+    /** Runs a script the way every script ran before there was a shared engine. */
+    static Object evaluateOnNewEngine(
+        String source, Map<String, Object> bound, Object server, Object player)
+        throws ScriptException {
+      var engine = newEngine();
+      engine.put("BukkitServer", server);
+      var scope = engine.createBindings();
+      scope.put("BukkitServer", server);
+      if (player != null) scope.put("BukkitPlayer", player);
+      scope.putAll(bound);
+      // Server admin configured JS expression evaluation is architectural intent.
+      // nosemgrep: java.lang.security.audit.script-engine-injection
+      return engine.eval(source, scope);
+    }
+
+    /** Returns the script as a shared function, or as it is when it is not on the allow-list. */
+    JsScript compile(OwnEngine script) throws ScriptException {
+      var rewritten = bindLiterals(script.name, script.source, bindingPrefix);
+      var params = fastPathParameters(script.name, rewritten.source());
+      if (params == null) return script;
+      var function = strictFunction(params, rewritten.source());
+      return new FastPath(rewritten.literals(), bound -> call(function, params, bound), script);
     }
 
     /**
-     * Replaces each string literal that contains a binding name with a binding of its own and adds
-     * the literal's text to {@code literals}. The parser finds the literals, so quotes, escapes,
-     * comments and regex literals cannot turn a value into executable JavaScript.
+     * Replaces each string literal that contains a binding name with a binding of its own. The
+     * parser finds the literals, so quotes, escapes, comments and regex literals cannot turn a
+     * value into executable JavaScript.
      */
-    private String bindLiterals(String name, String source, List<String> literals) {
+    static Rewritten bindLiterals(String name, String source, String bindingPrefix) {
       var found = new ArrayList<LiteralTree>();
       Parser.create()
           .parse(name, source, null)
@@ -311,16 +398,17 @@ public final class JsRuntime {
               },
               null);
       found.sort(Comparator.comparingLong(LiteralTree::getStartPosition).reversed());
+      var literals = new ArrayList<String>();
       var rewritten = new StringBuilder(source);
       for (var literal : found) {
         // Nashorn's string-literal offsets exclude the surrounding quotes.
         rewritten.replace(
             (int) literal.getStartPosition() - 1,
             (int) literal.getEndPosition() + 1,
-            literalName(literals.size()));
+            literalName(bindingPrefix, literals.size()));
         literals.add((String) literal.getValue());
       }
-      return rewritten.toString();
+      return new Rewritten(rewritten.toString(), literals);
     }
 
     /**
@@ -380,25 +468,21 @@ public final class JsRuntime {
     }
 
     /**
-     * Compiles the expression into a function of its bound values, or returns null when strict code
-     * refuses it. An octal literal is one such case. The semicolon that closes the statement is
-     * left out, because it cannot stand inside the parentheses that wrap the expression.
+     * Compiles the expression into a function of its bound values. Throws when strict code refuses
+     * it. An octal literal is one such case. The semicolon that closes the statement is left out,
+     * because it cannot stand inside the parentheses that wrap the expression.
      */
-    private Object strictFunction(List<String> params, String source) {
+    private Object strictFunction(List<String> params, String source) throws ScriptException {
       var expression = source.stripTrailing();
       if (expression.endsWith(";")) expression = expression.substring(0, expression.length() - 1);
-      try {
-        // nosemgrep: java.lang.security.audit.script-engine-injection
-        return engine.eval(
-            "(function(){ 'use strict'; return function("
-                + String.join(",", params)
-                + "){ return (\n"
-                + expression
-                + "\n); }; })()",
-            sharedScope);
-      } catch (ScriptException refused) {
-        return null;
-      }
+      // nosemgrep: java.lang.security.audit.script-engine-injection
+      return engine.eval(
+          "(function(){ 'use strict'; return function("
+              + String.join(",", params)
+              + "){ return (\n"
+              + expression
+              + "\n); }; })()",
+          sharedScope);
     }
 
     private Object call(Object function, List<String> params, Map<String, Object> bound)

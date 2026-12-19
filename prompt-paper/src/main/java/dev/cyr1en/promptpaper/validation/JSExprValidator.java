@@ -9,10 +9,10 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
- * Validates user input by evaluating a compiled JavaScript expression. The expression may reference
- * {@code %prompt_input%} (bound as data), {@code BukkitServer}, and {@code BukkitPlayer}.
- * PlaceholderAPI placeholders are resolved one by one when the PapiHook is active and are bound as
- * data as well. Scripts cannot load Java classes. Without a script engine every answer is rejected.
+ * Validates user input by evaluating a JavaScript expression. The expression may reference {@code
+ * %prompt_input%} (bound as data), {@code BukkitServer}, and {@code BukkitPlayer}. PlaceholderAPI
+ * placeholders are resolved one by one when the PapiHook is active and are bound as data as well.
+ * Scripts cannot load Java classes. Without a script engine every answer is rejected.
  */
 public class JSExprValidator implements InputValidator, CompoundableValidator {
 
@@ -65,10 +65,9 @@ public class JSExprValidator implements InputValidator, CompoundableValidator {
     }
 
     logger.debug("JS expression: " + text);
-    var script = expression.script(text);
-    if (script == null) return false;
     try {
-      var result = script.evaluate(values, Bukkit.getServer(), inputPlayer);
+      var result =
+          expression.scriptForAnswer(text).evaluate(values, Bukkit.getServer(), inputPlayer);
       if (result instanceof Boolean valid) return valid;
       logger.debug("JS expression did not return a boolean");
       return false;
