@@ -700,4 +700,17 @@ class PaperConfigLoaderTest {
     loader.reload();
     assertTrue(accepts(loader, "b", "x"));
   }
+
+  @Test
+  void aValidatorThatCannotBeUsedIsWarnedAboutOnEveryLoad() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(
+        "  Broken:\n    Alias: broken\n    Regex: 'a'\n    Err-Message: [two, lines]\n");
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains("'broken'"), warnings::toString);
+    loader.reload();
+    assertEquals(2, warnings.size(), warnings::toString);
+  }
 }

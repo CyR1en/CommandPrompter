@@ -357,6 +357,30 @@ class JsRuntimeTest {
     assertEquals(validator.fastPath(), compile(validator.expression()).fastPath());
   }
 
+  /** Only {@code length} may be read. A static property of RegExp holds the last answer. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "RegExp.lastMatch",
+        "RegExp.lastMatch == ''",
+        "RegExp.$1 == ''",
+        "RegExp.length == 2",
+        "'%prompt_input%'.constructor",
+        "'%prompt_input%'.foo == null",
+        "/a/.lastIndex == 0",
+        "/a/.source == 'a'"
+      })
+  void aPropertyOtherThanLengthKeepsAScriptOffTheFastPath(String expression) {
+    var leaving = compile("/(\\w+)/.test('%prompt_input%')");
+    assertTrue(leaving.fastPath());
+    assertEquals(new Returned(true), run(leaving, "secret", null));
+    var script = compile(expression);
+    assertFalse(script.fastPath());
+    var answer = run(script, "steve", null);
+    if (!expression.endsWith("constructor"))
+      assertEquals(reference(expression, "steve", null), answer);
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

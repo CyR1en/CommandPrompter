@@ -255,4 +255,29 @@ class JSExprValidatorTest extends MockBukkitTest {
     var endless = validator("endless", "(function f() { return f() })()", "fail", null, plugin);
     assertFalse(assertDoesNotThrow(() -> endless.validate("x")));
   }
+
+  @Test
+  void twoPlaceholdersInOneExpressionKeepTheirOwnValues() {
+    var player = createPlayer();
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
+        .thenAnswer(
+            invocation ->
+                switch (invocation.<String>getArgument(1)) {
+                  case "%low%" -> "3";
+                  case "%high%" -> "8";
+                  case String token -> token;
+                });
+    var range =
+        validator(
+            "range",
+            "%prompt_input% >= %low% && %prompt_input% <= %high% && '%low%-%high%' == '3-8'",
+            "fail",
+            player,
+            plugin);
+    assertTrue(range.validate("3"));
+    assertTrue(range.validate("8"));
+    assertFalse(range.validate("2"));
+    assertFalse(range.validate("9"));
+  }
 }
