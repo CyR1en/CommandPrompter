@@ -7,6 +7,7 @@ import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -65,33 +67,41 @@ class JsRuntimeTest {
           Validator.ownEngine("typeof %prompt_input% == 'number' && %prompt_input% > 0"),
           Validator.ownEngine("%prompt_input% >"),
           Validator.fast("'%prompt_input%'.length"),
+          new Validator("BukkitPlayer.getName().length >= 3 && %prompt_input% > 0", false, true));
+
+  /**
+   * Where {@code &&} and {@code ||} may stand on the fast path. Their value may be the script's
+   * result or be tested for truth. A script that uses the value in another way runs on an engine of
+   * its own, because a function of bound values and a script can then disagree. For the three
+   * scripts written without spaces the function gave the wrong verdict on the answer 7.
+   */
+  static final List<Validator> LOGICAL_PLACES =
+      List.of(
           Validator.fast("!(%prompt_input% > 3 && '%prompt_input%'.length < 3)"),
           Validator.fast("('%prompt_input%' == 'a' || %prompt_input% > 3) && %prompt_input% < 9"),
+          Validator.fast("%prompt_input% > 1 && (%prompt_input% < 5 || %prompt_input% == 7)"),
           Validator.fast(
               "%prompt_input% > 3 ? ('%prompt_input%' && %prompt_input% < 9) : (' ' || 'A')"),
           Validator.fast("(' ' && %prompt_input%) ? %prompt_input% > 3 : %prompt_input% < 3"),
           Validator.fast("!!('%prompt_input%' || 0) && !(%prompt_input% && 'A')"),
           Validator.fast("((%prompt_input% > 1 && %prompt_input% < 9) ? 1 : 0) + 1 == 2"),
           Validator.ownEngine("(%prompt_input% || 0) > 5"),
+          Validator.ownEngine("(%prompt_input% > 1 && %prompt_input% < 9) == true"),
+          Validator.ownEngine("(%prompt_input% || 0) + 1 > 5"),
           Validator.ownEngine("('%prompt_input%' || 'x').length > 2"),
+          Validator.ownEngine("('%prompt_input%' || 'x')[0] == 'a'"),
           Validator.ownEngine("-(%prompt_input% && 1) < 0"),
+          Validator.ownEngine("+(%prompt_input% || 1) > 0"),
+          Validator.ownEngine("~(%prompt_input% && 1) < 0"),
           Validator.ownEngine("parseInt('%prompt_input%' || '0') > 0"),
-          Validator.ownEngine("(%prompt_input% > 3 ? (' ' && 'A') : 0) * 2 == 0"),
           Validator.ownEngine("/^[0-9]+$/.test(%prompt_input% || '%prompt_input%')"),
-          new Validator("BukkitPlayer.getName().length >= 3 && %prompt_input% > 0", false, true));
-
-  /**
-   * Scripts whose {@code &&} or {@code ||} is an operand of arithmetic. For each, a function of
-   * bound values and a new engine per call disagree on some answer, in the first three the function
-   * against JavaScript's rules and in the last two the new engine.
-   */
-  static final List<String> LOGICAL_IN_ARITHMETIC =
-      List.of(
-          "((('A'&&%prompt_input%) &%prompt_input%) &1) ==1",
-          "(((('A'||%prompt_input%) &%prompt_input%) *%prompt_input%) |1) !=1",
-          "(('0'&&undefined) -%prompt_input%) <%prompt_input%",
-          "((' ' && 'A') - 1) == -1",
-          "(1 - (' ' && /a/)) == 1");
+          Validator.ownEngine("(%prompt_input% > 3 ? (' ' && 'A') : 0) * 2 == 0"),
+          Validator.ownEngine("(%prompt_input% > 3 ? 0 : ('A' && %prompt_input%)) * 2 > 1"),
+          Validator.ownEngine("((('A'&&%prompt_input%) &%prompt_input%) &1) ==1"),
+          Validator.ownEngine("(((('A'||%prompt_input%) &%prompt_input%) *%prompt_input%) |1) !=1"),
+          Validator.ownEngine("(('0'&&undefined) -%prompt_input%) <%prompt_input%"),
+          Validator.ownEngine("((' ' && 'A') - 1) == -1"),
+          Validator.ownEngine("(1 - (' ' && /a/)) == 1"));
 
   /** Each script marks something on its first run and returns false when it finds the mark. */
   static final List<Validator> LEAKS =
@@ -122,7 +132,7 @@ class JsRuntimeTest {
           Validator.ownEngine("(Math.floor = function () { return 0.5; }, true)"));
 
   static final List<Validator> CORPUS =
-      Stream.of(ORDINARY, LEAKS, TAMPERS).flatMap(List::stream).toList();
+      Stream.of(ORDINARY, LOGICAL_PLACES, LEAKS, TAMPERS).flatMap(List::stream).toList();
 
   static final List<String> ANSWERS =
       List.of("32", "steve", "0", "-5", "1e3", " 7 ", "0x10", "NaN", "Infinity", "1d");
@@ -138,7 +148,7 @@ class JsRuntimeTest {
   private final JsRuntime runtime = new JsRuntime();
 
   @ParameterizedTest
-  @FieldSource("ORDINARY")
+  @FieldSource({"ORDINARY", "LOGICAL_PLACES"})
   void ordinaryValidatorAnswersAsANewEnginePerCallDoes(Validator validator) {
     var script = compile(validator.expression());
     var player = validator.player() ? new FakePlayer() : null;
@@ -431,6 +441,80 @@ class JsRuntimeTest {
     assertEquals(new Threw(), run(script, "7", null));
   }
 
+  /** Holds the shared engine on a thread of its own until closed, as a script that runs does. */
+  private static final class BusyEngine implements AutoCloseable {
+    private final CountDownLatch free = new CountDownLatch(1);
+    private final Thread holder;
+
+    BusyEngine(JsRuntime runtime) throws InterruptedException {
+      var busy = new CountDownLatch(1);
+      holder =
+          Thread.ofPlatform()
+              .daemon()
+              .name("busy engine")
+              .start(
+                  () ->
+                      runtime.whenFree(
+                          Duration.ofMinutes(1),
+                          () -> {
+                            busy.countDown();
+                            try {
+                              free.await();
+                            } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                            }
+                          }));
+      assertTrue(busy.await(1, TimeUnit.MINUTES));
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+      free.countDown();
+      holder.join(TimeUnit.MINUTES.toMillis(1));
+    }
+  }
+
+  @Test
+  void aBatchWaitsOnlyItsLimitForABusyEngine() throws Exception {
+    var runtime = new JsRuntime();
+    var ran = new AtomicBoolean();
+    try (var busy = new BusyEngine(runtime)) {
+      var batch =
+          new FutureTask<>(() -> runtime.whenFree(Duration.ofMillis(20), () -> ran.set(true)));
+      Thread.ofPlatform().daemon().start(batch);
+      assertFalse(batch.get(30, TimeUnit.SECONDS));
+      assertFalse(ran.get());
+    }
+    assertTrue(runtime.whenFree(Duration.ofMillis(20), () -> ran.set(true)));
+    assertTrue(ran.get());
+  }
+
+  @Test
+  void anInterruptedBatchRunsNothingAndKeepsTheInterrupt() {
+    var runtime = new JsRuntime();
+    Thread.currentThread().interrupt();
+    try {
+      assertFalse(runtime.whenFree(Duration.ofMinutes(1), () -> fail("the thread is interrupted")));
+    } finally {
+      assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+    }
+  }
+
+  @Test
+  void aBatchThatThrowsLeavesTheEngineFree() throws Exception {
+    var runtime = new JsRuntime();
+    Runnable broken =
+        () -> {
+          throw new IllegalStateException("boom");
+        };
+    assertThrows(
+        IllegalStateException.class, () -> runtime.whenFree(Duration.ofMillis(20), broken));
+
+    var next = new FutureTask<>(() -> runtime.whenFree(Duration.ofSeconds(30), () -> {}));
+    Thread.ofPlatform().daemon().start(next);
+    assertTrue(next.get(1, TimeUnit.MINUTES));
+  }
+
   /** A lock that a failed call kept would stop every later compile on another thread. */
   @ParameterizedTest
   @ValueSource(
@@ -455,17 +539,6 @@ class JsRuntimeTest {
   @FieldSource("CORPUS")
   void scriptTakesTheExpectedPath(Validator validator) {
     assertEquals(validator.fastPath(), compile(validator.expression()).fastPath());
-  }
-
-  @ParameterizedTest
-  @FieldSource("LOGICAL_IN_ARITHMETIC")
-  void aLogicalOperatorInsideArithmeticAnswersAsANewEnginePerCallDoes(String expression) {
-    var script = compile(expression);
-    assertFalse(script.fastPath());
-    for (int round = 0; round < 2; round++)
-      for (var answer : ANSWERS)
-        assertEquals(
-            reference(expression, answer, null), run(script, answer, null), expression + answer);
   }
 
   /** Only {@code length} may be read. A static property of RegExp holds the last answer. */

@@ -23,10 +23,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -615,6 +618,58 @@ class PaperConfigLoaderTest {
 
   private boolean accepts(PaperConfigLoader loader, String alias, String answer) {
     return loader.snapshot().validators().bind(alias, null, plugin).validate(answer);
+  }
+
+  /** On Folia a reload runs beside answers, and a script can run for as long as its regex does. */
+  @Test
+  void aReloadStopsWaitingForABusyScriptEngineAndItsScriptsCompileOnFirstUse() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var js = new JsRuntime();
+    var loader = new PaperConfigLoader(plugin, js);
+    var withoutScripts = loader.prepareReload();
+    writeValidators(RANGE);
+    var warnings = captureWarnings();
+    var prepared = loader.prepareReload();
+    var busy = new CountDownLatch(1);
+    var free = new CountDownLatch(1);
+    Runnable untilFree =
+        () -> {
+          busy.countDown();
+          try {
+            free.await();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    var holder =
+        Thread.ofPlatform()
+            .daemon()
+            .name("busy engine")
+            .start(() -> js.whenFree(Duration.ofMinutes(1), untilFree));
+    assertTrue(busy.await(1, TimeUnit.MINUTES));
+
+    try {
+      loader.compileValidators(withoutScripts);
+      assertEquals(List.of(), warnings, "a reload without a JS validator waits for nothing");
+      var compile =
+          new FutureTask<>(
+              () -> {
+                loader.compileValidators(prepared);
+                return free.getCount() == 1;
+              });
+      Thread.ofPlatform().daemon().name("reload").start(compile);
+      assertTrue(compile.get(1, TimeUnit.MINUTES), "the reload went on while the engine was busy");
+      assertEquals(1, warnings.size(), warnings::toString);
+      assertTrue(warnings.getFirst().contains("compile on first use"), warnings::toString);
+      loader.publishReload(prepared);
+      assertTrue(accepts(loader, "range", "64"));
+      assertFalse(accepts(loader, "range", "65"));
+    } finally {
+      free.countDown();
+    }
+    holder.join(TimeUnit.MINUTES.toMillis(1));
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
   }
 
   @Test

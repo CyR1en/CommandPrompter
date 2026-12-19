@@ -11,6 +11,7 @@ import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.io.File;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,12 @@ public class PaperConfigLoader {
   private final RecordConfigLoader configManager;
   private final JsRuntime js;
   private volatile ConfigSnapshot snapshot;
+
+  /**
+   * How long a reload waits for a script that another thread is answering on the shared engine. It
+   * is long enough for the first engine build to end, so a reload during startup still compiles.
+   */
+  private static final Duration COMPILE_WAIT = Duration.ofSeconds(2);
 
   /** Compiles the JS validators of the first load, or null when it has none. */
   private final Thread firstCompile;
@@ -161,13 +168,21 @@ public class PaperConfigLoader {
   }
 
   /**
-   * Compiles the JS validators of a prepared generation. It waits while a script is being answered
-   * on the shared engine, so the caller must hold no lock that an answer could need. A validator
-   * that this call does not compile is compiled by its first answer.
+   * Compiles the JS validators of a prepared generation. While a script is being answered on the
+   * shared engine it waits, for two seconds at most, so the caller must hold no lock that an answer
+   * could need. A validator that this call does not compile is compiled by its first answer.
    */
   public void compileValidators(PreparedReload prepared) {
     Objects.requireNonNull(prepared, "prepared");
-    prepared.validators().compileAll();
+    var validators = prepared.validators();
+    if (validators.jsAliases().isEmpty()) return;
+    if (!js.whenFree(COMPILE_WAIT, validators::compileAll)) {
+      plugin
+          .getLogger()
+          .warning(
+              "The JavaScript engine stayed busy, so this reload did not wait for it. Its JS"
+                  + " validators compile on first use.");
+    }
   }
 
   private PreparedReload read() {
@@ -305,7 +320,9 @@ public class PaperConfigLoader {
    * Checks that a prepared generation adds no JS validator that could not run. An alias whose live
    * validator already evaluates a JS expression may change its expression, because it rejects every
    * answer either way. A refusal is logged here. Call it after {@link #compileValidators}, because
-   * a missing engine is noticed only when something is compiled.
+   * a missing engine is noticed only when something is compiled. When that call gave up waiting for
+   * a busy engine, a missing engine may still be unknown. The reload then goes on, and a JS
+   * validator it added rejects every answer if the engine turns out to be missing.
    *
    * @throws IllegalStateException if there is no script engine and an alias gains its first JS
    *     expression
