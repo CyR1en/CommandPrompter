@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.command;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -29,7 +31,6 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
-import dev.cyr1en.promptpaper.validation.SlowFastPathCall;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
@@ -37,6 +38,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
@@ -448,56 +450,54 @@ class ReloadCommandTest extends MockBukkitTest {
    * script, and another script may run a preset command, which needs the preset registry.
    */
   @Test
-  void aReloadThatWaitsForABusyScriptEngineLeavesThePresetRegistryFree(@TempDir Path folder)
-      throws Exception {
+  void aReloadThatWaitsToCompileLeavesThePresetRegistryFree(@TempDir Path folder) throws Exception {
     var file = folder.resolve("prompt-config.yml");
     var range = "Input-Validation:\n  Range: {Alias: range, JS-Expression: '%prompt_input% > 1'}\n";
     when(plugin.getDataFolder()).thenReturn(folder.toFile());
     Files.writeString(file, range);
-    var js = new JsRuntime();
+    var js = spy(new JsRuntime());
     var realLoader = new PaperConfigLoader(plugin, js);
     realLoader.awaitValidators();
     when(plugin.getConfigLoader()).thenReturn(realLoader);
     var realEngine = new PromptEngine(plugin, scheduler);
     when(plugin.getEngine()).thenReturn(realEngine);
     Files.writeString(file, range.replace("> 1", "> 2"));
+    var compiling = new CountDownLatch(1);
+    var engineIsFree = new CountDownLatch(1);
+    doAnswer(
+            compile -> {
+              compiling.countDown();
+              engineIsFree.await();
+              return compile.callRealMethod();
+            })
+        .when(js)
+        .compile(anyString(), anyString());
+    var sender = mock(CommandSender.class);
 
-    try (var slow = SlowFastPathCall.start(js)) {
-      var reload =
-          Thread.ofPlatform()
-              .daemon()
-              .name("reload")
-              .start(() -> cmd.executeReload(mock(CommandSender.class)));
-      while (!waitsToCompile(reload)) {
-        assertTrue(reload.isAlive(), "the reload ended before it was seen waiting for the engine");
-        Thread.sleep(1);
+    var reload = Thread.ofPlatform().daemon().name("reload").start(() -> cmd.executeReload(sender));
+    try {
+      while (!compiling.await(1, TimeUnit.MILLISECONDS)) {
+        assertTrue(reload.isAlive(), "the reload ended before it compiled");
       }
       var presetCommand =
           new FutureTask<>(
               () -> {
                 synchronized (registry) {
-                  return slow.isRunning();
+                  return engineIsFree.getCount() == 1;
                 }
               });
       Thread.ofPlatform().daemon().name("preset command").start(presetCommand);
       assertTrue(
           presetCommand.get(1, TimeUnit.MINUTES),
-          "the preset registry was free while the reload waited for the engine");
-      reload.join(TimeUnit.MINUTES.toMillis(5));
-      assertFalse(reload.isAlive());
+          "the preset registry was free while the reload waited to compile");
+    } finally {
+      engineIsFree.countDown();
     }
+    reload.join(TimeUnit.MINUTES.toMillis(1));
+    assertFalse(reload.isAlive());
     var validators = realLoader.snapshot().validators();
     assertTrue(validators.bind("range", null, plugin).validate("3"));
     assertFalse(validators.bind("range", null, plugin).validate("2"));
-  }
-
-  private static boolean waitsToCompile(Thread thread) {
-    return thread.getState() == Thread.State.WAITING
-        && Arrays.stream(thread.getStackTrace())
-            .anyMatch(
-                frame ->
-                    frame.getClassName().equals(JsRuntime.class.getName())
-                        && frame.getMethodName().equals("compile"));
   }
 
   @Test
