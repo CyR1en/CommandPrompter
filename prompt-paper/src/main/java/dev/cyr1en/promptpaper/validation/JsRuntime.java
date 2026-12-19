@@ -52,6 +52,7 @@ public final class JsRuntime {
   private final Object lock = new Object();
   private final boolean buildable;
   private Nashorn engine;
+  private volatile String buildFailure;
   private volatile boolean absent;
 
   /** Creates a runtime. The engine is built by the first {@link #compile} call. */
@@ -105,13 +106,19 @@ public final class JsRuntime {
     return absent;
   }
 
+  /** Returns why the engine build failed, or {@code null} while {@link #absent()} is false. */
+  public String buildFailure() {
+    return buildFailure;
+  }
+
   /** Returns the engine, or null when there is none. The caller holds the lock. */
   private Nashorn engine() {
     if (engine == null && !absent) {
       try {
         if (buildable) engine = new Nashorn();
+        else buildFailure = "this runtime was created without an engine";
       } catch (Exception | LinkageError e) {
-        // The caller sees this as absent().
+        buildFailure = e.toString();
       }
       absent = engine == null;
     }
@@ -374,16 +381,19 @@ public final class JsRuntime {
 
     /**
      * Compiles the expression into a function of its bound values, or returns null when strict code
-     * refuses it. An octal literal is one such case.
+     * refuses it. An octal literal is one such case. The semicolon that closes the statement is
+     * left out, because it cannot stand inside the parentheses that wrap the expression.
      */
     private Object strictFunction(List<String> params, String source) {
+      var expression = source.stripTrailing();
+      if (expression.endsWith(";")) expression = expression.substring(0, expression.length() - 1);
       try {
         // nosemgrep: java.lang.security.audit.script-engine-injection
         return engine.eval(
             "(function(){ 'use strict'; return function("
                 + String.join(",", params)
                 + "){ return (\n"
-                + source
+                + expression
                 + "\n); }; })()",
             sharedScope);
       } catch (ScriptException refused) {

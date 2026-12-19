@@ -162,6 +162,36 @@ class JsRuntimeTest {
     assertEquals(validator.fastPath(), compile(validator.expression()).fastPath());
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "%prompt_input% > 3;",
+        "%prompt_input% > 3 ;  \n",
+        "'%prompt_input%'.length > 3;",
+        "%prompt_input% > 3 // more than three;"
+      })
+  void closingSemicolonKeepsTheFastPath(String expression) {
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    for (var answer : ANSWERS)
+      assertEquals(
+          reference(expression, answer, null), run(script, answer, null), expression + answer);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "%prompt_input% > 3; // more than three",
+        "%prompt_input% > 3;;",
+        "%prompt_input% > 3; %prompt_input% < 9;"
+      })
+  void semicolonElsewhereKeepsTheAnswer(String expression) {
+    var script = compile(expression);
+    for (var answer : ANSWERS)
+      assertEquals(
+          reference(expression, answer, null), run(script, answer, null), expression + answer);
+  }
+
   @Test
   void octalLiteralKeepsItsValue() {
     var script = compile("%prompt_input% > 010");
@@ -226,6 +256,7 @@ class JsRuntimeTest {
       assertThrows(Exception.class, () -> script.evaluate(values("32"), SERVER, null));
     }
     assertFalse(runtime.absent());
+    assertNull(runtime.buildFailure());
     assertEquals(new Returned(true), run(compile(RANGE), "32", null));
   }
 
@@ -233,8 +264,10 @@ class JsRuntimeTest {
   void runtimeWithoutAnEngineCompilesNothing() {
     var without = JsRuntime.withoutEngine();
     assertFalse(without.absent());
+    assertNull(without.buildFailure());
     assertNull(without.compile("any", "true"));
     assertTrue(without.absent());
+    assertNotNull(without.buildFailure());
     assertNull(without.compile("any", "true"));
   }
 
@@ -249,6 +282,8 @@ class JsRuntimeTest {
     var compile = isolated.getMethod("compile", String.class, String.class);
     assertNull(compile.invoke(absentRuntime, "any", "true"));
     assertEquals(true, isolated.getMethod("absent").invoke(absentRuntime));
+    var failure = (String) isolated.getMethod("buildFailure").invoke(absentRuntime);
+    assertTrue(failure.contains(missing.replace('.', '/')), failure);
     assertNull(compile.invoke(absentRuntime, "any", "true"));
   }
 
