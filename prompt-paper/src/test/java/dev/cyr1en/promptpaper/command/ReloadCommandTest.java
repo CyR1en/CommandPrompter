@@ -498,6 +498,27 @@ class ReloadCommandTest extends MockBukkitTest {
     assertTrue(accepts("digits", "12"));
   }
 
+  /** Nothing was compiled before this reload, so only its own compile can notice the engine. */
+  @Test
+  void withoutAScriptEngineAReloadThatAddsTheFirstJsValidatorIsRefused(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), DIGITS);
+    var live = loader.snapshot();
+    createPlayer("BusyPlayer");
+    writeValidators(folder, DIGITS + script("range", "true"));
+    var sender = mock(CommandSender.class);
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertSame(live, loader.snapshot());
+    assertFalse(realEngine.isReloadInProgress());
+    verify(screenManager, never())
+        .cancelAll(any(Player.class), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    verify(registry, never()).publishReload(any());
+    verify(sender, times(1)).sendMessage(any(Component.class));
+  }
+
   @Test
   void withoutAScriptEngineAReloadThatEditsAJsValidatorIsAccepted(@TempDir Path folder)
       throws IOException {
