@@ -462,6 +462,7 @@ class ReloadCommandTest extends MockBukkitTest {
     var realEngine = new PromptEngine(plugin, scheduler);
     when(plugin.getEngine()).thenReturn(realEngine);
     Files.writeString(file, range.replace("> 1", "> 2"));
+    var live = realLoader.snapshot();
     var compiling = new CountDownLatch(1);
     var engineIsFree = new CountDownLatch(1);
     doAnswer(
@@ -479,6 +480,7 @@ class ReloadCommandTest extends MockBukkitTest {
       while (!compiling.await(1, TimeUnit.MILLISECONDS)) {
         assertTrue(reload.isAlive(), "the reload ended before it compiled");
       }
+      assertSame(live, realLoader.snapshot(), "nothing is published before it is compiled");
       var presetCommand =
           new FutureTask<>(
               () -> {
