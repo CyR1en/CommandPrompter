@@ -95,10 +95,6 @@ class ValidatorConfigurationTest extends MockBukkitTest {
     Row butBuildingThrows(Class<? extends Exception> error) {
       return new Row(alias, withPlayer, has, error, Map.of(), presetResolves);
     }
-
-    Row butPresetResolves() {
-      return new Row(alias, withPlayer, has, message, answers, true);
-    }
   }
 
   private static Row usable(String alias, String message) {
@@ -462,12 +458,12 @@ class ValidatorConfigurationTest extends MockBukkitTest {
                   ' ': {Alias: middle, Regex: 'a', [not, text]: x}
                   After: {Alias: after, Regex: 'a'}
                   """),
-              3,
-              0,
+              1,
+              2,
               List.of(
                   usable("before", "").accepts("a").rejects("b"),
-                  unreadable("middle").butPresetResolves(),
-                  unreadable("after").butPresetResolves(),
+                  unreadable("middle"),
+                  unreadable("after"),
                   unreadable("absent"))));
 
   private static final List<Refused> REFUSED =

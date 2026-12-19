@@ -13,7 +13,6 @@ import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
 import dev.cyr1en.promptcore.config.annotations.type.Configuration;
 import dev.cyr1en.promptcore.config.annotations.type.SectionComment;
 import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
-import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.sub.AnvilGuiConfig;
 import dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig;
 import dev.cyr1en.promptpaper.config.sub.ControlItem;
@@ -23,9 +22,6 @@ import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
-import dev.cyr1en.promptpaper.validation.InputValidator;
-import dev.cyr1en.promptpaper.validation.JsRuntime;
-import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -36,7 +32,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
-import org.bukkit.entity.Player;
 
 /**
  * Prompt syntax, screen mappings, and UI defaults loaded from {@code prompt-config.yml}.
@@ -1133,49 +1128,5 @@ public record PromptConfig(
   @Override
   public YamlDocument rawConfig() {
     return rawConfig;
-  }
-
-  // ============================== Input Validation Factory ==============================
-
-  /**
-   * Checks whether an {@link InputValidator} is configured for the given alias.
-   *
-   * @param alias the validator alias (e.g. {@code "is"}, {@code "ss"})
-   * @return {@code true} if at least one check is configured for the alias, {@code false} otherwise
-   */
-  public boolean hasValidator(String alias) {
-    if (alias == null || alias.isBlank()) return false;
-    var jsExpr = getIVValue("Alias", alias, "JS-Expression");
-    if (jsExpr != null && !jsExpr.isBlank()) return true;
-    var regex = findIVRegexCheckInConfig(alias);
-    if (regex != null && !regex.isBlank()) return true;
-    var isPlayer = getInputValidationFlag("Input-Validation", "Alias", alias, "Online-Player");
-    return isPlayer;
-  }
-
-  /**
-   * Resolves an {@link InputValidator} for the given alias, combining regex, JS-expression, and
-   * online-player checks as configured in {@code Input-Validation} YAML entries.
-   *
-   * @param alias the validator alias (e.g. {@code "is"}, {@code "ss"})
-   * @param player the player being validated (used by JS-expression and player validators)
-   * @param plugin the plugin instance (needed for JS-expression evaluation)
-   * @return a compound or single validator, or a no-op if alias is null/blank
-   * @throws IllegalArgumentException if alias is non-blank but no validator is configured
-   */
-  public InputValidator getInputValidator(String alias, Player player, CommandPrompter plugin) {
-    return ValidatorSet.read(rawConfig, new JsRuntime(), warning -> {}).bind(alias, player, plugin);
-  }
-
-  /**
-   * Shorthand for {@link #getInputValidationValue} targeting the {@code "Input-Validation"}
-   * section.
-   */
-  private String getIVValue(String key, String keyVal, String query) {
-    return getInputValidationValue("Input-Validation", key, keyVal, query);
-  }
-
-  private String findIVRegexCheckInConfig(String alias) {
-    return getIVValue("Alias", alias, "Regex");
   }
 }

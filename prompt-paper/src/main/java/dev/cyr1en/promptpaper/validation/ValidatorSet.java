@@ -28,9 +28,12 @@ public final class ValidatorSet {
   /** The answer for every alias that has no entry of its own. */
   private final Entry others;
 
-  private ValidatorSet(Map<String, Entry> entries, Entry others) {
+  private final int sections;
+
+  private ValidatorSet(Map<String, Entry> entries, Entry others, int sections) {
     this.entries = entries;
     this.others = others;
+    this.sections = sections;
   }
 
   /**
@@ -43,7 +46,8 @@ public final class ValidatorSet {
    */
   public static ValidatorSet read(YamlDocument raw, JsRuntime js, Consumer<String> warn) {
     var entries = new HashMap<String, Entry>();
-    for (var section : raw.getKeys(SECTION)) {
+    var sections = raw.getKeys(SECTION);
+    for (var section : sections) {
       // The section name comes from the file and may contain a dot.
       var path = YamlDocument.path(SECTION, section);
       try {
@@ -51,11 +55,11 @@ public final class ValidatorSet {
       } catch (ConfigurationException e) {
         // Sections are looked up in file order, so nothing past this one can be found either.
         warn.accept(
-            "prompt-config.yml: the validators from section '"
+            "prompt-config.yml: the validators in section '"
                 + section
-                + "' on cannot be used: "
+                + "' and in every section after it cannot be used: "
                 + e.getMessage());
-        return new ValidatorSet(entries, new Unreadable(e));
+        return new ValidatorSet(entries, new Unreadable(e), sections.size());
       }
       var alias = raw.getString(path + ".Alias");
       if (!isSet(alias)) continue;
@@ -69,12 +73,12 @@ public final class ValidatorSet {
       }
       entries.put(alias, entry);
     }
-    return new ValidatorSet(entries, new Unknown());
+    return new ValidatorSet(entries, new Unknown(), sections.size());
   }
 
   private static Entry readEntry(YamlDocument raw, String path, String alias, JsRuntime js) {
     try {
-      if (!hasRule(raw, path)) return new Unknown();
+      if (!isConfigured(raw, path)) return new Unknown();
     } catch (RuntimeException e) {
       return new Unreadable(e);
     }
@@ -86,7 +90,7 @@ public final class ValidatorSet {
   }
 
   /** Stops at the first rule, so an unreadable value after it does not hide that there is one. */
-  private static boolean hasRule(YamlDocument raw, String path) {
+  private static boolean isConfigured(YamlDocument raw, String path) {
     return isSet(raw.getString(path + ".JS-Expression"))
         || isSet(raw.getString(path + ".Regex"))
         || isOnlinePlayer(raw, path);
@@ -164,6 +168,20 @@ public final class ValidatorSet {
   /** Returns the aliases whose validator evaluates a JS expression. */
   public Set<String> jsAliases() {
     return scripts().map(JsExpression::alias).collect(Collectors.toUnmodifiableSet());
+  }
+
+  /** Returns the aliases {@link #has} answers {@code true} for. */
+  public Set<String> usableAliases() {
+    return entries.entrySet().stream()
+        .filter(
+            entry -> entry.getValue() instanceof Rules || entry.getValue() instanceof Unbuildable)
+        .map(Map.Entry::getKey)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  /** Returns how many sections of {@code Input-Validation} give no usable alias. */
+  public int unusableSections() {
+    return sections - usableAliases().size();
   }
 
   private Stream<JsExpression> scripts() {
