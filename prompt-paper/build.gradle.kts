@@ -45,7 +45,9 @@ dependencies {
     compileOnly("net.kyori:adventure-text-minimessage:4.26.1")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.26.1")
     implementation("org.bstats:bstats-bukkit:3.0.2")
-    implementation("org.openjdk.nashorn:nashorn-core:15.4")
+    // Not in the plugin jar. CommandPrompterLoader names the same version for the server to fetch.
+    compileOnly("org.openjdk.nashorn:nashorn-core:15.4")
+    testImplementation("org.openjdk.nashorn:nashorn-core:15.4")
 
     // Hook dependencies (all compileOnly — user must have them on the server)
     compileOnly("com.github.LeonMangler:PremiumVanishAPI:2.9.0-4")

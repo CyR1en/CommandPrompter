@@ -73,7 +73,14 @@ import org.bukkit.Material;
       comments = {"Sign UI Settings"}),
   @SectionComment(
       path = "Input-Validation",
-      comments = {"Input Validation"}),
+      comments = {
+        "Input Validation",
+        "",
+        "A validator can also use JS-Expression, a JavaScript expression that must return true.",
+        "The first server start with one downloads the JavaScript engine from Maven Central.",
+        "Adding the first one needs a server restart. A reload refuses it.",
+        "Without the engine, JS validators reject every answer. Everything else works."
+      }),
   @SectionComment(
       path = "Input-Validation.Integer-Sample.Alias",
       comments = {"The alias of the input validation"}),

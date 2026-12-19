@@ -127,6 +127,15 @@ class ReadmeExamplesTest extends MockBukkitTest {
     assertEquals("minecraft:tell Sam Hello there", result.assembledCommand());
   }
 
+  @Test
+  void theJavaScriptValidatorAcceptsOneTo64() throws IOException {
+    Files.writeString(
+        directory.resolve("prompt-config.yml"), example("JavaScript validators", "yaml"));
+    var stack = new PaperConfigLoader(plugin).snapshot().validators().bind("stack", player, plugin);
+    for (var answer : List.of("1", "64")) assertTrue(stack.validate(answer), answer);
+    for (var answer : List.of("0", "65", "many")) assertFalse(stack.validate(answer), answer);
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"DeluxeMenus", "zMenu"})
   void menuActionsPromptTheClickerAndDispatchAsConsole(String menu) throws IOException {

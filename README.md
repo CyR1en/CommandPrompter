@@ -51,6 +51,24 @@ console-commands:
 
 `consoledelegate` requires a console sender with `promptpaper.consoledelegate`. Keep the command and target under menu control. Delegated answers default to one argument with no leading `@`. Validate every answer before using console privileges. The bundled `ss` (letters and spaces) and `is` (digits) aliases are samples under `Input-Validation` in `prompt-config.yml`. If you removed them, use your own aliases.
 
+## JavaScript validators
+
+Under `Input-Validation` in `prompt-config.yml`, a validator can use `JS-Expression` in place of `Regex` or next to it. An answer passes when the expression returns `true`. This one accepts numbers from 1 to 64.
+
+```yaml
+Input-Validation:
+  Stack-Size:
+    Alias: stack
+    JS-Expression: '%prompt_input% >= 1 && %prompt_input% <= 64'
+    Err-Message: '&cEnter a number from 1 to 64.'
+```
+
+The JavaScript engine is not part of the plugin jar.
+
+* The first server start with a JS validator downloads the engine from Maven Central, through the mirror Paper uses for plugin libraries. The server keeps it in its `libraries` folder.
+* **Adding the first JS validator needs a server restart.** If the engine is not loaded, `/cmdp reload` refuses the change and the previous configuration stays active.
+* Without the engine, for example when the download fails, JS validators reject every answer. Everything else works. The console names the affected validators at startup.
+
 ## Combine prompts and follow-up commands
 
 ### Delivery notice
