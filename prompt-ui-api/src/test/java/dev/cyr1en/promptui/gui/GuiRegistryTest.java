@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -56,6 +57,7 @@ class GuiRegistryTest {
     when(player.getOpenInventory()).thenReturn(view);
     when(view.getPlayer()).thenReturn(player);
     when(view.getBottomInventory()).thenReturn(storage);
+    when(view.getInventory(0)).thenAnswer(call -> view.getTopInventory());
     listener = new GuiListener(plugin);
     bukkit = mockStatic(Bukkit.class);
     bukkit
@@ -86,30 +88,55 @@ class GuiRegistryTest {
   }
 
   @Test
-  void unregisteredInventoryHeldByAGuiIsNotFound() {
-    var gui = chest();
-    var inventory = Bukkit.createInventory(gui, 27, (Component) null);
-    assertSame(gui, inventory.getHolder());
+  void lookupNeverAsksTheInventoryForItsHolder() {
+    var inventory = Bukkit.createInventory(chest(), 27, (Component) null);
 
     assertNull(Gui.getGui(inventory));
-    player.openInventory(inventory);
-    click();
 
-    assertEquals(0, clicks.get());
-    assertFalse(gui.isViewer(player));
+    verify(inventory, never()).getHolder();
+    verify(inventory, never()).getHolder(anyBoolean());
   }
 
   @Test
-  void lookupMissNeverAsksTheInventoryForItsHolder() {
+  void anotherInventoryIsLeftAloneAndNotAskedForItsHolderOnceItIsOpen() {
     var inventory = mock(Inventory.class);
-
-    assertNull(Gui.getGui(inventory));
     player.openInventory(inventory);
+    clearInvocations(inventory);
+
+    assertFalse(swapIntoTheTopIsCancelled());
     click();
     close();
 
     verify(inventory, never()).getHolder();
     verify(inventory, never()).getHolder(anyBoolean());
+  }
+
+  @Test
+  void guiOpenedDirectlyWhileUnregisteredReceivesClicksAndBlocksTransfers() {
+    var gui = chest();
+    var inventory = Bukkit.createInventory(gui, 27, (Component) null);
+    assertNull(Gui.getGui(inventory));
+
+    player.openInventory(inventory);
+
+    assertSame(gui, Gui.getGui(inventory));
+    assertTrue(gui.isViewer(player));
+    assertTrue(swapIntoTheTopIsCancelled());
+    assertEquals(1, clicks.get());
+  }
+
+  @Test
+  void cancelledOpenRegistersNothing() {
+    var gui = chest();
+    var inventory = Bukkit.createInventory(gui, 27, (Component) null);
+    when(view.getTopInventory()).thenReturn(inventory);
+    var open = new InventoryOpenEvent(view);
+    open.setCancelled(true);
+
+    listener.onInventoryOpen(open);
+
+    assertNull(Gui.getGui(inventory));
+    assertFalse(gui.isViewer(player));
   }
 
   @Test
@@ -150,17 +177,15 @@ class GuiRegistryTest {
   }
 
   @Test
-  void guiReopenedDirectlyAfterItsLastCloseNeedsRegisteringAgain() {
+  void guiReopenedDirectlyAfterItsLastCloseReceivesClicksAndBlocksTransfers() {
     var gui = chest();
     gui.show(player);
     close();
+    assertNull(Gui.getGui(gui.getInventory()));
 
     player.openInventory(gui.getInventory());
-    click();
-    assertEquals(0, clicks.get());
 
-    Gui.addInventory(gui.getInventory(), gui);
-    click();
+    assertTrue(swapIntoTheTopIsCancelled());
     assertEquals(1, clicks.get());
   }
 
@@ -174,6 +199,19 @@ class GuiRegistryTest {
     listener.onInventoryClick(
         new InventoryClickEvent(
             view, InventoryType.SlotType.CONTAINER, 0, ClickType.LEFT, InventoryAction.PICKUP_ALL));
+  }
+
+  /** A number-key swap would move an item out of the top inventory unless a GUI cancels it. */
+  private boolean swapIntoTheTopIsCancelled() {
+    var swap =
+        new InventoryClickEvent(
+            view,
+            InventoryType.SlotType.CONTAINER,
+            0,
+            ClickType.NUMBER_KEY,
+            InventoryAction.HOTBAR_SWAP);
+    listener.onInventoryClick(swap);
+    return swap.isCancelled();
   }
 
   private void close() {

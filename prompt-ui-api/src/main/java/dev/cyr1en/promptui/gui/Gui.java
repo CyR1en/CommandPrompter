@@ -21,9 +21,10 @@ import org.jetbrains.annotations.Nullable;
  * Abstract base class for all GUI types in the framework.
  *
  * <p>Provides the core lifecycle ({@link #show}, {@link #update}, {@link #click}), event callbacks,
- * and a static registry mapping {@link Inventory} instances to their owning {@link Gui}. An
- * inventory must be registered, through {@link #show} or {@link #addInventory}, for its GUI to
- * receive events. An inventory's {@link InventoryHolder} is never consulted. Entries are removed
+ * and a static registry mapping {@link Inventory} instances to their owning {@link Gui}. A GUI
+ * receives events only for registered inventories. An inventory is registered when a built-in GUI
+ * creates it, on every {@link #show}, and when it opens while its {@link InventoryHolder} is a
+ * {@code Gui}. Clicks, drags and closes never ask an inventory for its holder. Entries are removed
  * when the last viewer closes the inventory.
  */
 public abstract class Gui {
@@ -274,9 +275,10 @@ public abstract class Gui {
 
   /**
    * Registers an inventory as belonging to the supplied GUI. The GUI receives events only for
-   * registered inventories. {@link #show} registers the GUI's inventory on every open. Code that
-   * opens an inventory directly must call this method first, and again before it reopens the
-   * inventory after its last viewer has closed it.
+   * registered inventories. The built-in GUIs register the inventory they create, {@link #show}
+   * registers it on every open, and {@link GuiListener} registers an inventory that opens while its
+   * holder is a {@code Gui}. A GUI whose inventory has another holder, as an anvil's does, must
+   * call this method before each direct open.
    */
   public static void addInventory(@NotNull Inventory inventory, @NotNull Gui gui) {
     synchronized (gui) {
@@ -308,8 +310,8 @@ public abstract class Gui {
 
   /**
    * Returns the GUI that the inventory is registered to, or {@code null} if it is not registered.
-   * An inventory must be registered, through {@link #show} or {@link #addInventory}, to be found
-   * here and to receive events, even when its holder is a {@link Gui}.
+   * The lookup never asks the inventory for its holder, because the server copies a container
+   * block's state to answer.
    */
   @Nullable
   public static Gui getGui(@NotNull Inventory inventory) {
