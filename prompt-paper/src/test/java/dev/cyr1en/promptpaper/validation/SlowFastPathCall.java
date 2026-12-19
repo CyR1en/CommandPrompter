@@ -27,13 +27,19 @@ public final class SlowFastPathCall implements AutoCloseable {
     assertTrue(script.fastPath());
 
     int letters = 15;
+    long slow = TimeUnit.MILLISECONDS.toNanos(100);
     long nanos;
     do {
       var answer = "a".repeat(++letters) + "!";
-      var start = System.nanoTime();
-      assertEquals(false, script.evaluate(Map.of(input, answer), null, null));
-      nanos = System.nanoTime() - start;
-    } while (nanos < TimeUnit.MILLISECONDS.toNanos(100));
+      // A pause of the JVM makes one call look slow, so a length counts as slow only when three
+      // calls in a row are.
+      nanos = Long.MAX_VALUE;
+      for (int call = 0; call < 3 && nanos >= slow; call++) {
+        var start = System.nanoTime();
+        assertEquals(false, script.evaluate(Map.of(input, answer), null, null));
+        nanos = System.nanoTime() - start;
+      }
+    } while (nanos < slow);
 
     var slowAnswer = "a".repeat(letters + 4) + "!";
     var call = new FutureTask<Object>(() -> script.evaluate(Map.of(input, slowAnswer), null, null));
