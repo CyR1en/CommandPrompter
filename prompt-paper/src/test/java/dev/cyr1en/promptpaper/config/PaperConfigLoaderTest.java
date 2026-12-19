@@ -772,6 +772,23 @@ class PaperConfigLoaderTest {
     assertTrue(warnings.getFirst().contains(refusal.getMessage()), warnings::toString);
   }
 
+  /** An interrupted thread does not wait for the engine, and it still learns that it is missing. */
+  @Test
+  void anInterruptedReloadIsStillRefusedAFirstJsValidatorWithoutAnEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    writeValidators(RANGE);
+    var prepared = loader.prepareReload();
+
+    Thread.currentThread().interrupt();
+    try {
+      loader.compileValidators(prepared);
+      assertThrows(IllegalStateException.class, () -> loader.validateScriptEngine(prepared));
+    } finally {
+      assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+    }
+  }
+
   @Test
   void aJsValidatorAnswersBeforeAndAfterTheFirstCompileFinishes() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
