@@ -59,8 +59,9 @@ public class PaperConfigLoader {
   private volatile ConfigSnapshot snapshot;
 
   /**
-   * How long a reload waits for a script that another thread is answering on the shared engine. It
-   * is long enough for the first engine build to end, so a reload during startup still compiles.
+   * How long a reload's compile waits for the threads that use the shared engine. The first engine
+   * build takes under a second on a quiet machine, so a reload during startup compiles unless the
+   * machine is busy.
    */
   private static final Duration COMPILE_WAIT = Duration.ofSeconds(2);
 
@@ -144,9 +145,9 @@ public class PaperConfigLoader {
   }
 
   /**
-   * Compiles the JS validators of a prepared generation. While a script is being answered on the
-   * shared engine it waits, for two seconds at most, so the caller must hold no lock that an answer
-   * could need. A validator that this call does not compile is compiled by its first answer.
+   * Compiles the JS validators of a prepared generation. While other threads use the shared engine
+   * it waits, for two seconds at most, so the caller must hold no lock that an answer could need. A
+   * validator that this call does not compile is compiled by its first answer.
    */
   public void compileValidators(PreparedReload prepared) {
     Objects.requireNonNull(prepared, "prepared");
