@@ -213,6 +213,9 @@ public final class JsRuntime {
     /** Null once the engine failed to run it. */
     private volatile SharedFunction function;
 
+    /** Whether a call has returned. Read and written only while holding the lock. */
+    private boolean ran;
+
     FastPath(List<String> literals, SharedFunction function, OwnEngine ownEngine) {
       this.literals = literals;
       this.function = function;
@@ -230,18 +233,22 @@ public final class JsRuntime {
       var shared = function;
       if (shared != null && lock.tryLock()) {
         try {
-          return shared.call(bind(values, literals));
+          var result = shared.call(bind(values, literals));
+          ran = true;
+          return result;
         } catch (ScriptException thrownByTheScript) {
           throw thrownByTheScript;
         } catch (Throwable notOnTheFastPath) {
           // Nashorn generates a function's code on its first call, so a script that is too long
-          // for one method fails here and not in compile. The script has no effects, so it can run
-          // again.
-          function = null;
+          // for one method fails here and not in compile, and would fail on every call. It leaves
+          // the fast path. Once a call has returned, a failure comes from the answer, as when a
+          // Java method of a string gets null, and the script stays.
+          if (!ran) function = null;
         } finally {
           lock.unlock();
         }
       }
+      // The script has no effects, so this answer can run again.
       return ownEngine.evaluate(values, server, player);
     }
   }

@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.script.ScriptException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -375,6 +376,79 @@ class JsRuntimeTest {
 
     assertNull(isolated.classes.nextEngineFault, "the call loaded no engine class");
     assertEquals(true, isolated.evaluate(script));
+  }
+
+  @ParameterizedTest
+  @FieldSource("ENGINE_ERRORS")
+  void anErrorFromTheEngineDuringAnEvaluationOnItsOwnEngineRejectsTheAnswer(Error error)
+      throws Exception {
+    var isolated = new IsolatedRuntime("");
+    var script = isolated.compile("var a = 1; a > 0");
+
+    isolated.classes.nextEngineFault = error;
+    assertThrows(ScriptException.class, () -> isolated.evaluate(script));
+
+    assertNull(isolated.classes.nextEngineFault, "the evaluation loaded no engine class");
+    assertEquals(true, isolated.evaluate(script));
+  }
+
+  /** The engine generates a function's code on its first call. This one exceeds one method. */
+  @Test
+  void aScriptTooLongForOneMethodLeavesTheFastPathOnItsFirstCall() throws Exception {
+    var expression = "%prompt_input% == 0" + " || '%prompt_input%' == 'name'".repeat(6_000);
+    var script = onAStackOf(LARGE_STACK, () -> compile(expression));
+    assertTrue(script.fastPath());
+    for (var answer : List.of("name", "other")) {
+      var expected = onAStackOf(LARGE_STACK, () -> reference(expression, answer, null));
+      assertEquals(expected, onAStackOf(LARGE_STACK, () -> run(script, answer, null)), answer);
+      assertFalse(script.fastPath(), answer);
+    }
+  }
+
+  /** {@code startsWith} is Java's method here and throws for null. */
+  @Test
+  void anAnswerThatMakesAJavaMethodThrowKeepsTheScriptOnTheFastPath() {
+    var expression = "'%prompt_input%'.startsWith(%prompt_input% > 5 ? null : 'a')";
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    for (var answer : List.of("3", "7", "3", "a1", "7")) {
+      assertEquals(reference(expression, answer, null), run(script, answer, null), answer);
+      assertTrue(script.fastPath(), answer);
+    }
+    assertEquals(new Threw(), run(script, "7", null));
+  }
+
+  /** Reading a property of undefined is an error of the script, which the engine reports. */
+  @Test
+  void anAnswerThatMakesTheScriptThrowKeepsTheScriptOnTheFastPath() {
+    var expression = "(%prompt_input% > 5 ? undefined : 'abc').length == 3";
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    for (var answer : List.of("7", "3", "7")) {
+      assertEquals(reference(expression, answer, null), run(script, answer, null), answer);
+      assertTrue(script.fastPath(), answer);
+    }
+    assertEquals(new Threw(), run(script, "7", null));
+  }
+
+  /** A lock that a failed call kept would stop every later compile on another thread. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "undefined.length == 0",
+        "'%prompt_input%'.startsWith(null)",
+        "%prompt_input% > 3"
+      })
+  void aFastPathCallLeavesTheLockFreeHoweverItEnds(String expression) throws Exception {
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    var call = Thread.ofPlatform().start(() -> run(script, "7", null));
+    call.join(TimeUnit.MINUTES.toMillis(1));
+    assertFalse(call.isAlive());
+
+    var compiled = new FutureTask<>(() -> compile(RANGE));
+    Thread.ofPlatform().daemon().start(compiled);
+    assertNotNull(compiled.get(30, TimeUnit.SECONDS));
   }
 
   @ParameterizedTest
