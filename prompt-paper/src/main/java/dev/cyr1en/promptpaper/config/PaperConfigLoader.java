@@ -52,7 +52,7 @@ public class PaperConfigLoader {
 
   private final CommandPrompter plugin;
   private final RecordConfigLoader configManager;
-  private volatile ConfigState state;
+  private volatile ConfigSnapshot snapshot;
 
   /**
    * Creates the loader and immediately loads all config files. Values the loader clamps into range
@@ -172,17 +172,18 @@ public class PaperConfigLoader {
     Objects.requireNonNull(prepared, "prepared");
     Objects.requireNonNull(publishRuntimeSnapshots, "publishRuntimeSnapshots");
 
+    var published = new ConfigSnapshot(prepared.config(), prepared.promptConfig(), prepared.i18n());
     var customRegistry = customRegistry();
     if (customRegistry != null) {
       customRegistry.validateMappingsAndPublish(
           prepared.promptConfig().getScreenMappings(),
           () -> {
             publishRuntimeSnapshots.run();
-            state = new ConfigState(prepared.config(), prepared.promptConfig(), prepared.i18n());
+            snapshot = published;
           });
     } else {
       publishRuntimeSnapshots.run();
-      state = new ConfigState(prepared.config(), prepared.promptConfig(), prepared.i18n());
+      snapshot = published;
     }
     plugin.getLogger().fine("Configuration reloaded successfully");
   }
@@ -216,18 +217,23 @@ public class PaperConfigLoader {
     publishReload(prepareReload());
   }
 
+  /**
+   * Returns the live configuration generation. A reload replaces it as a whole, so two calls may
+   * return different generations.
+   */
+  public ConfigSnapshot snapshot() {
+    return snapshot;
+  }
+
   public CommandPrompterConfig getConfig() {
-    return state.config();
+    return snapshot().config();
   }
 
   public PromptConfig getPromptConfig() {
-    return state.promptConfig();
+    return snapshot().promptConfig();
   }
 
   public PaperI18n getI18n() {
-    return state.i18n();
+    return snapshot().i18n();
   }
-
-  private record ConfigState(
-      CommandPrompterConfig config, PromptConfig promptConfig, PaperI18n i18n) {}
 }
