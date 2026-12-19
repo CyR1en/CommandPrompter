@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
@@ -19,14 +21,20 @@ import io.papermc.paper.plugin.loader.library.ClassPathLibrary;
 import io.papermc.paper.plugin.loader.library.LibraryLoadingException;
 import io.papermc.paper.plugin.loader.library.LibraryStore;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
 
 class CommandPrompterLoaderTest {
 
@@ -53,6 +61,18 @@ class CommandPrompterLoaderTest {
     assertTrue(declares(config(JS_VALIDATOR)));
     assertTrue(declares(config("Input-Validation: {A: {Alias: a, 'JS-Expression': 'true'}}")));
     assertTrue(declares(config("Alias: a # or use JS-Expression\n")));
+  }
+
+  @Test
+  void aFileThatIsNotUtf8DeclaresNoJsValidator() throws IOException {
+    var config = directory.resolve("prompt-config.yml");
+    Files.write(
+        config,
+        new byte[] {
+          'J', 'S', '-', 'E', 'x', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', (byte) 0xC3, '\n'
+        });
+
+    assertFalse(declares(config));
   }
 
   @Test
@@ -84,6 +104,107 @@ class CommandPrompterLoaderTest {
     config(JS_VALIDATOR);
     loader.classloader(builder);
     verify(builder, times(1)).addLibrary(any());
+  }
+
+  /** The library the loader hands to the server for a configuration with a JS validator. */
+  private ClassPathLibrary handedToTheServer(
+      ClassPathLibrary scriptEngine, Duration limit, ComponentLogger logger) throws IOException {
+    config(JS_VALIDATOR);
+    var context = mock(PluginProviderContext.class);
+    when(context.getDataDirectory()).thenReturn(directory);
+    when(context.getLogger()).thenReturn(logger);
+    var builder = mock(PluginClasspathBuilder.class);
+    when(builder.getContext()).thenReturn(context);
+    new CommandPrompterLoader(scriptEngine, limit).classloader(builder);
+    var handed = ArgumentCaptor.forClass(ClassPathLibrary.class);
+    verify(builder).addLibrary(handed.capture());
+    return handed.getValue();
+  }
+
+  private static List<Object> reasonsWarnedOn(ComponentLogger logger) {
+    var reasons = new ArrayList<Object>();
+    org.mockito.Mockito.doAnswer(call -> reasons.add(call.getArgument(1)))
+        .when(logger)
+        .warn(anyString(), any(Object.class));
+    return reasons;
+  }
+
+  @Test
+  void anEngineFetchedInTimeReachesTheServer() throws IOException {
+    var logger = mock(ComponentLogger.class);
+    var reasons = reasonsWarnedOn(logger);
+    var engine = Path.of("libraries/engine.jar");
+    var store = mock(LibraryStore.class);
+
+    handedToTheServer(found -> found.addLibrary(engine), Duration.ofSeconds(30), logger)
+        .register(store);
+
+    verify(store).addLibrary(engine);
+    assertEquals(List.of(), reasons);
+  }
+
+  @Test
+  void anEngineFetchThatFailsCostsOnlyTheEngine() throws IOException {
+    var logger = mock(ComponentLogger.class);
+    var reasons = reasonsWarnedOn(logger);
+    var store = mock(LibraryStore.class);
+    ClassPathLibrary unreachable =
+        found -> {
+          throw new LibraryLoadingException(
+              "Error resolving libraries", new IOException("no route to the repository"));
+        };
+
+    var handed = handedToTheServer(unreachable, Duration.ofSeconds(30), logger);
+
+    assertDoesNotThrow(() -> handed.register(store));
+    assertEquals(1, reasons.size());
+    assertTrue(reasons.getFirst().toString().contains("no route to the repository"));
+    verifyNoInteractions(store);
+  }
+
+  @Test
+  void anEngineFetchThatNeverAnswersHoldsTheStartOnlyForTheLimit() throws Exception {
+    var logger = mock(ComponentLogger.class);
+    var reasons = reasonsWarnedOn(logger);
+    var store = mock(LibraryStore.class);
+    var answer = new CountDownLatch(1);
+    var finishedLate = new CountDownLatch(1);
+    ClassPathLibrary silent =
+        found -> {
+          try {
+            answer.await();
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+          found.addLibrary(Path.of("libraries/engine.jar"));
+          finishedLate.countDown();
+        };
+
+    var handed = handedToTheServer(silent, Duration.ofMillis(100), logger);
+    assertTimeoutPreemptively(Duration.ofSeconds(10), () -> handed.register(store));
+
+    assertEquals(1, reasons.size());
+    assertTrue(reasons.getFirst().toString().contains("did not finish"), reasons::toString);
+
+    answer.countDown();
+    assertTrue(finishedLate.await(10, TimeUnit.SECONDS), "the fetch goes on in the background");
+    verifyNoInteractions(store);
+  }
+
+  @Test
+  void theServerFetchesTheEngineVersionTheTestsRunOn() throws URISyntaxException {
+    var testedJar =
+        Path.of(
+                NashornScriptEngineFactory.class
+                    .getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation()
+                    .toURI())
+            .getFileName()
+            .toString();
+    var coordinates = CommandPrompterLoader.SCRIPT_ENGINE.split(":");
+
+    assertEquals(coordinates[1] + "-" + coordinates[2] + ".jar", testedJar);
   }
 
   @Test

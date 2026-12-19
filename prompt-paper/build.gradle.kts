@@ -45,7 +45,8 @@ dependencies {
     compileOnly("net.kyori:adventure-text-minimessage:4.26.1")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.26.1")
     implementation("org.bstats:bstats-bukkit:3.0.2")
-    // Not in the plugin jar. CommandPrompterLoader names the same version for the server to fetch.
+    // Not in the plugin jar. CommandPrompterLoader names the version the server fetches, and
+    // CommandPrompterLoaderTest fails when it is not the one the tests run on.
     compileOnly("org.openjdk.nashorn:nashorn-core:15.4")
     testImplementation("org.openjdk.nashorn:nashorn-core:15.4")
 
