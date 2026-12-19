@@ -54,12 +54,16 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -174,6 +178,21 @@ class PlayerUIScreenTest extends MockBukkitTest {
         "a cancelled open must not leave its quit listener behind");
   }
 
+  /** Nothing closes a picker that never opened, so the failed open must release its GUI. */
+  @ParameterizedTest
+  @EnumSource(
+      value = EventPriority.class,
+      names = {"NORMAL", "MONITOR"})
+  void cancelledOpenLeavesNoRegisteredGui(EventPriority priority) {
+    var cancelledScreen = new PlayerUIScreen(plugin, paperPlayer("Blocked"), tag, null, List.of());
+    cancelInventoryOpens(priority);
+
+    assertThrows(IllegalStateException.class, cancelledScreen::open);
+
+    assertEquals(Set.of(), Gui.getGuis(), "a cancelled open must not keep its GUI registered");
+    assertEquals(Set.of(), Gui.getActiveGuis(), "a cancelled open must not keep a viewer");
+  }
+
   /** A cancelled reopen after a search happens outside the manager's open: report it. */
   @Test
   void cancelledReopenAfterSearchReportsOpenFailure() throws Exception {
@@ -215,14 +234,19 @@ class PlayerUIScreenTest extends MockBukkitTest {
   }
 
   private void cancelInventoryOpens() {
-    openCanceller =
-        new org.bukkit.event.Listener() {
-          @org.bukkit.event.EventHandler
-          public void onOpen(org.bukkit.event.inventory.InventoryOpenEvent event) {
-            event.setCancelled(true);
-          }
-        };
-    server.getPluginManager().registerEvents(openCanceller, plugin);
+    cancelInventoryOpens(EventPriority.NORMAL);
+  }
+
+  private void cancelInventoryOpens(EventPriority priority) {
+    openCanceller = new org.bukkit.event.Listener() {};
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryOpenEvent.class,
+            openCanceller,
+            priority,
+            (listener, event) -> ((InventoryOpenEvent) event).setCancelled(true),
+            plugin);
   }
 
   @Test

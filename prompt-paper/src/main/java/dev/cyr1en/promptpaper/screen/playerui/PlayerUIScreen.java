@@ -14,6 +14,7 @@ import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.ChestGui;
+import dev.cyr1en.promptui.gui.Gui;
 import dev.cyr1en.promptui.gui.GuiItem;
 import dev.cyr1en.promptui.gui.Slot;
 import dev.cyr1en.promptui.pane.PaginatedPane;
@@ -179,9 +180,13 @@ public class PlayerUIScreen implements InputScreen {
 
     gui.update();
     // Paper returns null when another plugin cancels the open: nothing is shown and no close event
-    // follows, so the prompt would stay active but invisible. Fail the open, as Gui.show does.
+    // follows, so the prompt would stay active but invisible. Release the GUI and fail the open, as
+    // Gui.show does. Gui.show is not used because it closes the current inventory first, and that
+    // fires a close event even when no menu is open.
     if (player.openInventory(gui.getInventory()) == null) {
       gui = null;
+      openingGui.removeViewer(player);
+      Gui.removeInventoryIfUnused(openingGui);
       unregisterListeners();
       throw new IllegalStateException("Inventory opening was cancelled");
     }
