@@ -178,6 +178,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
   private PreparedGeneration prepareGeneration() {
     var loader = plugin.getConfigLoader();
     var registry = plugin.getPresetRegistry();
+    PreparedGeneration prepared;
     synchronized (registry != null ? registry : loader) {
       var preparedConfig = loader.prepareReload();
       var engine = plugin.getEngine();
@@ -192,17 +193,23 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
 
       loader.validateMappings(preparedConfig);
-      loader.validateScriptEngine(preparedConfig);
-      return new PreparedGeneration(
-          loader,
-          preparedConfig,
-          engine,
-          preparedParser,
-          registry,
-          preparedPresets,
-          catalogRegistry,
-          preparedCatalog);
+      prepared =
+          new PreparedGeneration(
+              loader,
+              preparedConfig,
+              engine,
+              preparedParser,
+              registry,
+              preparedPresets,
+              catalogRegistry,
+              preparedCatalog);
     }
+    // The compile waits while the shared engine answers a script. Another answer may run a preset
+    // command meanwhile, which needs the registry, so the registry is released first.
+    loader.compileValidators(prepared.config());
+    // Whether the engine is missing is known only after the first compile.
+    loader.validateScriptEngine(prepared.config());
+    return prepared;
   }
 
   private void scheduleReload(

@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.command;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,6 +39,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -518,6 +523,61 @@ class ReloadCommandTest extends MockBukkitTest {
 
     assertTrue(accepts("range", "12"));
     assertFalse(accepts("range", "1"));
+  }
+
+  /**
+   * On Folia a reload runs beside answers. Its compile waits while the shared engine answers a
+   * script, and another script may run a preset command, which needs the preset registry.
+   */
+  @Test
+  void aReloadThatWaitsToCompileLeavesThePresetRegistryFree(@TempDir Path folder) throws Exception {
+    var file = folder.resolve("prompt-config.yml");
+    var range = "Input-Validation:\n  Range: {Alias: range, JS-Expression: '%prompt_input% > 1'}\n";
+    when(plugin.getDataFolder()).thenReturn(folder.toFile());
+    Files.writeString(file, range);
+    var js = spy(new JsRuntime());
+    var realLoader = new PaperConfigLoader(plugin, js);
+    realLoader.awaitValidators();
+    when(plugin.getConfigLoader()).thenReturn(realLoader);
+    var realEngine = new PromptEngine(plugin, scheduler);
+    when(plugin.getEngine()).thenReturn(realEngine);
+    Files.writeString(file, range.replace("> 1", "> 2"));
+    var compiling = new CountDownLatch(1);
+    var engineIsFree = new CountDownLatch(1);
+    doAnswer(
+            compile -> {
+              compiling.countDown();
+              engineIsFree.await();
+              return compile.callRealMethod();
+            })
+        .when(js)
+        .compile(anyString(), anyString());
+    var sender = mock(CommandSender.class);
+
+    var reload = Thread.ofPlatform().daemon().name("reload").start(() -> cmd.executeReload(sender));
+    try {
+      while (!compiling.await(1, TimeUnit.MILLISECONDS)) {
+        assertTrue(reload.isAlive(), "the reload ended before it compiled");
+      }
+      var presetCommand =
+          new FutureTask<>(
+              () -> {
+                synchronized (registry) {
+                  return engineIsFree.getCount() == 1;
+                }
+              });
+      Thread.ofPlatform().daemon().name("preset command").start(presetCommand);
+      assertTrue(
+          presetCommand.get(1, TimeUnit.MINUTES),
+          "the preset registry was free while the reload waited to compile");
+    } finally {
+      engineIsFree.countDown();
+    }
+    reload.join(TimeUnit.MINUTES.toMillis(1));
+    assertFalse(reload.isAlive());
+    var validators = realLoader.snapshot().validators();
+    assertTrue(validators.bind("range", null, plugin).validate("3"));
+    assertFalse(validators.bind("range", null, plugin).validate("2"));
   }
 
   @Test

@@ -153,13 +153,21 @@ public class PaperConfigLoader {
   }
 
   /**
-   * Re-reads and validates all configuration files and compiles their JS validators, without
-   * changing the active state.
+   * Re-reads and validates all configuration files without changing the active state. It compiles
+   * no JS validator. {@link #compileValidators} does, so that a caller can release its locks first.
    */
   public PreparedReload prepareReload() {
-    var prepared = read();
+    return read();
+  }
+
+  /**
+   * Compiles the JS validators of a prepared generation. It waits while a script is being answered
+   * on the shared engine, so the caller must hold no lock that an answer could need. A validator
+   * that this call does not compile is compiled by its first answer.
+   */
+  public void compileValidators(PreparedReload prepared) {
+    Objects.requireNonNull(prepared, "prepared");
     prepared.validators().compileAll();
-    return prepared;
   }
 
   private PreparedReload read() {
@@ -296,7 +304,8 @@ public class PaperConfigLoader {
   /**
    * Checks that a prepared generation adds no JS validator that could not run. An alias whose live
    * validator already evaluates a JS expression may change its expression, because it rejects every
-   * answer either way. A refusal is logged here.
+   * answer either way. A refusal is logged here. Call it after {@link #compileValidators}, because
+   * a missing engine is noticed only when something is compiled.
    *
    * @throws IllegalStateException if there is no script engine and an alias gains its first JS
    *     expression
@@ -326,7 +335,9 @@ public class PaperConfigLoader {
 
   /** Re-reads, validates, and atomically publishes this loader's configuration state. */
   public void reload() {
-    publishReload(prepareReload());
+    var prepared = prepareReload();
+    compileValidators(prepared);
+    publishReload(prepared);
   }
 
   /**

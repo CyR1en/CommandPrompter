@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.script.ScriptException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -64,7 +65,33 @@ class JsRuntimeTest {
           Validator.ownEngine("typeof %prompt_input% == 'number' && %prompt_input% > 0"),
           Validator.ownEngine("%prompt_input% >"),
           Validator.fast("'%prompt_input%'.length"),
+          Validator.fast("!(%prompt_input% > 3 && '%prompt_input%'.length < 3)"),
+          Validator.fast("('%prompt_input%' == 'a' || %prompt_input% > 3) && %prompt_input% < 9"),
+          Validator.fast(
+              "%prompt_input% > 3 ? ('%prompt_input%' && %prompt_input% < 9) : (' ' || 'A')"),
+          Validator.fast("(' ' && %prompt_input%) ? %prompt_input% > 3 : %prompt_input% < 3"),
+          Validator.fast("!!('%prompt_input%' || 0) && !(%prompt_input% && 'A')"),
+          Validator.fast("((%prompt_input% > 1 && %prompt_input% < 9) ? 1 : 0) + 1 == 2"),
+          Validator.ownEngine("(%prompt_input% || 0) > 5"),
+          Validator.ownEngine("('%prompt_input%' || 'x').length > 2"),
+          Validator.ownEngine("-(%prompt_input% && 1) < 0"),
+          Validator.ownEngine("parseInt('%prompt_input%' || '0') > 0"),
+          Validator.ownEngine("(%prompt_input% > 3 ? (' ' && 'A') : 0) * 2 == 0"),
+          Validator.ownEngine("/^[0-9]+$/.test(%prompt_input% || '%prompt_input%')"),
           new Validator("BukkitPlayer.getName().length >= 3 && %prompt_input% > 0", false, true));
+
+  /**
+   * Scripts whose {@code &&} or {@code ||} is an operand of arithmetic. For each, a function of
+   * bound values and a new engine per call disagree on some answer, in the first three the function
+   * against JavaScript's rules and in the last two the new engine.
+   */
+  static final List<String> LOGICAL_IN_ARITHMETIC =
+      List.of(
+          "((('A'&&%prompt_input%) &%prompt_input%) &1) ==1",
+          "(((('A'||%prompt_input%) &%prompt_input%) *%prompt_input%) |1) !=1",
+          "(('0'&&undefined) -%prompt_input%) <%prompt_input%",
+          "((' ' && 'A') - 1) == -1",
+          "(1 - (' ' && /a/)) == 1");
 
   /** Each script marks something on its first run and returns false when it finds the mark. */
   static final List<Validator> LEAKS =
@@ -352,9 +379,93 @@ class JsRuntimeTest {
   }
 
   @ParameterizedTest
+  @FieldSource("ENGINE_ERRORS")
+  void anErrorFromTheEngineDuringAnEvaluationOnItsOwnEngineRejectsTheAnswer(Error error)
+      throws Exception {
+    var isolated = new IsolatedRuntime("");
+    var script = isolated.compile("var a = 1; a > 0");
+
+    isolated.classes.nextEngineFault = error;
+    assertThrows(ScriptException.class, () -> isolated.evaluate(script));
+
+    assertNull(isolated.classes.nextEngineFault, "the evaluation loaded no engine class");
+    assertEquals(true, isolated.evaluate(script));
+  }
+
+  /** The engine generates a function's code on its first call. This one exceeds one method. */
+  @Test
+  void aScriptTooLongForOneMethodLeavesTheFastPathOnItsFirstCall() throws Exception {
+    var expression = "%prompt_input% == 0" + " || '%prompt_input%' == 'name'".repeat(6_000);
+    var script = onAStackOf(LARGE_STACK, () -> compile(expression));
+    assertTrue(script.fastPath());
+    for (var answer : List.of("name", "other")) {
+      var expected = onAStackOf(LARGE_STACK, () -> reference(expression, answer, null));
+      assertEquals(expected, onAStackOf(LARGE_STACK, () -> run(script, answer, null)), answer);
+      assertFalse(script.fastPath(), answer);
+    }
+  }
+
+  /** {@code startsWith} is Java's method here and throws for null. */
+  @Test
+  void anAnswerThatMakesAJavaMethodThrowKeepsTheScriptOnTheFastPath() {
+    var expression = "'%prompt_input%'.startsWith(%prompt_input% > 5 ? null : 'a')";
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    for (var answer : List.of("3", "7", "3", "a1", "7")) {
+      assertEquals(reference(expression, answer, null), run(script, answer, null), answer);
+      assertTrue(script.fastPath(), answer);
+    }
+    assertEquals(new Threw(), run(script, "7", null));
+  }
+
+  /** Reading a property of undefined is an error of the script, which the engine reports. */
+  @Test
+  void anAnswerThatMakesTheScriptThrowKeepsTheScriptOnTheFastPath() {
+    var expression = "(%prompt_input% > 5 ? undefined : 'abc').length == 3";
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    for (var answer : List.of("7", "3", "7")) {
+      assertEquals(reference(expression, answer, null), run(script, answer, null), answer);
+      assertTrue(script.fastPath(), answer);
+    }
+    assertEquals(new Threw(), run(script, "7", null));
+  }
+
+  /** A lock that a failed call kept would stop every later compile on another thread. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "undefined.length == 0",
+        "'%prompt_input%'.startsWith(null)",
+        "%prompt_input% > 3"
+      })
+  void aFastPathCallLeavesTheLockFreeHoweverItEnds(String expression) throws Exception {
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    var call = Thread.ofPlatform().start(() -> run(script, "7", null));
+    call.join(TimeUnit.MINUTES.toMillis(1));
+    assertFalse(call.isAlive());
+
+    var compiled = new FutureTask<>(() -> compile(RANGE));
+    Thread.ofPlatform().daemon().start(compiled);
+    assertNotNull(compiled.get(30, TimeUnit.SECONDS));
+  }
+
+  @ParameterizedTest
   @FieldSource("CORPUS")
   void scriptTakesTheExpectedPath(Validator validator) {
     assertEquals(validator.fastPath(), compile(validator.expression()).fastPath());
+  }
+
+  @ParameterizedTest
+  @FieldSource("LOGICAL_IN_ARITHMETIC")
+  void aLogicalOperatorInsideArithmeticAnswersAsANewEnginePerCallDoes(String expression) {
+    var script = compile(expression);
+    assertFalse(script.fastPath());
+    for (int round = 0; round < 2; round++)
+      for (var answer : ANSWERS)
+        assertEquals(
+            reference(expression, answer, null), run(script, answer, null), expression + answer);
   }
 
   /** Only {@code length} may be read. A static property of RegExp holds the last answer. */
