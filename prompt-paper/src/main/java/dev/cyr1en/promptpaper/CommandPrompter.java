@@ -103,6 +103,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       initListeners();
       initHooks();
       initCommands();
+      configLoader.awaitValidators();
 
       // Providers can register synchronously when the service becomes available.
       activeLifecycle = true;

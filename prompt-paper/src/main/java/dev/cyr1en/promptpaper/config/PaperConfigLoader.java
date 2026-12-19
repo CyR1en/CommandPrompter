@@ -57,9 +57,14 @@ public class PaperConfigLoader {
   private final JsRuntime js;
   private volatile ConfigSnapshot snapshot;
 
+  /** Compiles the JS validators of the first load, or null when it has none. */
+  private final Thread firstCompile;
+
   /**
    * Creates the loader and immediately loads all config files. Values the loader clamps into range
-   * are logged as warnings on every load, at startup and on reload.
+   * are logged as warnings on every load, at startup and on reload. JS validators compile on a
+   * background thread, because the first one builds the script engine. Until then an answer
+   * compiles the one it needs. See {@link #awaitValidators()}.
    *
    * @param plugin the owning plugin
    */
@@ -77,7 +82,36 @@ public class PaperConfigLoader {
     this.configManager =
         new RecordConfigLoader(
             plugin.getDataFolder(), warning -> plugin.getLogger().warning(warning));
-    reload();
+    publishReload(read());
+    this.firstCompile = compileInBackground(snapshot.validators());
+  }
+
+  private Thread compileInBackground(ValidatorSet validators) {
+    if (validators.jsAliases().isEmpty()) return null;
+    return Thread.ofPlatform()
+        .daemon()
+        .name("CommandPrompter validator compiler")
+        .start(
+            () -> {
+              try {
+                validators.compileAll();
+              } catch (Throwable t) {
+                plugin.getLogger().warning("JS validators will compile on first use: " + t);
+              }
+            });
+  }
+
+  /**
+   * Waits until the JS validators of the first load are compiled. Returns at once when there are
+   * none, and early when the calling thread is interrupted. Never throws.
+   */
+  public void awaitValidators() {
+    if (firstCompile == null) return;
+    try {
+      firstCompile.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /** Fully parsed configuration generation that has not yet been published. */
@@ -94,8 +128,17 @@ public class PaperConfigLoader {
     }
   }
 
-  /** Re-reads and validates all configuration files without changing the active state. */
+  /**
+   * Re-reads and validates all configuration files and compiles their JS validators, without
+   * changing the active state.
+   */
   public PreparedReload prepareReload() {
+    var prepared = read();
+    prepared.validators().compileAll();
+    return prepared;
+  }
+
+  private PreparedReload read() {
     var newConfig = load(CommandPrompterConfig.class, CONFIG_SAMPLES);
     plugin
         .getLogger()

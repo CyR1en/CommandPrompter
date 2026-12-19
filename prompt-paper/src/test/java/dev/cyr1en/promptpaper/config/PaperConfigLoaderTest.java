@@ -25,6 +25,11 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -601,5 +606,95 @@ class PaperConfigLoaderTest {
     assertTrue(validators.has("words"));
     assertEquals(
         "[A-Za-z]+", ((RegexValidator) validators.bind("words", null, null)).regex().pattern());
+  }
+
+  private static final String RANGE =
+      "  Range:\n    Alias: range\n    JS-Expression: '%prompt_input% >= 1 && %prompt_input% <= 64'\n";
+
+  private void writeValidators(String sections) throws Exception {
+    Files.writeString(tempDir.resolve("prompt-config.yml"), "Input-Validation:\n" + sections);
+  }
+
+  private boolean accepts(PaperConfigLoader loader, String alias, String answer) {
+    return loader.snapshot().validators().bind(alias, null, plugin).validate(answer);
+  }
+
+  @Test
+  void theStockConfigurationNeverAsksForTheScriptEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    // This runtime reports absent as soon as anything asks it for the engine.
+    var js = JsRuntime.withoutEngine();
+    var loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    loader.reload();
+    assertTrue(accepts(loader, "is", "12"));
+    assertFalse(accepts(loader, "is", "x"));
+    assertFalse(js.absent());
+
+    writeValidators(RANGE);
+    loader.prepareReload();
+    assertTrue(js.absent(), "a prepared reload has asked for its scripts");
+  }
+
+  @Test
+  void withoutAScriptEngineAJsValidatorLoadsAndRejectsEveryAnswer() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE + "  Letters:\n    Alias: letters\n    Regex: '[a-z]+'\n");
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    loader.awaitValidators();
+
+    assertTrue(loader.snapshot().validators().has("range"));
+    for (var answer : List.of("1", "64", "65", "x", "")) {
+      assertFalse(accepts(loader, "range", answer), answer);
+    }
+    assertTrue(accepts(loader, "letters", "abc"));
+  }
+
+  @Test
+  void aJsValidatorAnswersBeforeAndAfterTheFirstCompileFinishes() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE);
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
+
+    loader.awaitValidators();
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
+  }
+
+  @Test
+  void theFirstLoadDoesNotWaitForTheScriptEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE);
+    var js = new JsRuntime();
+    var running = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    Callable<Object> busy =
+        () -> {
+          running.countDown();
+          return release.await(1, TimeUnit.MINUTES);
+        };
+    var script = js.compile("busy", "BukkitServer.call()");
+
+    try (var threads = Executors.newFixedThreadPool(3)) {
+      try {
+        // A running script keeps the runtime busy, so nothing can compile until it returns.
+        threads.submit(() -> script.evaluate(Map.of(), busy, null));
+        assertTrue(running.await(30, TimeUnit.SECONDS));
+
+        var loader =
+            threads.submit(() -> new PaperConfigLoader(plugin, js)).get(30, TimeUnit.SECONDS);
+        var waiting = threads.submit(loader::awaitValidators);
+        assertThrows(TimeoutException.class, () -> waiting.get(200, TimeUnit.MILLISECONDS));
+
+        release.countDown();
+        waiting.get(30, TimeUnit.SECONDS);
+        assertTrue(accepts(loader, "range", "64"));
+        assertFalse(accepts(loader, "range", "65"));
+      } finally {
+        release.countDown();
+      }
+    }
   }
 }
