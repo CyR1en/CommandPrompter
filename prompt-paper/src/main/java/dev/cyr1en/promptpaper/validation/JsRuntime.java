@@ -38,7 +38,8 @@ import org.openjdk.nashorn.api.tree.UnaryTree;
  * <ul>
  *   <li>The fast path calls a function that was compiled once on the engine all such functions
  *       share. Only a script built from an allow-list of shapes takes it. No such script can store
- *       anything or see what another stored, so its answer is the one an engine of its own gives.
+ *       anything or see what another stored, and the list leaves out each shape the engine is known
+ *       to evaluate differently in a function, so its answer is the one an engine of its own gives.
  *   <li>Any other evaluation builds a new engine, runs the script's text on it and drops it.
  *       Nothing is kept between two calls, and the calling thread holds no lock.
  * </ul>
@@ -327,9 +328,9 @@ public final class JsRuntime {
             Tree.Kind.STRICT_NOT_EQUAL_TO,
             Tree.Kind.AND,
             Tree.Kind.XOR,
-            Tree.Kind.OR,
-            Tree.Kind.CONDITIONAL_AND,
-            Tree.Kind.CONDITIONAL_OR);
+            Tree.Kind.OR);
+    private static final Set<Tree.Kind> LOGICAL_OPERATORS =
+        Set.of(Tree.Kind.CONDITIONAL_AND, Tree.Kind.CONDITIONAL_OR);
     private static final Set<Tree.Kind> UNARY_OPERATORS =
         Set.of(
             Tree.Kind.UNARY_MINUS,
@@ -421,10 +422,18 @@ public final class JsRuntime {
       if (elements.size() != 1
           || !(elements.getFirst() instanceof ExpressionStatementTree statement)) return null;
       var names = new LinkedHashSet<String>();
-      return listed(statement.getExpression(), names) ? List.copyOf(names) : null;
+      return listed(statement.getExpression(), names, true) ? List.copyOf(names) : null;
     }
 
-    private boolean listed(Tree tree, Set<String> names) {
+    /**
+     * Returns whether the tree is built only from listed shapes. {@code logical} says whether
+     * {@code &&} and {@code ||} may stand here. They may where their value is the script's result
+     * or is only tested for truth. Where another operator, a call or a member read uses the value,
+     * they keep the script off the fast path: when arithmetic uses it, the engine can convert the
+     * left operand to a number before it tests it, and it does so for other operands in a function
+     * than in a script. {@code (' ' && 'A') - 1} is -1 as a script and NaN as a function.
+     */
+    private boolean listed(Tree tree, Set<String> names, boolean logical) {
       return switch (tree) {
         case LiteralTree literal -> true;
         case RegExpLiteralTree regex -> true;
@@ -434,23 +443,27 @@ public final class JsRuntime {
           names.add(id.getName());
           yield true;
         }
-        case ParenthesizedTree group -> listed(group.getExpression(), names);
+        case ParenthesizedTree group -> listed(group.getExpression(), names, logical);
         case ConditionalExpressionTree choice ->
-            listed(choice.getCondition(), names)
-                && listed(choice.getTrueExpression(), names)
-                && listed(choice.getFalseExpression(), names);
-        case BinaryTree binary ->
-            BINARY_OPERATORS.contains(binary.getKind())
-                && listed(binary.getLeftOperand(), names)
-                && listed(binary.getRightOperand(), names);
+            listed(choice.getCondition(), names, true)
+                && listed(choice.getTrueExpression(), names, logical)
+                && listed(choice.getFalseExpression(), names, logical);
+        case BinaryTree binary -> {
+          boolean isLogical = LOGICAL_OPERATORS.contains(binary.getKind());
+          yield (isLogical ? logical : BINARY_OPERATORS.contains(binary.getKind()))
+              && listed(binary.getLeftOperand(), names, isLogical)
+              && listed(binary.getRightOperand(), names, isLogical);
+        }
         case UnaryTree unary ->
-            UNARY_OPERATORS.contains(unary.getKind()) && listed(unary.getExpression(), names);
+            UNARY_OPERATORS.contains(unary.getKind())
+                && listed(
+                    unary.getExpression(), names, unary.getKind() == Tree.Kind.LOGICAL_COMPLEMENT);
         case ArrayAccessTree access ->
             access.getIndex().getKind() == Tree.Kind.NUMBER_LITERAL
-                && listed(access.getExpression(), names);
+                && listed(access.getExpression(), names, false);
         case MemberSelectTree member -> listedMember(member, PROPERTIES, names);
         case FunctionCallTree call -> {
-          for (var argument : call.getArguments()) if (!listed(argument, names)) yield false;
+          for (var argument : call.getArguments()) if (!listed(argument, names, false)) yield false;
           yield switch (call.getFunctionSelect()) {
             case IdentifierTree id -> FUNCTIONS.contains(id.getName());
             case MemberSelectTree member -> listedMember(member, METHODS, names);
@@ -464,7 +477,8 @@ public final class JsRuntime {
     private boolean listedMember(MemberSelectTree member, Set<String> allowed, Set<String> names) {
       if (member.getExpression() instanceof IdentifierTree id && id.getName().equals("Math"))
         return MATH_MEMBERS.contains(member.getIdentifier());
-      return allowed.contains(member.getIdentifier()) && listed(member.getExpression(), names);
+      return allowed.contains(member.getIdentifier())
+          && listed(member.getExpression(), names, false);
     }
 
     /**

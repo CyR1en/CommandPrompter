@@ -64,7 +64,33 @@ class JsRuntimeTest {
           Validator.ownEngine("typeof %prompt_input% == 'number' && %prompt_input% > 0"),
           Validator.ownEngine("%prompt_input% >"),
           Validator.fast("'%prompt_input%'.length"),
+          Validator.fast("!(%prompt_input% > 3 && '%prompt_input%'.length < 3)"),
+          Validator.fast("('%prompt_input%' == 'a' || %prompt_input% > 3) && %prompt_input% < 9"),
+          Validator.fast(
+              "%prompt_input% > 3 ? ('%prompt_input%' && %prompt_input% < 9) : (' ' || 'A')"),
+          Validator.fast("(' ' && %prompt_input%) ? %prompt_input% > 3 : %prompt_input% < 3"),
+          Validator.fast("!!('%prompt_input%' || 0) && !(%prompt_input% && 'A')"),
+          Validator.fast("((%prompt_input% > 1 && %prompt_input% < 9) ? 1 : 0) + 1 == 2"),
+          Validator.ownEngine("(%prompt_input% || 0) > 5"),
+          Validator.ownEngine("('%prompt_input%' || 'x').length > 2"),
+          Validator.ownEngine("-(%prompt_input% && 1) < 0"),
+          Validator.ownEngine("parseInt('%prompt_input%' || '0') > 0"),
+          Validator.ownEngine("(%prompt_input% > 3 ? (' ' && 'A') : 0) * 2 == 0"),
+          Validator.ownEngine("/^[0-9]+$/.test(%prompt_input% || '%prompt_input%')"),
           new Validator("BukkitPlayer.getName().length >= 3 && %prompt_input% > 0", false, true));
+
+  /**
+   * Scripts whose {@code &&} or {@code ||} is an operand of arithmetic. For each, a function of
+   * bound values and a new engine per call disagree on some answer, in the first three the function
+   * against JavaScript's rules and in the last two the new engine.
+   */
+  static final List<String> LOGICAL_IN_ARITHMETIC =
+      List.of(
+          "((('A'&&%prompt_input%) &%prompt_input%) &1) ==1",
+          "(((('A'||%prompt_input%) &%prompt_input%) *%prompt_input%) |1) !=1",
+          "(('0'&&undefined) -%prompt_input%) <%prompt_input%",
+          "((' ' && 'A') - 1) == -1",
+          "(1 - (' ' && /a/)) == 1");
 
   /** Each script marks something on its first run and returns false when it finds the mark. */
   static final List<Validator> LEAKS =
@@ -355,6 +381,17 @@ class JsRuntimeTest {
   @FieldSource("CORPUS")
   void scriptTakesTheExpectedPath(Validator validator) {
     assertEquals(validator.fastPath(), compile(validator.expression()).fastPath());
+  }
+
+  @ParameterizedTest
+  @FieldSource("LOGICAL_IN_ARITHMETIC")
+  void aLogicalOperatorInsideArithmeticAnswersAsANewEnginePerCallDoes(String expression) {
+    var script = compile(expression);
+    assertFalse(script.fastPath());
+    for (int round = 0; round < 2; round++)
+      for (var answer : ANSWERS)
+        assertEquals(
+            reference(expression, answer, null), run(script, answer, null), expression + answer);
   }
 
   /** Only {@code length} may be read. A static property of RegExp holds the last answer. */
