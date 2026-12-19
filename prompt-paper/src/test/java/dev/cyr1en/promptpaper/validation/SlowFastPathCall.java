@@ -9,8 +9,10 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A call to a fast-path script on a thread of its own, which keeps its runtime busy for a second or
- * more. Its regex backtracks, and each further letter of the answer doubles the time it takes.
+ * A call to a fast-path script on a thread of its own, which keeps its runtime busy. Its regex
+ * backtracks, and each further letter of the answer doubles the time it takes. The call runs for
+ * about 1.6 s or more, unless the JVM pauses several times in a row while {@link #start} measures,
+ * which can cut it to 0.2 s.
  */
 public final class SlowFastPathCall implements AutoCloseable {
 

@@ -622,7 +622,7 @@ class PaperConfigLoaderTest {
 
   /** On Folia a reload runs beside answers, and a script can run for as long as its regex does. */
   @Test
-  void aReloadStopsWaitingForABusyScriptEngineAndItsScriptsCompileOnFirstUse() throws Exception {
+  void aReloadStopsWaitingForABusyScriptEngineAndItsValidatorsStillAnswer() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var js = new JsRuntime();
     var loader = new PaperConfigLoader(plugin, js);
@@ -654,16 +654,25 @@ class PaperConfigLoaderTest {
       var compile =
           new FutureTask<>(
               () -> {
+                long start = System.nanoTime();
                 loader.compileValidators(prepared);
-                return free.getCount() == 1;
+                return Duration.ofNanos(System.nanoTime() - start);
               });
       Thread.ofPlatform().daemon().name("reload").start(compile);
-      assertTrue(compile.get(1, TimeUnit.MINUTES), "the reload went on while the engine was busy");
+      var waited = compile.get(1, TimeUnit.MINUTES);
+      assertEquals(1, free.getCount(), "the reload went on while the engine was busy");
+      assertTrue(
+          waited.compareTo(Duration.ofSeconds(1)) > 0
+              && waited.compareTo(Duration.ofSeconds(10)) < 0,
+          "the reload waits about two seconds, and it waited " + waited);
       assertEquals(1, warnings.size(), warnings::toString);
       assertTrue(warnings.getFirst().contains("compile on first use"), warnings::toString);
       loader.publishReload(prepared);
-      assertTrue(accepts(loader, "range", "64"));
-      assertFalse(accepts(loader, "range", "65"));
+      // On a thread of its own, so an answer that waits for the engine fails this test in time.
+      var answers =
+          new FutureTask<>(() -> accepts(loader, "range", "64") && !accepts(loader, "range", "65"));
+      Thread.ofPlatform().daemon().name("answer").start(answers);
+      assertTrue(answers.get(30, TimeUnit.SECONDS), "answers are right while the engine is busy");
     } finally {
       free.countDown();
     }

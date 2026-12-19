@@ -88,6 +88,13 @@ class JsRuntimeTest {
           Validator.ownEngine("(%prompt_input% || 0) > 5"),
           Validator.ownEngine("(%prompt_input% > 1 && %prompt_input% < 9) == true"),
           Validator.ownEngine("(%prompt_input% || 0) + 1 > 5"),
+          Validator.ownEngine("('A' && %prompt_input%) / %prompt_input% == 1"),
+          Validator.ownEngine("(%prompt_input% || 7) % 4 == 3"),
+          Validator.ownEngine("((%prompt_input% && 1) ^ 1) == 0"),
+          Validator.ownEngine("((%prompt_input% || 0) | 1) == 1"),
+          Validator.ownEngine("((%prompt_input% && 1) << 1) == 2"),
+          Validator.ownEngine("((%prompt_input% || 8) >> 1) > 1"),
+          Validator.ownEngine("((%prompt_input% || 8) >>> 1) > 1"),
           Validator.ownEngine("('%prompt_input%' || 'x').length > 2"),
           Validator.ownEngine("('%prompt_input%' || 'x')[0] == 'a'"),
           Validator.ownEngine("-(%prompt_input% && 1) < 0"),
@@ -490,13 +497,51 @@ class JsRuntimeTest {
   }
 
   @Test
-  void anInterruptedBatchRunsNothingAndKeepsTheInterrupt() {
+  void aBatchWaitsForABusyEngineAndRunsOnceItIsFree() throws Exception {
     var runtime = new JsRuntime();
+    var ran = new AtomicBoolean();
+    var batch =
+        new FutureTask<>(() -> runtime.whenFree(Duration.ofMinutes(1), () -> ran.set(true)));
+    try (var busy = new BusyEngine(runtime)) {
+      var waiter = Thread.ofPlatform().daemon().name("waiting batch").start(batch);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+      while (waiter.getState() != Thread.State.TIMED_WAITING) {
+        assertTrue(waiter.isAlive(), "the batch ended before the engine was free");
+        assertTrue(System.nanoTime() < deadline, "the batch never waited for the engine");
+        Thread.sleep(1);
+      }
+      assertFalse(ran.get());
+    }
+    assertTrue(batch.get(30, TimeUnit.SECONDS));
+    assertTrue(ran.get());
+  }
+
+  @Test
+  void anInterruptedBatchStillRunsOnAFreeEngineAndKeepsTheInterrupt() {
+    var runtime = new JsRuntime();
+    var ran = new AtomicBoolean();
     Thread.currentThread().interrupt();
     try {
-      assertFalse(runtime.whenFree(Duration.ofMinutes(1), () -> fail("the thread is interrupted")));
+      assertTrue(runtime.whenFree(Duration.ofMinutes(1), () -> ran.set(true)));
+      assertTrue(ran.get());
     } finally {
       assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+    }
+  }
+
+  @Test
+  void anInterruptedBatchDoesNotWaitForABusyEngine() throws Exception {
+    var runtime = new JsRuntime();
+    try (var busy = new BusyEngine(runtime)) {
+      var batch =
+          new FutureTask<>(
+              () -> {
+                Thread.currentThread().interrupt();
+                boolean ran = runtime.whenFree(Duration.ofMinutes(5), () -> {});
+                return !ran && Thread.currentThread().isInterrupted();
+              });
+      Thread.ofPlatform().daemon().name("interrupted batch").start(batch);
+      assertTrue(batch.get(30, TimeUnit.SECONDS), "it ran nothing and kept the interrupt");
     }
   }
 

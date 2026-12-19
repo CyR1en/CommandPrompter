@@ -51,8 +51,8 @@ import org.openjdk.nashorn.api.tree.UnaryTree;
  * variable carried state from one validator to another.
  *
  * <p>The shared engine is not safe for concurrent use, so one lock guards each compile and each
- * fast-path call. Only {@link #compile} waits for it. An answer that finds it taken runs on an
- * engine of its own instead, which takes longer and gives the same answer.
+ * fast-path call. Only {@link #compile} and {@link #whenFree} wait for it. An answer that finds it
+ * taken runs on an engine of its own instead, which takes longer and gives the same answer.
  *
  * <p>The engine's classes may be missing at run time. Only {@link Nashorn} names them, and each
  * first touch of it is inside a {@code try} that catches {@link LinkageError}. A field, signature,
@@ -119,19 +119,22 @@ public final class JsRuntime {
 
   /**
    * Runs a batch of {@link #compile} calls while this thread holds the shared engine, so the batch
-   * waits once. It waits at most {@code limit} for a thread that uses the engine, which is as long
-   * as that thread's script runs.
+   * waits once. It waits at most {@code limit} for the threads that use the engine. Answers do not
+   * queue for it, so they can take it in turn and the wait can outlast any one script. An
+   * interrupted thread does not wait. It runs the batch if the engine is free at that moment, and
+   * it stays interrupted.
    *
-   * @return {@code false}, having run nothing, when the engine was still in use after the limit or
-   *     this thread was interrupted
+   * @return {@code false}, having run nothing, when another thread still used the engine
    */
   public boolean whenFree(Duration limit, Runnable compiles) {
+    boolean held;
     try {
-      if (!lock.tryLock(limit.toNanos(), TimeUnit.NANOSECONDS)) return false;
+      held = lock.tryLock(limit.toNanos(), TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      return false;
+      held = lock.tryLock();
     }
+    if (!held) return false;
     try {
       compiles.run();
       return true;
