@@ -35,6 +35,7 @@ import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.util.Scheduler;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
 import dev.cyr1en.promptui.gui.Gui;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
@@ -59,6 +60,7 @@ import org.bukkit.plugin.java.JavaPlugin;
  */
 public class CommandPrompter extends JavaPlugin implements Listener {
 
+  private final JsRuntime js;
   private PaperConfigLoader configLoader;
   private PluginLogger pluginLogger;
   private PromptEngine engine;
@@ -82,6 +84,15 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private ApprovalCoordinator approvalCoordinator;
   private ExecutionCoordinator executionCoordinator;
   private volatile boolean activeLifecycle;
+
+  public CommandPrompter() {
+    this(new JsRuntime());
+  }
+
+  /** Creates the plugin with the runtime that compiles its JS validators. */
+  protected CommandPrompter(JsRuntime js) {
+    this.js = js;
+  }
 
   /**
    * Initializes all plugin subsystems: config, scheduler, engine, screen manager, listeners, hooks,
@@ -118,7 +129,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void initLoggerAndConfig() {
     this.pluginLogger = new PluginLogger(this);
-    this.configLoader = new PaperConfigLoader(this);
+    this.configLoader = new PaperConfigLoader(this, js);
     pluginLogger.reload(configLoader.getConfig());
     pluginLogger.debug(
         "Config loaded, debugMode="

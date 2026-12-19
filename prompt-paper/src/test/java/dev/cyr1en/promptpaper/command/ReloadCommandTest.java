@@ -28,9 +28,13 @@ import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import net.kyori.adventure.text.Component;
@@ -44,6 +48,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ReloadCommandTest extends MockBukkitTest {
 
@@ -434,6 +439,85 @@ class ReloadCommandTest extends MockBukkitTest {
     cmd.executeReload(sender);
 
     assertFalse(realEngine.isReloadInProgress());
+  }
+
+  /** Runs the reload against real files in a folder, starting from these validator sections. */
+  private PromptEngine useRealLoader(Path folder, JsRuntime js, String sections)
+      throws IOException {
+    when(plugin.getDataFolder()).thenReturn(folder.toFile());
+    writeValidators(folder, sections);
+    loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    when(plugin.getConfigLoader()).thenReturn(loader);
+    var realEngine = new PromptEngine(plugin, scheduler);
+    when(plugin.getEngine()).thenReturn(realEngine);
+    return realEngine;
+  }
+
+  private static void writeValidators(Path folder, String sections) throws IOException {
+    Files.writeString(folder.resolve("prompt-config.yml"), "Input-Validation:\n" + sections);
+  }
+
+  private boolean accepts(String alias, String answer) {
+    return loader.snapshot().validators().bind(alias, null, plugin).validate(answer);
+  }
+
+  private static String script(String alias, String expression) {
+    return "  %1$s: {Alias: %1$s, JS-Expression: '%2$s'}\n".formatted(alias, expression);
+  }
+
+  private static final String DIGITS = "  Digits: {Alias: digits, Regex: '[0-9]+'}\n";
+
+  @Test
+  void withoutAScriptEngineAReloadThatAddsAJsValidatorIsRefused(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), DIGITS + script("old", "1"));
+    var live = loader.snapshot();
+    createPlayer("BusyPlayer");
+
+    for (var added : List.of(script("range", "true"), script("digits", "true"))) {
+      var digits = added.contains("digits") ? "" : DIGITS;
+      writeValidators(folder, digits + script("old", "1") + added);
+      var sender = mock(CommandSender.class);
+
+      cmd.executeReload(sender);
+      server.getScheduler().performTicks(2);
+
+      assertSame(live, loader.snapshot());
+      assertFalse(realEngine.isReloadInProgress());
+      verify(screenManager, never())
+          .cancelAll(any(Player.class), any(), org.mockito.ArgumentMatchers.anyBoolean());
+      verify(registry, never()).publishReload(any());
+      verify(sender, times(1)).sendMessage(any(Component.class));
+    }
+    assertTrue(accepts("digits", "12"));
+  }
+
+  @Test
+  void withoutAScriptEngineAReloadThatEditsAJsValidatorIsAccepted(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), script("range", "true"));
+    var live = loader.snapshot();
+    writeValidators(folder, DIGITS + script("range", "%prompt_input% > 1"));
+
+    cmd.executeReload(mock(CommandSender.class));
+
+    assertNotSame(live, loader.snapshot());
+    assertFalse(realEngine.isReloadInProgress());
+    assertTrue(accepts("digits", "12"));
+    assertFalse(accepts("range", "12"));
+  }
+
+  @Test
+  void aReloadMayAddTheFirstJsValidatorWhenTheEngineIsThere(@TempDir Path folder)
+      throws IOException {
+    useRealLoader(folder, new JsRuntime(), DIGITS);
+    writeValidators(folder, script("range", "%prompt_input% > 1"));
+
+    cmd.executeReload(mock(CommandSender.class));
+
+    assertTrue(accepts("range", "12"));
+    assertFalse(accepts("range", "1"));
   }
 
   @Test

@@ -651,6 +651,50 @@ class PaperConfigLoaderTest {
   }
 
   @Test
+  void aMissingScriptEngineIsWarnedOnceNamingTheAliasesThatNeedIt() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var stock = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    stock.awaitValidators();
+    assertEquals(List.of(), warnings);
+
+    writeValidators(
+        RANGE
+            + "  Letters:\n    Alias: letters\n    Regex: '[a-z]+'\n"
+            + "  Any:\n    Alias: any\n    JS-Expression: 'true'\n");
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    loader.awaitValidators();
+    loader.reload();
+
+    assertEquals(1, warnings.size(), warnings::toString);
+    var warning = warnings.getFirst();
+    assertTrue(warning.contains("reject every answer: any, range."), warning);
+    assertTrue(warning.contains("created without an engine"), "it gives the cause: " + warning);
+
+    warnings.clear();
+    var withEngine = new PaperConfigLoader(plugin);
+    withEngine.awaitValidators();
+    assertEquals(List.of(), warnings);
+  }
+
+  @Test
+  void aGenerationThatNeedsTheMissingScriptEngineIsRefusedWithOneLoggedReason() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    writeValidators(RANGE);
+    var warnings = captureWarnings();
+    var prepared = loader.prepareReload();
+
+    var refusal =
+        assertThrows(IllegalStateException.class, () -> loader.validateScriptEngine(prepared));
+
+    assertTrue(refusal.getMessage().contains("range"), refusal.getMessage());
+    assertTrue(refusal.getMessage().contains("Restart"), refusal.getMessage());
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains(refusal.getMessage()), warnings::toString);
+  }
+
+  @Test
   void aJsValidatorAnswersBeforeAndAfterTheFirstCompileFinishes() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     writeValidators(RANGE);

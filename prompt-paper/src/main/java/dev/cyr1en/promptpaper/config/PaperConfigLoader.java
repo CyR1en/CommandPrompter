@@ -11,9 +11,12 @@ import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.io.File;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Convenience facade that loads and caches all plugin config records and the i18n service.
@@ -64,7 +67,8 @@ public class PaperConfigLoader {
    * Creates the loader and immediately loads all config files. Values the loader clamps into range
    * are logged as warnings on every load, at startup and on reload. JS validators compile on a
    * background thread, because the first one builds the script engine. Until then an answer
-   * compiles the one it needs. See {@link #awaitValidators()}.
+   * compiles the one it needs. That thread logs one warning when the engine is missing. See {@link
+   * #awaitValidators()}.
    *
    * @param plugin the owning plugin
    */
@@ -95,6 +99,7 @@ public class PaperConfigLoader {
             () -> {
               try {
                 validators.compileAll();
+                warnIfScriptEngineMissing(validators);
               } catch (Throwable t) {
                 plugin.getLogger().warning("JS validators will compile on first use: " + t);
               }
@@ -112,6 +117,23 @@ public class PaperConfigLoader {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
+  }
+
+  private void warnIfScriptEngineMissing(ValidatorSet validators) {
+    if (!js.absent()) return;
+    plugin
+        .getLogger()
+        .warning(
+            "The JavaScript engine is not loaded ("
+                + js.buildFailure()
+                + "), so these JS validators reject every answer: "
+                + listed(validators.jsAliases())
+                + ". Everything else works. Restart the server with access to Maven Central to"
+                + " download the engine.");
+  }
+
+  private static String listed(Set<String> aliases) {
+    return aliases.stream().sorted().collect(Collectors.joining(", "));
   }
 
   /** Fully parsed configuration generation that has not yet been published. */
@@ -267,6 +289,28 @@ public class PaperConfigLoader {
       customRegistry.validateMappingsAndPublish(
           prepared.promptConfig().getScreenMappings(), () -> {});
     }
+  }
+
+  /**
+   * Checks that a prepared generation adds no JS validator that could not run. An alias whose live
+   * validator already evaluates a JS expression may change its expression, because it rejects every
+   * answer either way. A refusal is logged here.
+   *
+   * @throws IllegalStateException if there is no script engine and an alias gains its first JS
+   *     expression
+   */
+  public void validateScriptEngine(PreparedReload prepared) {
+    Objects.requireNonNull(prepared, "prepared");
+    if (!js.absent()) return;
+    var added = new HashSet<>(prepared.validators().jsAliases());
+    added.removeAll(snapshot.validators().jsAliases());
+    if (added.isEmpty()) return;
+    var refusal =
+        "the JavaScript engine is not loaded, so these new JS validators cannot run: "
+            + listed(added)
+            + ". Restart the server to load the engine.";
+    plugin.getLogger().warning("Reload refused: " + refusal + " Cause: " + js.buildFailure());
+    throw new IllegalStateException(refusal);
   }
 
   private CustomScreenRegistry customRegistry() {

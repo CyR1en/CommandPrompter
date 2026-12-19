@@ -192,6 +192,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       var preparedCatalog = catalogRegistry != null ? catalogRegistry.prepareReload() : null;
 
       loader.validateMappings(preparedConfig);
+      loader.validateScriptEngine(preparedConfig);
       return new PreparedGeneration(
           loader,
           preparedConfig,
