@@ -6,9 +6,8 @@ import org.jetbrains.annotations.NotNull;
 /**
  * A GUI that controls its own {@link Inventory} creation.
  *
- * <p>Implementations typically also implement {@link InventoryHolder} so that the framework can
- * resolve them from click events. For inventory types where Bukkit ignores the holder (e.g.,
- * anvils), the static {@link Gui#GUI_INVENTORIES} map provides fallback resolution.
+ * <p>Implementations should register the inventory with {@link Gui#addInventory} when they create
+ * it. A GUI receives events only for registered inventories.
  */
 public interface InventoryBased {
 
