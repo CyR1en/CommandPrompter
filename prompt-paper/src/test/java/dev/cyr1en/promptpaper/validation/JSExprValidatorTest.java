@@ -228,4 +228,56 @@ class JSExprValidatorTest extends MockBukkitTest {
     var v = validator("x", "true", "Bad JS!", null, plugin);
     assertEquals("Bad JS!", v.messageOnFail());
   }
+
+  @Test
+  void theEngineAScriptSeesHoldsTheServer() {
+    var bound = validator("server", "engine.get('BukkitServer') != null", "fail", null, plugin);
+    assertTrue(bound.validate("x"));
+  }
+
+  @Test
+  void anAnswerToAScriptNotYetCompiledDoesNotWaitForASlowFastPathCall() throws Exception {
+    var expression =
+        new JsExpression("range", "%prompt_input% >= 1 && %prompt_input% <= 64", runtime);
+    var validator = new JSExprValidator(expression, "fail", null, plugin);
+    try (var slow = SlowFastPathCall.start(runtime)) {
+      assertTrue(validator.validate("64"));
+      assertFalse(validator.validate("65"));
+      assertTrue(slow.isRunning());
+    }
+    assertTrue(expression.script(expression.source()).fastPath());
+    assertTrue(validator.validate("64"));
+    assertFalse(validator.validate("65"));
+  }
+
+  @Test
+  void aScriptThatNeverStopsCallingItselfRejectsTheAnswer() {
+    var endless = validator("endless", "(function f() { return f() })()", "fail", null, plugin);
+    assertFalse(assertDoesNotThrow(() -> endless.validate("x")));
+  }
+
+  @Test
+  void twoPlaceholdersInOneExpressionKeepTheirOwnValues() {
+    var player = createPlayer();
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
+        .thenAnswer(
+            invocation ->
+                switch (invocation.<String>getArgument(1)) {
+                  case "%low%" -> "3";
+                  case "%high%" -> "8";
+                  case String token -> token;
+                });
+    var range =
+        validator(
+            "range",
+            "%prompt_input% >= %low% && %prompt_input% <= %high% && '%low%-%high%' == '3-8'",
+            "fail",
+            player,
+            plugin);
+    assertTrue(range.validate("3"));
+    assertTrue(range.validate("8"));
+    assertFalse(range.validate("2"));
+    assertFalse(range.validate("9"));
+  }
 }

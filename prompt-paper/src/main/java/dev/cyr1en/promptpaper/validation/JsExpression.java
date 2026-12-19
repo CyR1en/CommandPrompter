@@ -5,10 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * One configured {@code JS-Expression} and its compiled scripts. {@code %prompt_input%} is already
- * written as a binding name in {@link #source()}. An expression with PlaceholderAPI tokens has one
- * script per distinct set of tokens that resolved, because each resolved token becomes a binding
- * name in the text.
+ * One configured {@code JS-Expression} and its scripts. {@code %prompt_input%} is already written
+ * as a binding name in {@link #source()}. An expression with PlaceholderAPI tokens has one script
+ * per distinct set of tokens that resolved, because each resolved token becomes a binding name in
+ * the text.
  */
 final class JsExpression {
 
@@ -54,14 +54,28 @@ final class JsExpression {
 
   /**
    * Returns the script for a text, compiled on its first use, or {@code null} when there is no
-   * engine. Two threads that need the same new text at once may both compile it. Holding a lock of
-   * this object across the compile could deadlock with a running script that asks for a validator.
+   * engine. The load uses it, because it waits while another thread uses the shared engine. Two
+   * threads that need the same new text at once may both compile it, which is harmless.
    */
   JsScript script(String text) {
     var script = scripts.get(text);
     if (script != null) return script;
     script = runtime.compile(alias, text);
     if (script != null) scripts.put(text, script);
+    return script;
+  }
+
+  /**
+   * Returns the script that validates an answer. It never waits. A new text is compiled now when
+   * the shared engine is free. When it is not, or when there is none, the script runs on an engine
+   * of its own and is not kept, so a later answer can still compile the text.
+   */
+  JsScript scriptForAnswer(String text) {
+    var script = scripts.get(text);
+    if (script != null) return script;
+    script = runtime.tryCompile(alias, text);
+    if (script == null) return runtime.uncompiled(alias, text);
+    scripts.put(text, script);
     return script;
   }
 }

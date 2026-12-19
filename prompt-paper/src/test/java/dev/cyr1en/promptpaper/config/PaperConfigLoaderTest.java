@@ -17,6 +17,7 @@ import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptpaper.validation.SlowFastPathCall;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,11 +26,8 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -708,37 +706,55 @@ class PaperConfigLoaderTest {
   }
 
   @Test
-  void theFirstLoadDoesNotWaitForTheScriptEngine() throws Exception {
+  void neitherTheFirstLoadNorAnAnswerWaitsForABusyScriptEngine() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     writeValidators(RANGE);
     var js = new JsRuntime();
-    var running = new CountDownLatch(1);
-    var release = new CountDownLatch(1);
-    Callable<Object> busy =
-        () -> {
-          running.countDown();
-          return release.await(1, TimeUnit.MINUTES);
-        };
-    var script = js.compile("busy", "BukkitServer.call()");
+    try (var threads = Executors.newSingleThreadExecutor();
+        var slow = SlowFastPathCall.start(js)) {
+      var loader = new PaperConfigLoader(plugin, js);
+      var compiled = threads.submit(loader::awaitValidators);
+      assertTrue(accepts(loader, "range", "64"));
+      assertFalse(accepts(loader, "range", "65"));
+      assertFalse(compiled.isDone(), "the first load still compiles");
+      assertTrue(slow.isRunning());
 
-    try (var threads = Executors.newFixedThreadPool(3)) {
-      try {
-        // A running script keeps the runtime busy, so nothing can compile until it returns.
-        threads.submit(() -> script.evaluate(Map.of(), busy, null));
-        assertTrue(running.await(30, TimeUnit.SECONDS));
-
-        var loader =
-            threads.submit(() -> new PaperConfigLoader(plugin, js)).get(30, TimeUnit.SECONDS);
-        var waiting = threads.submit(loader::awaitValidators);
-        assertThrows(TimeoutException.class, () -> waiting.get(200, TimeUnit.MILLISECONDS));
-
-        release.countDown();
-        waiting.get(30, TimeUnit.SECONDS);
-        assertTrue(accepts(loader, "range", "64"));
-        assertFalse(accepts(loader, "range", "65"));
-      } finally {
-        release.countDown();
-      }
+      compiled.get(1, TimeUnit.MINUTES);
+      assertTrue(accepts(loader, "range", "64"));
+      assertFalse(accepts(loader, "range", "65"));
     }
+  }
+
+  @Test
+  void whatAScriptStoresInItsEngineReachesNoOtherValidator() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(
+        """
+          Writer:
+            Alias: a
+            JS-Expression: "engine.put('seen', '%prompt_input%'); true"
+          Reader:
+            Alias: b
+            JS-Expression: "engine.get('seen') == null"
+        """);
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(accepts(loader, "b", "x"));
+    assertTrue(accepts(loader, "a", "x"));
+    assertTrue(accepts(loader, "b", "x"));
+    loader.reload();
+    assertTrue(accepts(loader, "b", "x"));
+  }
+
+  @Test
+  void aValidatorThatCannotBeUsedIsWarnedAboutOnEveryLoad() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(
+        "  Broken:\n    Alias: broken\n    Regex: 'a'\n    Err-Message: [two, lines]\n");
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains("'broken'"), warnings::toString);
+    loader.reload();
+    assertEquals(2, warnings.size(), warnings::toString);
   }
 }
