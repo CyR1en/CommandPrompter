@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Server;
@@ -187,6 +188,63 @@ class GuiRegistryTest {
 
     assertTrue(swapIntoTheTopIsCancelled());
     assertEquals(1, clicks.get());
+  }
+
+  /**
+   * On Folia two players' events run on two threads. The last viewer's close lands after the second
+   * player's open has found the GUI and before it marks its viewer.
+   */
+  @Test
+  void lastViewerClosingDuringAnotherPlayersOpenLeavesTheGuiRegistered() {
+    var gui = chest();
+    var inventory = Bukkit.createInventory(gui, 27, (Component) null);
+    player.openInventory(inventory);
+    var other = mock(Player.class);
+    var otherView = mock(InventoryView.class);
+    var otherStorage = mock(PlayerInventory.class);
+    when(other.getInventory()).thenReturn(otherStorage);
+    when(otherView.getTopInventory()).thenReturn(inventory);
+    when(otherView.getBottomInventory()).thenReturn(otherStorage);
+    when(otherView.getInventory(0)).thenReturn(inventory);
+    var closes = new AtomicInteger();
+    var closeFailure = new AtomicReference<Throwable>();
+    when(otherView.getPlayer())
+        .thenAnswer(
+            call -> {
+              if (closes.getAndIncrement() == 0) {
+                var closing =
+                    new Thread(
+                        () ->
+                            listener.onInventoryClose(
+                                new InventoryCloseEvent(view, InventoryCloseEvent.Reason.PLAYER)));
+                closing.setUncaughtExceptionHandler((thread, failure) -> closeFailure.set(failure));
+                closing.start();
+                closing.join();
+              }
+              return other;
+            });
+
+    listener.onInventoryOpen(new InventoryOpenEvent(otherView));
+
+    assertNull(closeFailure.get());
+    assertFalse(gui.isViewer(player));
+    assertTrue(gui.isViewer(other));
+    assertSame(gui, Gui.getGui(inventory));
+    var swap =
+        new InventoryClickEvent(
+            otherView,
+            InventoryType.SlotType.CONTAINER,
+            0,
+            ClickType.NUMBER_KEY,
+            InventoryAction.HOTBAR_SWAP);
+    listener.onInventoryClick(swap);
+    assertTrue(swap.isCancelled());
+
+    listener.onInventoryClose(
+        new InventoryCloseEvent(otherView, InventoryCloseEvent.Reason.PLAYER));
+
+    assertFalse(Gui.getGuis().contains(gui));
+    assertFalse(Gui.getActiveGuis().contains(gui));
   }
 
   private ChestGui chest() {
