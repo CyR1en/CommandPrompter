@@ -193,6 +193,93 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals(Set.of(), Gui.getActiveGuis(), "a cancelled open must not keep a viewer");
   }
 
+  /**
+   * Paper closes a showing menu before it fires the open event. When the open is then cancelled it
+   * returns the player's own inventory view, not null.
+   */
+  @Test
+  void cancelledOpenOverAShowingMenuFailsAndLeavesNoRegisteredGui() {
+    var viewer =
+        new TestPlayerMock(server, "MenuViewer") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            var former = getOpenInventory().getTopInventory();
+            boolean menuWasShowing =
+                former != null
+                    && former.getType() == org.bukkit.event.inventory.InventoryType.CHEST;
+            super.openInventory(inventory);
+            boolean shown = getOpenInventory().getTopInventory() == inventory;
+            return shown || menuWasShowing ? getOpenInventory() : null;
+          }
+        };
+    server.addPlayer(viewer);
+    viewer.openInventory(server.createInventory(null, 9));
+    cancelInventoryOpens();
+    var cancelledScreen = new PlayerUIScreen(plugin, viewer, tag, null, List.of());
+
+    assertThrows(IllegalStateException.class, cancelledScreen::open);
+
+    assertFalse(cancelledScreen.isOpen(), "nothing is shown, so the screen is not open");
+    assertEquals(Set.of(), Gui.getGuis(), "a cancelled open must not keep its GUI registered");
+  }
+
+  /** Other code may keep the picker's inventory and open it again. Its items must stay put. */
+  @Test
+  void pickerReopenedByOtherCodeAfterItsCloseStillBlocksTransfers() {
+    var viewer = paperPlayer("Viewer");
+    var pickerInventory = lastOpenedInventory();
+    new PlayerUIScreen(plugin, viewer, tag, null, List.of()).open();
+    assertTrue(swapIntoTheTopIsCancelled(viewer));
+    viewer.closeInventory();
+
+    viewer.openInventory(pickerInventory.get());
+
+    assertTrue(swapIntoTheTopIsCancelled(viewer));
+  }
+
+  /** A picker whose open was cancelled was never closed, and other code may still open it. */
+  @Test
+  void pickerOpenedByOtherCodeAfterACancelledOpenStillBlocksTransfers() {
+    var viewer = paperPlayer("Blocked");
+    var pickerInventory = lastOpenedInventory();
+    cancelInventoryOpens();
+    var cancelledScreen = new PlayerUIScreen(plugin, viewer, tag, null, List.of());
+    assertThrows(IllegalStateException.class, cancelledScreen::open);
+    org.bukkit.event.HandlerList.unregisterAll(openCanceller);
+
+    viewer.openInventory(pickerInventory.get());
+
+    assertTrue(swapIntoTheTopIsCancelled(viewer));
+  }
+
+  /** Records the inventory of each open event before any other listener can cancel it. */
+  private AtomicReference<org.bukkit.inventory.Inventory> lastOpenedInventory() {
+    var opened = new AtomicReference<org.bukkit.inventory.Inventory>();
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryOpenEvent.class,
+            new org.bukkit.event.Listener() {},
+            EventPriority.LOWEST,
+            (listener, event) -> opened.set(((InventoryOpenEvent) event).getInventory()),
+            plugin);
+    return opened;
+  }
+
+  /** A number-key swap would move an item out of the top inventory unless the GUI cancels it. */
+  private boolean swapIntoTheTopIsCancelled(Player viewer) {
+    var swap =
+        new org.bukkit.event.inventory.InventoryClickEvent(
+            viewer.getOpenInventory(),
+            org.bukkit.event.inventory.InventoryType.SlotType.CONTAINER,
+            0,
+            org.bukkit.event.inventory.ClickType.NUMBER_KEY,
+            org.bukkit.event.inventory.InventoryAction.HOTBAR_SWAP);
+    server.getPluginManager().callEvent(swap);
+    return swap.isCancelled();
+  }
+
   /** A cancelled reopen after a search happens outside the manager's open: report it. */
   @Test
   void cancelledReopenAfterSearchReportsOpenFailure() throws Exception {
