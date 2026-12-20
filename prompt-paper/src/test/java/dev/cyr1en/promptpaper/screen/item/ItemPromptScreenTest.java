@@ -1500,6 +1500,51 @@ class ItemPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "A prompt closed during openInventory does not throw when the open also redirects or cancels")
+  void testPromptClosedDuringOpenWithViewMismatchDoesNotThrow() {
+    var replacement = server.createInventory(null, 9);
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var redirectedCancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledRedirectUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            if (inventory.equals(replacement)) {
+              return super.openInventory(inventory);
+            }
+            opening.get().close();
+            return super.openInventory(replacement);
+          }
+        };
+    server.addPlayer(redirectedCancellingPlayer);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-and-redirected",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, redirectedCancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertEquals(replacement, redirectedCancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
   @DisplayName("Clicks on matching inventory remain cancelled even after screen is closed")
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
