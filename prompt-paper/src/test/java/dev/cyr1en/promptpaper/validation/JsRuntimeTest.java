@@ -435,6 +435,20 @@ class JsRuntimeTest {
     assertEquals(new Threw(), run(script, "7", null));
   }
 
+  /** Even when the very first answer throws from a Java method, the script stays fast. */
+  @Test
+  void aJavaExceptionOnTheFirstAnswerKeepsTheScriptOnTheFastPath() {
+    var expression = "'%prompt_input%'.startsWith(%prompt_input% > 5 ? null : 'a')";
+    var script = compile(expression);
+    assertTrue(script.fastPath());
+    assertEquals(new Threw(), run(script, "7", null));
+    assertTrue(script.fastPath(), "first-answer Java exception must not disable the fast path");
+    for (var answer : List.of("3", "a1", "7")) {
+      assertEquals(reference(expression, answer, null), run(script, answer, null), answer);
+      assertTrue(script.fastPath(), answer);
+    }
+  }
+
   /** Reading a property of undefined is an error of the script, which the engine reports. */
   @Test
   void anAnswerThatMakesTheScriptThrowKeepsTheScriptOnTheFastPath() {

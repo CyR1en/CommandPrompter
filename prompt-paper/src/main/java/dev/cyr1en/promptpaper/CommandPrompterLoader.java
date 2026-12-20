@@ -118,9 +118,10 @@ public final class CommandPrompterLoader implements PluginLoader {
   }
 
   /**
-   * Returns whether {@code Input-Validation} in {@code config} declares a non-blank {@code
-   * JS-Expression} key. Parses YAML so quoted and escaped keys such as {@code "JS\x2dExpression"}
-   * are recognised while comments and keys outside {@code Input-Validation} are ignored.
+   * Returns whether {@code Input-Validation} in {@code config} has a section with both a non-blank
+   * scalar {@code Alias} and a non-blank scalar {@code JS-Expression}. Parses YAML so quoted and
+   * escaped keys such as {@code "JS\x2dExpression"} are recognised while comments, sections skipped
+   * by {@code ValidatorSet}, and keys outside {@code Input-Validation} are ignored.
    */
   static boolean declaresJsValidator(Path config) {
     if (!Files.isRegularFile(config)) return false;
@@ -131,11 +132,8 @@ public final class CommandPrompterLoader implements PluginLoader {
       if (!(root.get("Input-Validation") instanceof Map<?, ?> sections)) return false;
       for (var section : sections.values()) {
         if (!(section instanceof Map<?, ?> entries)) continue;
-        var expression = entries.get("JS-Expression");
-        if (expression != null
-            && !(expression instanceof Map<?, ?>)
-            && !(expression instanceof Iterable<?>)
-            && !expression.toString().isBlank()) {
+        if (isNonBlankScalar(entries.get("Alias"))
+            && isNonBlankScalar(entries.get("JS-Expression"))) {
           return true;
         }
       }
@@ -143,6 +141,13 @@ public final class CommandPrompterLoader implements PluginLoader {
     } catch (IOException | RuntimeException unreadable) {
       return false;
     }
+  }
+
+  private static boolean isNonBlankScalar(Object value) {
+    return value != null
+        && !(value instanceof Map<?, ?>)
+        && !(value instanceof Iterable<?>)
+        && !value.toString().isBlank();
   }
 
   private static Throwable rootCause(Throwable failure) {

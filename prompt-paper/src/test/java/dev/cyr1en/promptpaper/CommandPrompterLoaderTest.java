@@ -66,6 +66,18 @@ class CommandPrompterLoaderTest {
     assertFalse(
         declares(
             config("Input-Validation:\n  Range:\n    Alias: range\n    JS-Expression: [a, b]\n")));
+    assertFalse(declares(config("Input-Validation:\n  NoAlias:\n    JS-Expression: 'true'\n")));
+    assertFalse(
+        declares(
+            config(
+                "Input-Validation:\n  BlankAlias:\n    Alias: '   '\n    JS-Expression: 'true'\n")));
+    assertFalse(
+        declares(
+            config("Input-Validation:\n  NullAlias:\n    Alias:\n    JS-Expression: 'true'\n")));
+    assertFalse(
+        declares(
+            config(
+                "Input-Validation:\n  ListAlias:\n    Alias: [a, b]\n    JS-Expression: 'true'\n")));
     assertFalse(declares(config("Input-Validation: [unclosed\n")));
 
     assertTrue(declares(config(JS_VALIDATOR)));

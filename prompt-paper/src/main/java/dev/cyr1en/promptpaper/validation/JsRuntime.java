@@ -238,11 +238,8 @@ public final class JsRuntime {
     private final List<String> literals;
     private final OwnEngine ownEngine;
 
-    /** Null once the engine failed to run it. */
+    /** Null once Nashorn failed to generate code for this function. */
     private volatile SharedFunction function;
-
-    /** Whether a call has returned. Read and written only while holding the lock. */
-    private boolean ran;
 
     FastPath(List<String> literals, SharedFunction function, OwnEngine ownEngine) {
       this.literals = literals;
@@ -261,17 +258,15 @@ public final class JsRuntime {
       var shared = function;
       if (shared != null && lock.tryLock()) {
         try {
-          var result = shared.call(bind(values, literals));
-          ran = true;
-          return result;
+          return shared.call(bind(values, literals));
         } catch (ScriptException thrownByTheScript) {
           throw thrownByTheScript;
         } catch (Throwable notOnTheFastPath) {
           // Nashorn generates a function's code on its first call, so a script that is too long
-          // for one method fails here and not in compile, and would fail on every call. It leaves
-          // the fast path. Once a call has returned, a failure comes from the answer, as when a
-          // Java method of a string gets null, and the script stays.
-          if (!ran) function = null;
+          // for one method fails here and not in compile, and would fail on every call. Clear the
+          // fast path only for confirmed code-generation failures, not Java exceptions triggered by
+          // an answer (even on the first call).
+          if (isCodegenFailure(notOnTheFastPath)) function = null;
         } finally {
           lock.unlock();
         }
@@ -279,6 +274,35 @@ public final class JsRuntime {
       // The script has no effects, so this answer can run again.
       return ownEngine.evaluate(values, server, player);
     }
+  }
+
+  /**
+   * Returns whether {@code failure} came from Nashorn's lazy bytecode generation or class loading
+   * rather than from a Java method called by the script on a particular answer. Checked by class
+   * name so {@code JsRuntime} never links against Nashorn or ASM types directly.
+   */
+  private static boolean isCodegenFailure(Throwable failure) {
+    for (var cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof LinkageError
+          || cause instanceof StackOverflowError
+          || cause instanceof AssertionError) {
+        return true;
+      }
+      var type = cause.getClass().getName();
+      if (type.startsWith("org.objectweb.asm.")
+          || type.startsWith("org.openjdk.nashorn.internal.codegen.")) {
+        return true;
+      }
+      var trace = cause.getStackTrace();
+      if (trace.length > 0) {
+        var origin = trace[0].getClassName();
+        if (origin.startsWith("org.objectweb.asm.")
+            || origin.startsWith("org.openjdk.nashorn.internal.codegen.")) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** A script's text, which each call parses and runs on a new engine. */
