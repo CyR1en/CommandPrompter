@@ -52,15 +52,39 @@ class CommandPrompterLoaderTest {
   }
 
   @Test
-  void onlyALineThatIsNotACommentDeclaresAJsValidator() throws IOException {
+  void onlyDecodedJsExpressionKeysUnderInputValidationDeclareAJsValidator() throws IOException {
     assertFalse(declares(directory.resolve("missing.yml")));
     assertFalse(declares(directory));
     assertFalse(declares(config("")));
     assertFalse(declares(config("# JS-Expression: 'true'\n    # JS-Expression: 'true'\n")));
+    assertFalse(declares(config("Alias: a # or use JS-Expression\n")));
+    assertFalse(declares(config("Other:\n  Range:\n    JS-Expression: 'true'\n")));
+    assertFalse(
+        declares(config("Input-Validation:\n  Range:\n    Alias: range\n    JS-Expression: ''\n")));
+    assertFalse(
+        declares(config("Input-Validation:\n  Range:\n    Alias: range\n    JS-Expression:\n")));
+    assertFalse(
+        declares(
+            config("Input-Validation:\n  Range:\n    Alias: range\n    JS-Expression: [a, b]\n")));
+    assertFalse(declares(config("Input-Validation: [unclosed\n")));
 
     assertTrue(declares(config(JS_VALIDATOR)));
     assertTrue(declares(config("Input-Validation: {A: {Alias: a, 'JS-Expression': 'true'}}")));
-    assertTrue(declares(config("Alias: a # or use JS-Expression\n")));
+    assertTrue(
+        declares(
+            config(
+                "Input-Validation:\n  Range:\n    Alias: range\n"
+                    + "    \"JS\\x2dExpression\": '%prompt_input% > 1'\n")));
+    assertTrue(
+        declares(
+            config(
+                "\"Input\\x2dValidation\":\n  Range:\n    Alias: range\n"
+                    + "    \"JS\\u002dExpression\": '%prompt_input% > 1'\n")));
+    assertTrue(
+        declares(
+            config(
+                "defaults: &js\n  JS-Expression: 'true'\n"
+                    + "Input-Validation:\n  Range:\n    <<: *js\n    Alias: range\n")));
   }
 
   @Test

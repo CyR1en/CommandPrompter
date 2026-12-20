@@ -701,16 +701,19 @@ class PaperConfigLoaderTest {
   }
 
   @Test
-  void aReloadCompilesItsScripts() throws Exception {
+  void aReloadCompilesItsScriptsAndRefusesANewJsValidatorWithoutAnEngine() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var js = JsRuntime.withoutEngine();
     var loader = new PaperConfigLoader(plugin, js);
     loader.awaitValidators();
+    var liveBefore = loader.snapshot();
     writeValidators(RANGE);
 
-    loader.reload();
+    var refusal = assertThrows(IllegalStateException.class, loader::reload);
 
     assertTrue(js.absent(), "the reload has asked for its scripts");
+    assertTrue(refusal.getMessage().contains("range"), refusal.getMessage());
+    assertEquals(liveBefore, loader.snapshot(), "the live snapshot stays unchanged after refusal");
   }
 
   @Test

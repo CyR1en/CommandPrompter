@@ -6,10 +6,11 @@ import io.papermc.paper.plugin.loader.library.ClassPathLibrary;
 import io.papermc.paper.plugin.loader.library.LibraryStore;
 import io.papermc.paper.plugin.loader.library.impl.MavenLibraryResolver;
 import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -19,6 +20,9 @@ import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.eclipse.aether.artifact.DefaultArtifact;
 import org.eclipse.aether.graph.Dependency;
 import org.eclipse.aether.repository.RemoteRepository;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 /**
  * Adds the JavaScript engine to the plugin's classpath when {@code prompt-config.yml} has a {@code
@@ -114,16 +118,29 @@ public final class CommandPrompterLoader implements PluginLoader {
   }
 
   /**
-   * Returns whether a line that is not a comment mentions {@code JS-Expression}. The key in a
-   * comment at the end of a line counts too, which costs at most a download nobody needs.
+   * Returns whether {@code Input-Validation} in {@code config} declares a non-blank {@code
+   * JS-Expression} key. Parses YAML so quoted and escaped keys such as {@code "JS\x2dExpression"}
+   * are recognised while comments and keys outside {@code Input-Validation} are ignored.
    */
   static boolean declaresJsValidator(Path config) {
     if (!Files.isRegularFile(config)) return false;
-    try (var lines = Files.lines(config)) {
-      return lines
-          .map(String::strip)
-          .anyMatch(line -> !line.startsWith("#") && line.contains("JS-Expression"));
-    } catch (IOException | UncheckedIOException unreadable) {
+    try {
+      var text = Files.readString(config, StandardCharsets.UTF_8);
+      var loaded = new Yaml(new SafeConstructor(new LoaderOptions())).load(text);
+      if (!(loaded instanceof Map<?, ?> root)) return false;
+      if (!(root.get("Input-Validation") instanceof Map<?, ?> sections)) return false;
+      for (var section : sections.values()) {
+        if (!(section instanceof Map<?, ?> entries)) continue;
+        var expression = entries.get("JS-Expression");
+        if (expression != null
+            && !(expression instanceof Map<?, ?>)
+            && !(expression instanceof Iterable<?>)
+            && !expression.toString().isBlank()) {
+          return true;
+        }
+      }
+      return false;
+    } catch (IOException | RuntimeException unreadable) {
       return false;
     }
   }

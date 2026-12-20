@@ -356,6 +356,7 @@ public class PaperConfigLoader {
   public void reload() {
     var prepared = prepareReload();
     compileValidators(prepared);
+    validateScriptEngine(prepared);
     publishReload(prepared);
   }
 
