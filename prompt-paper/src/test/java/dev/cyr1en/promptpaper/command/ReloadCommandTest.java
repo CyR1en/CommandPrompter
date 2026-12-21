@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.command;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,11 +30,18 @@ import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -44,6 +53,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ReloadCommandTest extends MockBukkitTest {
 
@@ -81,7 +91,8 @@ class ReloadCommandTest extends MockBukkitTest {
         .thenReturn(Component.text("Failed to reload."));
     when(loader.getI18n()).thenReturn(reloadI18n);
     when(loader.getConfig()).thenReturn(config);
-    preparedConfig = new PaperConfigLoader.PreparedReload(config, promptConfig, reloadI18n);
+    preparedConfig =
+        new PaperConfigLoader.PreparedReload(config, promptConfig, reloadI18n, validators);
     preparedParser = new CommandLineParser();
     preparedPresets = PresetSnapshot.empty();
     preparedCatalog = CatalogSnapshot.empty();
@@ -433,6 +444,163 @@ class ReloadCommandTest extends MockBukkitTest {
     cmd.executeReload(sender);
 
     assertFalse(realEngine.isReloadInProgress());
+  }
+
+  /** Runs the reload against real files in a folder, starting from these validator sections. */
+  private PromptEngine useRealLoader(Path folder, JsRuntime js, String sections)
+      throws IOException {
+    when(plugin.getDataFolder()).thenReturn(folder.toFile());
+    writeValidators(folder, sections);
+    loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    when(plugin.getConfigLoader()).thenReturn(loader);
+    var realEngine = new PromptEngine(plugin, scheduler);
+    when(plugin.getEngine()).thenReturn(realEngine);
+    return realEngine;
+  }
+
+  private static void writeValidators(Path folder, String sections) throws IOException {
+    Files.writeString(folder.resolve("prompt-config.yml"), "Input-Validation:\n" + sections);
+  }
+
+  private boolean accepts(String alias, String answer) {
+    return loader.snapshot().validators().bind(alias, null, plugin).validate(answer);
+  }
+
+  private static String script(String alias, String expression) {
+    return "  %1$s: {Alias: %1$s, JS-Expression: '%2$s'}\n".formatted(alias, expression);
+  }
+
+  private static final String DIGITS = "  Digits: {Alias: digits, Regex: '[0-9]+'}\n";
+
+  @Test
+  void withoutAScriptEngineAReloadThatAddsAJsValidatorIsRefused(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), DIGITS + script("old", "1"));
+    var live = loader.snapshot();
+    createPlayer("BusyPlayer");
+
+    for (var added : List.of(script("range", "true"), script("digits", "true"))) {
+      var digits = added.contains("digits") ? "" : DIGITS;
+      writeValidators(folder, digits + script("old", "1") + added);
+      var sender = mock(CommandSender.class);
+
+      cmd.executeReload(sender);
+      server.getScheduler().performTicks(2);
+
+      assertSame(live, loader.snapshot());
+      assertFalse(realEngine.isReloadInProgress());
+      verify(screenManager, never())
+          .cancelAll(any(Player.class), any(), org.mockito.ArgumentMatchers.anyBoolean());
+      verify(registry, never()).publishReload(any());
+      verify(sender, times(1)).sendMessage(any(Component.class));
+    }
+    assertTrue(accepts("digits", "12"));
+  }
+
+  /** Nothing was compiled before this reload, so only its own compile can notice the engine. */
+  @Test
+  void withoutAScriptEngineAReloadThatAddsTheFirstJsValidatorIsRefused(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), DIGITS);
+    var live = loader.snapshot();
+    createPlayer("BusyPlayer");
+    writeValidators(folder, DIGITS + script("range", "true"));
+    var sender = mock(CommandSender.class);
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertSame(live, loader.snapshot());
+    assertFalse(realEngine.isReloadInProgress());
+    verify(screenManager, never())
+        .cancelAll(any(Player.class), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    verify(registry, never()).publishReload(any());
+    verify(sender, times(1)).sendMessage(any(Component.class));
+  }
+
+  @Test
+  void withoutAScriptEngineAReloadThatEditsAJsValidatorIsAccepted(@TempDir Path folder)
+      throws IOException {
+    var realEngine = useRealLoader(folder, JsRuntime.withoutEngine(), script("range", "true"));
+    var live = loader.snapshot();
+    writeValidators(folder, DIGITS + script("range", "%prompt_input% > 1"));
+
+    cmd.executeReload(mock(CommandSender.class));
+
+    assertNotSame(live, loader.snapshot());
+    assertFalse(realEngine.isReloadInProgress());
+    assertTrue(accepts("digits", "12"));
+    assertFalse(accepts("range", "12"));
+  }
+
+  @Test
+  void aReloadMayAddTheFirstJsValidatorWhenTheEngineIsThere(@TempDir Path folder)
+      throws IOException {
+    useRealLoader(folder, new JsRuntime(), DIGITS);
+    writeValidators(folder, script("range", "%prompt_input% > 1"));
+
+    cmd.executeReload(mock(CommandSender.class));
+
+    assertTrue(accepts("range", "12"));
+    assertFalse(accepts("range", "1"));
+  }
+
+  /**
+   * On Folia a reload runs beside answers. Its compile waits while the shared engine answers a
+   * script, and another script may run a preset command, which needs the preset registry.
+   */
+  @Test
+  void aReloadThatWaitsToCompileLeavesThePresetRegistryFree(@TempDir Path folder) throws Exception {
+    var file = folder.resolve("prompt-config.yml");
+    var range = "Input-Validation:\n  Range: {Alias: range, JS-Expression: '%prompt_input% > 1'}\n";
+    when(plugin.getDataFolder()).thenReturn(folder.toFile());
+    Files.writeString(file, range);
+    var js = spy(new JsRuntime());
+    var realLoader = new PaperConfigLoader(plugin, js);
+    realLoader.awaitValidators();
+    when(plugin.getConfigLoader()).thenReturn(realLoader);
+    var realEngine = new PromptEngine(plugin, scheduler);
+    when(plugin.getEngine()).thenReturn(realEngine);
+    Files.writeString(file, range.replace("> 1", "> 2"));
+    var live = realLoader.snapshot();
+    var compiling = new CountDownLatch(1);
+    var engineIsFree = new CountDownLatch(1);
+    doAnswer(
+            compile -> {
+              compiling.countDown();
+              engineIsFree.await();
+              return compile.callRealMethod();
+            })
+        .when(js)
+        .compile(anyString(), anyString());
+    var sender = mock(CommandSender.class);
+
+    var reload = Thread.ofPlatform().daemon().name("reload").start(() -> cmd.executeReload(sender));
+    try {
+      while (!compiling.await(1, TimeUnit.MILLISECONDS)) {
+        assertTrue(reload.isAlive(), "the reload ended before it compiled");
+      }
+      assertSame(live, realLoader.snapshot(), "nothing is published before it is compiled");
+      var presetCommand =
+          new FutureTask<>(
+              () -> {
+                synchronized (registry) {
+                  return engineIsFree.getCount() == 1;
+                }
+              });
+      Thread.ofPlatform().daemon().name("preset command").start(presetCommand);
+      assertTrue(
+          presetCommand.get(1, TimeUnit.MINUTES),
+          "the preset registry was free while the reload waited to compile");
+    } finally {
+      engineIsFree.countDown();
+    }
+    reload.join(TimeUnit.MINUTES.toMillis(1));
+    assertFalse(reload.isAlive());
+    var validators = realLoader.snapshot().validators();
+    assertTrue(validators.bind("range", null, plugin).validate("3"));
+    assertFalse(validators.bind("range", null, plugin).validate("2"));
   }
 
   @Test

@@ -52,9 +52,8 @@ class ScreenManagerTest extends MockBukkitTest {
   void validatorErrorExpandsForThePlayerAndKeepsTheSessionOpen() {
     var player = createPlayer("ValidatorPapi");
     var validator = mock(InputValidator.class);
-    var currentConfig = configLoader.getPromptConfig();
-    when(currentConfig.hasValidator("deny")).thenReturn(true);
-    when(currentConfig.getInputValidator("deny", player, plugin)).thenReturn(validator);
+    when(validators.has("deny")).thenReturn(true);
+    when(validators.bind("deny", player, plugin)).thenReturn(validator);
     when(validator.messageOnFail()).thenReturn("%validation_error%");
     var papi = mockPlaceholders();
     when(papi.expand(player, "%validation_error%")).thenReturn("Try again, ValidatorPapi");

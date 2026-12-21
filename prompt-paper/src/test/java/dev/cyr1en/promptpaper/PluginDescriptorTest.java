@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
+import io.papermc.paper.plugin.loader.PluginLoader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,20 @@ class PluginDescriptorTest {
           "Allows cancelling your own active prompt",
           descriptor.getString("permissions.promptpaper.cancel.description"));
       assertTrue(descriptor.getBoolean("permissions.promptpaper.cancel.default"));
+    }
+  }
+
+  @Test
+  void theDescriptorNamesTheLibraryLoader() throws Exception {
+    try (var descriptorStream = getClass().getResourceAsStream("/paper-plugin.yml")) {
+      assertNotNull(descriptorStream, "processed paper-plugin.yml should be on the test classpath");
+
+      var descriptor =
+          YamlConfiguration.loadConfiguration(
+              new InputStreamReader(descriptorStream, StandardCharsets.UTF_8));
+
+      var loader = Class.forName(descriptor.getString("loader"));
+      assertTrue(PluginLoader.class.isAssignableFrom(loader), loader::getName);
     }
   }
 

@@ -15,13 +15,22 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptpaper.validation.SlowFastPathCall;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -330,8 +339,8 @@ class PaperConfigLoaderTest {
   void samplesAreSeededOnFirstCreationAndStayDeletedOnceRemoved() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
-    assertTrue(loader.getPromptConfig().hasValidator("is"));
-    assertTrue(loader.getPromptConfig().hasValidator("ss"));
+    assertTrue(loader.snapshot().validators().has("is"));
+    assertTrue(loader.snapshot().validators().has("ss"));
     assertEquals(
         java.util.List.of(
             "bukkit.command.gamemode",
@@ -358,8 +367,8 @@ class PaperConfigLoaderTest {
     var promptFile = Files.readString(tempDir.resolve("prompt-config.yml"));
     assertFalse(promptFile.contains("Integer-Sample"), promptFile);
     assertFalse(promptFile.contains("Alpha-Sample"), promptFile);
-    assertFalse(loader.getPromptConfig().hasValidator("ss"));
-    var validator = loader.getPromptConfig().getInputValidator("is", null, null);
+    assertFalse(loader.snapshot().validators().has("ss"));
+    var validator = loader.snapshot().validators().bind("is", null, null);
     assertTrue(
         validator instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator,
         String.valueOf(validator));
@@ -378,22 +387,22 @@ class PaperConfigLoaderTest {
             + "  Quoted:\n    Alias: quoted\n    Online-Player: \"true\"\n",
         StandardCharsets.UTF_8);
     loader.reload();
-    var config = loader.getPromptConfig();
+    var validators = loader.snapshot().validators();
 
     // A validator whose only check is the flag must still resolve.
-    assertTrue(config.hasValidator("target"));
+    assertTrue(validators.has("target"));
     assertTrue(
-        config.getInputValidator("target", null, null)
+        validators.bind("target", null, null)
             instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
     // With a regex next to it, both checks apply.
     assertTrue(
-        config.getInputValidator("staff", null, null)
+        validators.bind("staff", null, null)
             instanceof dev.cyr1en.promptpaper.validation.CompoundedValidator);
     assertTrue(
-        config.getInputValidator("plain", null, null)
+        validators.bind("plain", null, null)
             instanceof dev.cyr1en.promptpaper.validation.RegexValidator);
     assertTrue(
-        config.getInputValidator("quoted", null, null)
+        validators.bind("quoted", null, null)
             instanceof dev.cyr1en.promptpaper.validation.OnlinePlayerValidator);
   }
 
@@ -594,9 +603,258 @@ class PaperConfigLoaderTest {
             Regex: '[A-Za-z]+'
         """);
     var promptCfg = new RecordConfigLoader(tempDir.toFile()).getConfig(PromptConfig.class);
-    assertTrue(promptCfg.hasValidator("words"));
+    var validators = ValidatorSet.read(promptCfg.rawConfig(), new JsRuntime(), warning -> {});
+    assertTrue(validators.has("words"));
     assertEquals(
-        "[A-Za-z]+",
-        promptCfg.getInputValidationValue("Input-Validation", "Alias", "words", "Regex"));
+        "[A-Za-z]+", ((RegexValidator) validators.bind("words", null, null)).regex().pattern());
+  }
+
+  private static final String RANGE =
+      "  Range:\n    Alias: range\n    JS-Expression: '%prompt_input% >= 1 && %prompt_input% <= 64'\n";
+
+  private void writeValidators(String sections) throws Exception {
+    Files.writeString(tempDir.resolve("prompt-config.yml"), "Input-Validation:\n" + sections);
+  }
+
+  private boolean accepts(PaperConfigLoader loader, String alias, String answer) {
+    return loader.snapshot().validators().bind(alias, null, plugin).validate(answer);
+  }
+
+  /** On Folia a reload runs beside answers, and a script can run for as long as its regex does. */
+  @Test
+  void aReloadStopsWaitingForABusyScriptEngineAndItsValidatorsStillAnswer() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var js = new JsRuntime();
+    var loader = new PaperConfigLoader(plugin, js);
+    var withoutScripts = loader.prepareReload();
+    writeValidators(RANGE);
+    var warnings = captureWarnings();
+    var prepared = loader.prepareReload();
+    var busy = new CountDownLatch(1);
+    var free = new CountDownLatch(1);
+    Runnable untilFree =
+        () -> {
+          busy.countDown();
+          try {
+            free.await();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    var holder =
+        Thread.ofPlatform()
+            .daemon()
+            .name("busy engine")
+            .start(() -> js.whenFree(Duration.ofMinutes(1), untilFree));
+    assertTrue(busy.await(1, TimeUnit.MINUTES));
+
+    try {
+      loader.compileValidators(withoutScripts);
+      assertEquals(List.of(), warnings, "a reload without a JS validator waits for nothing");
+      var compile =
+          new FutureTask<>(
+              () -> {
+                long start = System.nanoTime();
+                loader.compileValidators(prepared);
+                return Duration.ofNanos(System.nanoTime() - start);
+              });
+      Thread.ofPlatform().daemon().name("reload").start(compile);
+      var waited = compile.get(1, TimeUnit.MINUTES);
+      assertEquals(1, free.getCount(), "the reload went on while the engine was busy");
+      assertTrue(
+          waited.compareTo(Duration.ofSeconds(1)) > 0
+              && waited.compareTo(Duration.ofSeconds(10)) < 0,
+          "the reload waits about two seconds, and it waited " + waited);
+      assertEquals(1, warnings.size(), warnings::toString);
+      assertTrue(warnings.getFirst().contains("compile on first use"), warnings::toString);
+      loader.publishReload(prepared);
+      // On a thread of its own, so an answer that waits for the engine fails this test in time.
+      var answers =
+          new FutureTask<>(() -> accepts(loader, "range", "64") && !accepts(loader, "range", "65"));
+      Thread.ofPlatform().daemon().name("answer").start(answers);
+      assertTrue(answers.get(30, TimeUnit.SECONDS), "answers are right while the engine is busy");
+    } finally {
+      free.countDown();
+    }
+    holder.join(TimeUnit.MINUTES.toMillis(1));
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
+  }
+
+  @Test
+  void theStockConfigurationNeverAsksForTheScriptEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    // This runtime reports absent as soon as anything asks it for the engine.
+    var js = JsRuntime.withoutEngine();
+    var loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    loader.reload();
+    assertTrue(accepts(loader, "is", "12"));
+    assertFalse(accepts(loader, "is", "x"));
+    assertFalse(js.absent());
+
+    writeValidators(RANGE);
+    var prepared = loader.prepareReload();
+    assertFalse(js.absent(), "reading a reload compiles nothing");
+    loader.compileValidators(prepared);
+    assertTrue(js.absent(), "compiling a prepared reload has asked for its scripts");
+  }
+
+  @Test
+  void aReloadCompilesItsScriptsAndRefusesANewJsValidatorWithoutAnEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var js = JsRuntime.withoutEngine();
+    var loader = new PaperConfigLoader(plugin, js);
+    loader.awaitValidators();
+    var liveBefore = loader.snapshot();
+    writeValidators(RANGE);
+
+    var refusal = assertThrows(IllegalStateException.class, loader::reload);
+
+    assertTrue(js.absent(), "the reload has asked for its scripts");
+    assertTrue(refusal.getMessage().contains("range"), refusal.getMessage());
+    assertEquals(liveBefore, loader.snapshot(), "the live snapshot stays unchanged after refusal");
+  }
+
+  @Test
+  void withoutAScriptEngineAJsValidatorLoadsAndRejectsEveryAnswer() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE + "  Letters:\n    Alias: letters\n    Regex: '[a-z]+'\n");
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    loader.awaitValidators();
+
+    assertTrue(loader.snapshot().validators().has("range"));
+    for (var answer : List.of("1", "64", "65", "x", "")) {
+      assertFalse(accepts(loader, "range", answer), answer);
+    }
+    assertTrue(accepts(loader, "letters", "abc"));
+  }
+
+  @Test
+  void aMissingScriptEngineIsWarnedOnceNamingTheAliasesThatNeedIt() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var warnings = captureWarnings();
+    var stock = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    stock.awaitValidators();
+    assertEquals(List.of(), warnings);
+
+    writeValidators(
+        RANGE
+            + "  Letters:\n    Alias: letters\n    Regex: '[a-z]+'\n"
+            + "  Any:\n    Alias: any\n    JS-Expression: 'true'\n");
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    loader.awaitValidators();
+    loader.reload();
+
+    assertEquals(1, warnings.size(), warnings::toString);
+    var warning = warnings.getFirst();
+    assertTrue(warning.contains("reject every answer: any, range."), warning);
+    assertTrue(warning.contains("created without an engine"), "it gives the cause: " + warning);
+
+    warnings.clear();
+    var withEngine = new PaperConfigLoader(plugin);
+    withEngine.awaitValidators();
+    assertEquals(List.of(), warnings);
+  }
+
+  @Test
+  void aGenerationThatNeedsTheMissingScriptEngineIsRefusedWithOneLoggedReason() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    writeValidators(RANGE);
+    var warnings = captureWarnings();
+    var prepared = loader.prepareReload();
+    loader.compileValidators(prepared);
+
+    var refusal =
+        assertThrows(IllegalStateException.class, () -> loader.validateScriptEngine(prepared));
+
+    assertTrue(refusal.getMessage().contains("range"), refusal.getMessage());
+    assertTrue(refusal.getMessage().contains("Restart"), refusal.getMessage());
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains(refusal.getMessage()), warnings::toString);
+  }
+
+  /** An interrupted thread does not wait for the engine, and it still learns that it is missing. */
+  @Test
+  void anInterruptedReloadIsStillRefusedAFirstJsValidatorWithoutAnEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin, JsRuntime.withoutEngine());
+    writeValidators(RANGE);
+    var prepared = loader.prepareReload();
+
+    Thread.currentThread().interrupt();
+    try {
+      loader.compileValidators(prepared);
+      assertThrows(IllegalStateException.class, () -> loader.validateScriptEngine(prepared));
+    } finally {
+      assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+    }
+  }
+
+  @Test
+  void aJsValidatorAnswersBeforeAndAfterTheFirstCompileFinishes() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE);
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
+
+    loader.awaitValidators();
+    assertTrue(accepts(loader, "range", "64"));
+    assertFalse(accepts(loader, "range", "65"));
+  }
+
+  @Test
+  void neitherTheFirstLoadNorAnAnswerWaitsForABusyScriptEngine() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(RANGE);
+    var js = new JsRuntime();
+    try (var threads = Executors.newSingleThreadExecutor();
+        var slow = SlowFastPathCall.start(js)) {
+      var loader = new PaperConfigLoader(plugin, js);
+      var compiled = threads.submit(loader::awaitValidators);
+      assertTrue(accepts(loader, "range", "64"));
+      assertFalse(accepts(loader, "range", "65"));
+      assertFalse(compiled.isDone(), "the first load still compiles");
+      assertTrue(slow.isRunning());
+
+      compiled.get(1, TimeUnit.MINUTES);
+      assertTrue(accepts(loader, "range", "64"));
+      assertFalse(accepts(loader, "range", "65"));
+    }
+  }
+
+  @Test
+  void whatAScriptStoresInItsEngineReachesNoOtherValidator() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(
+        """
+          Writer:
+            Alias: a
+            JS-Expression: "engine.put('seen', '%prompt_input%'); true"
+          Reader:
+            Alias: b
+            JS-Expression: "engine.get('seen') == null"
+        """);
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(accepts(loader, "b", "x"));
+    assertTrue(accepts(loader, "a", "x"));
+    assertTrue(accepts(loader, "b", "x"));
+    loader.reload();
+    assertTrue(accepts(loader, "b", "x"));
+  }
+
+  @Test
+  void aValidatorThatCannotBeUsedIsWarnedAboutOnEveryLoad() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    writeValidators(
+        "  Broken:\n    Alias: broken\n    Regex: 'a'\n    Err-Message: [two, lines]\n");
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains("'broken'"), warnings::toString);
+    loader.reload();
+    assertEquals(2, warnings.size(), warnings::toString);
   }
 }

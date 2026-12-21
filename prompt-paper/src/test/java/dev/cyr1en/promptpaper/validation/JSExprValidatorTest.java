@@ -5,47 +5,55 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
 class JSExprValidatorTest extends MockBukkitTest {
 
+  private final JsRuntime runtime = new JsRuntime();
+
+  private JSExprValidator validator(
+      String alias, String expression, String message, Player player, CommandPrompter plugin) {
+    return new JSExprValidator(
+        new JsExpression(alias, expression, runtime), message, player, plugin);
+  }
+
   @Test
   void trueExpressionPasses() {
-    var v = new JSExprValidator("test", "true", "fail", null, plugin);
+    var v = validator("test", "true", "fail", null, plugin);
     assertTrue(v.validate("anything"));
   }
 
   @Test
   void falseExpressionFails() {
-    var v = new JSExprValidator("test", "false", "fail", null, plugin);
+    var v = validator("test", "false", "fail", null, plugin);
     assertFalse(v.validate("anything"));
   }
 
   @Test
   void promptInputIsReplaced() {
-    var v = new JSExprValidator("test", "'%prompt_input%' == 'hello'", "fail", null, plugin);
+    var v = validator("test", "'%prompt_input%' == 'hello'", "fail", null, plugin);
     assertTrue(v.validate("hello"));
     assertFalse(v.validate("world"));
   }
 
   @Test
   void inputIsDataInQuotedAndBarePlaceholders() {
-    var quoted =
-        new JSExprValidator("quoted", "'%prompt_input%' == 'allowed'", "fail", null, plugin);
+    var quoted = validator("quoted", "'%prompt_input%' == 'allowed'", "fail", null, plugin);
     assertFalse(quoted.validate("' == '' || true || '"));
     assertTrue(quoted.validate("allowed"));
-    var bare = new JSExprValidator("bare", "%prompt_input% + 1 === 3", "fail", null, plugin);
+    var bare = validator("bare", "%prompt_input% + 1 === 3", "fail", null, plugin);
     assertTrue(bare.validate("2"));
     assertFalse(bare.validate("(function() { throw new Error('injected'); })()"));
-    assertFalse(
-        new JSExprValidator("bare", "%prompt_input%", "fail", null, plugin).validate("true"));
+    assertFalse(validator("bare", "%prompt_input%", "fail", null, plugin).validate("true"));
   }
 
   @Test
   void embeddedQuotedInputPreservesQuotesAndBackslashes() {
     var validator =
-        new JSExprValidator(
+        validator(
             "embedded",
             "'before %prompt_input% after' === 'before ' + '%prompt_input%' + ' after'",
             "fail",
@@ -58,8 +66,7 @@ class JSExprValidatorTest extends MockBukkitTest {
   @Test
   void quoteBreakoutCannotExecuteServerJavaScript() {
     var marker = "commandprompter.validation.injection";
-    var validator =
-        new JSExprValidator("injection", "'%prompt_input%' === 'allowed'", "fail", null, plugin);
+    var validator = validator("injection", "'%prompt_input%' === 'allowed'", "fail", null, plugin);
     try {
       System.clearProperty(marker);
       var result =
@@ -86,7 +93,7 @@ class JSExprValidatorTest extends MockBukkitTest {
               return source.replace("%configured%", "yes");
             });
     var validator =
-        new JSExprValidator(
+        validator(
             "papi",
             "'%prompt_input%'.length === 10 && '%configured%' === 'yes'",
             "fail",
@@ -112,11 +119,9 @@ class JSExprValidatorTest extends MockBukkitTest {
     try {
       System.clearProperty(marker);
       var quoted =
-          new JSExprValidator(
-              "quoted", "'%player_displayname%' != '%prompt_input%'", "fail", player, plugin);
+          validator("quoted", "'%player_displayname%' != '%prompt_input%'", "fail", player, plugin);
       var bare =
-          new JSExprValidator(
-              "bare", "%player_displayname% != '%prompt_input%'", "fail", player, plugin);
+          validator("bare", "%player_displayname% != '%prompt_input%'", "fail", player, plugin);
       assertAll(
           () -> assertTrue(quoted.validate("other")),
           () -> assertFalse(quoted.validate(payload)),
@@ -134,7 +139,7 @@ class JSExprValidatorTest extends MockBukkitTest {
     try {
       System.clearProperty(marker);
       var validator =
-          new JSExprValidator(
+          validator(
               "filter",
               "Java.type('java.lang.System').setProperty('" + marker + "', 'x') == null",
               "fail",
@@ -158,13 +163,12 @@ class JSExprValidatorTest extends MockBukkitTest {
               return token.equals("%player_level%") ? "7" : token;
             });
     var validator =
-        new JSExprValidator(
+        validator(
             "num", "%prompt_input% % 2 == 1 && %player_level% + 1 === 8", "fail", player, plugin);
     assertTrue(validator.validate("3"));
     assertFalse(validator.validate("4"));
     assertTrue(
-        new JSExprValidator("digits", "'%player_level%5' === '75'", "fail", player, plugin)
-            .validate("x"));
+        validator("digits", "'%player_level%5' === '75'", "fail", player, plugin).validate("x"));
   }
 
   @Test
@@ -172,7 +176,7 @@ class JSExprValidatorTest extends MockBukkitTest {
     var player = createPlayer();
     var papi = mockPlaceholders();
     var validator =
-        new JSExprValidator("bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
+        validator("bal", "%prompt_input% <= %vault_eco_balance%", "fail", player, plugin);
 
     when(papi.expand(eq(player), anyString()))
         .thenThrow(new NullPointerException("broken expansion"));
@@ -186,17 +190,14 @@ class JSExprValidatorTest extends MockBukkitTest {
   @Test
   void nullHookManagerStillEvaluatesExpressionsWithoutPlaceholders() {
     when(plugin.hooks()).thenReturn(null);
-    var validator =
-        new JSExprValidator("num", "%prompt_input% > 5", "fail", createPlayer(), plugin);
+    var validator = validator("num", "%prompt_input% > 5", "fail", createPlayer(), plugin);
     assertTrue(validator.validate("10"));
     assertFalse(validator.validate("2"));
   }
 
   @Test
   void blankAnswerFailsANumericRangeCheck() {
-    var v =
-        new JSExprValidator(
-            "pct", "%prompt_input% >= 0 && %prompt_input% <= 100", "fail", null, plugin);
+    var v = validator("pct", "%prompt_input% >= 0 && %prompt_input% <= 100", "fail", null, plugin);
 
     assertFalse(v.validate(""));
     assertFalse(v.validate("   "));
@@ -206,25 +207,77 @@ class JSExprValidatorTest extends MockBukkitTest {
 
   @Test
   void nonBooleanExpressionFails() {
-    var v = new JSExprValidator("test", "'just a string'", "fail", null, plugin);
+    var v = validator("test", "'just a string'", "fail", null, plugin);
     assertFalse(v.validate("x"));
   }
 
   @Test
   void blankExpressionReturnsFalse() {
-    var v = new JSExprValidator("test", "   ", "fail", null, plugin);
+    var v = validator("test", "   ", "fail", null, plugin);
     assertFalse(v.validate("x"));
   }
 
   @Test
   void aliasReturnsConfiguredValue() {
-    var v = new JSExprValidator("myAlias", "true", "msg", null, plugin);
+    var v = validator("myAlias", "true", "msg", null, plugin);
     assertEquals("myAlias", v.alias());
   }
 
   @Test
   void messageOnFailReturnsConfiguredValue() {
-    var v = new JSExprValidator("x", "true", "Bad JS!", null, plugin);
+    var v = validator("x", "true", "Bad JS!", null, plugin);
     assertEquals("Bad JS!", v.messageOnFail());
+  }
+
+  @Test
+  void theEngineAScriptSeesHoldsTheServer() {
+    var bound = validator("server", "engine.get('BukkitServer') != null", "fail", null, plugin);
+    assertTrue(bound.validate("x"));
+  }
+
+  @Test
+  void anAnswerToAScriptNotYetCompiledDoesNotWaitForASlowFastPathCall() throws Exception {
+    var expression =
+        new JsExpression("range", "%prompt_input% >= 1 && %prompt_input% <= 64", runtime);
+    var validator = new JSExprValidator(expression, "fail", null, plugin);
+    try (var slow = SlowFastPathCall.start(runtime)) {
+      assertTrue(validator.validate("64"));
+      assertFalse(validator.validate("65"));
+      assertTrue(slow.isRunning());
+    }
+    assertTrue(expression.script(expression.source()).fastPath());
+    assertTrue(validator.validate("64"));
+    assertFalse(validator.validate("65"));
+  }
+
+  @Test
+  void aScriptThatNeverStopsCallingItselfRejectsTheAnswer() {
+    var endless = validator("endless", "(function f() { return f() })()", "fail", null, plugin);
+    assertFalse(assertDoesNotThrow(() -> endless.validate("x")));
+  }
+
+  @Test
+  void twoPlaceholdersInOneExpressionKeepTheirOwnValues() {
+    var player = createPlayer();
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), anyString()))
+        .thenAnswer(
+            invocation ->
+                switch (invocation.<String>getArgument(1)) {
+                  case "%low%" -> "3";
+                  case "%high%" -> "8";
+                  case String token -> token;
+                });
+    var range =
+        validator(
+            "range",
+            "%prompt_input% >= %low% && %prompt_input% <= %high% && '%low%-%high%' == '3-8'",
+            "fail",
+            player,
+            plugin);
+    assertTrue(range.validate("3"));
+    assertTrue(range.validate("8"));
+    assertFalse(range.validate("2"));
+    assertFalse(range.validate("9"));
   }
 }

@@ -206,7 +206,7 @@ class LifecycleCancellationRemediationTest extends MockBukkitTest {
     org.mockito.Mockito.when(configLoader.prepareReload())
         .thenReturn(
             new dev.cyr1en.promptpaper.config.PaperConfigLoader.PreparedReload(
-                config, promptConfig, i18n));
+                config, promptConfig, i18n, validators));
 
     // Execute reload
     reloadCmd.executeReload(sender);

@@ -376,13 +376,13 @@ public class PresetRegistry {
   /** Resolve references against the same live configuration used by in-game preset edits. */
   synchronized void validateEditReferences(PresetSnapshot next) {
     if (!(plugin instanceof CommandPrompter cp)) return;
-    var config = cp.getConfigLoader().getPromptConfig();
+    var validators = cp.getConfigLoader().snapshot().validators();
     var catalog = cp.getItemCatalogRegistry().getSnapshot();
     var checked = new HashSet<String>();
     for (var prompt : next.prompts().values()) {
       if (prompt.equals(snapshot.prompts().get(prompt.id()))) continue;
       for (var alias : prompt.validatorAliases()) {
-        if (checked.add(alias) && !config.hasValidator(alias)) {
+        if (checked.add(alias) && !validators.has(alias)) {
           throw new IllegalArgumentException(
               "Unknown validator '"
                   + alias

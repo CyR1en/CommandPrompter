@@ -8,10 +8,16 @@ import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.io.File;
+import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Convenience facade that loads and caches all plugin config records and the i18n service.
@@ -52,34 +58,135 @@ public class PaperConfigLoader {
 
   private final CommandPrompter plugin;
   private final RecordConfigLoader configManager;
-  private volatile ConfigState state;
+  private final JsRuntime js;
+  private volatile ConfigSnapshot snapshot;
+
+  /**
+   * How long a reload's compile waits for the threads that use the shared engine. The first engine
+   * build takes under a second on a quiet machine, so a reload during startup compiles unless the
+   * machine is busy.
+   */
+  private static final Duration COMPILE_WAIT = Duration.ofSeconds(2);
+
+  /** Compiles the JS validators of the first load, or null when it has none. */
+  private final Thread firstCompile;
 
   /**
    * Creates the loader and immediately loads all config files. Values the loader clamps into range
-   * are logged as warnings on every load, at startup and on reload.
+   * are logged as warnings on every load, at startup and on reload. JS validators compile on a
+   * background thread, because the first one builds the script engine. An answer never waits for
+   * that thread. That thread logs one warning when the engine is missing. See {@link
+   * #awaitValidators()}.
    *
    * @param plugin the owning plugin
    */
   public PaperConfigLoader(CommandPrompter plugin) {
+    this(plugin, new JsRuntime());
+  }
+
+  /**
+   * Creates the loader as {@link #PaperConfigLoader(CommandPrompter)} does, with the runtime that
+   * compiles the JS validators of every generation it loads.
+   */
+  public PaperConfigLoader(CommandPrompter plugin, JsRuntime js) {
     this.plugin = plugin;
+    this.js = js;
     this.configManager =
         new RecordConfigLoader(
             plugin.getDataFolder(), warning -> plugin.getLogger().warning(warning));
-    reload();
+    publishReload(read());
+    this.firstCompile = compileInBackground(snapshot.validators());
+  }
+
+  private Thread compileInBackground(ValidatorSet validators) {
+    if (validators.jsAliases().isEmpty()) return null;
+    return Thread.ofPlatform()
+        .daemon()
+        .name("CommandPrompter validator compiler")
+        .start(
+            () -> {
+              try {
+                validators.compileAll();
+                warnIfScriptEngineMissing(validators);
+              } catch (Throwable t) {
+                plugin.getLogger().warning("JS validators will compile on first use: " + t);
+              }
+            });
+  }
+
+  /**
+   * Waits until the JS validators of the first load are compiled. Returns at once when there are
+   * none, and early when the calling thread is interrupted. Never throws.
+   */
+  public void awaitValidators() {
+    if (firstCompile == null) return;
+    try {
+      firstCompile.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private void warnIfScriptEngineMissing(ValidatorSet validators) {
+    if (!js.absent()) return;
+    plugin
+        .getLogger()
+        .warning(
+            "The JavaScript engine is not loaded, so these JS validators reject every answer: "
+                + listed(validators.jsAliases())
+                + ". Everything else works. Restart the server with access to Maven Central to"
+                + " download the engine. If that does not help, delete the server's"
+                + " libraries/org/openjdk and libraries/org/ow2 folders before the restart. A"
+                + " server without that access can copy those two folders from a server that has"
+                + " the engine. Cause: "
+                + js.buildFailure());
+  }
+
+  private static String listed(Set<String> aliases) {
+    return aliases.stream().sorted().collect(Collectors.joining(", "));
   }
 
   /** Fully parsed configuration generation that has not yet been published. */
   public record PreparedReload(
-      CommandPrompterConfig config, PromptConfig promptConfig, PaperI18n i18n) {
+      CommandPrompterConfig config,
+      PromptConfig promptConfig,
+      PaperI18n i18n,
+      ValidatorSet validators) {
     public PreparedReload {
       Objects.requireNonNull(config, "config");
       Objects.requireNonNull(promptConfig, "promptConfig");
       Objects.requireNonNull(i18n, "i18n");
+      Objects.requireNonNull(validators, "validators");
     }
   }
 
-  /** Re-reads and validates all configuration files without changing the active state. */
+  /**
+   * Re-reads and validates all configuration files without changing the active state. It compiles
+   * no JS validator. {@link #compileValidators} does, so that a caller can release its locks first.
+   */
   public PreparedReload prepareReload() {
+    return read();
+  }
+
+  /**
+   * Compiles the JS validators of a prepared generation. While other threads use the shared engine
+   * it waits, for two seconds at most, so the caller must hold no lock that an answer could need. A
+   * validator that this call does not compile is compiled by its first answer.
+   */
+  public void compileValidators(PreparedReload prepared) {
+    Objects.requireNonNull(prepared, "prepared");
+    var validators = prepared.validators();
+    if (validators.jsAliases().isEmpty()) return;
+    if (!js.whenFree(COMPILE_WAIT, validators::compileAll)) {
+      plugin
+          .getLogger()
+          .warning(
+              "The JavaScript engine stayed busy, so this reload did not wait for it. Its JS"
+                  + " validators compile on first use.");
+    }
+  }
+
+  private PreparedReload read() {
     var newConfig = load(CommandPrompterConfig.class, CONFIG_SAMPLES);
     plugin
         .getLogger()
@@ -121,6 +228,10 @@ public class PaperConfigLoader {
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());
 
+    var newValidators =
+        ValidatorSet.read(
+            newPromptConfig.rawConfig(), js, warning -> plugin.getLogger().warning(warning));
+
     var newI18n =
         new PaperI18n(
             newConfig.locale(),
@@ -132,7 +243,7 @@ public class PaperConfigLoader {
               return hooks != null ? hooks.placeholders().expandLocale(player, text) : text;
             });
     plugin.getLogger().fine("i18n reloaded for locale=" + newConfig.locale());
-    return new PreparedReload(newConfig, newPromptConfig, newI18n);
+    return new PreparedReload(newConfig, newPromptConfig, newI18n, newValidators);
   }
 
   /**
@@ -172,17 +283,20 @@ public class PaperConfigLoader {
     Objects.requireNonNull(prepared, "prepared");
     Objects.requireNonNull(publishRuntimeSnapshots, "publishRuntimeSnapshots");
 
+    var published =
+        new ConfigSnapshot(
+            prepared.config(), prepared.promptConfig(), prepared.i18n(), prepared.validators());
     var customRegistry = customRegistry();
     if (customRegistry != null) {
       customRegistry.validateMappingsAndPublish(
           prepared.promptConfig().getScreenMappings(),
           () -> {
             publishRuntimeSnapshots.run();
-            state = new ConfigState(prepared.config(), prepared.promptConfig(), prepared.i18n());
+            snapshot = published;
           });
     } else {
       publishRuntimeSnapshots.run();
-      state = new ConfigState(prepared.config(), prepared.promptConfig(), prepared.i18n());
+      snapshot = published;
     }
     plugin.getLogger().fine("Configuration reloaded successfully");
   }
@@ -203,6 +317,33 @@ public class PaperConfigLoader {
     }
   }
 
+  /**
+   * Checks that a prepared generation adds no JS validator that could not run. An alias whose live
+   * validator already evaluates a JS expression may change its expression, because it rejects every
+   * answer either way. A refusal is logged here. Call it after {@link #compileValidators}, because
+   * a missing engine is noticed only when something is compiled. When that call gave up waiting for
+   * a busy engine, a missing engine may still be unknown. The reload then goes on, and a JS
+   * validator it added rejects every answer if the engine turns out to be missing. The warning of
+   * the first load does not name that validator.
+   *
+   * @throws IllegalStateException if there is no script engine and an alias gains its first JS
+   *     expression
+   */
+  public void validateScriptEngine(PreparedReload prepared) {
+    Objects.requireNonNull(prepared, "prepared");
+    if (!js.absent()) return;
+    var added = new HashSet<>(prepared.validators().jsAliases());
+    added.removeAll(snapshot.validators().jsAliases());
+    if (added.isEmpty()) return;
+    var refusal =
+        "the JavaScript engine is not loaded, so these new JS validators cannot run: "
+            + listed(added)
+            + ". Restart the server, because the engine is loaded only when it starts. If JS"
+            + " validators still fail after that, the console says what to do.";
+    plugin.getLogger().warning("Reload refused: " + refusal + " Cause: " + js.buildFailure());
+    throw new IllegalStateException(refusal);
+  }
+
   private CustomScreenRegistry customRegistry() {
     if (plugin == null) return null;
     if (plugin.getCustomScreenRegistry() != null) return plugin.getCustomScreenRegistry();
@@ -213,21 +354,29 @@ public class PaperConfigLoader {
 
   /** Re-reads, validates, and atomically publishes this loader's configuration state. */
   public void reload() {
-    publishReload(prepareReload());
+    var prepared = prepareReload();
+    compileValidators(prepared);
+    validateScriptEngine(prepared);
+    publishReload(prepared);
+  }
+
+  /**
+   * Returns the live configuration generation. A reload replaces it as a whole, so two calls may
+   * return different generations.
+   */
+  public ConfigSnapshot snapshot() {
+    return snapshot;
   }
 
   public CommandPrompterConfig getConfig() {
-    return state.config();
+    return snapshot().config();
   }
 
   public PromptConfig getPromptConfig() {
-    return state.promptConfig();
+    return snapshot().promptConfig();
   }
 
   public PaperI18n getI18n() {
-    return state.i18n();
+    return snapshot().i18n();
   }
-
-  private record ConfigState(
-      CommandPrompterConfig config, PromptConfig promptConfig, PaperI18n i18n) {}
 }

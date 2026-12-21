@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
@@ -50,19 +51,19 @@ final class DialogFieldValidation {
 
   /** A null answer means the shared check already reported its reason. Identify the row too. */
   boolean validate(CommandPrompter plugin, Player player, int index, String answer) {
+    var snapshot = plugin.getConfigLoader().snapshot();
     if (answer == null) {
-      if (fields.size() > 1) player.sendMessage(fieldError(plugin, player, index));
+      if (fields.size() > 1) player.sendMessage(fieldError(snapshot.i18n(), player, index));
       return false;
     }
     if (fields.isEmpty()) return true;
     var field = fields.get(index);
     if (field.alias() == null || field.alias().equals(blockAlias)) return true;
 
-    var loader = plugin.getConfigLoader();
-    var validator = loader.getPromptConfig().getInputValidator(field.alias(), player, plugin);
+    var validator = snapshot.validators().bind(field.alias(), player, plugin);
     if (validator.validate(answer)) return true;
 
-    var error = fieldError(plugin, player, index);
+    var error = fieldError(snapshot.i18n(), player, index);
     var detail = validator.messageOnFail();
     if (detail != null && !detail.isBlank()) {
       var expanded = PapiTextUtil.expandForPlayer(plugin, player, detail);
@@ -72,15 +73,12 @@ final class DialogFieldValidation {
     return false;
   }
 
-  private Component fieldError(CommandPrompter plugin, Player player, int index) {
+  private Component fieldError(PaperI18n i18n, Player player, int index) {
     var error =
-        plugin
-            .getConfigLoader()
-            .getI18n()
-            .get(
-                "validation.dialog_field",
-                player,
-                Placeholder.of("index", Integer.toString(index + 1)));
+        i18n.get(
+            "validation.dialog_field",
+            player,
+            Placeholder.of("index", Integer.toString(index + 1)));
     // The session keeps the raw label. Never re-expand player text or show unresolved tokens.
     var rawLabel = fields.get(index).label();
     if (PLACEHOLDER.matcher(rawLabel).find()) return error;

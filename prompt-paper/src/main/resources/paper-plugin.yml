@@ -5,6 +5,7 @@ api-version: '26.1.2'
 description: Making Commands More Interactive!
 folia-supported: true
 bootstrapper: dev.cyr1en.promptpaper.CommandPrompterBootstrap
+loader: dev.cyr1en.promptpaper.CommandPrompterLoader
 
 dependencies:
   server:

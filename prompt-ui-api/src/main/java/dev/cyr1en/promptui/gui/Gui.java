@@ -21,13 +21,15 @@ import org.jetbrains.annotations.Nullable;
  * Abstract base class for all GUI types in the framework.
  *
  * <p>Provides the core lifecycle ({@link #show}, {@link #update}, {@link #click}), event callbacks,
- * and a static registry mapping {@link Inventory} instances to their owning {@link Gui}. The
- * registry is explicit because Bukkit refuses to set {@link InventoryHolder} on certain inventory
- * types (e.g., anvils). Entries are removed when the last viewer closes the inventory.
+ * and a static registry mapping {@link Inventory} instances to their owning {@link Gui}. A GUI
+ * receives events only for registered inventories. An inventory is registered when a built-in GUI
+ * creates it, on every {@link #show}, and when it opens while its {@link InventoryHolder} is a
+ * {@code Gui}. Clicks, drags and closes never ask an inventory for its holder. Entries are removed
+ * when the last viewer closes the inventory.
  */
 public abstract class Gui {
 
-  /** Maps inventories to their owning Gui, bypassing Holder limitations. */
+  /** Maps inventories to their owning Gui. */
   protected static final ConcurrentMap<Inventory, Gui> GUI_INVENTORIES = new ConcurrentHashMap<>();
 
   /** GUIs with at least one currently tracked viewer. */
@@ -70,8 +72,9 @@ public abstract class Gui {
   }
 
   /**
-   * Opens this GUI for the given player, caching their inventory when the GUI uses it. Subclasses
-   * must call {@code super.show(humanEntity)} after preparing the inventory.
+   * Registers this GUI's inventory and opens it for the given player, caching their inventory when
+   * the GUI uses it. Subclasses must call {@code super.show(humanEntity)} after preparing the
+   * inventory.
    */
   public void show(@NotNull HumanEntity humanEntity) {
     Inventory target = inventory;
@@ -79,8 +82,7 @@ public abstract class Gui {
       return;
     }
 
-    // Re-register on every open because a final close removes the explicit
-    // association and anvil inventories cannot rely on their holder.
+    // Re-register on every open because a final close removes the association.
     addInventory(target, this);
     boolean wasViewer = isViewer(humanEntity);
     if (wasViewer && humanEntity.getOpenInventory().getTopInventory().equals(target)) {
@@ -271,7 +273,13 @@ public abstract class Gui {
     return humanEntityCache;
   }
 
-  /** Registers a gui-inventory association. Called when inventory is created. */
+  /**
+   * Registers an inventory as belonging to the supplied GUI. The GUI receives events only for
+   * registered inventories. The built-in GUIs register the inventory they create, {@link #show}
+   * registers it on every open, and {@link GuiListener} registers an inventory that opens while its
+   * holder is a {@code Gui}. A GUI whose inventory has another holder, as an anvil's does, must
+   * call this method before each direct open.
+   */
   public static void addInventory(@NotNull Inventory inventory, @NotNull Gui gui) {
     synchronized (gui) {
       GUI_INVENTORIES.put(inventory, gui);
@@ -300,16 +308,14 @@ public abstract class Gui {
     }
   }
 
-  /** Looks up the Gui for an inventory, first checking the static map then the holder. */
+  /**
+   * Returns the GUI that the inventory is registered to, or {@code null} if it is not registered.
+   * The lookup never asks the inventory for its holder, because the server copies a container
+   * block's state to answer.
+   */
   @Nullable
   public static Gui getGui(@NotNull Inventory inventory) {
-    Gui gui = GUI_INVENTORIES.get(inventory);
-    if (gui != null) return gui;
-    InventoryHolder holder = inventory.getHolder();
-    if (holder instanceof Gui holderGui) {
-      return holderGui;
-    }
-    return null;
+    return GUI_INVENTORIES.get(inventory);
   }
 
   /** Returns the set of all currently tracked GUIs. */

@@ -374,7 +374,7 @@ class PromptSessionLifecycleTest extends MockBukkitTest {
     when(plugin.getEngine()).thenReturn(engine);
     when(plugin.getScreenManager()).thenReturn(manager);
     when(configLoader.prepareReload())
-        .thenReturn(new PaperConfigLoader.PreparedReload(config, promptConfig, i18n));
+        .thenReturn(new PaperConfigLoader.PreparedReload(config, promptConfig, i18n, validators));
 
     manager.startSession(player, "cmd <old>");
     var old = CallbackScreen.current(manager, player);

@@ -38,15 +38,32 @@ public final class GuiListener implements Listener {
   }
 
   /**
-   * Tracks the GUI when a player opens its inventory. Runs at {@link EventPriority#MONITOR} so an
-   * open cancelled by any other handler never registers a viewer: a cancelled open fires no close
-   * event, so a viewer marked earlier would never be released.
+   * Tracks the GUI when a player opens its inventory. An inventory that is not registered is
+   * registered here when its holder is a {@link Gui}, so a GUI that other code opens directly still
+   * receives its events and still blocks item transfers. No other handler of this listener asks an
+   * inventory for its holder.
+   *
+   * <p>The inventory is registered and its viewer marked under the GUI's lock, whether or not the
+   * lookup found it. On Folia the last viewer can close in another region after the lookup, and
+   * that close removes the entry.
+   *
+   * <p>Runs at {@link EventPriority#MONITOR} so an open that a handler of a lower priority cancels
+   * registers neither an inventory nor a viewer. A cancelled open fires no close event, so neither
+   * would be released. A {@code MONITOR} handler that cancels after this one still leaves both.
    */
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void onInventoryOpen(@NotNull InventoryOpenEvent event) {
-    Gui gui = Gui.getGui(event.getInventory());
-    if (gui != null && !event.isCancelled()) {
-      gui.markViewer(event.getPlayer());
+    if (event.isCancelled()) return;
+    Inventory inventory = event.getInventory();
+    Gui gui = Gui.getGui(inventory);
+    if (gui == null && inventory.getHolder() instanceof Gui held) {
+      gui = held;
+    }
+    if (gui == null) return;
+    HumanEntity player = event.getPlayer();
+    synchronized (gui) {
+      Gui.addInventory(inventory, gui);
+      gui.markViewer(player);
     }
   }
 

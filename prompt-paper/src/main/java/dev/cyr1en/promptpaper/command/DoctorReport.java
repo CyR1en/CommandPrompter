@@ -1,14 +1,12 @@
 package dev.cyr1en.promptpaper.command;
 
 import dev.cyr1en.promptcore.ItemSource;
-import dev.cyr1en.promptcore.config.ConfigurationException;
-import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.AliasedSection;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
-import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.ConfigSnapshot;
 import dev.cyr1en.promptpaper.config.SyntaxValidator;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
@@ -19,7 +17,6 @@ import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.ServerBuildInfo;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
 import java.util.ServiceConfigurationError;
 import java.util.function.Supplier;
@@ -101,8 +98,8 @@ record DoctorReport(
     var engine = plugin.getEngine();
     var approvals = plugin.getApprovalCoordinator();
     var loader = plugin.getConfigLoader();
-    var config = read(loader::getConfig);
-    var promptConfig = read(loader::getPromptConfig);
+    var settings = read(loader::snapshot);
+    var config = settings == null ? null : settings.config();
     var registry = plugin.getPresetRegistry();
     var catalogs = plugin.getItemCatalogRegistry();
     var presets = registry == null ? null : read(registry::getSnapshot);
@@ -112,11 +109,10 @@ record DoctorReport(
     var checks =
         read(
             () -> {
-              if (config == null
-                  || promptConfig == null
+              if (settings == null
                   || (engine != null && engine.isReloadInProgress())
-                  || config != loader.getConfig()) return null;
-              return inspect(config, promptConfig, presets, catalog);
+                  || settings != loader.snapshot()) return null;
+              return inspect(settings, presets, catalog);
             });
 
     return new DoctorReport(
@@ -166,10 +162,9 @@ record DoctorReport(
   }
 
   private static Configuration inspect(
-      CommandPrompterConfig config,
-      PromptConfig prompts,
-      PresetSnapshot presets,
-      CatalogSnapshot catalog) {
+      ConfigSnapshot settings, PresetSnapshot presets, CatalogSnapshot catalog) {
+    var config = settings.config();
+    var prompts = settings.promptConfig();
     var parser = config.parserConfig();
     var template = config.templateSyntax();
     SyntaxValidator.validateCrossSyntax(
@@ -186,19 +181,8 @@ record DoctorReport(
                     parser.opening(), parser.closing(), parser.escape())
                 .isEmpty();
 
-    var raw = prompts.rawConfig();
-    var sections = raw.getKeys("Input-Validation");
-    var aliases = new HashSet<String>();
-    for (var section : sections) {
-      var path = YamlDocument.path("Input-Validation", section);
-      try {
-        var alias = raw.getString(path + ".Alias");
-        if (alias != null && !alias.isBlank() && hasRule(raw, path)) aliases.add(alias);
-      } catch (ConfigurationException malformed) {
-        // A non-scalar rule counts as an unusable section. Keep checking the other aliases.
-      }
-    }
-
+    var validators = settings.validators();
+    var aliases = validators.usableAliases();
     int missingValidators = 0;
     int missingCategories = 0;
     int unusableIds = 0;
@@ -223,21 +207,10 @@ record DoctorReport(
         clamped(config) + clamped(prompts),
         prompts.itemModelWarnings().size(),
         aliases.size(),
-        sections.size() - aliases.size(),
+        validators.unusableSections(),
         presets == null ? null : missingValidators,
         presets == null || catalog == null ? null : missingCategories,
         presets == null ? null : unusableIds);
-  }
-
-  /** Same rules as PromptConfig.hasValidator, without rescanning all sections for each alias. */
-  private static boolean hasRule(YamlDocument raw, String path) {
-    var js = raw.getString(path + ".JS-Expression");
-    if (js != null && !js.isBlank()) return true;
-    var regex = raw.getString(path + ".Regex");
-    if (regex != null && !regex.isBlank()) return true;
-    var online = path + ".Online-Player";
-    if (raw.get(online) instanceof Boolean enabled) return enabled;
-    return Boolean.parseBoolean(raw.getString(online));
   }
 
   /** The loader keeps the original YAML value even when it clamps a record component. */

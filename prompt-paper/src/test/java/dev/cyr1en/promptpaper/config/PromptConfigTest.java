@@ -543,40 +543,6 @@ class PromptConfigTest {
   }
 
   @Test
-  void hasValidatorReturnsTrueForConfiguredAlias() {
-    var rawConfig = mock(YamlDocument.class);
-    when(rawConfig.getKeys("Input-Validation")).thenReturn(Set.of("Integer-Sample"));
-    when(rawConfig.getKeys("Input-Validation.Integer-Sample"))
-        .thenReturn(Set.of("Alias", "Regex", "Err-Message"));
-    when(rawConfig.getString("Input-Validation.Integer-Sample.Alias")).thenReturn("is");
-    when(rawConfig.getString("Input-Validation.Integer-Sample.Regex")).thenReturn("^\\d+");
-
-    var cfg = makeDefaultCfg(rawConfig);
-
-    assertTrue(cfg.hasValidator("is"));
-    assertFalse(cfg.hasValidator("unknown"));
-    assertFalse(cfg.hasValidator(null));
-    assertFalse(cfg.hasValidator(""));
-  }
-
-  @Test
-  void getInputValidatorThrowsOnUnknownAlias() {
-    var rawConfig = mock(YamlDocument.class);
-    when(rawConfig.getKeys("Input-Validation")).thenReturn(Set.of());
-
-    var cfg = makeDefaultCfg(rawConfig);
-
-    assertThrows(
-        IllegalArgumentException.class, () -> cfg.getInputValidator("unknown", null, null));
-    assertInstanceOf(
-        dev.cyr1en.promptpaper.validation.NoopValidator.class,
-        cfg.getInputValidator(null, null, null));
-    assertInstanceOf(
-        dev.cyr1en.promptpaper.validation.NoopValidator.class,
-        cfg.getInputValidator("", null, null));
-  }
-
-  @Test
   void commandPrompterConfigAcceptsTheWholeTimeoutRange() {
     var rawConfig = mock(YamlDocument.class);
 

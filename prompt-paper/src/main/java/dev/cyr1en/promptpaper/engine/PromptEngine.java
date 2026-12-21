@@ -15,7 +15,6 @@ import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
-import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
@@ -30,6 +29,7 @@ import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -1284,36 +1284,35 @@ public class PromptEngine {
 
   /**
    * Returns the list of validator aliases that appear in {@code parsed} but are not configured in
-   * {@code PromptConfig}. Order matches occurrence order.
+   * {@code Input-Validation}. Order matches occurrence order.
    */
   private List<String> findMissingValidators(ParsedCommand parsed, PresetSnapshot snapshot) {
     var configLoader = plugin.getConfigLoader();
     if (configLoader == null) return List.of();
-    var promptConfig = configLoader.getPromptConfig();
-    if (promptConfig == null) return List.of();
+    var validators = configLoader.snapshot().validators();
     var missing = new ArrayList<String>();
     for (var tag : parsed.promptTags()) {
       if (tag.isPreset()) {
         var definition = presetDefinition(tag.displayText(), snapshot);
         if (definition != null) {
           for (var alias : definition.validatorAliases()) {
-            checkMissingValidator(alias, promptConfig, missing);
+            checkMissingValidator(alias, validators, missing);
           }
           continue;
         }
       }
-      checkMissingValidator(tag.validatorAlias(), promptConfig, missing);
+      checkMissingValidator(tag.validatorAlias(), validators, missing);
       for (var subTag : tag.subTags()) {
         if (!Objects.equals(subTag.validatorAlias(), tag.validatorAlias())) {
-          checkMissingValidator(subTag.validatorAlias(), promptConfig, missing);
+          checkMissingValidator(subTag.validatorAlias(), validators, missing);
         }
       }
     }
     return missing;
   }
 
-  private void checkMissingValidator(String alias, PromptConfig config, List<String> missing) {
-    if (alias != null && !alias.isBlank() && !config.hasValidator(alias)) {
+  private void checkMissingValidator(String alias, ValidatorSet validators, List<String> missing) {
+    if (alias != null && !alias.isBlank() && !validators.has(alias)) {
       missing.add(alias);
     }
   }
