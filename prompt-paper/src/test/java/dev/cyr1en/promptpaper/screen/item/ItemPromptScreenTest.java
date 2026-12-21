@@ -1374,6 +1374,177 @@ class ItemPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("A cancelled open over a showing menu reports an open failure and cleans up")
+  void testCancelledInventoryOpenOverAShowingMenuReportsFailureAndCleansUp() {
+    // Paper closes a showing menu before it fires InventoryOpenEvent. When the open is then
+    // cancelled it returns the player's own inventory view, not null.
+    var blockedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "MenuUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return getOpenInventory();
+          }
+        };
+    server.addPlayer(blockedPlayer);
+    blockedPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "blocked-menu",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, blockedPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName("An open that another plugin replaces with its own menu reports an open failure")
+  void testInventoryOpenReplacedByAnotherMenuReportsFailureAndLeavesThatMenuOpen() {
+    // Another plugin cancels InventoryOpenEvent and opens its own menu. Paper then returns the
+    // view of that menu.
+    var replacement = server.createInventory(null, 9);
+    var redirectedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "RedirectedUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return super.openInventory(replacement);
+          }
+        };
+    server.addPlayer(redirectedPlayer);
+    redirectedPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "redirected",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, redirectedPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+    assertEquals(replacement, redirectedPlayer.getOpenInventory().getTopInventory());
+  }
+
+  @Test
+  @DisplayName("A prompt closed from the former menu's close event does not stay on screen")
+  void testPromptClosedDuringItsOwnOpenIsNotLeftOnScreen() {
+    // Paper fires the close event of a showing menu from inside openInventory, before it shows
+    // the new inventory. A plugin that cancels the player's prompt in that event, as
+    // /commandprompter cancel does, closes this screen while its inventory is not showing yet.
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var cancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            opening.get().close();
+            return super.openInventory(inventory);
+          }
+        };
+    server.addPlayer(cancellingPlayer);
+    cancellingPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND_BLOCK, 64));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-while-opening",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, cancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    // Nothing of the prompt may stay on screen: no listener is left to block a click on its
+    // copies of the player's items.
+    assertNotEquals(screen.getInventory(), cancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName(
+      "A prompt closed during openInventory does not throw when the open also redirects or cancels")
+  void testPromptClosedDuringOpenWithViewMismatchDoesNotThrow() {
+    var replacement = server.createInventory(null, 9);
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var redirectedCancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledRedirectUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            if (inventory.equals(replacement)) {
+              return super.openInventory(inventory);
+            }
+            opening.get().close();
+            return super.openInventory(replacement);
+          }
+        };
+    server.addPlayer(redirectedCancellingPlayer);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-and-redirected",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, redirectedCancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertFalse(screen.isListenerRegistered());
+    assertEquals(replacement, redirectedCancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
   @DisplayName("Clicks on matching inventory remain cancelled even after screen is closed")
   void testClickWindowHardenedAfterClose() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
