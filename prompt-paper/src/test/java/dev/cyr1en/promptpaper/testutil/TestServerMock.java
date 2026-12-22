@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.testutil;
 import java.util.Arrays;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.mockbukkit.mockbukkit.AsyncCatcher;
 import org.mockbukkit.mockbukkit.ServerMock;
 
 /**
@@ -13,6 +14,7 @@ public class TestServerMock extends ServerMock {
 
   @Override
   public boolean dispatchCommand(CommandSender sender, String commandLine) {
+    AsyncCatcher.catchOp("command dispatch");
     String[] words = commandLine.split(" ");
     Command command = getCommandMap().getCommand(words[0]);
     return command != null
