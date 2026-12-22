@@ -33,6 +33,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
       - name: Build with Gradle
         run: ./gradlew clean build
       - name: Resolve shadow artifact version
@@ -94,6 +96,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
       - name: Verify release version
         id: verify-release
         env:
