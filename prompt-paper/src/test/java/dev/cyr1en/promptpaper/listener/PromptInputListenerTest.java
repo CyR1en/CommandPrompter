@@ -51,6 +51,7 @@ import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.ServerMock;
 
@@ -89,7 +90,8 @@ class PromptInputListenerTest extends MockBukkitTest {
             Map.of(
                 "", ScreenType.CHAT,
                 "s", ScreenType.SIGN,
-                "i", ScreenType.ITEM));
+                "i", ScreenType.ITEM,
+                "c", ScreenType.CONFIRMATION));
     when(promptConfig.inputFieldLocation()).thenReturn("bottom");
     when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
     engine = new PromptEngine(plugin, scheduler);
@@ -365,8 +367,8 @@ class PromptInputListenerTest extends MockBukkitTest {
 
   /** Other code can put the inventory back on screen after the prompt has ended. */
   @ParameterizedTest
-  @ValueSource(strings = {"<i:Pick>"})
-  void inventoryOfAnEndedPromptStillKeepsItsItems(String tag) {
+  @CsvSource({"<i:Pick>, 27", "<c:Sure? -mode:gui>, 11"})
+  void inventoryOfAnEndedPromptStillKeepsItsItems(String tag, int answerSlot) {
     var holder = itemHolder("Holder", Material.DIAMOND_BLOCK);
     screenManager.startSession(holder, "greet " + tag);
     performTicks(1);
@@ -378,7 +380,7 @@ class PromptInputListenerTest extends MockBukkitTest {
     holder.openInventory(inventory);
 
     for (var type : ClickType.values()) {
-      assertTrue(click(view(holder), 27, type).isCancelled(), "top " + type);
+      assertTrue(click(view(holder), answerSlot, type).isCancelled(), "top " + type);
       assertTrue(click(view(holder), inventory.getSize(), type).isCancelled(), "bottom " + type);
     }
     var drag =
@@ -422,6 +424,24 @@ class PromptInputListenerTest extends MockBukkitTest {
     assertEquals(List.of("greet minecraft:diamond"), dispatched);
   }
 
+  @Test
+  void confirmationsOfTwoPlayersDoNotReachEachOther() {
+    var first = createPlayer("First");
+    var second = createPlayer("Second");
+    screenManager.startSession(first, "greet one <c:Sure? -mode:gui>");
+    screenManager.startSession(second, "greet two <c:Sure? -mode:gui>");
+    performTicks(1);
+
+    click(view(first), 11, ClickType.LEFT);
+
+    assertEquals(List.of("greet one"), dispatched);
+    assertTrue(engine.hasActiveSession(second), "the second player's prompt must still wait");
+
+    click(view(second), 15, ClickType.LEFT);
+    assertFalse(engine.hasActiveSession(second));
+    assertEquals(List.of("greet one"), dispatched);
+  }
+
   /** A second viewer takes no part in the prompt, so nothing they do answers or ends it. */
   @Test
   void anotherViewerOfThePromptInventoryDoesNotAnswerOrEndIt() {
@@ -439,7 +459,7 @@ class PromptInputListenerTest extends MockBukkitTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"<i:Pick>"})
+  @ValueSource(strings = {"<i:Pick>", "<c:Sure? -mode:gui>", "<c:Sure? -mode:chat>"})
   void openingAndClosingAPromptRegistersNoListener(String tag) {
     var holder = itemHolder("Holder", Material.DIAMOND);
     int before = registeredHandlers();

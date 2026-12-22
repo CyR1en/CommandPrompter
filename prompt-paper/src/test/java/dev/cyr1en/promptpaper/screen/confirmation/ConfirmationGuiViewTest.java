@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +34,10 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
   private ConfirmationGuiView view;
   private AtomicReference<ConfirmationOutcome> outcomeRef;
   private AtomicInteger outcomeCount;
+  private PromptEngine engine;
+  private ScreenManager screenManager;
+  private ConfirmationPromptScreen managedScreen;
+  private int handlers;
 
   @BeforeEach
   void setUpConfirmationGui() {
@@ -42,6 +49,22 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
         ConfirmationGuiConfig.createDefault(
             Component.text("Confirm Action"), Component.text("Are you sure?"));
     view = new ConfirmationGuiView(plugin, player, config);
+    org.mockito.Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "c", ScreenType.CONFIRMATION));
+    engine = new PromptEngine(plugin, scheduler);
+    screenManager =
+        new ScreenManager(plugin, engine, null, scheduler, (p, tag, context) -> managedScreen);
+    registerPromptHandlers(screenManager);
+    handlers = registeredHandlers();
+  }
+
+  /** Opens the view as the player's active prompt, as a command with a confirmation tag does. */
+  private ConfirmationPromptScreen openAsPrompt() {
+    managedScreen = new ConfirmationPromptScreen(view);
+    screenManager.startSession(player, "say <c:Proceed?>");
+    server.getScheduler().performOneTick();
+    assertTrue(view.isOpen());
+    return managedScreen;
   }
 
   @Test
@@ -81,7 +104,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     }
 
     assertTrue(view.isOpen());
-    assertTrue(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -106,7 +129,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     assertEquals(1, outcomeCount.get());
     assertInstanceOf(ConfirmationOutcome.Confirmed.class, outcomeRef.get());
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -131,7 +154,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     assertEquals(1, outcomeCount.get());
     assertInstanceOf(ConfirmationOutcome.Declined.class, outcomeRef.get());
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -153,7 +176,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     assertTrue(clickEvent.isCancelled());
     assertEquals(0, outcomeCount.get());
     assertTrue(view.isOpen());
-    assertTrue(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -173,7 +196,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     assertEquals(1, outcomeCount.get());
     assertInstanceOf(ConfirmationOutcome.Declined.class, outcomeRef.get());
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
 
     // Repeated close event should be ignored
     server.getPluginManager().callEvent(closeEvent);
@@ -192,16 +215,22 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     view.close();
 
     assertFalse(view.isOpen());
-    assertTrue(view.isListenerRegistered());
     assertEquals(0, outcomeCount.get());
 
-    // Closing the inventory on Bukkit side emits nothing
+    // The inventory stays guarded until the close on the next tick
     var invView = player.getOpenInventory();
+    var clickEvent =
+        new InventoryClickEvent(
+            invView, InventoryType.SlotType.CONTAINER, 11, ClickType.LEFT, InventoryAction.NOTHING);
+    server.getPluginManager().callEvent(clickEvent);
+    assertTrue(clickEvent.isCancelled());
+
+    // Closing the inventory on Bukkit side emits nothing
     var closeEvent = new InventoryCloseEvent(invView);
     server.getPluginManager().callEvent(closeEvent);
     server.getScheduler().performOneTick();
     assertEquals(0, outcomeCount.get());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -214,7 +243,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     server.getScheduler().performOneTick();
 
     assertSame(replacement, player.getOpenInventory().getTopInventory());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -223,7 +252,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     view.open(
         outcome -> {
           assertNotEquals(view.getInventory(), player.getOpenInventory().getTopInventory());
-          assertFalse(view.isListenerRegistered());
+          assertEquals(handlers, registeredHandlers());
           outcomeCount.incrementAndGet();
           player.openInventory(replacement);
         });
@@ -316,23 +345,38 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
   }
 
   @Test
-  void playerQuitCancelsAndCleansUp() {
-    view.open(
-        outcome -> {
-          outcomeRef.set(outcome);
-          outcomeCount.incrementAndGet();
-        });
-    server.getScheduler().performOneTick();
+  void playerQuitClosesTheViewAndEndsTheSessionWithoutAnOutcome() {
+    var screen = openAsPrompt();
 
     var quitEvent = new PlayerQuitEvent(player, (Component) null);
     server.getPluginManager().callEvent(quitEvent);
 
-    assertEquals(1, outcomeCount.get());
-    assertTrue(outcomeRef.get().isCancelled());
-    var cancelled = (ConfirmationOutcome.Cancelled) outcomeRef.get();
-    assertEquals(CancelReason.MANUAL, cancelled.reason());
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertFalse(engine.hasActiveSession(player));
+    server.getScheduler().performOneTick();
+    assertNotEquals(view.getInventory(), player.getOpenInventory().getTopInventory());
+    assertTrue(screen.lastOutcome().isEmpty(), "a quit is no answer");
+    assertEquals(handlers, registeredHandlers());
+  }
+
+  @Test
+  void quitBeforeTheDeferredCloseDropsTheClickedAnswer() {
+    var screen = openAsPrompt();
+    server
+        .getPluginManager()
+        .callEvent(
+            new InventoryClickEvent(
+                player.getOpenInventory(),
+                InventoryType.SlotType.CONTAINER,
+                11,
+                ClickType.LEFT,
+                InventoryAction.NOTHING));
+
+    server.getPluginManager().callEvent(new PlayerQuitEvent(player, (Component) null));
+    server.getScheduler().performOneTick();
+
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(screen.lastOutcome().isEmpty(), "the session ended before the answer arrived");
   }
 
   @Test
@@ -356,7 +400,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     var cancelled = assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcomeRef.get());
     assertEquals(CancelReason.MANUAL, cancelled.reason());
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
@@ -432,7 +476,7 @@ class ConfirmationGuiViewTest extends MockBukkitTest {
     }
 
     assertFalse(view.isOpen());
-    assertFalse(view.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
     assertEquals(1, fallbackOpened.get(), "the next view in the chain must open");
     assertSame(fallback, screen.activeView().orElseThrow());
     assertNull(openFailure.get());
