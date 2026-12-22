@@ -79,7 +79,7 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
     var sign = new VirtualSignScreen(plugin, player, arranged);
     sign.configure(config);
     sign.onResult(this::handleResult);
-    sign.onOpenFailure(failure -> handleOpenFailure(sign, failure));
+    sign.onOpenFailure(this::handleOpenFailure);
     wrapped = sign;
     open = true;
     sign.open();
@@ -95,15 +95,10 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
     if (wrapped instanceof VirtualSignScreen sign) sign.cancel();
   }
 
-  private void handleOpenFailure(VirtualSignScreen failed, Throwable failure) {
-    if (!open || wrapped != failed) return;
+  private void handleOpenFailure(Throwable failure) {
+    if (!open) return;
     plugin.getPluginLogger().debug("Sign screen failed: " + failure.getMessage());
     open = false;
-    try {
-      failed.close();
-    } catch (Throwable closeFailure) {
-      plugin.getPluginLogger().debug("Sign screen cleanup failed: " + closeFailure.getMessage());
-    }
     try {
       var fallback = fallbackToChat();
       wrapped = fallback;

@@ -328,6 +328,17 @@ class PromptInputListenerTest extends MockBukkitTest {
   }
 
   @Test
+  void signPromptWaitsForAChunkThatIsStillLoading() {
+    screenManager.startSession(player, "greet <s:Name?>");
+    var sign = player.signs.getFirst();
+    assertFalse(player.getWorld().isChunkLoaded(sign.blockX() >> 4, sign.blockZ() >> 4));
+
+    performTicks(60);
+
+    assertTrue(engine.hasActiveSession(player));
+  }
+
+  @Test
   void signPromptWaitsWhileItsChunkIsLoadedAndEndsWhenItIsNot() {
     screenManager.startSession(player, "greet <s:Name?>");
     var sign = player.signs.getFirst();

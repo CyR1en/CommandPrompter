@@ -46,6 +46,7 @@ public final class VirtualSignScreen implements SignInputScreen {
   private ScheduledTask finishTask;
   private ClientBlockRestoration blockRestoration;
   private boolean answered;
+  private boolean chunkSeen;
   private State state = State.NEW;
 
   private enum State {
@@ -157,16 +158,19 @@ public final class VirtualSignScreen implements SignInputScreen {
 
   /**
    * Cancels when the server would drop the sign change without an event: the player is dead or
-   * asleep, or the sign's chunk is not loaded in the player's world. Folia fires no event for a
-   * world change, and no server fires one to the player for an unloaded chunk.
+   * asleep, or the sign's chunk was unloaded or is in another world. Folia fires no event for a
+   * world change, and no server fires one to the player for an unloaded chunk. A chunk that is
+   * still loading when the sign opens can be there before the player answers.
    */
   private void cancelIfUnreachable(ScheduledTask task, Location sign) {
+    boolean loaded = sign.isChunkLoaded();
+    chunkSeen |= loaded;
     if (!isOpen()) {
       task.cancel();
     } else if (player.isDead()
         || player.isSleeping()
         || !player.getWorld().equals(sign.getWorld())
-        || !sign.isChunkLoaded()) {
+        || (chunkSeen && !loaded)) {
       cancel();
     }
   }
