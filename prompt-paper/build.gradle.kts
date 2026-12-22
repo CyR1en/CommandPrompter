@@ -67,7 +67,8 @@ dependencies {
     testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
 
-    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.0.0")
+    testImplementation("io.papermc.paper:paper-api:26.1.2.build.74-stable")
+    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v26.1.2:4.115.0")
     testImplementation("org.mockito:mockito-core:5.14.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

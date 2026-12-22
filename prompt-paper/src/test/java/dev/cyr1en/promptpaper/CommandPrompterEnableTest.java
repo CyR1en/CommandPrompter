@@ -3,9 +3,7 @@ package dev.cyr1en.promptpaper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mockConstruction;
-import static org.mockito.Mockito.mockStatic;
 
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import java.nio.file.Files;
@@ -21,7 +19,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
-import org.mockbukkit.mockbukkit.plugin.lifecycle.event.LifecycleEventManagerMock;
 
 /** Enables the real plugin class on a mocked server. */
 class CommandPrompterEnableTest {
@@ -40,14 +37,10 @@ class CommandPrompterEnableTest {
 
   @Test
   void aJsValidatorWithoutAScriptEngineRejectsAnswersAndThePluginStillEnables() throws Exception {
-    // bStats refuses to run where it is not relocated, and MockBukkit has no lifecycle events.
-    var eventTypes =
-        Class.forName("io.papermc.paper.plugin.lifecycle.event.types.LifecycleEventTypeProvider");
+    // bStats refuses to run where it is not relocated.
     CommandPrompter plugin;
     List<String> warnings;
-    try (var metrics = mockConstruction(Metrics.class);
-        var types = mockStatic(eventTypes, RETURNS_DEEP_STUBS);
-        var events = mockConstruction(LifecycleEventManagerMock.class)) {
+    try (var metrics = mockConstruction(Metrics.class)) {
       plugin =
           (CommandPrompter)
               server

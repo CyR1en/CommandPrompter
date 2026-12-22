@@ -20,6 +20,7 @@ import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.logging.Logger;
@@ -53,11 +54,12 @@ public abstract class MockBukkitTest {
 
   @BeforeEach
   void setUp() {
-    server = MockBukkit.mock();
+    server = MockBukkit.mock(new TestServerMock());
 
     plugin = mock(CommandPrompter.class);
     when(plugin.getServer()).thenReturn(server);
     when(plugin.getName()).thenReturn("CommandPrompterPaper");
+    when(plugin.namespace()).thenReturn("commandprompterpaper");
     when(plugin.getLogger()).thenReturn(Logger.getLogger("CommandPrompterPaper"));
     when(plugin.getComponentLogger()).thenReturn(ComponentLogger.logger("CommandPrompterPaper"));
     when(plugin.isEnabled()).thenReturn(true);
