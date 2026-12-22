@@ -589,7 +589,9 @@ class PaperConfigLoaderTest {
           Permissions:
             build.tools: [example.build]
         """);
-    var cfg = new RecordConfigLoader(tempDir.toFile()).getConfig(CommandPrompterConfig.class);
+    var cfg =
+        new RecordConfigLoader(tempDir.toFile())
+            .getConfig(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read);
     assertTrue(List.of(cfg.getPermissionKeys()).contains("build.tools"));
     org.junit.jupiter.api.Assertions.assertArrayEquals(
         new String[] {"example.build"}, cfg.getPermissionAttachment("build.tools"));

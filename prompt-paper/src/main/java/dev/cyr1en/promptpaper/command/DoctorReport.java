@@ -204,7 +204,7 @@ record DoctorReport(
     }
     return new Configuration(
         syntaxWarning,
-        clamped(config) + clamped(prompts),
+        config.sections().clampedValues() + clamped(prompts),
         prompts.itemModelWarnings().size(),
         aliases.size(),
         validators.unusableSections(),

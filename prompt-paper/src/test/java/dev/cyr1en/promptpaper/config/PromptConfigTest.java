@@ -544,25 +544,25 @@ class PromptConfigTest {
 
   @Test
   void commandPrompterConfigAcceptsTheWholeTimeoutRange() {
-    var rawConfig = mock(YamlDocument.class);
+    var sections = CommandPrompterConfig.Sections.read(mock(YamlDocument.class));
 
     // 0 (disabled), 1, and 3600 are valid
     var cfg0 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            sections, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
             "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(0, cfg0.promptTimeout());
 
     var cfg1 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            sections, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
             "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(1, cfg1.promptTimeout());
 
     var cfg3600 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-            ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            sections, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(3600, cfg3600.promptTimeout());
 
     // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns

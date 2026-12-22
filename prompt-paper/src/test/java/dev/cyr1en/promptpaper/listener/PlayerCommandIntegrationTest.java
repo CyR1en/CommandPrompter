@@ -188,7 +188,9 @@ class PlayerCommandIntegrationTest extends MockBukkitTest {
   @Test
   void defaultConfigurationTellsAnItemPromptFromMiniMessageFormatting() {
     var loader = new RecordConfigLoader(dataFolder.toFile());
-    when(configLoader.getConfig()).thenReturn(loader.getConfig(CommandPrompterConfig.class));
+    when(configLoader.getConfig())
+        .thenReturn(
+            loader.getConfig(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read));
     var defaults = loader.getConfig(PromptConfig.class);
     when(configLoader.getPromptConfig()).thenReturn(defaults);
     engine = new PromptEngine(plugin, scheduler);

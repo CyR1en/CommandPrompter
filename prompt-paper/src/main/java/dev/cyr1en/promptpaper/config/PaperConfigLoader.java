@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.SnakeYamlDocument;
+import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigHeader;
 import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
 import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -187,7 +189,8 @@ public class PaperConfigLoader {
   }
 
   private PreparedReload read() {
-    var newConfig = load(CommandPrompterConfig.class, CONFIG_SAMPLES);
+    var newConfig =
+        load(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read, CONFIG_SAMPLES);
     plugin
         .getLogger()
         .fine(
@@ -220,7 +223,7 @@ public class PaperConfigLoader {
             parserConfig.opening(), parserConfig.closing(), parserConfig.escape())) {
       plugin.getLogger().warning(warning);
     }
-    var newPromptConfig = load(PromptConfig.class, PROMPT_CONFIG_SAMPLES);
+    var newPromptConfig = load(PromptConfig.class, document -> document, PROMPT_CONFIG_SAMPLES);
     for (var warning : newPromptConfig.itemModelWarnings()) {
       plugin.getLogger().warning(warning);
     }
@@ -250,11 +253,14 @@ public class PaperConfigLoader {
    * Loads a config record, adding the example entries to its file only when this load creates the
    * file. The examples are not record nodes, so the loader never restores them once removed.
    */
-  private <T> T load(Class<T> configClass, List<Map.Entry<String, Object>> samples) {
+  private <T> T load(
+      Class<T> configClass,
+      Function<YamlDocument, ?> sections,
+      List<Map.Entry<String, Object>> samples) {
     var file =
         new File(plugin.getDataFolder(), configClass.getAnnotation(ConfigPath.class).value());
     boolean created = !file.exists();
-    var config = configManager.getConfig(configClass);
+    var config = configManager.getConfig(configClass, sections);
     if (!created) return config;
     var document = new SnakeYamlDocument(file);
     for (var sample : samples) document.set(sample.getKey(), sample.getValue(), null);
@@ -267,7 +273,7 @@ public class PaperConfigLoader {
       }
     }
     document.save(configClass.getAnnotation(ConfigHeader.class).value());
-    return configManager.getConfig(configClass);
+    return configManager.getConfig(configClass, sections);
   }
 
   /** Publishes a prepared generation after validating custom-screen mapping collisions. */
