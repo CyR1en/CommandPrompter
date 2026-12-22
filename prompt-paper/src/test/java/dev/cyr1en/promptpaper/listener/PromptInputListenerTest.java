@@ -373,20 +373,19 @@ class PromptInputListenerTest extends MockBukkitTest {
 
   /**
    * On Folia the client can send its half-typed lines from the new world before the screen has
-   * noticed the move. The server reports them for the block at that position in the new world.
+   * noticed the move. They are not the answer, and no other plugin may see them.
    */
   @Test
-  void changeFromAnotherWorldIsNotTheAnswer() {
+  void changeFromAnotherWorldEndsThePromptWithoutAnAnswer() {
     screenManager.startSession(player, "greet <s:Name?>");
     var sign = player.signs.getFirst();
 
     player.setLocation(new Location(server.addSimpleWorld("elsewhere"), 0, 64, 0));
     var event = change(sign, "Name?", "", "", "Al");
 
-    assertFalse(event.isCancelled(), "a sign at that position in the new world is not ours");
-    performTicks(40);
-    assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
+    assertTrue(event.isCancelled());
     assertFalse(engine.hasActiveSession(player));
+    assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
   }
 
   /** Slot 27 of the item prompt shows the player's first hotbar slot. */

@@ -34,7 +34,7 @@ public class PromptInputListener implements Listener {
 
   /**
    * Runs first, so that the prompt gets its answer whatever other plugins do, and a listener that
-   * ignores cancelled events never sees prompt text.
+   * ignores cancelled events never sees the text of an open prompt.
    */
   @EventHandler(priority = EventPriority.LOWEST)
   public void onSignChange(UncheckedSignChangeEvent event) {

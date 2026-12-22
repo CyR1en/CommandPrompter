@@ -206,18 +206,21 @@ public final class VirtualSignScreen implements SignInputScreen {
 
   /**
    * Takes a sign change of this screen's player. Call it on the player's scheduler. The first one
-   * at this sign's position answers the prompt, on a later run of the player's scheduler. The
-   * server reports a change for the world the player is in now, which on Folia can be another one
-   * than the sign's before this screen has noticed.
+   * at this sign's position answers the prompt, on a later run of the player's scheduler. One from
+   * another world cancels it. That is what the player had typed when they left, which the client
+   * sends as the editor closes, and on Folia it can arrive before this screen noticed the move.
    *
    * @param edited the position the change was made at
    * @param lines the lines as the server reports them
    * @return whether the change was made on this sign, so that no one else may act on it
    */
   public boolean submit(BlockPosition edited, List<Component> lines) {
-    var changed = edited.toLocation(player.getWorld());
     synchronized (lifecycleLock) {
-      if (state != State.OPEN || !changed.equals(signLocation)) return false;
+      if (state != State.OPEN || !edited.equals(Position.block(signLocation))) return false;
+    }
+    if (!player.getWorld().equals(signLocation.getWorld())) {
+      cancel();
+      return true;
     }
     var typed = new String[lines.size()];
     for (int i = 0; i < typed.length; i++) {
