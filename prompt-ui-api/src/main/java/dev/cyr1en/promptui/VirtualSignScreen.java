@@ -21,7 +21,8 @@ import org.bukkit.plugin.java.JavaPlugin;
  * A {@link SignInputScreen} on Paper's public API. It shows the player a sign that is never placed
  * in the world and opens its editor.
  *
- * <p>The screen listens to no event. Its owner passes sign changes to {@link #submit}.
+ * <p>The screen listens to no event. Its owner passes sign changes to {@link #submit}, and calls
+ * {@link #cancel} when the server will no longer report the player's sign change.
  */
 public final class VirtualSignScreen implements SignInputScreen {
 
@@ -118,6 +119,10 @@ public final class VirtualSignScreen implements SignInputScreen {
       openTask = null;
     }
     try {
+      if (player.isSleeping() || player.isDead()) {
+        throw new IllegalStateException(
+            "The server drops sign changes of a sleeping or dead player");
+      }
       var sign = createSign(material);
       var front = sign.getSide(Side.FRONT);
       for (int i = 0; i < LINES; i++) front.line(i, Component.text(defaultLines[i]));
@@ -207,6 +212,14 @@ public final class VirtualSignScreen implements SignInputScreen {
     }
     reported = SERVER_STRIPPED_CODES.matcher(reported).replaceAll("");
     return line.equals(reported) ? shown : line;
+  }
+
+  /**
+   * Ends an open sign as cancelled, on the player's scheduler. For a player whose sign change the
+   * server drops, so that {@link #submit} would never be called.
+   */
+  public void cancel() {
+    finishLater(ScreenResult.cancel());
   }
 
   private void finishLater(ScreenResult result) {

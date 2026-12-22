@@ -21,4 +21,7 @@ public interface PromptInputReceiver {
   default boolean onSignChange(BlockPosition position, List<Component> lines) {
     return false;
   }
+
+  /** The player died or changed worlds, so the server drops the change of a sign opened before. */
+  default void onSignUnreachable() {}
 }

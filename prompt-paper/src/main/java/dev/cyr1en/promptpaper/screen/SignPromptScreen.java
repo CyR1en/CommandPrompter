@@ -142,6 +142,11 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
     return wrapped instanceof VirtualSignScreen sign && sign.submit(position, lines);
   }
 
+  @Override
+  public void onSignUnreachable() {
+    if (wrapped instanceof VirtualSignScreen sign) sign.cancel();
+  }
+
   private void handleAsyncFailure(SignInputScreen failed, Throwable failure) {
     if (!open || wrapped != failed) return;
     plugin.getPluginLogger().debug("Asynchronous sign screen failure: " + failure.getMessage());

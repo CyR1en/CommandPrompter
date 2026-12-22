@@ -34,6 +34,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.ServerMock;
@@ -263,5 +265,35 @@ class PromptInputListenerTest extends MockBukkitTest {
     new SignPromptScreen(plugin, player, prompt, List.of(provider)).open();
     verify(providerSign).open();
     assertEquals(1, player.signs.size(), "the old input must not open the new sign");
+  }
+
+  @Test
+  void deathEndsASignPromptWhoseChangeTheServerWouldDrop() {
+    screenManager.startSession(player, "greet <s:Name?>");
+    var death = mock(PlayerDeathEvent.class);
+    when(death.getPlayer()).thenReturn(player);
+    when(death.getHandlers()).thenReturn(PlayerDeathEvent.getHandlerList());
+
+    server.getPluginManager().callEvent(death);
+    performTicks(5);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(dispatched.isEmpty());
+  }
+
+  @Test
+  void worldChangeEndsASignPromptButNotAChatPrompt() {
+    var left = server.addSimpleWorld("left");
+    screenManager.startSession(player, "greet <s:Name?>");
+    server.getPluginManager().callEvent(new PlayerChangedWorldEvent(player, left));
+    performTicks(5);
+    assertFalse(engine.hasActiveSession(player));
+
+    screenManager.startSession(player, "greet <Name?>");
+    server.getPluginManager().callEvent(new PlayerChangedWorldEvent(player, left));
+    performTicks(5);
+    screenManager.handleChatInput(player, "Alex");
+    performTicks(5);
+    assertEquals(List.of("greet Alex"), dispatched);
   }
 }

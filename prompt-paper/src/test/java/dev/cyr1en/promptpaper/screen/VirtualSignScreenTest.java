@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.VirtualSignScreen;
 import io.papermc.paper.math.BlockPosition;
@@ -316,6 +317,17 @@ class VirtualSignScreenTest {
   }
 
   @Test
+  void signDoesNotOpenForAPlayerWhoseChangesTheServerDrops() {
+    when(player.isSleeping()).thenReturn(true);
+
+    screen().open();
+    runPlayerTasks();
+
+    assertEquals(1, failures.size());
+    verify(player, never()).openVirtualSign(any(), any());
+  }
+
+  @Test
   void closeAfterThePluginIsDisabledRestoresTheBlockWithoutTheScheduler() {
     // Paper refuses entity-scheduler tasks once the plugin is disabled, which is the state
     // onDisable tears screens down in.
@@ -327,5 +339,30 @@ class VirtualSignScreenTest {
     screen.close();
 
     verifyRealBlockRestored();
+  }
+
+  @Test
+  void cancelEndsAnOpenSignAsCancelled() {
+    var screen = openScreen();
+
+    screen.cancel();
+    runPlayerTasks();
+
+    assertEquals(1, results.size());
+    assertEquals(CancelReason.GUI_EXIT, results.getFirst().cancelReason());
+    verifyRealBlockRestored();
+  }
+
+  @Test
+  void cancelLeavesASignThatIsNotOpenAlone() {
+    var screen = screen();
+
+    screen.cancel();
+    screen.open();
+    runPlayerTasks();
+    screen.submit(SIGN, lines("answer", "", "", ""));
+    runPlayerTasks();
+
+    assertEquals(List.of(ScreenResult.answer("answer\n\n\n")), results);
   }
 }
