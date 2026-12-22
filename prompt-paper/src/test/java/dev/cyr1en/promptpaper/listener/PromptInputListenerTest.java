@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Location;
 import org.bukkit.block.sign.Side;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -274,5 +275,33 @@ class PromptInputListenerTest extends MockBukkitTest {
     screenManager.handleChatInput(player, "Alex");
     performTicks(5);
     assertEquals(List.of("greet Alex"), dispatched);
+  }
+
+  /** Folia moves a player to another world without a PlayerChangedWorldEvent. */
+  @Test
+  void worldChangeWithoutAnEventEndsASignPrompt() {
+    screenManager.startSession(player, "greet <s:Name?>");
+
+    player.setLocation(new Location(server.addSimpleWorld("elsewhere"), 500, 64, 500));
+    performTicks(40);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(dispatched.isEmpty());
+  }
+
+  @Test
+  void signPromptWaitsWhileItsChunkIsLoadedAndEndsWhenItIsNot() {
+    screenManager.startSession(player, "greet <s:Name?>");
+    var sign = player.signs.getFirst();
+    int x = sign.blockX() >> 4;
+    int z = sign.blockZ() >> 4;
+    player.getWorld().loadChunk(x, z);
+
+    performTicks(1200);
+    assertTrue(engine.hasActiveSession(player), "the player may still answer");
+
+    player.getWorld().unloadChunk(x, z);
+    performTicks(40);
+    assertFalse(engine.hasActiveSession(player));
   }
 }
