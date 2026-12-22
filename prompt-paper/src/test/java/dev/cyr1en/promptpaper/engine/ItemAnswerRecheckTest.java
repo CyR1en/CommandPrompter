@@ -96,6 +96,7 @@ class ItemAnswerRecheckTest extends MockBukkitTest {
         .thenReturn(Component.text("The item you selected has changed."));
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND_SWORD));
     screenManager = screenManagerFor(coordinator);
+    registerPromptHandlers(screenManager);
   }
 
   private ScreenManager screenManagerFor(ExecutionCoordinator coordinator) {
@@ -188,13 +189,15 @@ class ItemAnswerRecheckTest extends MockBukkitTest {
 
   private void pickHotbarSlot0() {
     var view = player.getOpenInventory();
-    itemScreen.onInventoryClick(
-        new InventoryClickEvent(
-            view,
-            InventoryType.SlotType.CONTAINER,
-            HOTBAR_0_GUI_SLOT,
-            ClickType.LEFT,
-            InventoryAction.PICKUP_ALL));
+    server
+        .getPluginManager()
+        .callEvent(
+            new InventoryClickEvent(
+                view,
+                InventoryType.SlotType.CONTAINER,
+                HOTBAR_0_GUI_SLOT,
+                ClickType.LEFT,
+                InventoryAction.PICKUP_ALL));
     performTicks(2);
   }
 

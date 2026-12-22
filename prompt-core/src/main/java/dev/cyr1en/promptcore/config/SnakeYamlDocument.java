@@ -973,7 +973,7 @@ public class SnakeYamlDocument implements YamlDocument {
             + ", got "
             + typeName(actual)
             + " ("
-            + String.valueOf(actual)
+            + (recursive ? "in a file with an alias that contains itself" : String.valueOf(actual))
             + ")";
     return cause == null
         ? new ConfigurationException(message)

@@ -6,6 +6,7 @@ import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.screen.BedrockFormInputScreen;
 import dev.cyr1en.promptpaper.screen.BedrockFormText;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -30,15 +31,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceConfigurationError;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -47,7 +46,10 @@ import org.bukkit.inventory.meta.ItemMeta;
  * Prompt screen that displays online players as clickable heads in a paginated chest GUI, with
  * search and navigation controls.
  */
-public class PlayerUIScreen implements InputScreen {
+public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
+
+  /** Stands for no chat search. A lifecycle token is never negative. */
+  private static final long NO_CHAT_SEARCH = -1;
 
   private final CommandPrompter plugin;
   private final Player player;
@@ -61,9 +63,11 @@ public class PlayerUIScreen implements InputScreen {
   private String searchQuery;
   private volatile InputScreen searchScreen;
   private final AtomicLong lifecycleToken = new AtomicLong();
+
+  /** The lifecycle token of the search that waits for a chat message. */
+  private final AtomicLong chatSearchToken = new AtomicLong(NO_CHAT_SEARCH);
+
   private boolean open;
-  private Listener searchListener;
-  private Listener quitListener;
 
   public PlayerUIScreen(
       CommandPrompter plugin,
@@ -118,8 +122,6 @@ public class PlayerUIScreen implements InputScreen {
               .toList();
     }
 
-    registerQuitListener();
-
     plugin
         .getPluginLogger()
         .debug(
@@ -171,7 +173,6 @@ public class PlayerUIScreen implements InputScreen {
           if (gui == openingGui && open) {
             open = false;
             gui = null;
-            unregisterListeners();
             if (callback != null) {
               callback.accept(ScreenResult.guiExit());
             }
@@ -192,7 +193,6 @@ public class PlayerUIScreen implements InputScreen {
       gui = null;
       openingGui.removeViewer(player);
       Gui.removeInventoryIfUnused(openingGui);
-      unregisterListeners();
       throw new IllegalStateException("Inventory opening was cancelled");
     }
     open = true;
@@ -266,17 +266,7 @@ public class PlayerUIScreen implements InputScreen {
 
     var result = new ArrayList<ItemStack>(filteredPlayers.size());
     for (var owner : filteredPlayers) {
-      var cached = headCache.getHeadFor(owner);
-      if (cached.isPresent()) {
-        var head = cached.get().clone();
-        var meta = head.getItemMeta();
-        if (meta != null) {
-          meta.displayName(
-              ComponentUtil.mini("<!italic>" + HeadCache.formatDisplayName(plugin, owner, format)));
-          head.setItemMeta(meta);
-        }
-        result.add(head);
-      }
+      headCache.getHeadFor(owner, format).ifPresent(result::add);
     }
     plugin.getPluginLogger().debug("PlayerUI filter=" + tag.filter() + " heads=" + result.size());
     if (promptConfig.sorted()) sortHeads(result);
@@ -590,14 +580,12 @@ public class PlayerUIScreen implements InputScreen {
             // and report through onOpenFailure — never fall back to anvil/chat search.
             var failureCallback = openFailureCallback;
             invalidateCallbacks();
-            unregisterListeners();
             if (failureCallback != null) failureCallback.accept(failure);
             else discardScreenState(playerUuid);
             return;
           }
           if (!player.isOnline()) {
             invalidateCallbacks();
-            unregisterListeners();
             discardScreenState(playerUuid);
             return;
           }
@@ -640,7 +628,7 @@ public class PlayerUIScreen implements InputScreen {
     for (int i = firstProvider; i < providers.size(); i++) {
       if (tryOpenAnvilSearch(i, token, playerUuid)) return;
     }
-    startChatSearch(token, playerUuid);
+    startChatSearch(token);
   }
 
   /**
@@ -771,50 +759,42 @@ public class PlayerUIScreen implements InputScreen {
   }
 
   /**
-   * Falls back to the chat-based search: instructs the player to type the search term and listens
-   * for the next chat message to use as the search term.
+   * Falls back to the chat-based search: instructs the player to type the search term and waits for
+   * the next chat message to use as the search term.
    */
-  private void startChatSearch(long token, UUID playerUuid) {
+  private void startChatSearch(long token) {
     player.sendMessage(
         plugin.getConfigLoader().getI18n().get("player_ui.search_instruction", player));
+    chatSearchToken.set(token);
+  }
 
-    if (searchListener != null) {
-      HandlerList.unregisterAll(searchListener);
-      searchListener = null;
+  /**
+   * Takes the first message sent since a chat search started, and searches for it on the player's
+   * scheduler. A search whose token is no longer current has ended.
+   */
+  @Override
+  public boolean onChat(Component message) {
+    var token = lifecycleToken.get();
+    if (!chatSearchToken.compareAndSet(token, NO_CHAT_SEARCH)) return false;
+    var search = PlainTextComponentSerializer.plainText().serialize(message);
+    var playerUuid = player.getUniqueId();
+    try {
+      var task =
+          player
+              .getScheduler()
+              .run(
+                  plugin,
+                  st -> {
+                    if (lifecycleToken.get() != token) return;
+                    searchQuery = search;
+                    reopenAfterSearch(token);
+                  },
+                  () -> {});
+      if (task == null) discardScreenState(playerUuid);
+    } catch (Exception e) {
+      discardScreenState(playerUuid);
     }
-    var listener =
-        new org.bukkit.event.Listener() {
-          private final AtomicBoolean claimed = new AtomicBoolean();
-
-          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
-          public void onChat(io.papermc.paper.event.player.AsyncChatEvent event) {
-            if (!event.getPlayer().getUniqueId().equals(playerUuid)) return;
-            if (lifecycleToken.get() != token || !claimed.compareAndSet(false, true)) return;
-            event.setCancelled(true);
-            var search = PlainTextComponentSerializer.plainText().serialize(event.message());
-
-            try {
-              var task =
-                  player
-                      .getScheduler()
-                      .run(
-                          plugin,
-                          st -> {
-                            if (lifecycleToken.get() != token) return;
-                            HandlerList.unregisterAll(this);
-                            searchListener = null;
-                            searchQuery = search;
-                            reopenAfterSearch(token);
-                          },
-                          () -> {});
-              if (task == null) discardScreenState(playerUuid);
-            } catch (Exception e) {
-              discardScreenState(playerUuid);
-            }
-          }
-        };
-    this.searchListener = listener;
-    Bukkit.getPluginManager().registerEvents(listener, plugin);
+    return true;
   }
 
   private void closeSearchScreen() {
@@ -827,36 +807,6 @@ public class PlayerUIScreen implements InputScreen {
       plugin
           .getPluginLogger()
           .debug("PlayerUI search screen cleanup failed: " + failure.getMessage());
-    }
-  }
-
-  private void registerQuitListener() {
-    if (quitListener != null) {
-      HandlerList.unregisterAll(quitListener);
-    }
-    var listener =
-        new Listener() {
-          @org.bukkit.event.EventHandler
-          public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
-            if (event.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-              invalidateCallbacks();
-              unregisterListeners();
-              closeSearchScreen();
-            }
-          }
-        };
-    quitListener = listener;
-    Bukkit.getPluginManager().registerEvents(listener, plugin);
-  }
-
-  private void unregisterListeners() {
-    if (searchListener != null) {
-      HandlerList.unregisterAll(searchListener);
-      searchListener = null;
-    }
-    if (quitListener != null) {
-      HandlerList.unregisterAll(quitListener);
-      quitListener = null;
     }
   }
 
@@ -919,8 +869,7 @@ public class PlayerUIScreen implements InputScreen {
             "PlayerUI closing for "
                 + player.getName()
                 + " searchActive="
-                + (searchListener != null));
-    unregisterListeners();
+                + (chatSearchToken.get() != NO_CHAT_SEARCH));
     closeSearchScreen();
     if (gui != null) {
       player.closeInventory();

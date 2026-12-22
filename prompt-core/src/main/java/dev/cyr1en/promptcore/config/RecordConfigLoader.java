@@ -18,6 +18,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 public class RecordConfigLoader {
@@ -39,7 +40,14 @@ public class RecordConfigLoader {
     this.warnings = Objects.requireNonNull(warnings, "warnings");
   }
 
-  public <T> T getConfig(Class<T> configClass) {
+  /**
+   * Loads a record from its file, adding the defaults of nodes the file does not have.
+   *
+   * @param sections builds the record's first component from the document, once the defaults are in
+   *     it. The record's other components are the values of its nodes. What this throws rejects the
+   *     file, which is then left as it was.
+   */
+  public <T> T getConfig(Class<T> configClass, Function<YamlDocument, ?> sections) {
     if (configClass.getAnnotation(Configuration.class) == null)
       throw new IllegalArgumentException(
           "Class " + configClass.getSimpleName() + " is missing @Configuration annotation");
@@ -59,7 +67,6 @@ public class RecordConfigLoader {
             : headerAnnotation.value();
 
     var configValues = new ArrayList<>();
-    configValues.add(config);
 
     for (Field field : configClass.getDeclaredFields()) {
       if (field.getAnnotation(ConfigNode.class) == null) continue;
@@ -130,6 +137,8 @@ public class RecordConfigLoader {
       }
     }
 
+    configValues.addFirst(sections.apply(config));
+
     try {
       var recordConfig =
           configClass.getDeclaredConstructors()[0].newInstance(configValues.toArray());
@@ -175,7 +184,21 @@ public class RecordConfigLoader {
             + ".");
   }
 
-  public <T> T reload(Class<T> configClass) {
-    return getConfig(configClass);
+  /**
+   * Returns how many integers in a document lie outside the range their {@link IntegerConstraint}
+   * allows. The record holds the clamped value of each.
+   */
+  public static int clampedValues(YamlDocument document, Class<?> configClass) {
+    int count = 0;
+    for (var field : configClass.getDeclaredFields()) {
+      var range = field.getAnnotation(IntegerConstraint.class);
+      if (range == null) continue;
+      var name = field.getAnnotation(NodeName.class);
+      var path = name == null ? field.getName() : name.value();
+      if (document.get(path) == null) continue;
+      int raw = document.getInt(path);
+      if (raw < range.min() || raw > range.max()) count++;
+    }
+    return count;
   }
 }

@@ -21,7 +21,7 @@ import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * MC 26.1 NMS implementation of {@link AnvilInventory}.
+ * NMS implementation of {@link AnvilInventory} for the versions {@link V26_1ScreenProvider} lists.
  *
  * <p>Manages the lifecycle of an NMS {@link AnvilMenu}, including packet-based opening and closing,
  * rename text interception, and inventory creation.

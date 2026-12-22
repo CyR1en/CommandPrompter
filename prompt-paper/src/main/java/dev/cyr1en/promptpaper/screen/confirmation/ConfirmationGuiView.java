@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
 import dev.cyr1en.promptcore.CancelReason;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -8,17 +9,11 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryView;
 import org.bukkit.plugin.Plugin;
 
 /**
@@ -33,12 +28,12 @@ import org.bukkit.plugin.Plugin;
  *   <li>All other slots: Gray glass filler
  * </ul>
  *
- * <p>Cancels all top and bottom inventory interactions at {@link EventPriority#HIGHEST}. All
+ * <p>Cancels all top and bottom inventory interactions while its inventory is on screen. All
  * inventory operations run on the player's entity scheduler. Emits {@link
  * ConfirmationOutcome#Declined} on player ESC/close, {@link ConfirmationOutcome#Cancelled} when the
  * server closes the GUI for another reason, and nothing on programmatic close.
  */
-public class ConfirmationGuiView implements ConfirmationView, Listener {
+public class ConfirmationGuiView implements ConfirmationView, PromptInputReceiver {
 
   private final Plugin plugin;
   private final Player player;
@@ -52,7 +47,6 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
 
   private boolean open;
   private boolean closeScheduled;
-  private boolean listenerRegistered;
 
   public ConfirmationGuiView(Plugin plugin, Player player) {
     this(plugin, player, ConfirmationGuiConfig.builder().build());
@@ -99,7 +93,6 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
         }
       }
 
-      registerListener();
       this.open = true;
 
       // Open inventory on player entity scheduler
@@ -130,7 +123,6 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
 
     } catch (Throwable t) {
       this.open = false;
-      unregisterListener();
       if (failureCallback != null) {
         failureCallback.accept(t);
       } else if (t instanceof RuntimeException re) {
@@ -148,7 +140,6 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
       if (!open) return;
       this.open = false;
       this.callback = null;
-      unregisterListener();
       failureCb = this.failureCallback;
     }
     if (failureCb != null) failureCb.accept(failure);
@@ -183,7 +174,7 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
               .runDelayed(plugin, scheduled -> finishNow(outcome), this::clearPendingClose, 1L);
     } catch (Throwable refused) {
       // A disabled plugin cannot schedule (plugin disable tears screens down this way). Close now:
-      // once Bukkit unregisters this view's listener nothing guards the inventory any more.
+      // once Bukkit unregisters the plugin's listeners nothing guards the inventory any more.
       finishNow(outcome);
       return;
     }
@@ -196,7 +187,7 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     Consumer<ConfirmationOutcome> cb;
     synchronized (this) {
       try {
-        if (isMatchingInventory(player.getOpenInventory(), null, player)) {
+        if (inventory.equals(player.getOpenInventory().getTopInventory())) {
           player.closeInventory();
         }
         cb = callback;
@@ -210,12 +201,11 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
   private synchronized void clearPendingClose() {
     closeScheduled = false;
     callback = null;
-    unregisterListener();
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryClick(InventoryClickEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     // interactions
     event.setCancelled(true);
@@ -238,23 +228,22 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     }
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryDrag(InventoryDragEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     event.setCancelled(true);
     event.setResult(org.bukkit.event.Event.Result.DENY);
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST)
+  @Override
   public void onInventoryClose(InventoryCloseEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getPlayer())) return;
+    if (!isPromptPlayer(event.getPlayer())) return;
 
     Consumer<ConfirmationOutcome> cb = null;
     synchronized (this) {
       if (!open) return;
       this.open = false;
-      unregisterListener();
       cb = this.callback;
       this.callback = null;
     }
@@ -277,56 +266,11 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
     };
   }
 
-  @EventHandler(priority = EventPriority.MONITOR)
-  public void onPlayerQuit(PlayerQuitEvent event) {
-    if (!event.getPlayer().getUniqueId().equals(player.getUniqueId())) return;
-
-    Consumer<ConfirmationOutcome> cb = null;
-    synchronized (this) {
-      if (!open) {
-        this.callback = null;
-        unregisterListener();
-        return;
-      }
-      this.open = false;
-      unregisterListener();
-      cb = this.callback;
-      this.callback = null;
-    }
-
-    if (cb != null) {
-      cb.accept(ConfirmationOutcome.cancelled(CancelReason.MANUAL));
-    }
-  }
-
-  private boolean isMatchingInventory(InventoryView view, Inventory inv, HumanEntity who) {
-    if (who == null || !who.getUniqueId().equals(player.getUniqueId())) return false;
-    if (inventory == null) return false;
-
-    var top = view != null ? view.getTopInventory() : null;
-    if (top != null) {
-      if (top.equals(inventory)) return true;
-      if (top.getHolder() instanceof ConfirmationGuiHolder h && h == this.holder) return true;
-    }
-    if (inv != null) {
-      if (inv.equals(inventory)) return true;
-      if (inv.getHolder() instanceof ConfirmationGuiHolder h && h == this.holder) return true;
-    }
-    return false;
-  }
-
-  private synchronized void registerListener() {
-    if (!listenerRegistered) {
-      plugin.getServer().getPluginManager().registerEvents(this, plugin);
-      listenerRegistered = true;
-    }
-  }
-
-  private synchronized void unregisterListener() {
-    if (listenerRegistered) {
-      HandlerList.unregisterAll(this);
-      listenerRegistered = false;
-    }
+  /**
+   * Whether the event is about the prompt's own player. Other code can show others the inventory.
+   */
+  private boolean isPromptPlayer(HumanEntity who) {
+    return who.getUniqueId().equals(player.getUniqueId());
   }
 
   public Inventory getInventory() {
@@ -339,9 +283,5 @@ public class ConfirmationGuiView implements ConfirmationView, Listener {
 
   public Player getPlayer() {
     return player;
-  }
-
-  public synchronized boolean isListenerRegistered() {
-    return listenerRegistered;
   }
 }

@@ -6,7 +6,7 @@ The smoke test installs the packaged CommandPrompterPaper JAR in a fresh server 
 
 Use JDK 25 and Python 3.9 or newer on a machine that can download Paper and the vanilla server. Only run a live test if you have accepted the [Minecraft EULA](https://aka.ms/MinecraftEULA) and are authorized to run a server in this environment. The opt-in applies to that invocation. Neither `build` nor `check` starts a server.
 
-Run all three builds in order from the repository root.
+Run all four builds in order from the repository root.
 
 ```sh
 PAPER_SMOKE_EULA=true ./gradlew :prompt-paper:paperSmoke
@@ -26,8 +26,9 @@ The task verifies cached Paper JARs by SHA-256 and downloads missing or damaged 
 | 26.1.x | 26.1.2 | [74](https://fill.papermc.io/v3/projects/paper/versions/26.1.2/builds/74) | Stable |
 | 26.2 | 26.2 | [92](https://fill.papermc.io/v3/projects/paper/versions/26.2/builds/92) | Stable |
 | 26.3 | 26.3 | [134](https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/134) | Beta |
+| 26.4.x | 26.4.1 | [81](https://fill.papermc.io/v3/projects/paper/versions/26.4.1/builds/81) | Alpha |
 
-These pins match the three `prompt-ui` dev bundles, including the beta pin for 26.3. When updating a bundle, check the corresponding [Paper build metadata](https://docs.papermc.io/misc/downloads-service/), update the build number and `server:default` SHA-256 in `prompt-paper/build.gradle.kts`, and run the new pin. Keep this table and the workflow matrix in sync.
+One module, `prompt-ui-26.1`, holds the server-internals code for all four versions. It is built against the 26.1.2 dev bundle, the same build as the first pin. An anvil prompt whose server code does not fit opens in chat and logs only a debug line, so a boot does not show it. After the boots the task therefore compiles the module against each selected server and fails if the classes differ. That version then needs a module of its own. Beta and alpha builds can still change what the module relies on. When updating a pin, check the corresponding [Paper build metadata](https://docs.papermc.io/misc/downloads-service/), update the build number and `server:default` SHA-256 in `prompt-paper/build.gradle.kts`, and run the new pin. Keep this table and the workflow matrix in sync.
 
 ## Isolation and diagnostics
 

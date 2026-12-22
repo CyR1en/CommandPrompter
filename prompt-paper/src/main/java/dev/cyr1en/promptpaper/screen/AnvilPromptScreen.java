@@ -24,6 +24,7 @@ import org.bukkit.entity.Player;
 public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
 
   private final dev.cyr1en.promptpaper.preset.AnvilPrompt anvilPrompt;
+  private final List<ScreenProvider> providers;
   private final Object lifecycleLock = new Object();
   private boolean closed;
 
@@ -32,8 +33,9 @@ public class AnvilPromptScreen extends AbstractWrapperPromptScreen {
       Player player,
       dev.cyr1en.promptpaper.preset.AnvilPrompt anvilPrompt,
       List<ScreenProvider> providers) {
-    super(plugin, player, anvilPrompt.promptText(), providers);
+    super(plugin, player, anvilPrompt.promptText());
     this.anvilPrompt = anvilPrompt;
+    this.providers = providers;
   }
 
   /**

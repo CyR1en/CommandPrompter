@@ -26,6 +26,7 @@ import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
 import dev.cyr1en.promptpaper.listener.CommandSendListener;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
+import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
@@ -252,6 +253,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     registerEvents(new PlayerCommandListener(this, screenManager));
     registerEvents(new CommandSendListener(this));
     registerEvents(new PluginDisableListener(this, screenManager));
+    registerEvents(new PromptInputListener(screenManager));
     registerEvents(this);
     pluginLogger.debug("Listeners registered");
   }
@@ -323,7 +325,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (chatInputRouter != null) chatInputRouter.refreshLegacyHandler();
   }
 
-  /** Cancels all active screens and sessions for a disconnecting player. */
+  /**
+   * Cancels all active screens and sessions for a disconnecting player. This closes the player's
+   * prompt screen without a result, so no screen handles the quit itself.
+   */
   @EventHandler
   public void onPlayerQuit(PlayerQuitEvent event) {
     var player = event.getPlayer();

@@ -1,15 +1,15 @@
 package dev.cyr1en.promptpaper.screen.item;
 
+import dev.cyr1en.promptpaper.screen.PromptInventoryHolder;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryHolder;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Dedicated {@link InventoryHolder} for {@link ItemPromptScreen} inventories. Carries the screen
- * mode so event handlers can identify and route interactions without touching shared or cached
- * holders.
+ * Dedicated {@link PromptInventoryHolder} for {@link ItemPromptScreen} inventories. Carries the
+ * screen mode so event handlers can identify and route interactions without touching shared or
+ * cached holders.
  */
-public final class ItemScreenHolder implements InventoryHolder {
+public final class ItemScreenHolder implements PromptInventoryHolder {
 
   private final ItemScreenMode mode;
   private final ItemPromptScreen screen;
@@ -24,6 +24,7 @@ public final class ItemScreenHolder implements InventoryHolder {
     return mode;
   }
 
+  @Override
   public ItemPromptScreen getScreen() {
     return screen;
   }

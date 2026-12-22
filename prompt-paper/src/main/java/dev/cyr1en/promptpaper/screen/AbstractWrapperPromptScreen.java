@@ -2,32 +2,27 @@ package dev.cyr1en.promptpaper.screen;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptui.InputScreen;
-import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
-import java.util.List;
 import java.util.function.Consumer;
 import org.bukkit.entity.Player;
 
 /**
- * Base class for prompt screens that delegate to a {@link ScreenProvider} NMS implementation,
- * falling back to a chat prompt if no provider is available.
+ * Base class for prompt screens that delegate to an input screen, falling back to a chat prompt if
+ * none can be opened.
  */
 public abstract class AbstractWrapperPromptScreen implements InputScreen {
 
   protected final CommandPrompter plugin;
   protected final Player player;
   protected final String displayText;
-  protected final List<ScreenProvider> providers;
   protected volatile InputScreen wrapped;
   protected Consumer<ScreenResult> callback;
   protected volatile boolean open;
 
-  protected AbstractWrapperPromptScreen(
-      CommandPrompter plugin, Player player, String displayText, List<ScreenProvider> providers) {
+  protected AbstractWrapperPromptScreen(CommandPrompter plugin, Player player, String displayText) {
     this.plugin = plugin;
     this.player = player;
     this.displayText = displayText;
-    this.providers = providers;
   }
 
   /**

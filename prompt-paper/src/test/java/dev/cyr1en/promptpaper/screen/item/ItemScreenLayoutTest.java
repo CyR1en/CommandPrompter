@@ -6,11 +6,24 @@ import dev.cyr1en.promptcore.ItemSource;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 @DisplayName("ItemScreenLayout Tests")
 class ItemScreenLayoutTest {
+
+  @BeforeEach
+  void setUp() {
+    MockBukkit.mock();
+  }
+
+  @AfterEach
+  void tearDown() {
+    MockBukkit.unmock();
+  }
 
   @Test
   @DisplayName("ItemScreenMode maps ItemSource, physical flag, and inventory size")

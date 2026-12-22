@@ -662,23 +662,33 @@ class HeadCacheTest extends MockBukkitTest {
     giveTextures(player, "c2tpbg==");
 
     var first = headCache.getHeadFor(player).orElseThrow();
+    var entry = readCacheMap().get(player.getUniqueId());
     var second = headCache.getHeadFor(player).orElseThrow();
 
-    assertSame(first, second, "an already cached head must not be rebuilt");
+    assertSame(
+        entry,
+        readCacheMap().get(player.getUniqueId()),
+        "an already cached head must not be rebuilt");
+    assertEquals(first, second);
   }
 
   @Test
   void getHeadForRebuildsUntexturedHeadOnceTexturesArrive() {
     var player = offlinePlayer("LateSkin");
     var plain = headCache.getHeadFor(player).orElseThrow();
-    assertSame(plain, headCache.getHeadFor(player).orElseThrow());
+    var plainEntry = readCacheMap().get(player.getUniqueId());
+    assertEquals(plain, headCache.getHeadFor(player).orElseThrow());
+    assertSame(plainEntry, readCacheMap().get(player.getUniqueId()));
 
     giveTextures(player, "bGF0ZQ==");
     var skinned = headCache.getHeadFor(player).orElseThrow();
+    var skinnedEntry = readCacheMap().get(player.getUniqueId());
 
-    assertNotSame(plain, skinned, "the plain head must be replaced once the skin is applied");
+    assertNotSame(
+        plainEntry, skinnedEntry, "the plain head must be replaced once the skin is applied");
     assertEquals("bGF0ZQ==", texturesOf(((SkullMeta) skinned.getItemMeta()).getPlayerProfile()));
-    assertSame(skinned, headCache.getHeadFor(player).orElseThrow());
+    assertEquals(skinned, headCache.getHeadFor(player).orElseThrow());
+    assertSame(skinnedEntry, readCacheMap().get(player.getUniqueId()));
   }
 
   @Test
@@ -723,12 +733,16 @@ class HeadCacheTest extends MockBukkitTest {
   void getHeadForRebuildsHeadWhenSkinChanges() {
     var player = offlinePlayer("NewSkin");
     giveTextures(player, "b2xk");
-    var oldHead = headCache.getHeadFor(player).orElseThrow();
+    headCache.getHeadFor(player);
+    var oldEntry = readCacheMap().get(player.getUniqueId());
 
     giveTextures(player, "bmV3");
     var newHead = headCache.getHeadFor(player).orElseThrow();
 
-    assertNotSame(oldHead, newHead, "a skin change mid-session must rebuild the head");
+    assertNotSame(
+        oldEntry,
+        readCacheMap().get(player.getUniqueId()),
+        "a skin change mid-session must rebuild the head");
     assertEquals("bmV3", texturesOf(((SkullMeta) newHead.getItemMeta()).getPlayerProfile()));
     assertEquals(1, headCache.size());
   }

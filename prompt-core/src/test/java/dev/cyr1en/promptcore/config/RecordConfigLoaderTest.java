@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,7 +69,8 @@ class RecordConfigLoaderTest {
   @TempDir Path tempDir;
 
   private SampleConfig load() {
-    return new RecordConfigLoader(tempDir.toFile()).getConfig(SampleConfig.class);
+    return new RecordConfigLoader(tempDir.toFile())
+        .getConfig(SampleConfig.class, Function.identity());
   }
 
   private Path configFile() {
@@ -221,7 +223,7 @@ class RecordConfigLoaderTest {
     var warnings = new ArrayList<String>();
     var loader = new RecordConfigLoader(tempDir.toFile(), warnings::add);
 
-    var config = loader.getConfig(LimitsConfig.class);
+    var config = loader.getConfig(LimitsConfig.class, Function.identity());
 
     assertEquals(3600, config.promptTimeout());
     assertEquals(0, config.confirmSlot());
@@ -233,8 +235,9 @@ class RecordConfigLoaderTest {
         warnings);
     assertEquals(original, Files.readString(file, StandardCharsets.UTF_8));
     assertEquals(modified, Files.getLastModifiedTime(file));
+    assertEquals(2, RecordConfigLoader.clampedValues(config.rawConfig(), LimitsConfig.class));
 
-    loader.reload(LimitsConfig.class);
+    loader.getConfig(LimitsConfig.class, Function.identity());
     assertEquals(4, warnings.size(), warnings::toString);
     assertEquals(warnings.subList(0, 2), warnings.subList(2, 4));
     assertEquals(original, Files.readString(file, StandardCharsets.UTF_8));
@@ -247,17 +250,52 @@ class RecordConfigLoaderTest {
     var warnings = new ArrayList<String>();
 
     var config =
-        new RecordConfigLoader(tempDir.toFile(), warnings::add).getConfig(LimitsConfig.class);
+        new RecordConfigLoader(tempDir.toFile(), warnings::add)
+            .getConfig(LimitsConfig.class, Function.identity());
 
     assertEquals(3600, config.promptTimeout());
     assertEquals(11, config.confirmSlot());
     assertEquals(List.of(), warnings);
+    assertEquals(0, RecordConfigLoader.clampedValues(config.rawConfig(), LimitsConfig.class));
+  }
+
+  @Configuration
+  @ConfigPath("sections.yml")
+  record SectionsConfig(
+      List<String> sections, @ConfigNode @NodeName("Size") @NodeDefault("9") int size) {}
+
+  @Test
+  void theFirstComponentIsBuiltFromTheDocumentWithItsDefaults() throws Exception {
+    Files.writeString(tempDir.resolve("sections.yml"), "Names: [a, b]\n", StandardCharsets.UTF_8);
+
+    var config =
+        new RecordConfigLoader(tempDir.toFile())
+            .getConfig(
+                SectionsConfig.class,
+                document -> List.of(document.getString("Size"), document.getList("Names") + ""));
+
+    assertEquals(List.of("9", "[a, b]"), config.sections());
+    assertEquals(9, config.size());
+  }
+
+  @Test
+  void aFileWhoseSectionsAreRejectedIsNotGivenItsDefaults() throws Exception {
+    Path file = tempDir.resolve("sections.yml");
+    Files.writeString(file, "Names: 5\n", StandardCharsets.UTF_8);
+    var loader = new RecordConfigLoader(tempDir.toFile());
+
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(SectionsConfig.class, document -> document.getList("Names")));
+
+    assertEquals("Names: 5\n", Files.readString(file, StandardCharsets.UTF_8));
   }
 
   @Test
   void getConfigThrowsOnNonAnnotatedClass() {
     var loader = new RecordConfigLoader(tempDir.toFile());
-    assertThrows(IllegalArgumentException.class, () -> loader.getConfig(String.class));
+    assertThrows(
+        IllegalArgumentException.class, () -> loader.getConfig(String.class, Function.identity()));
   }
 
   @Configuration
@@ -281,7 +319,7 @@ class RecordConfigLoaderTest {
   @Test
   void typedHandlersAndMatchAnnotationLoadAndValidateValues() throws Exception {
     var loader = new RecordConfigLoader(tempDir.toFile());
-    var defaults = loader.getConfig(TypedConfig.class);
+    var defaults = loader.getConfig(TypedConfig.class, Function.identity());
     assertTrue(defaults.flag());
     assertEquals(1.5f, defaults.scale());
     assertEquals(2.25, defaults.ratio());
@@ -292,27 +330,41 @@ class RecordConfigLoaderTest {
 
     // @Match violation throws IllegalArgumentException
     Files.writeString(file, "Patterned: 12345\n", StandardCharsets.UTF_8);
-    assertThrows(IllegalArgumentException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
 
     // Invalid @Match regex throws ConfigurationException
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(BadRegexConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(BadRegexConfig.class, Function.identity()));
 
     // Float overflow (> Float.MAX_VALUE) throws ConfigurationException
     Files.writeString(file, "Scale: 1.0e308\nPatterned: ok\n", StandardCharsets.UTF_8);
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
 
     // Invalid boolean value throws ConfigurationException
     Files.writeString(file, "Flag: not_a_bool\nPatterned: ok\n", StandardCharsets.UTF_8);
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
 
     // Invalid double value throws ConfigurationException
     Files.writeString(file, "Ratio: not_a_number\nPatterned: ok\n", StandardCharsets.UTF_8);
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
 
     // ListHandler rejects null elements and nested structures
     Files.writeString(file, "Items:\n  - valid\n  - null\nPatterned: ok\n", StandardCharsets.UTF_8);
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
     Files.writeString(file, "Items:\n  - [nested]\nPatterned: ok\n", StandardCharsets.UTF_8);
-    assertThrows(ConfigurationException.class, () -> loader.getConfig(TypedConfig.class));
+    assertThrows(
+        ConfigurationException.class,
+        () -> loader.getConfig(TypedConfig.class, Function.identity()));
   }
 }

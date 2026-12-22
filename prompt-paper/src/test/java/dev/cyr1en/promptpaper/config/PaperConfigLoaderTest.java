@@ -10,7 +10,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.ConfigurationException;
-import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
@@ -18,7 +17,6 @@ import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.RegexValidator;
 import dev.cyr1en.promptpaper.validation.SlowFastPathCall;
-import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -582,6 +580,7 @@ class PaperConfigLoaderTest {
 
   @Test
   void dottedPermissionGroupAndValidatorKeysCanBeRead() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     Files.writeString(
         tempDir.resolve("config.yml"),
         """
@@ -589,21 +588,15 @@ class PaperConfigLoaderTest {
           Permissions:
             build.tools: [example.build]
         """);
-    var cfg = new RecordConfigLoader(tempDir.toFile()).getConfig(CommandPrompterConfig.class);
+    writeValidators("  project.words:\n    Alias: words\n    Regex: '[A-Za-z]+'\n");
+
+    var loader = new PaperConfigLoader(plugin);
+
+    var cfg = loader.getConfig();
     assertTrue(List.of(cfg.getPermissionKeys()).contains("build.tools"));
     org.junit.jupiter.api.Assertions.assertArrayEquals(
         new String[] {"example.build"}, cfg.getPermissionAttachment("build.tools"));
-
-    Files.writeString(
-        tempDir.resolve("prompt-config.yml"),
-        """
-        Input-Validation:
-          project.words:
-            Alias: words
-            Regex: '[A-Za-z]+'
-        """);
-    var promptCfg = new RecordConfigLoader(tempDir.toFile()).getConfig(PromptConfig.class);
-    var validators = ValidatorSet.read(promptCfg.rawConfig(), new JsRuntime(), warning -> {});
+    var validators = loader.snapshot().validators();
     assertTrue(validators.has("words"));
     assertEquals(
         "[A-Za-z]+", ((RegexValidator) validators.bind("words", null, null)).regex().pattern());

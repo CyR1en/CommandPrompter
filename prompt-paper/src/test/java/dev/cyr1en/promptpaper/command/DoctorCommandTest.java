@@ -276,6 +276,24 @@ class DoctorCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void countsTheClampedValuesOfBothFilesAsWrittenAtTheirLastLoad() throws Exception {
+    load(
+        "Prompt-Timeout: 3601\nMax-Answer-Length: 1\n",
+        """
+        ConfirmationUI: {GUI: {Confirm-Item: {Slot: -1}, Cancel-Item: {Slot: 26}}}
+        DialogUI: {Defaults: {Text: {Width: '1025'}}}
+        """,
+        "all",
+        "private_unknown");
+    assertEquals(3, DoctorReport.capture(plugin).activeConfiguration().clampedValues());
+
+    Files.writeString(data.resolve("config.yml"), "Prompt-Timeout: 3600\n");
+    assertEquals(3, DoctorReport.capture(plugin).activeConfiguration().clampedValues());
+    plugin.getConfigLoader().reload();
+    assertEquals(2, DoctorReport.capture(plugin).activeConfiguration().clampedValues());
+  }
+
+  @Test
   void checksEveryValidatorReferenceExposedByADialog() throws Exception {
     load("{}", "Input-Validation: {Number: {Alias: ok, Regex: '[0-9]'}}", "all", "ok");
     var dialog = mock(DialogPrompt.class);

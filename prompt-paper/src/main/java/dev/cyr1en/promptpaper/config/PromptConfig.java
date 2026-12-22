@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptcore.ConfirmationMode;
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
@@ -22,6 +23,8 @@ import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
 
@@ -123,7 +127,7 @@ import org.bukkit.Material;
       comments = {"Item Selector UI Settings"})
 })
 public record PromptConfig(
-    YamlDocument rawConfig,
+    Sections sections,
 
     // ============================== Player UI ==============================
     @ConfigNode
@@ -643,8 +647,55 @@ public record PromptConfig(
           "Optional item_model key for the empty-catalog item; leave empty to disable (do not use"
               + " '0')."
         })
-        String itemUiEmptyItemModel)
-    implements AliasedSection {
+        String itemUiEmptyItemModel) {
+
+  /**
+   * What {@code prompt-config.yml} holds besides the nodes of the record, read once while the file
+   * loads.
+   *
+   * @param screenMappings the type of every screen key, built-in keys included
+   * @param filterFormats the formats under {@code PlayerUI.Filter-Format}
+   * @param validators the validators of {@code Input-Validation}
+   * @param itemModelWarnings one warning for each unusable {@code Item-Model} value
+   * @param clampedValues how many integers in the file are outside their allowed range
+   * @param mistake why the file cannot be used, or null. The record throws it after its own checks,
+   *     so a file with several mistakes names a wrong value before a wrong section.
+   */
+  public record Sections(
+      Map<String, ScreenType> screenMappings,
+      SectionEntries<String> filterFormats,
+      ValidatorSet validators,
+      List<String> itemModelWarnings,
+      int clampedValues,
+      RuntimeException mistake) {
+
+    /**
+     * Reads the sections of a document that has its defaults. No script is compiled here.
+     *
+     * @param js the runtime of the {@code JS-Expression} validators
+     * @param warn receives one message for each validator that cannot be used as written
+     */
+    public static Sections read(YamlDocument document, JsRuntime js, Consumer<String> warn) {
+      Map<String, ScreenType> screenMappings = Map.of();
+      ValidatorSet validators = null;
+      RuntimeException mistake = null;
+      try {
+        validateConfiguredRegexes(document);
+        validateUniqueValidatorAliases(document);
+        screenMappings = readScreenMappings(document);
+        validators = ValidatorSet.read(document, js, warn);
+      } catch (RuntimeException e) {
+        mistake = e;
+      }
+      return new Sections(
+          screenMappings,
+          SectionEntries.read(document, "PlayerUI.Filter-Format", document::getString),
+          validators,
+          readItemModelWarnings(document),
+          RecordConfigLoader.clampedValues(document, PromptConfig.class),
+          mistake);
+    }
+  }
 
   private static final List<String> ITEM_MODEL_NODES =
       List.of(
@@ -678,7 +729,7 @@ public record PromptConfig(
 
   /** Validate values that are consumed by UI builders before a new config can be published. */
   public PromptConfig {
-    Objects.requireNonNull(rawConfig, "rawConfig");
+    Objects.requireNonNull(sections, "sections");
     skullItemModel = sanitizeItemModel(skullItemModel);
     previousItemModel = sanitizeItemModel(previousItemModel);
     nextItemModel = sanitizeItemModel(nextItemModel);
@@ -762,16 +813,30 @@ public record PromptConfig(
               + "; a slot outside 0-26 is clamped to 0 or 26, with a warning)");
     }
     validateSignMaterial(signMaterial);
-    validateConfiguredRegexes(rawConfig);
-    validateUniqueValidatorAliases(rawConfig);
-    validateScreenMappings(rawConfig);
+    if (sections.mistake() != null) throw sections.mistake();
   }
 
   public static final Set<String> RESERVED_SCREEN_KEYS = BuiltInPromptType.allAliases();
 
-  private static void validateScreenMappings(YamlDocument rawConfig) {
+  private static Map<String, ScreenType> readScreenMappings(YamlDocument rawConfig) {
+    var map = new HashMap<String, ScreenType>();
+    map.put("", ScreenType.CHAT);
+    map.put("a", ScreenType.ANVIL);
+    map.put("anvil", ScreenType.ANVIL);
+    map.put("s", ScreenType.SIGN);
+    map.put("sign", ScreenType.SIGN);
+    map.put("d", ScreenType.DIALOG);
+    map.put("dialog", ScreenType.DIALOG);
+    map.put("p", ScreenType.PLAYER);
+    map.put("player", ScreenType.PLAYER);
+    map.put("c", ScreenType.CONFIRMATION);
+    map.put("confirm", ScreenType.CONFIRMATION);
+    map.put("confirmation", ScreenType.CONFIRMATION);
+    map.put("i", ScreenType.ITEM);
+    map.put("item", ScreenType.ITEM);
+
     Set<String> keys = rawConfig.getKeys("screen-mappings");
-    if (keys == null || keys.isEmpty()) return;
+    if (keys == null || keys.isEmpty()) return Map.copyOf(map);
     for (String key : keys) {
       if (key == null) continue;
       String normalized = key.trim().toLowerCase(Locale.ROOT);
@@ -785,12 +850,13 @@ public record PromptConfig(
             "Screen mapping for key '" + key + "' must specify a valid ScreenType");
       }
       try {
-        ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
+        map.put(normalized, ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT)));
       } catch (IllegalArgumentException e) {
         throw new IllegalArgumentException(
             "Invalid ScreenType '" + val + "' for screen mapping key '" + key + "'", e);
       }
     }
+    return Map.copyOf(map);
   }
 
   /**
@@ -863,45 +929,14 @@ public record PromptConfig(
   // ============================== Screen Mappings ==============================
 
   /**
-   * Reads the {@code screen-mappings} YAML section and returns an immutable prefix-to-type map.
+   * Returns the immutable prefix-to-type map of the {@code screen-mappings} section.
    *
    * <p>Preserves all built-in mappings (empty→CHAT, a/anvil→ANVIL, s/sign→SIGN, d/dialog→DIALOG,
    * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION) while allowing partial custom mappings.
    * Reserved built-in keys cannot be overridden in any case variant.
    */
   public Map<String, ScreenType> getScreenMappings() {
-    var map = new HashMap<String, ScreenType>();
-    map.put("", ScreenType.CHAT);
-    map.put("a", ScreenType.ANVIL);
-    map.put("anvil", ScreenType.ANVIL);
-    map.put("s", ScreenType.SIGN);
-    map.put("sign", ScreenType.SIGN);
-    map.put("d", ScreenType.DIALOG);
-    map.put("dialog", ScreenType.DIALOG);
-    map.put("p", ScreenType.PLAYER);
-    map.put("player", ScreenType.PLAYER);
-    map.put("c", ScreenType.CONFIRMATION);
-    map.put("confirm", ScreenType.CONFIRMATION);
-    map.put("confirmation", ScreenType.CONFIRMATION);
-    map.put("i", ScreenType.ITEM);
-    map.put("item", ScreenType.ITEM);
-
-    var keys = rawConfig.getKeys("screen-mappings");
-    if (keys != null && !keys.isEmpty()) {
-      for (var key : keys) {
-        if (key == null) continue;
-        var normalized = key.trim().toLowerCase(Locale.ROOT);
-        if (RESERVED_SCREEN_KEYS.contains(normalized)) continue;
-        var val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
-        if (val == null || val.isBlank()) continue;
-        try {
-          var screenType = ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
-          map.put(normalized, screenType);
-        } catch (IllegalArgumentException ignored) {
-        }
-      }
-    }
-    return Map.copyOf(map);
+    return sections.screenMappings();
   }
 
   // ============================== Sub-records ==============================
@@ -1060,6 +1095,10 @@ public record PromptConfig(
    * during GUI rendering.
    */
   public List<String> itemModelWarnings() {
+    return sections.itemModelWarnings();
+  }
+
+  private static List<String> readItemModelWarnings(YamlDocument rawConfig) {
     var warnings = new ArrayList<String>();
     for (var node : ITEM_MODEL_NODES) {
       var rawObj = rawConfig.get(node);
@@ -1127,14 +1166,7 @@ public record PromptConfig(
    * @return a {@code %s} placeholder format string
    */
   public String getFilterFormat(String key) {
-    var keys = rawConfig.getKeys("PlayerUI.Filter-Format");
-    if (keys.isEmpty()) return "%s";
-    String val = rawConfig.getString(YamlDocument.path("PlayerUI", "Filter-Format", key));
+    String val = sections.filterFormats().get(key);
     return val != null ? val : "%s";
-  }
-
-  @Override
-  public YamlDocument rawConfig() {
-    return rawConfig;
   }
 }

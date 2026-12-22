@@ -29,7 +29,7 @@ class CommandPrompterConfigTest {
         .when(rawConfig)
         .getList("Permission-Attachment.Permissions.GAMEMODE");
 
-    var cfg = config().rawConfig(rawConfig).build();
+    var cfg = config().document(rawConfig).build();
 
     assertArrayEquals(
         new String[] {"bukkit.command.gamemode", "essentials.gamemode.survival"},
@@ -41,18 +41,18 @@ class CommandPrompterConfigTest {
     var populated = mock(YamlDocument.class);
     when(populated.getKeys("Permission-Attachment.Permissions"))
         .thenReturn(Set.of("GAMEMODE", "FLY"));
-    var keys = Arrays.asList(config().rawConfig(populated).build().getPermissionKeys());
+    var keys = Arrays.asList(config().document(populated).build().getPermissionKeys());
     assertEquals(2, keys.size());
     assertTrue(keys.containsAll(List.of("GAMEMODE", "FLY")));
     assertFalse(keys.contains("NONE"));
 
     var empty = mock(YamlDocument.class);
     when(empty.getKeys("Permission-Attachment.Permissions")).thenReturn(Set.of());
-    assertArrayEquals(new String[0], config().rawConfig(empty).build().getPermissionKeys());
+    assertArrayEquals(new String[0], config().document(empty).build().getPermissionKeys());
 
     var missing = mock(YamlDocument.class);
     when(missing.getKeys("Permission-Attachment.Permissions")).thenReturn(null);
-    assertArrayEquals(new String[0], config().rawConfig(missing).build().getPermissionKeys());
+    assertArrayEquals(new String[0], config().document(missing).build().getPermissionKeys());
   }
 
   @Test
@@ -125,7 +125,7 @@ class CommandPrompterConfigTest {
   }
 
   private static final class ConfigBuilder {
-    private YamlDocument rawConfig = mock(YamlDocument.class);
+    private YamlDocument document = mock(YamlDocument.class);
     private int maxAnswerLength = 256;
     private String argumentRegex = "<.*?>";
     private String promptOpen = "<";
@@ -133,8 +133,8 @@ class CommandPrompterConfigTest {
     private String templateOpen = "{";
     private String templateClose = "}";
 
-    ConfigBuilder rawConfig(YamlDocument rawConfig) {
-      this.rawConfig = rawConfig;
+    ConfigBuilder document(YamlDocument document) {
+      this.document = document;
       return this;
     }
 
@@ -162,7 +162,7 @@ class CommandPrompterConfigTest {
 
     CommandPrompterConfig build() {
       return new CommandPrompterConfig(
-          rawConfig,
+          CommandPrompterConfig.Sections.read(document),
           "[Prompter] ",
           300,
           "cancel",

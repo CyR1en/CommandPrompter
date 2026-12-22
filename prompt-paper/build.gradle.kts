@@ -25,17 +25,25 @@ configurations.all {
     }
 }
 
+/** Asks [url] for [groups] and their subgroups only, and asks no other repository for them. */
+fun RepositoryHandler.mavenFor(url: String, vararg groups: String) {
+    exclusiveContent {
+        forRepository { maven(url) }
+        filter { groups.forEach { includeGroupAndSubgroups(it) } }
+    }
+}
+
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.cyr1en.dev/snapshots")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
-    maven("https://jitpack.io")
-    maven("https://repo.glaremasters.me/repository/towny/")
-    maven("https://repo.william278.net/releases")
-    maven("https://maven.enginehub.org/repo/")
-    maven("https://repo.codemc.io/repository/maven-public/")
-    maven("https://repo.opencollab.dev/main/")
+    // Each hook API comes from one host. Scoped, a host that is down fails only its own artifacts,
+    // and Gradle does not ask every host for the metadata of a snapshot.
+    mavenFor("https://repo.extendedclip.com/content/repositories/placeholderapi/", "me.clip")
+    mavenFor("https://jitpack.io", "com.github.LeonMangler", "com.github.mbax")
+    mavenFor("https://repo.glaremasters.me/repository/towny/", "com.palmergames")
+    mavenFor("https://repo.william278.net/releases", "net.william278")
+    mavenFor("https://maven.enginehub.org/repo/", "com.sk89q", "org.enginehub")
+    mavenFor("https://repo.opencollab.dev/main/", "org.geysermc", "org.cloudburstmc")
 }
 
 dependencies {
@@ -67,10 +75,13 @@ dependencies {
     testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
 
-    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.0.0")
+    testImplementation("io.papermc.paper:paper-api:26.1.2.build.74-stable")
+    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v26.1.2:4.115.0")
     testImplementation("org.mockito:mockito-core:5.14.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The provider that ships in the plugin jar, without the server classes its screens need.
+    testRuntimeOnly(project(":prompt-ui-26.1"))
 }
 
 tasks.withType<JavaCompile> {
@@ -85,7 +96,6 @@ tasks.processResources {
 }
 
 tasks.named<Test>("test") {
-    inputs.file(rootProject.file("README.md")).withPathSensitivity(PathSensitivity.RELATIVE)
     jvmArgs("-Dnet.bytebuddy.experimental=true")
 }
 
@@ -95,21 +105,11 @@ tasks.shadowJar {
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-    dependsOn(":prompt-ui-26.1:jar", ":prompt-ui-26.2:jar", ":prompt-ui-26.3:jar")
+    dependsOn(":prompt-ui-26.1:jar")
     val screenProviderService = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
     // Include version-specific bytecode without adding NMS implementations to the compile classpath.
     val nms26_1 = project(":prompt-ui-26.1").tasks.named("jar", Jar::class)
     from(nms26_1.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_2 = project(":prompt-ui-26.2").tasks.named("jar", Jar::class)
-    from(nms26_2.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_3 = project(":prompt-ui-26.3").tasks.named("jar", Jar::class)
-    from(nms26_3.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
     }
 
@@ -396,8 +396,9 @@ fun downloadFile(
     }
 }
 
-// Match the prompt-ui dev bundles. Pin the server:default hashes from Paper's v3 build
-// metadata so cached runs need no API lookup and a newer build cannot silently replace a pin.
+// One build for each version V26_1ScreenProvider lists. The first is also the prompt-ui-26.1 dev
+// bundle. Pin the server:default hashes from Paper's v3 build metadata so cached runs need no API
+// lookup and a newer build cannot silently replace a pin.
 data class SmokeBuild(val version: String, val build: Int, val checksum: String)
 
 val smokeBuilds =
@@ -405,6 +406,7 @@ val smokeBuilds =
         SmokeBuild("26.1.2", 74, "1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7"),
         SmokeBuild("26.2", 92, "059d00bbce0fa1707739618b3276f5c80b9655dc0f964306fa799a9c7cb01cc2"),
         SmokeBuild("26.3", 134, "16c5494aed1015de4e7c6e5aefece74e0b398f733bd3fcd8975c820598c19bca"),
+        SmokeBuild("26.4.1", 81, "4fb4350f1b0f19aab3b0f0467b7f0c2607b2d14f4b2920b8605eef35b2c28e20"),
     )
 
 tasks.register<Exec>("paperSmoke") {
@@ -421,6 +423,15 @@ tasks.register<Exec>("paperSmoke") {
     val offline = gradle.startParameter.isOffline
     val version = providers.gradleProperty("paperVersion").orNull
     val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    val anvilModule = project(":prompt-ui-26.1")
+    val anvilSources = anvilModule.fileTree("src/main/java")
+    val anvilClasses = anvilModule.tasks.named<JavaCompile>("compileJava").flatMap { it.destinationDirectory }
+    val anvilLibraries = anvilModule.configurations.named("compileClasspath").map { classpath ->
+        // The other modules are class directories here, and the server has no JetBrains annotations.
+        classpath.filter { it.isDirectory || it.name.startsWith("annotations-") }
+    }
+    val compiler = javaToolchains.compilerFor(java.toolchain)
+    dependsOn(anvilModule.tasks.named("compileJava"))
     doFirst {
         check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/paper-smoke.md." }
         val selected = smokeBuilds.filter { version == null || it.version == version }
@@ -440,6 +451,31 @@ tasks.register<Exec>("paperSmoke") {
             "--logs", logs.get().asFile,
         )
         args(servers)
+    }
+    // An anvil prompt whose server code does not fit only logs a debug line and opens in chat, so a
+    // boot does not show it. The code fits if a compile against that server gives the same classes.
+    doLast {
+        for (pin in smokeBuilds.filter { version == null || it.version == version }) {
+            val server = fileTree(cache.resolve("paper-${pin.version}-${pin.build}")) {
+                include("versions/**/*.jar", "libraries/**/*.jar")
+            }
+            val output = temporaryDir.resolve(pin.version).apply { deleteRecursively(); mkdirs() }
+            val classpath = (anvilLibraries.get() + server).joinToString(File.pathSeparator)
+            val command = listOf(compiler.get().executablePath.asFile.path, "-proc:none", "-g", "-nowarn") +
+                listOf("-d", output.path, "-cp", classpath) + anvilSources.map { it.path }
+            val javac = ProcessBuilder(command).redirectErrorStream(true).start()
+            val messages = javac.inputStream.bufferedReader().readText()
+            check(javac.waitFor() == 0) {
+                "prompt-ui-26.1 does not compile against Paper ${pin.version}. It needs a module of its own.\n$messages"
+            }
+            for (built in anvilClasses.get().asFileTree) {
+                val same = output.resolve(built.relativeTo(anvilClasses.get().asFile))
+                check(same.isFile && same.readBytes().contentEquals(built.readBytes())) {
+                    "${built.name} would differ if built against Paper ${pin.version}. It needs a module of its own."
+                }
+            }
+            println("Anvil code fits Paper ${pin.version}")
+        }
     }
 }
 

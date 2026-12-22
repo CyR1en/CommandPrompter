@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,14 +19,21 @@ import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -44,6 +52,7 @@ public abstract class MockBukkitTest {
   protected ValidatorSet validators;
   protected PaperI18n i18n;
   protected HookManager.TestHookManager hooks;
+  private PromptInputListener promptInputListener;
 
   protected PlaceholderProvider mockPlaceholders() {
     var provider = mock(PlaceholderProvider.class);
@@ -53,11 +62,12 @@ public abstract class MockBukkitTest {
 
   @BeforeEach
   void setUp() {
-    server = MockBukkit.mock();
+    server = MockBukkit.mock(new TestServerMock());
 
     plugin = mock(CommandPrompter.class);
     when(plugin.getServer()).thenReturn(server);
     when(plugin.getName()).thenReturn("CommandPrompterPaper");
+    when(plugin.namespace()).thenReturn("commandprompterpaper");
     when(plugin.getLogger()).thenReturn(Logger.getLogger("CommandPrompterPaper"));
     when(plugin.getComponentLogger()).thenReturn(ComponentLogger.logger("CommandPrompterPaper"));
     when(plugin.isEnabled()).thenReturn(true);
@@ -246,7 +256,40 @@ public abstract class MockBukkitTest {
   @AfterEach
   void tearDown() {
     dev.cyr1en.promptui.ItemModelUtil.reset();
+    unregisterPromptHandlers();
     MockBukkit.unmock();
+  }
+
+  /**
+   * Registers the handlers through which enable passes a player's events to their prompt: {@link
+   * PromptInputListener} and the plugin's own quit handler.
+   */
+  protected void registerPromptHandlers(ScreenManager screenManager) {
+    unregisterPromptHandlers();
+    when(plugin.getScreenManager()).thenReturn(screenManager);
+    doCallRealMethod().when(plugin).onPlayerQuit(any(PlayerQuitEvent.class));
+    promptInputListener = new PromptInputListener(screenManager);
+    server.getPluginManager().registerEvents(promptInputListener, plugin);
+    server
+        .getPluginManager()
+        .registerEvent(
+            PlayerQuitEvent.class,
+            plugin,
+            EventPriority.NORMAL,
+            (listener, event) -> plugin.onPlayerQuit((PlayerQuitEvent) event),
+            plugin);
+  }
+
+  /** MockBukkit does not know the mocked plugin, so its handlers would run in the next test. */
+  private void unregisterPromptHandlers() {
+    if (promptInputListener == null) return;
+    HandlerList.unregisterAll(promptInputListener);
+    HandlerList.unregisterAll((Listener) plugin);
+  }
+
+  /** How many handlers the plugin has on the server's events. */
+  protected int registeredHandlers() {
+    return HandlerList.getRegisteredListeners(plugin).size();
   }
 
   protected static final org.bukkit.NamespacedKey TEST_ITEM_MODEL_KEY =

@@ -30,10 +30,73 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockito.ArgumentCaptor;
 
-/** Read the published examples directly, with the default syntax and bundled example validators. */
-class ReadmeExamplesTest extends MockBukkitTest {
+/** Examples for players and admins, run with the default syntax and the bundled validators. */
+class DocumentedExamplesTest extends MockBukkitTest {
+
+  private static final String QUICK_START = "minecraft:tell <d:tab[5]:Recipient> <Message -str>";
+
+  private static final String DELUXE_MENUS =
+      """
+      left_click_commands:
+        - '[close]'
+        - '[console] consoledelegate %player_name% minecraft:tell %player_name% Team preference <d:choice[Blue,Gold]:Team -iv:ss>'
+      """;
+
+  private static final String Z_MENU =
+      """
+      close-inventory: true
+      console-commands:
+        - 'consoledelegate %player% minecraft:tell %player% Party size <How many players? -iv:is>'
+      """;
+
+  private static final String JS_VALIDATOR =
+      """
+      Input-Validation:
+        Stack-Size:
+          Alias: stack
+          JS-Expression: '%prompt_input% >= 1 && %prompt_input% <= 64'
+          Err-Message: '&cEnter a number from 1 to 64.'
+      """;
+
+  private static final String DELIVERY =
+      "minecraft:tell <d:tab[5]:Recipient> Delivery <d:title:Delivery && d:text:Item -field-iv:ss && d:text:Count -field-iv:is -str -timeout:60> <!minecraft:tell @s Sent {2} x {1} to {0}> <!!minecraft:tell @s Notice cancelled>";
+
+  private static final String DELIVERY_PRESET =
+      """
+      {
+        "type": "dialog",
+        "id": "delivery",
+        "title": "Delivery",
+        "sanitize": true,
+        "behavior": { "answer_type": "STRING", "timeout": 60 },
+        "base": {
+          "inputs": [
+            { "label": "Item", "input_type": "text", "validator": "ss" },
+            { "label": "Count", "input_type": "text", "validator": "is" }
+          ]
+        },
+        "dialog_type": {
+          "type": "confirmation",
+          "confirm_action": { "label": "Send" },
+          "cancel_action": { "label": "Cancel" }
+        }
+      }
+      """;
+
+  private static final String PLAYER_PICKER =
+      """
+      PlayerUI:
+        Custom-Title: 'Choose a teammate'
+        Size: 27
+      """;
+
+  private static final String TIMEOUTS =
+      """
+      Prompt-Timeout: 60
+      Prompt-Timeout-Warnings: [30, 10, 5]
+      """;
+
   @TempDir Path directory;
-  private String readme;
   private ScreenManager manager;
   private PromptEngine engine;
   private PlayerMock player;
@@ -41,15 +104,11 @@ class ReadmeExamplesTest extends MockBukkitTest {
 
   @BeforeEach
   void configure() throws IOException {
-    var filePath =
-        Files.exists(Path.of("README.md")) ? Path.of("README.md") : Path.of("../README.md");
-    readme = Files.readString(filePath).replace("\r\n", "\n");
     when(plugin.getDataFolder()).thenReturn(directory.toFile());
     var loader = new PaperConfigLoader(plugin);
     when(plugin.getConfigLoader()).thenReturn(loader);
     var file = directory.resolve("presets.json");
-    Files.writeString(
-        file, "{\"prompts\":[" + example("Reusable dialog", "json") + "],\"post_commands\":[]}");
+    Files.writeString(file, "{\"prompts\":[" + DELIVERY_PRESET + "],\"post_commands\":[]}");
     var presets = new PresetRegistry(file.toFile(), null);
     presets.reload();
     when(plugin.getPresetRegistry()).thenReturn(presets);
@@ -84,18 +143,8 @@ class ReadmeExamplesTest extends MockBukkitTest {
     manager.setExecutionCoordinator(coordinator);
   }
 
-  private String example(String heading, String language) {
-    int section = readme.indexOf("# " + heading + "\n");
-    assertTrue(section >= 0, heading);
-    var fence = "```" + language + "\n";
-    int start = readme.indexOf(fence, section);
-    assertTrue(start > section, heading);
-    return readme.substring(start + fence.length(), readme.indexOf("\n```", start));
-  }
-
   private void writeTimeoutExample() throws IOException {
-    Files.writeString(
-        directory.resolve("config.yml"), example("Sensitive responses and timeouts", "yaml"));
+    Files.writeString(directory.resolve("config.yml"), TIMEOUTS);
   }
 
   private void answerDialog(String... answers) {
@@ -119,7 +168,7 @@ class ReadmeExamplesTest extends MockBukkitTest {
 
   @Test
   void quickStartCombinesTheRecipientAndMessage() {
-    startAsPlayer(example("Try it in game", "text").substring(1));
+    startAsPlayer(QUICK_START);
     answerDialog("Sam");
     manager.handleChatInput(player, "Hello there");
     var result = completion();
@@ -129,8 +178,7 @@ class ReadmeExamplesTest extends MockBukkitTest {
 
   @Test
   void theJavaScriptValidatorAcceptsOneTo64() throws IOException {
-    Files.writeString(
-        directory.resolve("prompt-config.yml"), example("JavaScript validators", "yaml"));
+    Files.writeString(directory.resolve("prompt-config.yml"), JS_VALIDATOR);
     var stack = new PaperConfigLoader(plugin).snapshot().validators().bind("stack", player, plugin);
     for (var answer : List.of("1", "64")) assertTrue(stack.validate(answer), answer);
     for (var answer : List.of("0", "65", "many")) assertFalse(stack.validate(answer), answer);
@@ -140,9 +188,9 @@ class ReadmeExamplesTest extends MockBukkitTest {
   @ValueSource(strings = {"DeluxeMenus", "zMenu"})
   void menuActionsPromptTheClickerAndDispatchAsConsole(String menu) throws IOException {
     var file = directory.resolve("menu.yml");
-    Files.writeString(file, example(menu, "yaml"));
-    var yaml = new SnakeYamlDocument(file.toFile());
     boolean deluxe = menu.equals("DeluxeMenus");
+    Files.writeString(file, deluxe ? DELUXE_MENUS : Z_MENU);
+    var yaml = new SnakeYamlDocument(file.toFile());
     var commands = yaml.getList(deluxe ? "left_click_commands" : "console-commands", String.class);
     if (deluxe) assertEquals("[close]", commands.getFirst());
     else assertTrue(yaml.getBoolean("close-inventory"));
@@ -173,7 +221,7 @@ class ReadmeExamplesTest extends MockBukkitTest {
       throws IOException {
     writeTimeoutExample();
     plugin.getConfigLoader().reload();
-    var command = example("Delivery notice", "text").substring(1);
+    var command = DELIVERY;
     var form = engine.getParser().parse(command).promptTags().get(1);
     if (preset) command = command.replace(form.rawTag(), "<@delivery>");
     startAsPlayer(command);
@@ -210,8 +258,7 @@ class ReadmeExamplesTest extends MockBukkitTest {
     assertEquals(54, loader.getPromptConfig().playerUi().size());
 
     writeTimeoutExample();
-    Files.writeString(
-        directory.resolve("prompt-config.yml"), example("Edit configuration in Studio", "yaml"));
+    Files.writeString(directory.resolve("prompt-config.yml"), PLAYER_PICKER);
     loader.reload();
 
     assertEquals(60, loader.getConfig().promptTimeout());

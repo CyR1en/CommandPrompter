@@ -1,10 +1,7 @@
 package dev.cyr1en.promptpaper.command;
 
 import dev.cyr1en.promptcore.ItemSource;
-import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
-import dev.cyr1en.promptcore.config.annotations.field.NodeName;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.config.AliasedSection;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.config.ConfigSnapshot;
 import dev.cyr1en.promptpaper.config.SyntaxValidator;
@@ -204,28 +201,13 @@ record DoctorReport(
     }
     return new Configuration(
         syntaxWarning,
-        clamped(config) + clamped(prompts),
+        config.sections().clampedValues() + prompts.sections().clampedValues(),
         prompts.itemModelWarnings().size(),
         aliases.size(),
         validators.unusableSections(),
         presets == null ? null : missingValidators,
         presets == null || catalog == null ? null : missingCategories,
         presets == null ? null : unusableIds);
-  }
-
-  /** The loader keeps the original YAML value even when it clamps a record component. */
-  private static int clamped(AliasedSection settings) {
-    int count = 0;
-    for (var field : settings.getClass().getDeclaredFields()) {
-      var range = field.getAnnotation(IntegerConstraint.class);
-      if (range == null) continue;
-      var name = field.getAnnotation(NodeName.class);
-      var path = name == null ? field.getName() : name.value();
-      if (settings.rawConfig().get(path) == null) continue;
-      int raw = settings.rawConfig().getInt(path);
-      if (raw < range.min() || raw > range.max()) count++;
-    }
-    return count;
   }
 
   private static <T> T read(Supplier<T> check) {
