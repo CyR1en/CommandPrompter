@@ -1,13 +1,17 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -18,11 +22,14 @@ import static org.mockito.Mockito.when;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
+import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.Gui;
@@ -45,6 +52,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import net.kyori.adventure.chat.SignedMessage;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -720,6 +728,102 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
   }
 
+  /** The provider sees every name that is expanded, and each expanded name is parsed next. */
+  @Test
+  void secondOpenDoesNotExpandNamesWithoutPlaceholdersAgain() {
+    stubRealCacheWithBuiltins();
+    var papi = echoingPlaceholders();
+    createPlayer("Alice");
+    var names = Map.of("TestPlayer", "<gold>TestPlayer", "Alice", "<gold>Alice");
+
+    screen.open();
+    assertEquals(names, displayedNames(player));
+    clearInvocations(papi);
+    screen.open();
+
+    assertEquals(names, displayedNames(player));
+    verify(papi, never()).expand(any(), contains("Alice"));
+    verify(papi, never()).expand(any(), contains("TestPlayer"));
+
+    // The World format is the default format here, so it needs no other name either.
+    buildFilteredScreen("w").open();
+    assertEquals(names, displayedNames(player));
+    verify(papi, never()).expand(any(), contains("Alice"));
+  }
+
+  @Test
+  void pickersWithDifferentFormatsKeepTheirOwnNamesAndTheCachedOne() {
+    stubRealCacheWithBuiltins();
+    var papi = echoingPlaceholders();
+    when(promptConfig.getFilterFormat("World")).thenReturn("&b[World] %s");
+    var defaultNames = Map.of("TestPlayer", "<gold>TestPlayer");
+    var worldNames = Map.of("TestPlayer", "<aqua>[World] TestPlayer");
+    var radialNames = Map.of("TestPlayer", "<red>TestPlayer");
+
+    for (int i = 0; i < 2; i++) {
+      buildFilteredScreen("w").open();
+      assertEquals(worldNames, displayedNames(player));
+      buildFilteredScreen("r10").open();
+      assertEquals(radialNames, displayedNames(player));
+      clearInvocations(papi);
+      screen.open();
+      assertEquals(defaultNames, displayedNames(player));
+      verify(papi, never()).expand(any(), contains("TestPlayer"));
+    }
+  }
+
+  @Test
+  void namesWithPlaceholdersFollowTheirValueOnEveryOpen() {
+    stubRealCacheWithBuiltins();
+    var papi = mockPlaceholders();
+    when(promptConfig.skullNameFormat()).thenReturn("&6%s %player_health%");
+    when(promptConfig.getFilterFormat("World")).thenReturn("&b%s %player_health%");
+
+    for (var health : List.of("20", "7", "20")) {
+      when(papi.expand(any(), anyString()))
+          .thenAnswer(call -> call.<String>getArgument(1).replace("%player_health%", health));
+      screen.open();
+      assertEquals(Map.of("TestPlayer", "<gold>TestPlayer " + health), displayedNames(player));
+      buildFilteredScreen("w").open();
+      assertEquals(Map.of("TestPlayer", "<aqua>TestPlayer " + health), displayedNames(player));
+    }
+  }
+
+  /** The server allows a percent sign in a name once Paper's username validation is off. */
+  @Test
+  void ownerNameThatIsAPlaceholderFollowsItsValueOnEveryOpen() {
+    stubRealCacheWithBuiltins();
+    var papi = mockPlaceholders();
+    createPlayer("%player_ping%");
+
+    for (var ping : List.of("30", "45")) {
+      when(papi.expand(any(), anyString()))
+          .thenAnswer(call -> call.<String>getArgument(1).replace("%player_ping%", ping));
+      screen.open();
+      assertEquals(
+          Map.of("TestPlayer", "<gold>TestPlayer", "%player_ping%", "<gold>" + ping),
+          displayedNames(player));
+    }
+  }
+
+  /** Display text is cut at the limit only while a placeholder provider is active. */
+  @Test
+  void overlongNameFollowsThePlaceholderProviderComingAndGoing() {
+    stubRealCacheWithBuiltins();
+    var padding = "x".repeat(PapiTextUtil.MAX_DISPLAY_LENGTH);
+    when(promptConfig.skullNameFormat()).thenReturn(padding + "%s");
+    var fullName = Map.of("TestPlayer", padding + "TestPlayer");
+
+    screen.open();
+    assertEquals(fullName, displayedNames(player));
+    echoingPlaceholders();
+    screen.open();
+    assertEquals(Map.of("TestPlayer", padding), displayedNames(player));
+    hooks.clear(PlaceholderProvider.class);
+    screen.open();
+    assertEquals(fullName, displayedNames(player));
+  }
+
   @Test
   void changingAStackFromTheCacheDoesNotChangeThePicker() {
     var cache = stubRealCacheWithBuiltins();
@@ -730,6 +834,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
     vandalize(cache.getHeadFor(player).orElseThrow());
     screen.open();
     assertEquals(shown, displayedHeads(player), "a head from getHeadFor must be a copy");
+
+    vandalize(cache.getHeadFor(player, "%s").orElseThrow());
+    screen.open();
+    assertEquals(shown, displayedHeads(player), "a head in a given format must be a copy");
 
     cache.getHeads().forEach(PlayerUIScreenTest::vandalize);
     screen.open();
@@ -742,6 +850,36 @@ class PlayerUIScreenTest extends MockBukkitTest {
     meta.lore(List.of(Component.text("Added lore")));
     head.setItemMeta(meta);
     head.setAmount(5);
+  }
+
+  @Test
+  void reloadedNameFormatShowsOnTheNextOpenAndIsThenReused() {
+    stubRealCacheWithBuiltins();
+    var papi = echoingPlaceholders();
+    createPlayer("Alice");
+    screen.open();
+    assertEquals(
+        Map.of("TestPlayer", "<gold>TestPlayer", "Alice", "<gold>Alice"), displayedNames(player));
+
+    // A reload publishes a new config instance; every other setting stays as it was.
+    var reloaded = mock(PromptConfig.class, delegatesTo(promptConfig));
+    doReturn("&a[Pick] %s").when(reloaded).skullNameFormat();
+    when(configLoader.getPromptConfig()).thenReturn(reloaded);
+    var newNames = Map.of("TestPlayer", "<green>[Pick] TestPlayer", "Alice", "<green>[Pick] Alice");
+
+    screen.open();
+    assertEquals(newNames, displayedNames(player));
+    clearInvocations(papi);
+    screen.open();
+    assertEquals(newNames, displayedNames(player));
+    verify(papi, never()).expand(any(), contains("Alice"));
+  }
+
+  /** Installs a provider that knows no placeholder and returns each text as it is. */
+  private PlaceholderProvider echoingPlaceholders() {
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> call.getArgument(1));
+    return papi;
   }
 
   /** The player heads in the open picker. */
@@ -759,6 +897,22 @@ class PlayerUIScreenTest extends MockBukkitTest {
     meta.getPersistentDataContainer().remove(GuiItem.getUUIDKey());
     copy.setItemMeta(meta);
     return copy;
+  }
+
+  /**
+   * Maps the owner of each head in the open picker to the head's name as MiniMessage, without the
+   * {@code <!italic>} that every head name starts with.
+   */
+  private Map<String, String> displayedNames(Player viewer) {
+    return displayedHeads(viewer).stream()
+        .collect(
+            Collectors.toMap(
+                plugin.getHeadCache()::getOwnerName,
+                head -> {
+                  var name = ComponentUtil.serialize(head.getItemMeta().displayName());
+                  assertTrue(name.startsWith("<!italic>"), name);
+                  return name.substring("<!italic>".length());
+                }));
   }
 
   @Test

@@ -266,17 +266,7 @@ public class PlayerUIScreen implements InputScreen {
 
     var result = new ArrayList<ItemStack>(filteredPlayers.size());
     for (var owner : filteredPlayers) {
-      var cached = headCache.getHeadFor(owner);
-      if (cached.isPresent()) {
-        var head = cached.get();
-        var meta = head.getItemMeta();
-        if (meta != null) {
-          meta.displayName(
-              ComponentUtil.mini("<!italic>" + HeadCache.formatDisplayName(plugin, owner, format)));
-          head.setItemMeta(meta);
-        }
-        result.add(head);
-      }
+      headCache.getHeadFor(owner, format).ifPresent(result::add);
     }
     plugin.getPluginLogger().debug("PlayerUI filter=" + tag.filter() + " heads=" + result.size());
     if (promptConfig.sorted()) sortHeads(result);
