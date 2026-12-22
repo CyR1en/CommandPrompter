@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        paper: ['26.1.2', '26.2', '26.3']
+        paper: ['26.1.2', '26.2', '26.3', '26.4.1']
     steps:
       - uses: actions/checkout@v6
         with:
@@ -140,4 +140,6 @@ jobs:
             26.1
             26.2
             26.3
+            26.4
+            26.4.1
           files: prompt-paper/build/libs/CommandPrompterPaper-${{ steps.verify-release.outputs.version }}.jar

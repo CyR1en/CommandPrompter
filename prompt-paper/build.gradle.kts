@@ -397,8 +397,9 @@ fun downloadFile(
     }
 }
 
-// Match the prompt-ui dev bundles. Pin the server:default hashes from Paper's v3 build
-// metadata so cached runs need no API lookup and a newer build cannot silently replace a pin.
+// Match the prompt-ui dev bundles, plus 26.4.1, which the 26.3 module serves. Pin the
+// server:default hashes from Paper's v3 build metadata so cached runs need no API lookup and a
+// newer build cannot silently replace a pin.
 data class SmokeBuild(val version: String, val build: Int, val checksum: String)
 
 val smokeBuilds =
@@ -406,6 +407,7 @@ val smokeBuilds =
         SmokeBuild("26.1.2", 74, "1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7"),
         SmokeBuild("26.2", 92, "059d00bbce0fa1707739618b3276f5c80b9655dc0f964306fa799a9c7cb01cc2"),
         SmokeBuild("26.3", 134, "16c5494aed1015de4e7c6e5aefece74e0b398f733bd3fcd8975c820598c19bca"),
+        SmokeBuild("26.4.1", 81, "4fb4350f1b0f19aab3b0f0467b7f0c2607b2d14f4b2920b8605eef35b2c28e20"),
     )
 
 tasks.register<Exec>("paperSmoke") {

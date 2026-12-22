@@ -50,10 +50,11 @@ import org.bukkit.entity.Player;
  */
 public class PromptFactory {
 
-  private static final List<String> SUPPORTED_TARGETS = List.of("26.1", "26.2", "26.3");
+  private static final List<String> SUPPORTED_TARGETS = List.of("26.1", "26.2", "26.3", "26.4");
 
   private final CommandPrompter plugin;
   private final List<ScreenProvider> providers;
+  private String selectedTarget;
   private final MaterialMapper materialMapper;
   private final PromptPresentationExpander presentationExpander;
 
@@ -125,9 +126,10 @@ public class PromptFactory {
       ScreenProvider bestMatch = null;
 
       for (var provider : loaded) {
-        String target = provider.getTargetVersion();
-        if (serverVersion.equals(target) || serverVersion.startsWith(target + ".")) {
+        var target = supportedTarget(provider, serverVersion);
+        if (target.isPresent()) {
           bestMatch = provider;
+          selectedTarget = target.get();
           break;
         }
       }
@@ -159,6 +161,15 @@ public class PromptFactory {
     this.materialMapper = new MaterialMapper(plugin.getPluginLogger());
   }
 
+  /**
+   * The provider's version that covers the server's, empty when the provider does not support it.
+   */
+  static Optional<String> supportedTarget(ScreenProvider provider, String serverVersion) {
+    return provider.getSupportedVersions().stream()
+        .filter(target -> serverVersion.equals(target) || serverVersion.startsWith(target + "."))
+        .findFirst();
+  }
+
   /** The material mapper owned by this factory. Exposed for screens and tests. */
   public MaterialMapper getMaterialMapper() {
     return materialMapper;
@@ -169,9 +180,9 @@ public class PromptFactory {
     return providers.size();
   }
 
-  /** Target of the provider selected at startup, empty when no provider matched. */
+  /** Version the provider selected at startup covers this server with, empty without a provider. */
   public Optional<String> selectedProviderTarget() {
-    return providers.stream().findFirst().map(ScreenProvider::getTargetVersion);
+    return Optional.ofNullable(selectedTarget);
   }
 
   /** Convenience overload that defaults the completion context to {@code null}. */

@@ -43,6 +43,7 @@ import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.item.ItemScreenMode;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ScreenProvider;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -50,6 +51,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 /**
@@ -427,6 +430,36 @@ class PromptFactoryTest extends MockBukkitTest {
     var pui = new PlayerUiPrompt("player_ui", "p1", "Choose", null, null, null, null, true);
     var screen = factory.create(createPlayer(), pui);
     assertInstanceOf(PlayerUIScreen.class, screen);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "none",
+      value = {
+        "26.3, 26.3",
+        "26.3.2, 26.3",
+        "26.4, 26.4",
+        "26.4.1, 26.4",
+        "26.2, none",
+        "26.5, none",
+        "26.40, none",
+        "26.4-rc-2, none"
+      })
+  void providerCoversItsVersionsAndTheirPatchReleases(String serverVersion, String target) {
+    var provider = Mockito.mock(ScreenProvider.class);
+    Mockito.when(provider.getSupportedVersions()).thenReturn(List.of("26.3", "26.4"));
+
+    assertEquals(
+        Optional.ofNullable(target), PromptFactory.supportedTarget(provider, serverVersion));
+  }
+
+  @Test
+  void providerThatOnlyNamesItsTargetCoversOnlyThat() {
+    var provider = Mockito.mock(ScreenProvider.class, Mockito.CALLS_REAL_METHODS);
+    Mockito.when(provider.getTargetVersion()).thenReturn("26.3");
+
+    assertEquals(Optional.of("26.3"), PromptFactory.supportedTarget(provider, "26.3.1"));
+    assertEquals(Optional.empty(), PromptFactory.supportedTarget(provider, "26.4"));
   }
 
   @Test
