@@ -4,6 +4,9 @@ import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import io.papermc.paper.math.BlockPosition;
 import java.util.List;
 import net.kyori.adventure.text.Component;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 
 /**
  * A prompt screen that takes its player's input from server events. {@link PromptInputListener}
@@ -24,4 +27,13 @@ public interface PromptInputReceiver {
 
   /** The player died or changed worlds, so the server drops the change of a sign opened before. */
   default void onSignUnreachable() {}
+
+  /** Takes a click made while this prompt's inventory is on screen, in either inventory. */
+  default void onInventoryClick(InventoryClickEvent event) {}
+
+  /** Takes a drag made while this prompt's inventory is on screen, in either inventory. */
+  default void onInventoryDrag(InventoryDragEvent event) {}
+
+  /** Takes the close of this prompt's inventory. */
+  default void onInventoryClose(InventoryCloseEvent event) {}
 }

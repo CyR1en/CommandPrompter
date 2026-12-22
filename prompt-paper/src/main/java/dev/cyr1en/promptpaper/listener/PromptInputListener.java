@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.listener;
 
 import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
+import dev.cyr1en.promptpaper.screen.PromptInventoryHolder;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import org.bukkit.entity.Player;
@@ -8,11 +9,19 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.inventory.Inventory;
 
 /**
- * Passes server events that carry prompt input to the player's active screen. It is registered once
- * and holds no state of its own.
+ * Passes server events that carry prompt input to the prompt screen they are for. It is registered
+ * once and holds no state of its own.
+ *
+ * <p>An inventory event goes to the screen that owns the inventory, so a prompt that is still on
+ * screen after its session has ended keeps its items. Every other event goes to the player's active
+ * screen.
  */
 public class PromptInputListener implements Listener {
 
@@ -49,5 +58,33 @@ public class PromptInputListener implements Listener {
   private void signUnreachable(Player player) {
     PromptInputReceiver receiver = screenManager.getInputReceiver(player);
     if (receiver != null) receiver.onSignUnreachable();
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  public void onInventoryClick(InventoryClickEvent event) {
+    var screen = screenOf(event.getInventory());
+    if (screen != null) screen.onInventoryClick(event);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  public void onInventoryDrag(InventoryDragEvent event) {
+    var screen = screenOf(event.getInventory());
+    if (screen != null) screen.onInventoryDrag(event);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST)
+  public void onInventoryClose(InventoryCloseEvent event) {
+    var screen = screenOf(event.getInventory());
+    if (screen != null) screen.onInventoryClose(event);
+  }
+
+  /**
+   * Asks for the holder without a snapshot. {@code getHolder()} copies the block state of a chest,
+   * and this runs for the inventory events of every player.
+   */
+  private static PromptInputReceiver screenOf(Inventory inventory) {
+    return inventory.getHolder(false) instanceof PromptInventoryHolder holder
+        ? holder.getScreen()
+        : null;
   }
 }
