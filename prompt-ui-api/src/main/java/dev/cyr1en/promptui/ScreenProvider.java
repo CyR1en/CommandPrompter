@@ -7,11 +7,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 /**
  * Service Provider Interface for NMS-backed screen implementations.
  *
- * <p>Discovered via {@link java.util.ServiceLoader}. The {@code prompt-ui-<ver>} modules each
- * register a concrete implementation under {@code
- * META-INF/services/dev.cyr1en.promptui.ScreenProvider}. At runtime, the consumer in {@code
- * prompt-paper} calls {@code ServiceLoader.load(ScreenProvider.class, ...)} to obtain the matching
- * implementation for the current Minecraft version.
+ * <p>Discovered via {@link java.util.ServiceLoader}. A {@code prompt-ui-<ver>} module registers a
+ * concrete implementation under {@code META-INF/services/dev.cyr1en.promptui.ScreenProvider}. At
+ * runtime, the consumer in {@code prompt-paper} calls {@code
+ * ServiceLoader.load(ScreenProvider.class, ...)} and takes the first implementation that lists the
+ * current Minecraft version in {@link #getSupportedVersions()}.
  *
  * <p>Implementations are not required to be thread-safe. The Bukkit/Paper API bound here means that
  * the SPI is currently usable only on Bukkit-based servers.
@@ -45,8 +45,8 @@ public interface ScreenProvider {
   }
 
   /**
-   * Returns the target Minecraft version this provider was built for (e.g., "26.1"). Used to warn
-   * server admins if they are running a newer server version without a dedicated NMS module.
+   * Returns the Minecraft version this provider was built for (e.g., "26.1"). It is the only
+   * version the provider serves unless {@link #getSupportedVersions()} lists more.
    *
    * @return the target version string
    */

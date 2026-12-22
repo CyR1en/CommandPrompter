@@ -28,7 +28,7 @@ The task verifies cached Paper JARs by SHA-256 and downloads missing or damaged 
 | 26.3 | 26.3 | [134](https://fill.papermc.io/v3/projects/paper/versions/26.3/builds/134) | Beta |
 | 26.4.x | 26.4.1 | [81](https://fill.papermc.io/v3/projects/paper/versions/26.4.1/builds/81) | Alpha |
 
-The first three pins match the three `prompt-ui` dev bundles, including the beta pin for 26.3. Paper 26.4 has no module of its own. The 26.3 module serves it, and an alpha server build can still change what that module relies on. When updating a bundle, check the corresponding [Paper build metadata](https://docs.papermc.io/misc/downloads-service/), update the build number and `server:default` SHA-256 in `prompt-paper/build.gradle.kts`, and run the new pin. Keep this table and the workflow matrix in sync.
+One module, `prompt-ui-26.1`, holds the server-internals code for all four versions. It is built against the 26.1.2 dev bundle, the same build as the first pin. The other pins check that the plugin still starts on the later versions, and beta or alpha builds can still change what the module relies on. When updating a pin, check the corresponding [Paper build metadata](https://docs.papermc.io/misc/downloads-service/), update the build number and `server:default` SHA-256 in `prompt-paper/build.gradle.kts`, and run the new pin. Keep this table and the workflow matrix in sync.
 
 ## Isolation and diagnostics
 
