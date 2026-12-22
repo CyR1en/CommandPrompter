@@ -356,6 +356,39 @@ class PromptInputListenerTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
   }
 
+  /** A teleport within the world can unload the chunk before the screen first checks it. */
+  @Test
+  void signPromptEndsWhenItsChunkIsGoneAtTheFirstCheck() {
+    var world = player.getWorld();
+    for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) world.loadChunk(x, z);
+    screenManager.startSession(player, "greet <s:Name?>");
+    var sign = player.signs.getFirst();
+    assertTrue(world.isChunkLoaded(sign.blockX() >> 4, sign.blockZ() >> 4));
+
+    world.unloadChunk(sign.blockX() >> 4, sign.blockZ() >> 4);
+    performTicks(40);
+
+    assertFalse(engine.hasActiveSession(player));
+  }
+
+  /**
+   * On Folia the client can send its half-typed lines from the new world before the screen has
+   * noticed the move. The server reports them for the block at that position in the new world.
+   */
+  @Test
+  void changeFromAnotherWorldIsNotTheAnswer() {
+    screenManager.startSession(player, "greet <s:Name?>");
+    var sign = player.signs.getFirst();
+
+    player.setLocation(new Location(server.addSimpleWorld("elsewhere"), 0, 64, 0));
+    var event = change(sign, "Name?", "", "", "Al");
+
+    assertFalse(event.isCancelled(), "a sign at that position in the new world is not ours");
+    performTicks(40);
+    assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
+    assertFalse(engine.hasActiveSession(player));
+  }
+
   /** Slot 27 of the item prompt shows the player's first hotbar slot. */
   @Test
   void titledItemPromptIsAnsweredBehindItsTitle() {

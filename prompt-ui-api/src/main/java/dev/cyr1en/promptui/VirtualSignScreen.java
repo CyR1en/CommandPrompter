@@ -15,6 +15,7 @@ import org.bukkit.Material;
 import org.bukkit.block.Sign;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
@@ -39,7 +40,8 @@ public final class VirtualSignScreen implements SignInputScreen {
   private final String[] defaultLines;
   private final Object lifecycleLock = new Object();
   private String material = "OAK_SIGN";
-  private BlockPosition position;
+  private Location signLocation;
+  private InventoryView menuBehind;
   private Consumer<ScreenResult> callback;
   private Consumer<Throwable> openFailure;
   private ScheduledTask openTask;
@@ -131,7 +133,7 @@ public final class VirtualSignScreen implements SignInputScreen {
       var location = resolveSignLocation();
       var restoration = new ClientBlockRestoration(plugin, player, location);
       synchronized (lifecycleLock) {
-        position = Position.block(location);
+        signLocation = location;
         blockRestoration = restoration;
       }
       player.sendBlockChange(location, sign.getBlockData());
@@ -144,13 +146,13 @@ public final class VirtualSignScreen implements SignInputScreen {
         }
         state = State.OPEN;
       }
-      player.openVirtualSign(position, Side.FRONT);
-      player
-          .getScheduler()
-          .runAtFixedRate(plugin, task -> cancelIfUnreachable(task, location), null, 20, 20);
+      chunkSeen = location.isChunkLoaded();
+      menuBehind = player.getOpenInventory();
+      player.openVirtualSign(Position.block(location), Side.FRONT);
+      player.getScheduler().runAtFixedRate(plugin, this::cancelIfUnreachable, null, 20, 20);
       plugin
           .getSLF4JLogger()
-          .debug("Virtual sign opened: player={} pos={}", player.getName(), position);
+          .debug("Virtual sign opened: player={} pos={}", player.getName(), location);
     } catch (Throwable failure) {
       failOpen(failure);
     }
@@ -162,14 +164,16 @@ public final class VirtualSignScreen implements SignInputScreen {
    * world change, and no server fires one to the player for an unloaded chunk. A chunk that is
    * still loading when the sign opens can be there before the player answers.
    */
-  private void cancelIfUnreachable(ScheduledTask task, Location sign) {
-    boolean loaded = sign.isChunkLoaded();
-    chunkSeen |= loaded;
+  private void cancelIfUnreachable(ScheduledTask task) {
     if (!isOpen()) {
       task.cancel();
-    } else if (player.isDead()
+      return;
+    }
+    boolean loaded = signLocation.isChunkLoaded();
+    chunkSeen |= loaded;
+    if (player.isDead()
         || player.isSleeping()
-        || !player.getWorld().equals(sign.getWorld())
+        || !player.getWorld().equals(signLocation.getWorld())
         || (chunkSeen && !loaded)) {
       cancel();
     }
@@ -202,15 +206,18 @@ public final class VirtualSignScreen implements SignInputScreen {
 
   /**
    * Takes a sign change of this screen's player. Call it on the player's scheduler. The first one
-   * at this sign's position answers the prompt, on a later run of the player's scheduler.
+   * at this sign's position answers the prompt, on a later run of the player's scheduler. The
+   * server reports a change for the world the player is in now, which on Folia can be another one
+   * than the sign's before this screen has noticed.
    *
    * @param edited the position the change was made at
    * @param lines the lines as the server reports them
    * @return whether the change was made on this sign, so that no one else may act on it
    */
   public boolean submit(BlockPosition edited, List<Component> lines) {
+    var changed = edited.toLocation(player.getWorld());
     synchronized (lifecycleLock) {
-      if (state != State.OPEN || !edited.equals(position)) return false;
+      if (state != State.OPEN || !changed.equals(signLocation)) return false;
     }
     var typed = new String[lines.size()];
     for (int i = 0; i < typed.length; i++) {
@@ -280,7 +287,8 @@ public final class VirtualSignScreen implements SignInputScreen {
     }
     restoreClientBlock();
     try {
-      player.closeInventory();
+      // This also closes the editor. A menu that opened since then has replaced the editor.
+      if (player.getOpenInventory() == menuBehind) player.closeInventory();
     } catch (Throwable failure) {
       plugin.getSLF4JLogger().debug("Sign inventory cleanup failed: {}", failure.getMessage());
     }

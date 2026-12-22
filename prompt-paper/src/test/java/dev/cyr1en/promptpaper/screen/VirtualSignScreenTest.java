@@ -30,6 +30,7 @@ import org.bukkit.block.TileState;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.Logger;
@@ -187,6 +189,37 @@ class VirtualSignScreenTest {
     verifyRealBlockRestored();
     verify(player).closeInventory();
     assertTrue(failures.isEmpty());
+  }
+
+  /** The screen ends on a later tick, when another plugin may have opened its menu. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void menuOpenedAfterTheSignStaysOpen(boolean answered) {
+    when(player.getOpenInventory()).thenReturn(mock(InventoryView.class));
+    var screen = openScreen();
+
+    if (answered) assertTrue(screen.submit(SIGN, lines("answer", "", "", "")));
+    else screen.cancel();
+    when(player.getOpenInventory()).thenReturn(mock(InventoryView.class));
+    runPlayerTasks();
+
+    assertEquals(1, results.size());
+    verify(player, never()).closeInventory();
+    verifyRealBlockRestored();
+  }
+
+  /** The server keeps a menu open behind the sign, though the player no longer sees it. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void menuBehindTheSignIsClosedWithIt(boolean answered) {
+    when(player.getOpenInventory()).thenReturn(mock(InventoryView.class));
+    var screen = openScreen();
+
+    if (answered) assertTrue(screen.submit(SIGN, lines("answer", "", "", "")));
+    else screen.cancel();
+    runPlayerTasks();
+
+    verify(player).closeInventory();
   }
 
   @Test
