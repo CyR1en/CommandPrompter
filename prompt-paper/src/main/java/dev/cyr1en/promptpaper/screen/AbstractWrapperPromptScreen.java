@@ -9,8 +9,8 @@ import java.util.function.Consumer;
 import org.bukkit.entity.Player;
 
 /**
- * Base class for prompt screens that delegate to a {@link ScreenProvider} NMS implementation,
- * falling back to a chat prompt if no provider is available.
+ * Base class for prompt screens that delegate to an input screen, such as one from a {@link
+ * ScreenProvider}, falling back to a chat prompt if none can be opened.
  */
 public abstract class AbstractWrapperPromptScreen implements InputScreen {
 

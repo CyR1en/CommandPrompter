@@ -23,6 +23,8 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
   void fallbackCapturesChatAndAdvancesSession(String kind) {
     when(promptConfig.getScreenMappings()).thenReturn(Map.of("", ScreenType.CHAT));
     when(promptConfig.inputFieldLocation()).thenReturn("bottom");
+    // Without a provider, only the old sign input has no sign to open.
+    when(promptConfig.useOldSignInput()).thenReturn(true);
     var player = createPlayer();
     var engine = new PromptEngine(plugin, scheduler);
     var manager =

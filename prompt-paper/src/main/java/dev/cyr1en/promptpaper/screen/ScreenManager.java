@@ -1111,6 +1111,14 @@ public class ScreenManager {
     return handle != null ? handle.screen() : null;
   }
 
+  /** The player's active screen when it takes input from server events, otherwise {@code null}. */
+  public PromptInputReceiver getInputReceiver(Player player) {
+    return ScreenResultRouter.unwrap(getActiveScreen(player))
+            instanceof PromptInputReceiver receiver
+        ? receiver
+        : null;
+  }
+
   public boolean hasChatScreen(Player player) {
     return chatScreen(getActiveScreen(player)) != null;
   }

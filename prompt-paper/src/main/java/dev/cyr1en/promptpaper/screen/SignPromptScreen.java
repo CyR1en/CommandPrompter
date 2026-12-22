@@ -7,18 +7,22 @@ import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.SignInputScreen;
+import dev.cyr1en.promptui.VirtualSignScreen;
+import io.papermc.paper.math.BlockPosition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
 /**
  * Prompt screen that presents a sign GUI for text input, supporting single-line and multi-arg modes
  * with configurable input-field placement.
  */
-public class SignPromptScreen extends AbstractWrapperPromptScreen {
+public class SignPromptScreen extends AbstractWrapperPromptScreen implements PromptInputReceiver {
 
   private String[] promptLines;
   private boolean multiArg;
@@ -35,8 +39,9 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
   }
 
   /**
-   * Arranges prompt lines into sign slots and tries each {@link ScreenProvider} to create a sign
-   * screen, falling back to chat if none succeed.
+   * Arranges prompt lines into sign slots and opens a {@link VirtualSignScreen}, or the sign screen
+   * of a {@link ScreenProvider} while the config selects the old input. Falls back to chat when no
+   * sign screen opens.
    */
   @Override
   public void open() {
@@ -79,47 +84,16 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
                 + " location="
                 + promptConfig.inputFieldLocation());
 
-    for (var provider : providers) {
-      InputScreen candidate = null;
-      try {
-        plugin
-            .getPluginLogger()
-            .debug("Attempting sign provider: " + provider.getClass().getSimpleName());
-        var nms = provider.createSign(plugin, player, arranged);
-        candidate = nms;
-        if (nms instanceof SignInputScreen signScreen) {
-          signScreen.configure(config);
-          signScreen.onResult(this::handleResult);
-          this.wrapped = signScreen;
-          this.open = true;
-          signScreen.onOpenFailure(failure -> handleAsyncProviderFailure(signScreen, failure));
-          signScreen.open();
-          plugin
-              .getPluginLogger()
-              .debug("Sign provider succeeded: " + provider.getClass().getSimpleName());
-          return;
-        }
-      } catch (Throwable t) {
-        open = false;
-        if (candidate != null) {
-          try {
-            candidate.close();
-          } catch (Throwable closeFailure) {
-            plugin
-                .getPluginLogger()
-                .debug("Sign provider cleanup failed: " + closeFailure.getMessage());
-          }
-        }
-        plugin
-            .getPluginLogger()
-            .debug(
-                "Sign provider "
-                    + provider.getClass().getSimpleName()
-                    + " failed: "
-                    + t.getMessage());
+    if (promptConfig.useOldSignInput()) {
+      for (var provider : providers) {
+        var name = provider.getClass().getSimpleName();
+        if (openSign(name, () -> provider.createSign(plugin, player, arranged), config)) return;
       }
+    } else if (openSign(
+        "VirtualSignScreen", () -> new VirtualSignScreen(plugin, player, arranged), config)) {
+      return;
     }
-    plugin.getPluginLogger().debug("All sign providers failed, falling back to chat");
+    plugin.getPluginLogger().debug("No sign screen could be opened, falling back to chat");
     wrapped = fallbackToChat();
     open = true;
     try {
@@ -132,14 +106,50 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
     }
   }
 
-  private void handleAsyncProviderFailure(SignInputScreen failed, Throwable failure) {
+  /** Creates and opens one sign screen. Returns false when it failed or is not a sign screen. */
+  private boolean openSign(String name, Supplier<InputScreen> source, Map<String, String> config) {
+    InputScreen candidate = null;
+    try {
+      plugin.getPluginLogger().debug("Attempting sign screen: " + name);
+      candidate = source.get();
+      if (!(candidate instanceof SignInputScreen signScreen)) return false;
+      signScreen.configure(config);
+      signScreen.onResult(this::handleResult);
+      this.wrapped = signScreen;
+      this.open = true;
+      signScreen.onOpenFailure(failure -> handleAsyncFailure(signScreen, failure));
+      signScreen.open();
+      plugin.getPluginLogger().debug("Sign screen succeeded: " + name);
+      return true;
+    } catch (Throwable t) {
+      open = false;
+      if (candidate != null) {
+        try {
+          candidate.close();
+        } catch (Throwable closeFailure) {
+          plugin
+              .getPluginLogger()
+              .debug("Sign screen cleanup failed: " + closeFailure.getMessage());
+        }
+      }
+      plugin.getPluginLogger().debug("Sign screen " + name + " failed: " + t.getMessage());
+      return false;
+    }
+  }
+
+  @Override
+  public boolean onSignChange(BlockPosition position, List<Component> lines) {
+    return wrapped instanceof VirtualSignScreen sign && sign.submit(position, lines);
+  }
+
+  private void handleAsyncFailure(SignInputScreen failed, Throwable failure) {
     if (!open || wrapped != failed) return;
-    plugin.getPluginLogger().debug("Asynchronous sign provider failed: " + failure.getMessage());
+    plugin.getPluginLogger().debug("Asynchronous sign screen failure: " + failure.getMessage());
     open = false;
     try {
       failed.close();
     } catch (Throwable closeFailure) {
-      plugin.getPluginLogger().debug("Sign provider cleanup failed: " + closeFailure.getMessage());
+      plugin.getPluginLogger().debug("Sign screen cleanup failed: " + closeFailure.getMessage());
     }
     try {
       var fallback = fallbackToChat();

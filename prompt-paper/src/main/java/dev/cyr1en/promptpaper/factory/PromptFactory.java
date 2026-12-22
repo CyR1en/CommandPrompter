@@ -89,7 +89,7 @@ public class PromptFactory {
     if (loaded.isEmpty()) {
       plugin
           .getPluginLogger()
-          .info("No GUI screen providers found — GUI prompts will fall back to chat.");
+          .info("No GUI screen providers found — anvil prompts will fall back to chat.");
       plugin
           .getPluginLogger()
           .warn(
@@ -152,7 +152,7 @@ public class PromptFactory {
                     + SUPPORTED_TARGETS
                     + "; current server version: "
                     + serverVersion
-                    + ". GUI prompts will fall back to chat.");
+                    + ". Anvil prompts will fall back to chat.");
       }
     }
 
