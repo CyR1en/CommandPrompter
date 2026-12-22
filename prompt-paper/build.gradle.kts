@@ -80,6 +80,8 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.14.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The provider that ships in the plugin jar, without the server classes its screens need.
+    testRuntimeOnly(project(":prompt-ui-26.1"))
 }
 
 tasks.withType<JavaCompile> {
@@ -104,21 +106,11 @@ tasks.shadowJar {
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-    dependsOn(":prompt-ui-26.1:jar", ":prompt-ui-26.2:jar", ":prompt-ui-26.3:jar")
+    dependsOn(":prompt-ui-26.1:jar")
     val screenProviderService = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
     // Include version-specific bytecode without adding NMS implementations to the compile classpath.
     val nms26_1 = project(":prompt-ui-26.1").tasks.named("jar", Jar::class)
     from(nms26_1.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_2 = project(":prompt-ui-26.2").tasks.named("jar", Jar::class)
-    from(nms26_2.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_3 = project(":prompt-ui-26.3").tasks.named("jar", Jar::class)
-    from(nms26_3.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
     }
 
@@ -405,9 +397,9 @@ fun downloadFile(
     }
 }
 
-// Match the prompt-ui dev bundles, plus 26.4.1, which the 26.3 module serves. Pin the
-// server:default hashes from Paper's v3 build metadata so cached runs need no API lookup and a
-// newer build cannot silently replace a pin.
+// One build for each version V26_1ScreenProvider lists. The first is also the prompt-ui-26.1 dev
+// bundle. Pin the server:default hashes from Paper's v3 build metadata so cached runs need no API
+// lookup and a newer build cannot silently replace a pin.
 data class SmokeBuild(val version: String, val build: Int, val checksum: String)
 
 val smokeBuilds =

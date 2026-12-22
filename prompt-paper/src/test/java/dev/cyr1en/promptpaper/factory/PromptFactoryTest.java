@@ -15,6 +15,7 @@ import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
@@ -37,18 +38,24 @@ import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.AnvilPromptScreen;
 import dev.cyr1en.promptpaper.screen.ChatPromptScreen;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.SignPromptScreen;
 import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.item.ItemScreenMode;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenProvider;
+import io.papermc.paper.math.Position;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.bukkit.block.sign.Side;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -460,6 +467,64 @@ class PromptFactoryTest extends MockBukkitTest {
 
     assertEquals(Optional.of("26.3"), PromptFactory.supportedTarget(provider, "26.3.1"));
     assertEquals(Optional.empty(), PromptFactory.supportedTarget(provider, "26.4"));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "none",
+      value = {
+        "26.1.2, 26.1",
+        "26.2, 26.2",
+        "26.3, 26.3",
+        "26.4.1, 26.4",
+        "26.5, none",
+      })
+  void shippedProviderServesTheSupportedVersions(String serverVersion, String target) {
+    var onVersion = factoryOn(serverVersion);
+
+    assertEquals(Optional.ofNullable(target), onVersion.selectedProviderTarget());
+    assertEquals(target == null ? 0 : 1, onVersion.providerCount());
+  }
+
+  @Test
+  void unservedVersionOpensAnvilPromptsInChatAndSignPromptsOnASign() {
+    var logger = Mockito.mock(PluginLogger.class);
+    Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    Mockito.when(plugin.getSLF4JLogger()).thenReturn(Mockito.mock(org.slf4j.Logger.class));
+    Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("a", ScreenType.ANVIL, "s", ScreenType.SIGN));
+    Mockito.when(promptConfig.inputFieldLocation()).thenReturn("bottom");
+    Mockito.when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
+    var signs = new ArrayList<Position>();
+    var player =
+        new TestPlayerMock(server, "Player") {
+          @Override
+          public void openVirtualSign(Position position, Side side) {
+            signs.add(position);
+          }
+        };
+    server.addPlayer(player);
+
+    var unserved = factoryOn("26.5");
+
+    assertEquals(0, unserved.providerCount());
+    Mockito.verify(logger)
+        .warn(
+            "Supported screen targets: [26.1, 26.2, 26.3, 26.4]; current server version: 26.5."
+                + " Anvil prompts will fall back to chat.");
+    var manager =
+        new ScreenManager(plugin, new PromptEngine(plugin, scheduler), unserved, scheduler);
+    manager.startSession(player, "greet <a:Name?>");
+    assertTrue(manager.hasChatScreen(player));
+    manager.cancelAll(player);
+    manager.startSession(player, "greet <s:Name?>");
+    assertFalse(manager.hasChatScreen(player));
+    assertEquals(1, signs.size());
+  }
+
+  private PromptFactory factoryOn(String serverVersion) {
+    ((TestServerMock) server).setMinecraftVersion(serverVersion);
+    return new PromptFactory(plugin);
   }
 
   @Test

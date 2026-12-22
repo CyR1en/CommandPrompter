@@ -8,9 +8,22 @@ import org.mockbukkit.mockbukkit.ServerMock;
 
 /**
  * ServerMock whose {@code dispatchCommand} only runs the command, as Paper's does. MockBukkit's own
- * also fires a PlayerCommandPreprocessEvent, which Paper fires for typed commands alone.
+ * also fires a PlayerCommandPreprocessEvent, which Paper fires for typed commands alone. A test can
+ * also choose the Minecraft version it reports.
  */
 public class TestServerMock extends ServerMock {
+
+  private String minecraftVersion;
+
+  /** Makes this server report another Minecraft version. */
+  public void setMinecraftVersion(String minecraftVersion) {
+    this.minecraftVersion = minecraftVersion;
+  }
+
+  @Override
+  public String getMinecraftVersion() {
+    return minecraftVersion != null ? minecraftVersion : super.getMinecraftVersion();
+  }
 
   @Override
   public boolean dispatchCommand(CommandSender sender, String commandLine) {

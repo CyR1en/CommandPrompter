@@ -50,8 +50,6 @@ import org.bukkit.entity.Player;
  */
 public class PromptFactory {
 
-  private static final List<String> SUPPORTED_TARGETS = List.of("26.1", "26.2", "26.3", "26.4");
-
   private final CommandPrompter plugin;
   private final List<ScreenProvider> providers;
   private String selectedTarget;
@@ -87,75 +85,38 @@ public class PromptFactory {
     }
 
     String serverVersion = Bukkit.getMinecraftVersion();
-    if (loaded.isEmpty()) {
+    // ServiceLoader keeps the order of the service file, so the same provider wins on every start.
+    for (var provider : loaded) {
+      var target = supportedTarget(provider, serverVersion);
+      if (target.isPresent()) {
+        providers.add(provider);
+        selectedTarget = target.get();
+        break;
+      }
+    }
+
+    if (!providers.isEmpty()) {
       plugin
           .getPluginLogger()
-          .info("No GUI screen providers found — anvil prompts will fall back to chat.");
+          .info(
+              "Loaded screen provider for Minecraft "
+                  + serverVersion
+                  + ": "
+                  + providers.getFirst().getClass().getName());
+    } else if (loaded.isEmpty()) {
+      plugin
+          .getPluginLogger()
+          .warn("No GUI screen providers found — anvil prompts will fall back to chat.");
+    } else {
+      plugin.getPluginLogger().warn("No screen provider matches Minecraft " + serverVersion + ".");
       plugin
           .getPluginLogger()
           .warn(
               "Supported screen targets: "
-                  + SUPPORTED_TARGETS
+                  + loaded.stream().flatMap(p -> p.getSupportedVersions().stream()).toList()
                   + "; current server version: "
                   + serverVersion
-                  + ".");
-    } else {
-      // Prefer the highest matching target when more than one module is on the
-      // class path. An unmatched server deliberately leaves this list empty.
-      loaded.sort(
-          (p1, p2) -> {
-            String t1 = p1.getTargetVersion();
-            String t2 = p2.getTargetVersion();
-            if (t1.equals("unknown")) return 1;
-            if (t2.equals("unknown")) return -1;
-
-            String[] v1 = t1.split("\\.");
-            String[] v2 = t2.split("\\.");
-            for (int i = 0; i < Math.max(v1.length, v2.length); i++) {
-              try {
-                int part1 = i < v1.length ? Integer.parseInt(v1[i]) : 0;
-                int part2 = i < v2.length ? Integer.parseInt(v2[i]) : 0;
-                if (part1 != part2) return Integer.compare(part2, part1); // Descending
-              } catch (NumberFormatException e) {
-                return t2.compareTo(t1); // Fallback to string comparison
-              }
-            }
-            return 0;
-          });
-
-      ScreenProvider bestMatch = null;
-
-      for (var provider : loaded) {
-        var target = supportedTarget(provider, serverVersion);
-        if (target.isPresent()) {
-          bestMatch = provider;
-          selectedTarget = target.get();
-          break;
-        }
-      }
-
-      if (bestMatch != null) {
-        providers.add(bestMatch);
-        plugin
-            .getPluginLogger()
-            .info(
-                "Loaded screen provider for Minecraft "
-                    + serverVersion
-                    + ": "
-                    + bestMatch.getClass().getName());
-      } else {
-        plugin
-            .getPluginLogger()
-            .warn("No screen provider matches Minecraft " + serverVersion + ".");
-        plugin
-            .getPluginLogger()
-            .warn(
-                "Supported screen targets: "
-                    + SUPPORTED_TARGETS
-                    + "; current server version: "
-                    + serverVersion
-                    + ". Anvil prompts will fall back to chat.");
-      }
+                  + ". Anvil prompts will fall back to chat.");
     }
 
     this.materialMapper = new MaterialMapper(plugin.getPluginLogger());
@@ -357,7 +318,7 @@ public class PromptFactory {
   }
 
   private SignPromptScreen createSign(Player player, SignPrompt sign) {
-    return new SignPromptScreen(plugin, player, sign, providers);
+    return new SignPromptScreen(plugin, player, sign);
   }
 
   private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui) {

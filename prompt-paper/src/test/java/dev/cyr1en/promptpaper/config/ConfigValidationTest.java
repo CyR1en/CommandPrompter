@@ -182,7 +182,6 @@ class ConfigValidationTest {
               "LOWEST",
               "bottom",
               "OAK_SIGN",
-              false,
               "Prompt",
               "Confirm",
               "Confirm tooltip",

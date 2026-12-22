@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -456,19 +457,23 @@ class PaperConfigLoaderTest {
   }
 
   @Test
-  void oldSignInputIsOffUntilTheFileTurnsItOn() throws Exception {
+  void removedSignInputSettingIsNotWrittenAndIsIgnoredWhereAFileStillHasIt() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
     var file = tempDir.resolve("prompt-config.yml");
-    assertFalse(loader.getPromptConfig().useOldSignInput());
     var written = Files.readString(file);
-    assertTrue(written.contains("Use-Old-Sign-Input: false"), written);
-    assertTrue(written.contains("goes away in the release after the next one"), written);
+    assertFalse(written.contains("Use-Old-Sign-Input"), written);
 
-    Files.writeString(file, "SignUI:\n  Use-Old-Sign-Input: true\n", StandardCharsets.UTF_8);
+    var edited =
+        written.replace(
+            "  Material: OAK_SIGN\n",
+            "  Material: BIRCH_SIGN\n  # An old comment.\n  Use-Old-Sign-Input: maybe\n");
+    assertNotEquals(written, edited);
+    Files.writeString(file, edited, StandardCharsets.UTF_8);
     loader.reload();
 
-    assertTrue(loader.getPromptConfig().useOldSignInput());
+    assertEquals("BIRCH_SIGN", loader.getPromptConfig().signMaterial());
+    assertEquals(edited, Files.readString(file), "a load must leave the admin's file alone");
   }
 
   @Test
