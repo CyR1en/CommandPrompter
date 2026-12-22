@@ -201,9 +201,4 @@ public class RecordConfigLoader {
     }
     return count;
   }
-
-  /** Reads the record from its file again, as {@link #getConfig} does. */
-  public <T> T reload(Class<T> configClass, Function<YamlDocument, ?> sections) {
-    return getConfig(configClass, sections);
-  }
 }
