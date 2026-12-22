@@ -1,11 +1,11 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
+import dev.cyr1en.promptpaper.screen.PromptInventoryHolder;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryHolder;
 import org.jetbrains.annotations.NotNull;
 
-/** Dedicated {@link InventoryHolder} for {@link ConfirmationGuiView} inventories. */
-public final class ConfirmationGuiHolder implements InventoryHolder {
+/** Dedicated {@link PromptInventoryHolder} for {@link ConfirmationGuiView} inventories. */
+public final class ConfirmationGuiHolder implements PromptInventoryHolder {
 
   private final ConfirmationGuiView view;
   private Inventory inventory;
@@ -14,7 +14,8 @@ public final class ConfirmationGuiHolder implements InventoryHolder {
     this.view = view;
   }
 
-  public ConfirmationGuiView getView() {
+  @Override
+  public ConfirmationGuiView getScreen() {
     return view;
   }
 

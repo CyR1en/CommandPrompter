@@ -101,7 +101,7 @@ class PluginDisableScreenTeardownTest extends MockBukkitTest {
     screenManager = new ScreenManager(plugin, engine, factory, scheduler);
     when(plugin.getEngine()).thenReturn(engine);
     when(plugin.getPromptFactory()).thenReturn(factory);
-    when(plugin.getScreenManager()).thenReturn(screenManager);
+    registerPromptHandlers(screenManager);
     doCallRealMethod().when(plugin).onDisable();
   }
 

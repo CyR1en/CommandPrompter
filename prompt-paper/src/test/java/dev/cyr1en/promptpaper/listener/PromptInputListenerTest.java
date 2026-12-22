@@ -3,11 +3,14 @@ package dev.cyr1en.promptpaper.listener;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptcore.ItemOutputFormat;
+import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
+import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
@@ -24,21 +27,33 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.block.sign.Side;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryAction;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.inventory.InventoryView;
+import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.ServerMock;
 
 /**
- * Opens sign prompts through the real {@link ScreenManager}, fires sign changes at the plugin
+ * Opens prompts through the real {@link ScreenManager}, fires the server's events at the plugin
  * manager and reads the command that is dispatched.
  */
 class PromptInputListenerTest extends MockBukkitTest {
@@ -68,14 +83,18 @@ class PromptInputListenerTest extends MockBukkitTest {
   void wire() {
     when(plugin.getSLF4JLogger()).thenReturn(mock(org.slf4j.Logger.class));
     when(promptConfig.getScreenMappings())
-        .thenReturn(Map.of("", ScreenType.CHAT, "s", ScreenType.SIGN));
+        .thenReturn(
+            Map.of(
+                "", ScreenType.CHAT,
+                "s", ScreenType.SIGN,
+                "i", ScreenType.ITEM,
+                "c", ScreenType.CONFIRMATION));
     when(promptConfig.inputFieldLocation()).thenReturn("bottom");
     when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
     engine = new PromptEngine(plugin, scheduler);
     when(plugin.getEngine()).thenReturn(engine);
     screenManager = new ScreenManager(plugin, engine, new PromptFactory(plugin), scheduler);
-    when(plugin.getScreenManager()).thenReturn(screenManager);
-    server.getPluginManager().registerEvents(new PromptInputListener(screenManager), plugin);
+    registerPromptHandlers(screenManager);
     player = new SignPlayer(server);
     server.addPlayer(player);
     dispatched = new CopyOnWriteArrayList<>();
@@ -111,6 +130,25 @@ class PromptInputListenerTest extends MockBukkitTest {
     server.getPluginManager().callEvent(event);
     performTicks(5);
     return event;
+  }
+
+  private static InventoryView view(Player viewer) {
+    return viewer.getOpenInventory();
+  }
+
+  private InventoryClickEvent click(InventoryView view, int slot, ClickType type) {
+    var event =
+        new InventoryClickEvent(
+            view, InventoryType.SlotType.CONTAINER, slot, type, InventoryAction.PICKUP_ALL);
+    server.getPluginManager().callEvent(event);
+    performTicks(5);
+    return event;
+  }
+
+  private Player itemHolder(String name, Material material) {
+    var holder = createPlayer(name);
+    holder.getInventory().setItem(0, new ItemStack(material, 3));
+    return holder;
   }
 
   @Test
@@ -303,5 +341,165 @@ class PromptInputListenerTest extends MockBukkitTest {
     player.getWorld().unloadChunk(x, z);
     performTicks(40);
     assertFalse(engine.hasActiveSession(player));
+  }
+
+  /** Slot 27 of the item prompt shows the player's first hotbar slot. */
+  @Test
+  void titledItemPromptIsAnsweredBehindItsTitle() {
+    var holder = itemHolder("Holder", Material.DIAMOND);
+    var registry = mock(PresetRegistry.class);
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "titled",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false,
+            new TitleConfig("Welcome", "", 10),
+            null);
+    when(plugin.getPresetRegistry()).thenReturn(registry);
+    when(registry.getSnapshot())
+        .thenReturn(new PresetSnapshot(Map.of("titled", prompt), Map.of(), Map.of(), Map.of(), 1));
+    when(registry.getPrompt("titled")).thenReturn(Optional.of(prompt));
+    screenManager.startSession(holder, "greet <@titled>");
+    performTicks(10);
+
+    var event = click(view(holder), 27, ClickType.LEFT);
+
+    assertTrue(event.isCancelled());
+    assertEquals(List.of("greet minecraft:diamond"), dispatched);
+  }
+
+  /** Other code can put the inventory back on screen after the prompt has ended. */
+  @ParameterizedTest
+  @CsvSource({"<i:Pick>, 27", "<c:Sure? -mode:gui>, 11"})
+  void inventoryOfAnEndedPromptStillKeepsItsItems(String tag, int answerSlot) {
+    var holder = itemHolder("Holder", Material.DIAMOND_BLOCK);
+    screenManager.startSession(holder, "greet " + tag);
+    performTicks(1);
+    var inventory = view(holder).getTopInventory();
+    screenManager.cancelAll(holder);
+    performTicks(2);
+    assertFalse(engine.hasActiveSession(holder));
+    assertNotEquals(inventory, view(holder).getTopInventory());
+    holder.openInventory(inventory);
+
+    for (var type : ClickType.values()) {
+      assertTrue(click(view(holder), answerSlot, type).isCancelled(), "top " + type);
+      assertTrue(click(view(holder), inventory.getSize(), type).isCancelled(), "bottom " + type);
+    }
+    var drag =
+        new InventoryDragEvent(
+            view(holder),
+            new ItemStack(Material.DIRT),
+            new ItemStack(Material.DIRT),
+            false,
+            Map.of(0, new ItemStack(Material.DIRT)));
+    server.getPluginManager().callEvent(drag);
+    assertTrue(drag.isCancelled());
+    assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
+  }
+
+  /** The prompt reads a click that another plugin cancelled, and cancels one that it allowed. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anotherPluginDecidesNeitherTheAnswerNorTheGuard(boolean cancelled) {
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryClickEvent.class,
+            new Listener() {},
+            EventPriority.HIGH,
+            (listener, event) -> ((InventoryClickEvent) event).setCancelled(cancelled),
+            org.mockbukkit.mockbukkit.MockBukkit.createMockPlugin());
+    var holder = itemHolder("Holder", Material.DIAMOND);
+    screenManager.startSession(holder, "greet <i:Pick>");
+
+    var event = click(view(holder), 27, ClickType.LEFT);
+
+    assertTrue(event.isCancelled());
+    assertEquals(List.of("greet minecraft:diamond"), dispatched);
+  }
+
+  @Test
+  void clicksInAnInventoryThatIsNoPromptAreLeftToTheServer() {
+    var holder = itemHolder("Holder", Material.DIAMOND);
+    screenManager.startSession(holder, "greet <i:Pick>");
+    screenManager.cancelAll(holder);
+    holder.openInventory(server.createInventory(null, 27));
+
+    assertFalse(click(view(holder), 0, ClickType.LEFT).isCancelled());
+  }
+
+  @Test
+  void promptsOfTwoPlayersDoNotReachEachOther() {
+    var first = itemHolder("First", Material.DIAMOND);
+    var second = itemHolder("Second", Material.EMERALD);
+    screenManager.startSession(first, "greet <i:Pick>");
+    screenManager.startSession(second, "greet <i:Pick>");
+
+    click(view(first), 27, ClickType.LEFT);
+
+    assertEquals(List.of("greet minecraft:diamond"), dispatched);
+    assertFalse(engine.hasActiveSession(first));
+    assertTrue(engine.hasActiveSession(second), "the second player's prompt must still wait");
+
+    second.closeInventory();
+    performTicks(5);
+    assertFalse(engine.hasActiveSession(second));
+    assertEquals(List.of("greet minecraft:diamond"), dispatched);
+  }
+
+  @Test
+  void confirmationsOfTwoPlayersDoNotReachEachOther() {
+    var first = createPlayer("First");
+    var second = createPlayer("Second");
+    screenManager.startSession(first, "greet one <c:Sure? -mode:gui>");
+    screenManager.startSession(second, "greet two <c:Sure? -mode:gui>");
+    performTicks(1);
+
+    click(view(first), 11, ClickType.LEFT);
+
+    assertEquals(List.of("greet one"), dispatched);
+    assertTrue(engine.hasActiveSession(second), "the second player's prompt must still wait");
+
+    click(view(second), 15, ClickType.LEFT);
+    assertFalse(engine.hasActiveSession(second));
+    assertEquals(List.of("greet one"), dispatched);
+  }
+
+  /** A second viewer takes no part in the prompt, so nothing they do answers or ends it. */
+  @Test
+  void anotherViewerOfThePromptInventoryDoesNotAnswerOrEndIt() {
+    var first = itemHolder("First", Material.DIAMOND);
+    var viewer = createPlayer("Viewer");
+    screenManager.startSession(first, "greet <i:Pick>");
+    viewer.openInventory(view(first).getTopInventory());
+
+    click(view(viewer), 27, ClickType.LEFT);
+    viewer.closeInventory();
+    performTicks(5);
+
+    assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
+    assertTrue(engine.hasActiveSession(first));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<i:Pick>", "<c:Sure? -mode:gui>", "<c:Sure? -mode:chat>"})
+  void openingAndClosingAPromptRegistersNoListener(String tag) {
+    var holder = itemHolder("Holder", Material.DIAMOND);
+    int before = registeredHandlers();
+
+    screenManager.startSession(holder, "greet " + tag);
+    performTicks(1);
+    assertTrue(engine.hasActiveSession(holder));
+    assertEquals(before, registeredHandlers(), "while open");
+
+    screenManager.cancelAll(holder);
+    performTicks(2);
+    assertEquals(before, registeredHandlers(), "after the close");
   }
 }

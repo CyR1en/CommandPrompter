@@ -11,6 +11,7 @@ import dev.cyr1en.promptpaper.item.snapshot.ItemSlotMapping;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
 import dev.cyr1en.promptpaper.item.snapshot.VerificationResult;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
@@ -26,15 +27,10 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
@@ -48,15 +44,15 @@ import org.bukkit.plugin.Plugin;
  *
  * <ul>
  *   <li>Opens and operates on player entity scheduler.
- *   <li>Unconditionally denies top/bottom clicks, drags, swaps, shift-clicks, and creative actions
- *       at {@link EventPriority#HIGHEST}.
+ *   <li>Unconditionally denies top/bottom clicks, drags, swaps, shift-clicks, and creative actions,
+ *       also when its inventory is on screen after the prompt has ended.
  *   <li>Revalidates physical inventory selections against immutable {@link ItemSnapshot} data.
  *   <li>Tolerates up to 2 physical mismatches with player notifications before cancelling with
  *       {@link CancelReason#MANUAL} on 3rd mismatch.
- *   <li>Emits exactly-once {@link ScreenResult} and unregisters listeners on every terminal path.
+ *   <li>Emits exactly-once {@link ScreenResult}.
  * </ul>
  */
-public class ItemPromptScreen implements InputScreen, Listener {
+public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
 
   private final Plugin plugin;
   private final Player player;
@@ -86,7 +82,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
   private boolean open;
   private boolean programmaticClose;
-  private boolean listenerRegistered;
 
   public ItemPromptScreen(Plugin plugin, Player player, ItemPrompt prompt) {
     this(plugin, player, prompt, resolveCatalogSnapshot(plugin));
@@ -150,8 +145,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
     this.programmaticClose = false;
     this.mismatchStrikes = 0;
 
-    registerListener();
-
     if (mode == ItemScreenMode.HAND) {
       int heldSlot = player.getInventory().getHeldItemSlot();
       this.capturedHandSlot = heldSlot;
@@ -165,7 +158,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
       if (capturedHandSnapshot.isEmpty()) {
         this.open = false;
         this.programmaticClose = true;
-        unregisterListener();
         Consumer<ScreenResult> cb = this.callback;
         this.callback = null;
         this.openFailureCallback = null;
@@ -187,7 +179,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
   private void failOpen(Throwable t) {
     this.open = false;
     this.programmaticClose = true;
-    unregisterListener();
     Consumer<Throwable> failCb = this.openFailureCallback;
     this.openFailureCallback = null;
     this.callback = null;
@@ -228,7 +219,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
     // cancels this prompt there closes the screen before its inventory shows. Check !open before
     // validating the returned view: close() already cleared openFailureCallback, so throwing on a
     // cancelled or redirected view would escape failOpen() as an uncaught IllegalStateException,
-    // and if the prompt inventory did open anyway it must be closed because no listener remains.
+    // and if the prompt inventory did open anyway it must be closed because its prompt has ended.
     if (!open) {
       closeInventoryIfCurrent();
       return;
@@ -409,7 +400,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
     this.callback = null;
     this.openFailureCallback = null;
     closeInventoryIfCurrent();
-    unregisterListener();
   }
 
   private void closeInventoryIfCurrent() {
@@ -444,9 +434,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
     this.openFailureCallback = callback;
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryClick(InventoryClickEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     // drops
     event.setCancelled(true);
@@ -580,50 +570,23 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryDrag(InventoryDragEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     event.setCancelled(true);
     event.setResult(org.bukkit.event.Event.Result.DENY);
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST)
+  @Override
   public void onInventoryClose(InventoryCloseEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getPlayer())) return;
+    if (!isPromptPlayer(event.getPlayer())) return;
 
     Consumer<ScreenResult> cb = null;
     synchronized (this) {
-      if (!open || programmaticClose) {
-        unregisterListener();
-        return;
-      }
+      if (!open || programmaticClose) return;
       this.open = false;
       this.programmaticClose = true;
-      unregisterListener();
-      cb = this.callback;
-      this.callback = null;
-      this.openFailureCallback = null;
-    }
-
-    if (cb != null) {
-      cb.accept(ScreenResult.cancel(CancelReason.MANUAL));
-    }
-  }
-
-  @EventHandler(priority = EventPriority.MONITOR)
-  public void onPlayerQuit(PlayerQuitEvent event) {
-    if (!event.getPlayer().getUniqueId().equals(player.getUniqueId())) return;
-
-    Consumer<ScreenResult> cb = null;
-    synchronized (this) {
-      if (!open) {
-        unregisterListener();
-        return;
-      }
-      this.open = false;
-      this.programmaticClose = true;
-      unregisterListener();
       cb = this.callback;
       this.callback = null;
       this.openFailureCallback = null;
@@ -644,7 +607,6 @@ public class ItemPromptScreen implements InputScreen, Listener {
       this.callback = null;
       this.openFailureCallback = null;
       closeInventoryIfCurrent();
-      unregisterListener();
     }
 
     if (cb != null) {
@@ -652,36 +614,11 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
   }
 
-  private boolean isMatchingInventory(InventoryView view, Inventory inv, HumanEntity who) {
-    if (who == null || !who.getUniqueId().equals(player.getUniqueId())) return false;
-    if (inventory == null && holder == null) return false;
-
-    var top = view != null ? view.getTopInventory() : null;
-    if (top != null) {
-      if (inventory != null && top.equals(inventory)) return true;
-      if (top.getHolder() instanceof ItemScreenHolder h
-          && (h == this.holder || h.getScreen() == this)) return true;
-    }
-    if (inv != null) {
-      if (inventory != null && inv.equals(inventory)) return true;
-      if (inv.getHolder() instanceof ItemScreenHolder h
-          && (h == this.holder || h.getScreen() == this)) return true;
-    }
-    return false;
-  }
-
-  private synchronized void registerListener() {
-    if (!listenerRegistered) {
-      plugin.getServer().getPluginManager().registerEvents(this, plugin);
-      listenerRegistered = true;
-    }
-  }
-
-  private synchronized void unregisterListener() {
-    if (listenerRegistered) {
-      HandlerList.unregisterAll(this);
-      listenerRegistered = false;
-    }
+  /**
+   * Whether the event is about the prompt's own player. Other code can show others the inventory.
+   */
+  private boolean isPromptPlayer(HumanEntity who) {
+    return who.getUniqueId().equals(player.getUniqueId());
   }
 
   public Player getPlayer() {
@@ -718,9 +655,5 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
   public int getMismatchStrikes() {
     return mismatchStrikes;
-  }
-
-  public synchronized boolean isListenerRegistered() {
-    return listenerRegistered;
   }
 }

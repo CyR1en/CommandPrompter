@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,18 +21,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.PromptTag;
+import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
+import dev.cyr1en.promptui.gui.ChestGui;
 import dev.cyr1en.promptui.gui.Gui;
 import dev.cyr1en.promptui.gui.GuiItem;
 import dev.cyr1en.promptui.gui.GuiListener;
@@ -43,6 +50,7 @@ import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +92,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
   private org.bukkit.entity.Player player;
   private MockedStatic<Bukkit> bukkit;
   private org.bukkit.event.Listener openCanceller;
+  private PromptEngine engine;
+  private ScreenManager screenManager;
+  private PlayerUIScreen managedScreen;
 
   @BeforeEach
   void setUpPlayerUI() {
@@ -142,6 +153,26 @@ class PlayerUIScreenTest extends MockBukkitTest {
     screen = new PlayerUIScreen(plugin, player, tag, null, List.of());
     resultRef = new AtomicReference<>();
     screen.onResult(resultRef::set);
+
+    when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "p", ScreenType.PLAYER));
+    engine = new PromptEngine(plugin, scheduler);
+    screenManager =
+        new ScreenManager(plugin, engine, null, scheduler, (p, t, context) -> managedScreen);
+    registerPromptHandlers(screenManager);
+  }
+
+  /** Opens the picker as the player's active prompt, as a command with a player tag does. */
+  private void openAsPrompt(PlayerUIScreen picker, Player viewer) {
+    managedScreen = picker;
+    screenManager.startSession(viewer, "msg <p:Choose>");
+    assertTrue(picker.isOpen());
+  }
+
+  /** The first GUI of a server registers the one {@link GuiListener}, which then stays. */
+  private int handlersOnceAGuiWasBuilt() {
+    new ChestGui(plugin, 1);
+    return registeredHandlers();
   }
 
   @AfterEach
@@ -174,16 +205,13 @@ class PlayerUIScreenTest extends MockBukkitTest {
   void cancelledOpenFailsInsteadOfStayingInvisiblyOpen() {
     var cancelledScreen = new PlayerUIScreen(plugin, paperPlayer("Blocked"), tag, null, List.of());
     cancelInventoryOpens();
-    int quitListeners =
-        org.bukkit.event.player.PlayerQuitEvent.getHandlerList().getRegisteredListeners().length;
+    int handlers = handlersOnceAGuiWasBuilt();
 
     assertThrows(IllegalStateException.class, cancelledScreen::open);
 
     assertFalse(cancelledScreen.isOpen(), "a cancelled open must not report the screen as open");
     assertEquals(
-        quitListeners,
-        org.bukkit.event.player.PlayerQuitEvent.getHandlerList().getRegisteredListeners().length,
-        "a cancelled open must not leave its quit listener behind");
+        handlers, registeredHandlers(), "a cancelled open must not leave a listener behind");
   }
 
   /** Nothing closes a picker that never opened, so the failed open must release its GUI. */
@@ -575,7 +603,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
     var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
 
-    searchScreen.open();
+    openAsPrompt(searchScreen, player);
     startSearch(searchScreen);
 
     String instruction = ((org.mockbukkit.mockbukkit.entity.PlayerMock) player).nextMessage();
@@ -626,6 +654,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
               queued.add(call.getArgument(1));
               return scheduled;
             });
+    // A null task would mean that the player is gone, and the prompt would end.
+    when(entityScheduler.runDelayed(eq(plugin), any(), any(), anyLong())).thenReturn(scheduled);
     var searching =
         new TestPlayerMock(server, "Searcher") {
           @Override
@@ -638,15 +668,155 @@ class PlayerUIScreenTest extends MockBukkitTest {
     createPlayer("Nearby");
     createPlayer("Other");
     var searchScreen = new PlayerUIScreen(plugin, searching, tag, null, List.of());
-    searchScreen.open();
+    openAsPrompt(searchScreen, searching);
     startSearch(searchScreen);
 
-    chat(searching, "near");
-    chat(searching, "other");
+    assertTrue(chat(searching, "near").isCancelled(), "the search term must not reach chat");
+    assertFalse(chat(searching, "other").isCancelled(), "only one message is the search term");
 
     assertEquals(1, queued.size());
     queued.remove().accept(scheduled);
     assertEquals(List.of("Nearby"), displayedPlayers(searching));
+    assertFalse(chat(searching, "later").isCancelled(), "the picker shows again, so no search");
+  }
+
+  @Test
+  void chatSearchHidesTheTermFromOtherPluginsAndLeavesOtherPlayersAlone() throws Exception {
+    stubRealCacheWithBuiltins();
+    var other = createPlayer("Other");
+    var seen = new ArrayList<String>();
+    server
+        .getPluginManager()
+        .registerEvent(
+            AsyncChatEvent.class,
+            new org.bukkit.event.Listener() {},
+            EventPriority.LOW,
+            (listener, event) -> seen.add(((AsyncChatEvent) event).getPlayer().getName()),
+            plugin,
+            true);
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    openAsPrompt(searchScreen, player);
+    startSearch(searchScreen);
+
+    assertFalse(chat(other, "hello").isCancelled());
+    assertTrue(chat(player, "oth").isCancelled());
+
+    assertEquals(List.of("Other"), seen);
+    assertEquals(List.of("Other"), displayedPlayers(player));
+  }
+
+  @Test
+  void chatSearchBehindATitleIsAnswered() throws Exception {
+    stubRealCacheWithBuiltins();
+    createPlayer("Nearby");
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    managedScreen = searchScreen;
+    var titled =
+        new ScreenManager(
+            plugin,
+            engine,
+            null,
+            scheduler,
+            (p, t, context) ->
+                new TitleWrapperScreen(
+                    managedScreen, new TitleConfig("Welcome", "", 10), p, scheduler, plugin));
+    registerPromptHandlers(titled);
+    titled.startSession(player, "msg <p:Choose>");
+    performTicks(10);
+    startSearch(searchScreen);
+
+    assertTrue(chat(player, "near").isCancelled());
+
+    assertEquals(List.of("Nearby"), displayedPlayers(player));
+  }
+
+  /** A chat event runs on its own thread, so two messages can arrive at the same moment. */
+  @Test
+  void chatSearchClaimsOneOfManyMessagesSentAtOnce() throws Exception {
+    stubRealCacheWithBuiltins();
+    var entityScheduler = mock(EntityScheduler.class);
+    var queued = new java.util.concurrent.atomic.AtomicInteger();
+    var searching =
+        new TestPlayerMock(server, "Searcher") {
+          @Override
+          public EntityScheduler getScheduler() {
+            return entityScheduler;
+          }
+        };
+    when(entityScheduler.run(eq(plugin), any(), any()))
+        .thenAnswer(
+            call -> {
+              queued.incrementAndGet();
+              return mock(ScheduledTask.class);
+            });
+    var searchScreen = new PlayerUIScreen(plugin, searching, tag, null, List.of());
+    searchScreen.open();
+    startSearch(searchScreen);
+    var start = new java.util.concurrent.CountDownLatch(1);
+    try (var threads = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+      var claims = new ArrayList<java.util.concurrent.Future<Boolean>>();
+      for (int i = 0; i < 64; i++) {
+        var message = Component.text("term " + i);
+        claims.add(
+            threads.submit(
+                () -> {
+                  start.await();
+                  return searchScreen.onChat(message);
+                }));
+      }
+      start.countDown();
+      int claimed = 0;
+      for (var claim : claims) if (claim.get()) claimed++;
+      assertEquals(1, claimed);
+    }
+    assertEquals(1, queued.get());
+  }
+
+  @Test
+  void chatAfterTheSearchingPromptEndedIsLeftAlone() throws Exception {
+    stubRealCacheWithBuiltins();
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    openAsPrompt(searchScreen, player);
+    startSearch(searchScreen);
+
+    screenManager.cancelAll(player);
+
+    assertFalse(chat(player, "near").isCancelled());
+    assertFalse(searchScreen.onChat(Component.text("near")), "a closed picker takes no message");
+    assertFalse(searchScreen.isOpen());
+  }
+
+  @Test
+  void pickerAndItsChatSearchRegisterNoListener() throws Exception {
+    stubRealCacheWithBuiltins();
+    int handlers = handlersOnceAGuiWasBuilt();
+    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+
+    openAsPrompt(searchScreen, player);
+    assertEquals(handlers, registeredHandlers(), "while the picker shows");
+    startSearch(searchScreen);
+    assertEquals(handlers, registeredHandlers(), "while the search waits for chat");
+    chat(player, "test");
+    assertTrue(searchScreen.isOpen());
+    assertEquals(handlers, registeredHandlers(), "after the search");
+    player.closeInventory();
+    assertFalse(engine.hasActiveSession(player));
+    assertEquals(handlers, registeredHandlers(), "after the close");
+  }
+
+  @Test
+  void quitClosesThePickerAndItsSearchScreen() throws Exception {
+    var anvil = mock(AnvilInputScreen.class);
+    var searchScreen = screenWithAnvil(anvil);
+    openAsPrompt(searchScreen, player);
+    searchScreen.onResult(resultRef::set);
+    startSearch(searchScreen);
+
+    ((PlayerMock) player).disconnect();
+
+    verify(anvil).close();
+    assertFalse(engine.hasActiveSession(player));
+    assertNull(resultRef.get());
   }
 
   @Test
@@ -668,7 +838,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var ghost = createPlayer("OldGhost");
     var offline = createPlayer("OldOffline");
     createPlayer("NewTarget");
-    screen.open();
+    openAsPrompt(screen, player);
     assertTrue(displayedPlayers(player).containsAll(List.of("OldGhost", "OldOffline")));
 
     startSearch(screen);
@@ -697,7 +867,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
     when(papi.expand(alice, "%server_name% Alice")).thenReturn("Zulu Alice");
     when(papi.expand(zoe, "%server_name% Zoe")).thenReturn("Alpha Zoe");
-    screen.open();
+    openAsPrompt(screen, player);
     assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
 
     startSearch(screen);
@@ -1077,19 +1247,19 @@ class PlayerUIScreenTest extends MockBukkitTest {
             .toList());
   }
 
-  private void chat(Player player, String message) {
+  private AsyncChatEvent chat(Player player, String message) {
     var text = Component.text(message);
-    server
-        .getPluginManager()
-        .callEvent(
-            new AsyncChatEvent(
-                false,
-                player,
-                Set.of(),
-                ChatRenderer.defaultRenderer(),
-                text,
-                text,
-                SignedMessage.system(message, null)));
+    var event =
+        new AsyncChatEvent(
+            false,
+            player,
+            Set.of(),
+            ChatRenderer.defaultRenderer(),
+            text,
+            text,
+            SignedMessage.system(message, null));
+    server.getPluginManager().callEvent(event);
+    return event;
   }
 
   /**
@@ -1815,9 +1985,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var provider = enableFormSearch();
     var anvil = mock(AnvilInputScreen.class);
     var searchScreen = screenWithAnvil(anvil);
+    openAsPrompt(searchScreen, player);
     searchScreen.onResult(resultRef::set);
-    searchScreen.open();
-    long chatListenersBefore = chatListenerCount();
     startSearch(searchScreen);
 
     ((PlayerMock) player).disconnect();
@@ -1825,10 +1994,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
     assertEquals(0, provider.sendCount, "quit during the delay must cancel the pending form");
     verify(anvil, never()).open();
-    assertEquals(
-        chatListenersBefore,
-        chatListenerCount(),
-        "no chat search listener may be registered for a disconnected player");
+    assertFalse(
+        searchScreen.onChat(Component.text("near")),
+        "no chat search may start for a disconnected player");
     assertNull(resultRef.get());
   }
 
@@ -1838,11 +2006,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var provider = enableFormSearch();
     provider.sendResult = false;
     var anvil = mock(AnvilInputScreen.class);
-    // Deliberately not opened: without the GUI's quit listener the lifecycle token stays valid,
-    // isolating the isOnline guard inside the form's open-failure path.
+    // Deliberately not the player's active prompt: the quit does not close it, so the lifecycle
+    // token stays valid, isolating the isOnline guard inside the form's open-failure path.
     var searchScreen = screenWithAnvil(anvil);
     searchScreen.onResult(resultRef::set);
-    long chatListenersBefore = chatListenerCount();
     startSearch(searchScreen);
 
     ((PlayerMock) player).disconnect();
@@ -1850,17 +2017,11 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
     assertEquals(1, provider.sendCount, "the delayed send must still be attempted");
     verify(anvil, never()).open();
-    assertEquals(
-        chatListenersBefore,
-        chatListenerCount(),
-        "a disconnected player must not get a fallback chat search listener");
+    assertNull(
+        ((PlayerMock) player).nextMessage(),
+        "a disconnected player must not get a fallback chat search");
+    assertFalse(searchScreen.onChat(Component.text("near")));
     assertNull(resultRef.get());
-  }
-
-  private long chatListenerCount() {
-    return java.util.Arrays.stream(AsyncChatEvent.getHandlerList().getRegisteredListeners())
-        .filter(registration -> registration.getPlugin() == plugin)
-        .count();
   }
 
   private static final class RecordingFormProvider

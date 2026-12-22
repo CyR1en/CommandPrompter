@@ -1,15 +1,24 @@
 package dev.cyr1en.promptpaper.testutil;
 
 import java.util.Arrays;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.inventory.InventoryHolder;
 import org.mockbukkit.mockbukkit.AsyncCatcher;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.inventory.ChestInventoryMock;
+import org.mockbukkit.mockbukkit.inventory.InventoryMock;
 
 /**
- * ServerMock whose {@code dispatchCommand} only runs the command, as Paper's does. MockBukkit's own
- * also fires a PlayerCommandPreprocessEvent, which Paper fires for typed commands alone. A test can
- * also choose the Minecraft version it reports.
+ * ServerMock with what MockBukkit does not do as Paper does.
+ *
+ * <ul>
+ *   <li>{@code dispatchCommand} only runs the command. MockBukkit's own also fires a
+ *       PlayerCommandPreprocessEvent, which Paper fires for typed commands alone.
+ *   <li>A chest inventory answers {@code getHolder(boolean)}, which MockBukkit does not implement.
+ *   <li>A test can choose the Minecraft version it reports.
+ * </ul>
  */
 public class TestServerMock extends ServerMock {
 
@@ -32,5 +41,32 @@ public class TestServerMock extends ServerMock {
     Command command = getCommandMap().getCommand(words[0]);
     return command != null
         && command.execute(sender, words[0], Arrays.copyOfRange(words, 1, words.length));
+  }
+
+  @Override
+  public InventoryMock createInventory(InventoryHolder owner, int size) {
+    return new HeldChestMock(owner, size);
+  }
+
+  @Override
+  public InventoryMock createInventory(InventoryHolder owner, int size, Component title) {
+    return new HeldChestMock(owner, size);
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public InventoryMock createInventory(InventoryHolder owner, int size, String title) {
+    return new HeldChestMock(owner, size);
+  }
+
+  private static final class HeldChestMock extends ChestInventoryMock {
+    private HeldChestMock(InventoryHolder holder, int size) {
+      super(holder, size);
+    }
+
+    @Override
+    public InventoryHolder getHolder(boolean useSnapshot) {
+      return getHolder();
+    }
   }
 }

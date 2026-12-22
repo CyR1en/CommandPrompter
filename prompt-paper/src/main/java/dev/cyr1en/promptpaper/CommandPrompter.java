@@ -325,7 +325,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (chatInputRouter != null) chatInputRouter.refreshLegacyHandler();
   }
 
-  /** Cancels all active screens and sessions for a disconnecting player. */
+  /**
+   * Cancels all active screens and sessions for a disconnecting player. This closes the player's
+   * prompt screen without a result, so no screen handles the quit itself.
+   */
   @EventHandler
   public void onPlayerQuit(PlayerQuitEvent event) {
     var player = event.getPlayer();
