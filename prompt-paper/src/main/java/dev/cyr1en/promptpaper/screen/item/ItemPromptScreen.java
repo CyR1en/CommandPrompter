@@ -81,7 +81,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
   private volatile ItemSnapshot selectedSlotSnapshot;
 
   private boolean open;
-  private boolean programmaticClose;
 
   public ItemPromptScreen(Plugin plugin, Player player, ItemPrompt prompt) {
     this(plugin, player, prompt, resolveCatalogSnapshot(plugin));
@@ -142,7 +141,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
   public synchronized void open() {
     if (open) return;
     this.open = true;
-    this.programmaticClose = false;
     this.mismatchStrikes = 0;
 
     if (mode == ItemScreenMode.HAND) {
@@ -157,7 +155,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
       }
       if (capturedHandSnapshot.isEmpty()) {
         this.open = false;
-        this.programmaticClose = true;
         Consumer<ScreenResult> cb = this.callback;
         this.callback = null;
         this.openFailureCallback = null;
@@ -178,7 +175,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
   /** Resets the screen after a failed open and reports {@code t} through the failure callback. */
   private void failOpen(Throwable t) {
     this.open = false;
-    this.programmaticClose = true;
     Consumer<Throwable> failCb = this.openFailureCallback;
     this.openFailureCallback = null;
     this.callback = null;
@@ -396,7 +392,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
   public synchronized void close() {
     if (!open) return;
     this.open = false;
-    this.programmaticClose = true;
     this.callback = null;
     this.openFailureCallback = null;
     closeInventoryIfCurrent();
@@ -584,9 +579,8 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
 
     Consumer<ScreenResult> cb = null;
     synchronized (this) {
-      if (!open || programmaticClose) return;
+      if (!open) return;
       this.open = false;
-      this.programmaticClose = true;
       cb = this.callback;
       this.callback = null;
       this.openFailureCallback = null;
@@ -602,7 +596,6 @@ public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
     synchronized (this) {
       if (!open) return;
       this.open = false;
-      this.programmaticClose = true;
       cb = this.callback;
       this.callback = null;
       this.openFailureCallback = null;

@@ -14,7 +14,6 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryView;
 import org.bukkit.plugin.Plugin;
 
 /**
@@ -188,7 +187,7 @@ public class ConfirmationGuiView implements ConfirmationView, PromptInputReceive
     Consumer<ConfirmationOutcome> cb;
     synchronized (this) {
       try {
-        if (isMatchingInventory(player.getOpenInventory(), null, player)) {
+        if (inventory.equals(player.getOpenInventory().getTopInventory())) {
           player.closeInventory();
         }
         cb = callback;
@@ -206,7 +205,7 @@ public class ConfirmationGuiView implements ConfirmationView, PromptInputReceive
 
   @Override
   public void onInventoryClick(InventoryClickEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     // interactions
     event.setCancelled(true);
@@ -231,7 +230,7 @@ public class ConfirmationGuiView implements ConfirmationView, PromptInputReceive
 
   @Override
   public void onInventoryDrag(InventoryDragEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     event.setCancelled(true);
     event.setResult(org.bukkit.event.Event.Result.DENY);
@@ -239,7 +238,7 @@ public class ConfirmationGuiView implements ConfirmationView, PromptInputReceive
 
   @Override
   public void onInventoryClose(InventoryCloseEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getPlayer())) return;
+    if (!isPromptPlayer(event.getPlayer())) return;
 
     Consumer<ConfirmationOutcome> cb = null;
     synchronized (this) {
@@ -267,20 +266,11 @@ public class ConfirmationGuiView implements ConfirmationView, PromptInputReceive
     };
   }
 
-  private boolean isMatchingInventory(InventoryView view, Inventory inv, HumanEntity who) {
-    if (who == null || !who.getUniqueId().equals(player.getUniqueId())) return false;
-    if (inventory == null) return false;
-
-    var top = view != null ? view.getTopInventory() : null;
-    if (top != null) {
-      if (top.equals(inventory)) return true;
-      if (top.getHolder() instanceof ConfirmationGuiHolder h && h == this.holder) return true;
-    }
-    if (inv != null) {
-      if (inv.equals(inventory)) return true;
-      if (inv.getHolder() instanceof ConfirmationGuiHolder h && h == this.holder) return true;
-    }
-    return false;
+  /**
+   * Whether the event is about the prompt's own player. Other code can show others the inventory.
+   */
+  private boolean isPromptPlayer(HumanEntity who) {
+    return who.getUniqueId().equals(player.getUniqueId());
   }
 
   public Inventory getInventory() {
