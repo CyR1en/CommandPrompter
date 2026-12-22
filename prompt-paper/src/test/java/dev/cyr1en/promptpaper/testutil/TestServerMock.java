@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.testutil;
 
 import java.util.Arrays;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.inventory.InventoryHolder;
@@ -16,7 +17,7 @@ import org.mockbukkit.mockbukkit.inventory.InventoryMock;
  * <ul>
  *   <li>{@code dispatchCommand} only runs the command. MockBukkit's own also fires a
  *       PlayerCommandPreprocessEvent, which Paper fires for typed commands alone.
- *   <li>A chest inventory answers {@code getHolder(boolean)}, which MockBukkit does not implement.
+ *   <li>A chest inventory answers {@code getHolder(boolean)} and {@code getLocation()}.
  *   <li>A test can choose the Minecraft version it reports.
  * </ul>
  */
@@ -67,6 +68,12 @@ public class TestServerMock extends ServerMock {
     @Override
     public InventoryHolder getHolder(boolean useSnapshot) {
       return getHolder();
+    }
+
+    /** Null, as for every inventory a plugin creates on Paper. */
+    @Override
+    public Location getLocation() {
+      return null;
     }
   }
 }

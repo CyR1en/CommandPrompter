@@ -92,9 +92,12 @@ public class PromptInputListener implements Listener {
 
   /**
    * Asks for the holder without a snapshot. {@code getHolder()} copies the block state of a chest,
-   * and this runs for the inventory events of every player.
+   * and this runs for the inventory events of every player. A block's or an entity's inventory has
+   * a location and is never a prompt. On Folia only the region that owns the block may ask for its
+   * holder, and a player can close a chest after a teleport to another region.
    */
   private static PromptInputReceiver screenOf(Inventory inventory) {
+    if (inventory.getLocation() != null) return null;
     return inventory.getHolder(false) instanceof PromptInventoryHolder holder
         ? holder.getScreen()
         : null;

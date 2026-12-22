@@ -40,9 +40,11 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.BeforeEach;
@@ -443,6 +445,25 @@ class PromptInputListenerTest extends MockBukkitTest {
     holder.openInventory(server.createInventory(null, 27));
 
     assertFalse(click(view(holder), 0, ClickType.LEFT).isCancelled());
+  }
+
+  /**
+   * On Folia only a block's own region may read it, and a player can close a chest from another.
+   */
+  @Test
+  void inventoryOfABlockIsNotAskedForItsHolder() {
+    var chest = mock(Inventory.class);
+    when(chest.getLocation()).thenReturn(new Location(null, 1, 2, 3));
+    var view = mock(InventoryView.class);
+    when(view.getTopInventory()).thenReturn(chest);
+    when(view.getPlayer()).thenReturn(player);
+
+    server
+        .getPluginManager()
+        .callEvent(new InventoryCloseEvent(view, InventoryCloseEvent.Reason.CANT_USE));
+
+    verify(chest, never()).getHolder(anyBoolean());
+    verify(chest, never()).getHolder();
   }
 
   @Test
