@@ -40,10 +40,6 @@ public class RecordConfigLoader {
     this.warnings = Objects.requireNonNull(warnings, "warnings");
   }
 
-  public <T> T getConfig(Class<T> configClass) {
-    return getConfig(configClass, document -> document);
-  }
-
   /**
    * Loads a record from its file, adding the defaults of nodes the file does not have.
    *
@@ -206,7 +202,8 @@ public class RecordConfigLoader {
     return count;
   }
 
-  public <T> T reload(Class<T> configClass) {
-    return getConfig(configClass);
+  /** Reads the record from its file again, as {@link #getConfig} does. */
+  public <T> T reload(Class<T> configClass, Function<YamlDocument, ?> sections) {
+    return getConfig(configClass, sections);
   }
 }
