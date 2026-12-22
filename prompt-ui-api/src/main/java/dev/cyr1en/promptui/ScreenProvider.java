@@ -1,5 +1,6 @@
 package dev.cyr1en.promptui;
 
+import java.util.List;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -45,5 +46,16 @@ public interface ScreenProvider {
    */
   default String getTargetVersion() {
     return "unknown";
+  }
+
+  /**
+   * Returns every Minecraft version this provider works on. An entry covers the version itself and
+   * its patch releases, so {@code "26.4"} covers 26.4 and 26.4.1. A provider that works on more
+   * than the version it was built for overrides this.
+   *
+   * @return the supported versions, by default only {@link #getTargetVersion()}
+   */
+  default List<String> getSupportedVersions() {
+    return List.of(getTargetVersion());
   }
 }

@@ -2,6 +2,7 @@ package dev.cyr1en.promptui.v26_3;
 
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenProvider;
+import java.util.List;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -24,5 +25,10 @@ public class V26_3ScreenProvider implements ScreenProvider {
   @Override
   public String getTargetVersion() {
     return "26.3";
+  }
+
+  @Override
+  public List<String> getSupportedVersions() {
+    return List.of("26.3", "26.4");
   }
 }
