@@ -31,6 +31,9 @@ public interface ScreenProvider {
   /**
    * Create a sign input screen for the given player.
    *
+   * <p>CommandPrompter calls this only while {@code SignUI.Use-Old-Sign-Input} is on. Otherwise it
+   * opens a {@link VirtualSignScreen}, which needs no provider.
+   *
    * @param plugin the owning plugin (used for event registration & scheduler calls)
    * @param player the player that will interact with the screen
    * @param lines the default lines to display on the virtual sign

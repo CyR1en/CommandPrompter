@@ -3,13 +3,13 @@ package dev.cyr1en.promptpaper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mockConstruction;
-import static org.mockito.Mockito.mockStatic;
 
 import dev.cyr1en.promptpaper.validation.JsRuntime;
+import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
-import org.mockbukkit.mockbukkit.plugin.lifecycle.event.LifecycleEventManagerMock;
 
 /** Enables the real plugin class on a mocked server. */
 class CommandPrompterEnableTest {
@@ -40,34 +39,15 @@ class CommandPrompterEnableTest {
 
   @Test
   void aJsValidatorWithoutAScriptEngineRejectsAnswersAndThePluginStillEnables() throws Exception {
-    // bStats refuses to run where it is not relocated, and MockBukkit has no lifecycle events.
-    var eventTypes =
-        Class.forName("io.papermc.paper.plugin.lifecycle.event.types.LifecycleEventTypeProvider");
-    CommandPrompter plugin;
-    List<String> warnings;
-    try (var metrics = mockConstruction(Metrics.class);
-        var types = mockStatic(eventTypes, RETURNS_DEEP_STUBS);
-        var events = mockConstruction(LifecycleEventManagerMock.class)) {
-      plugin =
-          (CommandPrompter)
-              server
-                  .getPluginManager()
-                  .loadPlugin(
-                      CommandPrompter.class,
-                      new PluginDescriptionFile(
-                          "CommandPrompterPaper", "test", CommandPrompter.class.getName()),
-                      new Object[] {JsRuntime.withoutEngine()});
-      Files.createDirectories(plugin.getDataFolder().toPath());
-      Files.writeString(
-          plugin.getDataFolder().toPath().resolve("prompt-config.yml"),
-          """
-          Input-Validation:
-            Range: {Alias: range, JS-Expression: 'true'}
-            Digits: {Alias: digits, Regex: '[0-9]+'}
-          """);
-      warnings = captureWarnings(plugin);
-      server.getPluginManager().enablePlugin(plugin);
-    }
+    var warnings = new ArrayList<String>();
+    var plugin =
+        enable(
+            """
+            Input-Validation:
+              Range: {Alias: range, JS-Expression: 'true'}
+              Digits: {Alias: digits, Regex: '[0-9]+'}
+            """,
+            warnings);
     plugin.getConfigLoader().awaitValidators();
 
     assertTrue(plugin.isPluginActive());
@@ -80,8 +60,38 @@ class CommandPrompterEnableTest {
     assertTrue(engineWarnings.getFirst().contains("libraries/org/openjdk"), warnings::toString);
   }
 
-  private static List<String> captureWarnings(CommandPrompter plugin) {
-    var warnings = new ArrayList<String>();
+  @Test
+  void enablingRegistersOneListenerForSignChanges() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+
+    var listeners =
+        Arrays.stream(UncheckedSignChangeEvent.getHandlerList().getRegisteredListeners())
+            .filter(listener -> listener.getPlugin() == plugin)
+            .toList();
+    assertEquals(1, listeners.size());
+  }
+
+  private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {
+    // bStats refuses to run where it is not relocated.
+    try (var metrics = mockConstruction(Metrics.class)) {
+      var plugin =
+          (CommandPrompter)
+              server
+                  .getPluginManager()
+                  .loadPlugin(
+                      CommandPrompter.class,
+                      new PluginDescriptionFile(
+                          "CommandPrompterPaper", "test", CommandPrompter.class.getName()),
+                      new Object[] {JsRuntime.withoutEngine()});
+      Files.createDirectories(plugin.getDataFolder().toPath());
+      Files.writeString(plugin.getDataFolder().toPath().resolve("prompt-config.yml"), promptConfig);
+      captureWarnings(plugin, warnings);
+      server.getPluginManager().enablePlugin(plugin);
+      return plugin;
+    }
+  }
+
+  private static void captureWarnings(CommandPrompter plugin, List<String> warnings) {
     plugin
         .getLogger()
         .addHandler(
@@ -97,6 +107,5 @@ class CommandPrompterEnableTest {
               @Override
               public void close() {}
             });
-    return warnings;
   }
 }

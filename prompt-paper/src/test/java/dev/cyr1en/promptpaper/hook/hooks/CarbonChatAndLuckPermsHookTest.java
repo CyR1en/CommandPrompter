@@ -44,6 +44,7 @@ class CarbonChatAndLuckPermsHookTest {
   @BeforeEach
   void setUp() {
     plugin = mock(CommandPrompter.class);
+    when(plugin.namespace()).thenReturn("commandprompterpaper");
     when(plugin.getName()).thenReturn("CommandPrompterPaper");
     when(plugin.getPluginLogger()).thenReturn(mock(PluginLogger.class));
     var configLoader = mock(PaperConfigLoader.class);

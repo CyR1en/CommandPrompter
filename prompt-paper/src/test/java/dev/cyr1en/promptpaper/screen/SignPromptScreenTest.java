@@ -29,6 +29,8 @@ class SignPromptScreenTest extends MockBukkitTest {
     lenient().when(promptConfig.sendCancelText()).thenReturn(false);
     lenient().when(promptConfig.inputFieldLocation()).thenReturn("bottom");
     lenient().when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
+    // These tests feed sign lines through a mocked provider, which only the old input asks.
+    lenient().when(promptConfig.useOldSignInput()).thenReturn(true);
   }
 
   @Test

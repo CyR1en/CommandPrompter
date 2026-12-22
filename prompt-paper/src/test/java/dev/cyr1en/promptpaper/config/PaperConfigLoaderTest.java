@@ -456,6 +456,22 @@ class PaperConfigLoaderTest {
   }
 
   @Test
+  void oldSignInputIsOffUntilTheFileTurnsItOn() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    var file = tempDir.resolve("prompt-config.yml");
+    assertFalse(loader.getPromptConfig().useOldSignInput());
+    var written = Files.readString(file);
+    assertTrue(written.contains("Use-Old-Sign-Input: false"), written);
+    assertTrue(written.contains("goes away in the release after the next one"), written);
+
+    Files.writeString(file, "SignUI:\n  Use-Old-Sign-Input: true\n", StandardCharsets.UTF_8);
+    loader.reload();
+
+    assertTrue(loader.getPromptConfig().useOldSignInput());
+  }
+
+  @Test
   void signMaterialRejectsNamesThatAreNotSigns() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);
