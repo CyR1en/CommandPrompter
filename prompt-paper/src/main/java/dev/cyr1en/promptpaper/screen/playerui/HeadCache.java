@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -54,10 +55,25 @@ public class HeadCache implements Listener {
   private final List<CacheFilter> filters;
 
   /**
-   * A built head plus the textures key it was built from ({@code null} for a head built without
-   * textures). Both live in one value, so there is no second structure to keep in sync.
+   * A built head plus what it was built from: the textures key ({@code null} for a head built
+   * without textures) and the name text before placeholder expansion. All live in one value, so
+   * there is no second structure to keep in sync. The item never leaves the cache, only copies do,
+   * so its name is always the one made from {@code nameText}.
    */
-  private record CachedHead(ItemStack item, String textures) {}
+  private record CachedHead(ItemStack item, String textures, String nameText) {
+
+    /**
+     * Returns whether naming the head from {@code text} now would give the name it already has.
+     * That needs the same text, and a text that expansion cannot change: a provider only replaces
+     * {@code %} tokens, and a display text over the length limit is cut only while a provider is
+     * active.
+     */
+    boolean isNamedFrom(String text) {
+      return text.equals(nameText)
+          && text.indexOf('%') < 0
+          && text.length() <= PapiTextUtil.MAX_DISPLAY_LENGTH;
+    }
+  }
 
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
@@ -216,15 +232,44 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns a cached {@link Material#PLAYER_HEAD} for the given player, creating and styling it on
-   * cache miss.
+   * Returns a copy of the cached {@link Material#PLAYER_HEAD} for the given player, creating and
+   * styling it on cache miss. Its name uses {@code PlayerUI.Skull-Name-Format}, with placeholders
+   * as they were when the head was built. The caller may change the copy.
    *
    * <p>Vanished players always return {@link Optional#empty()} without caching, so no path
    * (filtered or unfiltered) can reveal them and no stale empty entry survives after the player
    * unvanishes.
    */
   public Optional<ItemStack> getHeadFor(Player player) {
-    if (isVanished(player)) return Optional.empty();
+    var cached = cachedHeadFor(player);
+    return cached != null ? Optional.of(cached.item().clone()) : Optional.empty();
+  }
+
+  /**
+   * Returns the head from {@link #getHeadFor(Player)} named in the given format, with placeholders
+   * as they are now. The caller may change the returned copy.
+   *
+   * <p>A name that differs from the cached one is written to the copy only. The cached head keeps
+   * the configured format, so pickers with different filter formats do not undo each other's names.
+   */
+  public Optional<ItemStack> getHeadFor(Player player, String format) {
+    var cached = cachedHeadFor(player);
+    if (cached == null) return Optional.empty();
+    var head = cached.item().clone();
+    var nameText = formatName(format, player.getName());
+    if (!cached.isNamedFrom(nameText)) {
+      var meta = head.getItemMeta();
+      if (meta != null) {
+        meta.displayName(displayName(player, nameText));
+        head.setItemMeta(meta);
+      }
+    }
+    return Optional.of(head);
+  }
+
+  /** Returns the player's cache entry, built on a miss, or null if they are vanished or offline. */
+  private CachedHead cachedHeadFor(Player player) {
+    if (isVanished(player)) return null;
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
     synchronized (cache) {
@@ -233,9 +278,9 @@ public class HeadCache implements Listener {
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
       if (cached != null && !Objects.equals(cached.textures(), liveTextures)) cache.remove(uuid);
-      var head = cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
-      // Not cached: the player is not online, so there is nothing to show and no entry to clean up.
-      return head != null ? Optional.of(head.item()) : Optional.empty();
+      // Null is not cached: the player is not online, so there is nothing to show and no entry to
+      // clean up.
+      return cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
     }
   }
 
@@ -277,6 +322,8 @@ public class HeadCache implements Listener {
    */
   private CachedHead createHead(Player player, String textures) {
     if (!Bukkit.getOnlinePlayers().contains(player)) return null;
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var nameText = formatName(promptConfig.skullNameFormat(), player.getName());
     var skull = new ItemStack(Material.PLAYER_HEAD);
     var meta = (SkullMeta) Bukkit.getItemFactory().getItemMeta(Material.PLAYER_HEAD);
     if (meta != null) {
@@ -286,11 +333,9 @@ public class HeadCache implements Listener {
         meta.setOwningPlayer(player);
       }
       meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, player.getName());
-      var promptConfig = plugin.getConfigLoader().getPromptConfig();
-      var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
       var itemModel = promptConfig.skullItemModel();
-      meta.displayName(ComponentUtil.mini("<!italic>" + formatDisplayName(plugin, player, format)));
+      meta.displayName(displayName(player, nameText));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
@@ -303,11 +348,12 @@ public class HeadCache implements Listener {
           });
       skull.setItemMeta(meta);
     }
-    return new CachedHead(skull, textures);
+    return new CachedHead(skull, textures, nameText);
   }
 
-  static String formatDisplayName(CommandPrompter plugin, Player owner, String format) {
-    return PapiTextUtil.expandForPlayer(plugin, owner, formatName(format, owner.getName()));
+  /** Expands the placeholders in a formatted name for the head's owner and parses the result. */
+  private Component displayName(Player owner, String nameText) {
+    return ComponentUtil.mini("<!italic>" + PapiTextUtil.expandForPlayer(plugin, owner, nameText));
   }
 
   /** Substitutes the owner name and escaped percents while preserving PlaceholderAPI tokens. */
@@ -397,8 +443,8 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns all cached heads, excluding entries whose owner is offline or has vanished after being
-   * cached.
+   * Returns copies of all cached heads, excluding entries whose owner is offline or has vanished
+   * after being cached. The caller may change them.
    */
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
@@ -412,11 +458,11 @@ public class HeadCache implements Listener {
               var cachedPlayer = Bukkit.getPlayer(entry.getKey());
               return cachedPlayer != null && !isVanished(cachedPlayer);
             })
-        .map(entry -> entry.getValue().item())
+        .map(entry -> entry.getValue().item().clone())
         .toList();
   }
 
-  /** Returns all cached heads sorted alphabetically by display name. */
+  /** Returns copies of all cached heads sorted alphabetically by display name. */
   public List<ItemStack> getHeadsSorted() {
     var list = new ArrayList<>(getHeads());
     var serializer = PlainTextComponentSerializer.plainText();
