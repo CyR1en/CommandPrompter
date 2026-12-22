@@ -25,17 +25,25 @@ configurations.all {
     }
 }
 
+/** Asks [url] for [groups] and their subgroups only, and asks no other repository for them. */
+fun RepositoryHandler.mavenFor(url: String, vararg groups: String) {
+    exclusiveContent {
+        forRepository { maven(url) }
+        filter { groups.forEach { includeGroupAndSubgroups(it) } }
+    }
+}
+
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.cyr1en.dev/snapshots")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
-    maven("https://jitpack.io")
-    maven("https://repo.glaremasters.me/repository/towny/")
-    maven("https://repo.william278.net/releases")
-    maven("https://maven.enginehub.org/repo/")
-    maven("https://repo.codemc.io/repository/maven-public/")
-    maven("https://repo.opencollab.dev/main/")
+    // Each hook API comes from one host. Scoped, a host that is down fails only its own artifacts,
+    // and Gradle does not ask every host for the metadata of a snapshot.
+    mavenFor("https://repo.extendedclip.com/content/repositories/placeholderapi/", "me.clip")
+    mavenFor("https://jitpack.io", "com.github.LeonMangler", "com.github.mbax")
+    mavenFor("https://repo.glaremasters.me/repository/towny/", "com.palmergames")
+    mavenFor("https://repo.william278.net/releases", "net.william278")
+    mavenFor("https://maven.enginehub.org/repo/", "com.sk89q", "org.enginehub")
+    mavenFor("https://repo.opencollab.dev/main/", "org.geysermc", "org.cloudburstmc")
 }
 
 dependencies {

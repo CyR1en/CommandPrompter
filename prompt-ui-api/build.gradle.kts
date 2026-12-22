@@ -6,7 +6,13 @@ plugins {
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.opencollab.dev/main/")
+    exclusiveContent {
+        forRepository { maven("https://repo.opencollab.dev/main/") }
+        filter {
+            includeGroupAndSubgroups("org.geysermc")
+            includeGroupAndSubgroups("org.cloudburstmc")
+        }
+    }
 }
 
 dependencies {
