@@ -144,11 +144,30 @@ public final class VirtualSignScreen implements SignInputScreen {
         state = State.OPEN;
       }
       player.openVirtualSign(position, Side.FRONT);
+      player
+          .getScheduler()
+          .runAtFixedRate(plugin, task -> cancelIfUnreachable(task, location), null, 20, 20);
       plugin
           .getSLF4JLogger()
           .debug("Virtual sign opened: player={} pos={}", player.getName(), position);
     } catch (Throwable failure) {
       failOpen(failure);
+    }
+  }
+
+  /**
+   * Cancels when the server would drop the sign change without an event: the player is dead or
+   * asleep, or the sign's chunk is not loaded in the player's world. Folia fires no event for a
+   * world change, and no server fires one to the player for an unloaded chunk.
+   */
+  private void cancelIfUnreachable(ScheduledTask task, Location sign) {
+    if (!isOpen()) {
+      task.cancel();
+    } else if (player.isDead()
+        || player.isSleeping()
+        || !player.getWorld().equals(sign.getWorld())
+        || !sign.isChunkLoaded()) {
+      cancel();
     }
   }
 
