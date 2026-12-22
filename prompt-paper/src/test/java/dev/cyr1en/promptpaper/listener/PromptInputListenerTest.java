@@ -395,6 +395,27 @@ class PromptInputListenerTest extends MockBukkitTest {
     assertTrue(dispatched.isEmpty(), () -> "dispatched: " + dispatched);
   }
 
+  /** The prompt reads a click that another plugin cancelled, and cancels one that it allowed. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anotherPluginDecidesNeitherTheAnswerNorTheGuard(boolean cancelled) {
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryClickEvent.class,
+            new Listener() {},
+            EventPriority.HIGH,
+            (listener, event) -> ((InventoryClickEvent) event).setCancelled(cancelled),
+            org.mockbukkit.mockbukkit.MockBukkit.createMockPlugin());
+    var holder = itemHolder("Holder", Material.DIAMOND);
+    screenManager.startSession(holder, "greet <i:Pick>");
+
+    var event = click(view(holder), 27, ClickType.LEFT);
+
+    assertTrue(event.isCancelled());
+    assertEquals(List.of("greet minecraft:diamond"), dispatched);
+  }
+
   @Test
   void clicksInAnInventoryThatIsNoPromptAreLeftToTheServer() {
     var holder = itemHolder("Holder", Material.DIAMOND);
