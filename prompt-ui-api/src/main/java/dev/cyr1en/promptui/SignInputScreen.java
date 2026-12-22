@@ -3,8 +3,8 @@ package dev.cyr1en.promptui;
 import java.util.Map;
 
 /**
- * Sign-specific configuration hooks. The NMS implementation reads the provided map to decide on
- * sign material, etc.
+ * Sign-specific configuration hooks. The implementation reads the provided map to decide on sign
+ * material, etc.
  */
 public interface SignInputScreen extends InputScreen {
 
