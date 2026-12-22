@@ -237,7 +237,7 @@ class RecordConfigLoaderTest {
     assertEquals(modified, Files.getLastModifiedTime(file));
     assertEquals(2, RecordConfigLoader.clampedValues(config.rawConfig(), LimitsConfig.class));
 
-    loader.reload(LimitsConfig.class, Function.identity());
+    loader.getConfig(LimitsConfig.class, Function.identity());
     assertEquals(4, warnings.size(), warnings::toString);
     assertEquals(warnings.subList(0, 2), warnings.subList(2, 4));
     assertEquals(original, Files.readString(file, StandardCharsets.UTF_8));

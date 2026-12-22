@@ -6,14 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.ConfigurationException;
+import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -251,6 +257,46 @@ class ConfigSectionsTest {
     var path = "Permission-Attachment.Permissions";
     assertUnreadable(path, "a YAML mapping", config::getPermissionKeys);
     assertUnreadable(path, "a YAML mapping", () -> config.getPermissionAttachment("GAMEMODE"));
+  }
+
+  @Test
+  void permissionGroupsAreNotReadFromTheFileAgain() {
+    var document = mock(YamlDocument.class);
+    when(document.getKeys("Permission-Attachment.Permissions")).thenReturn(Set.of("Fly"));
+    doReturn(List.of("a.fly")).when(document).getList("Permission-Attachment.Permissions.Fly");
+    var sections = CommandPrompterConfig.Sections.read(document);
+    clearInvocations(document);
+
+    assertEquals(Set.of("Fly"), sections.permissionGroups().keys());
+    assertEquals(List.of("a.fly"), sections.permissionGroups().get("Fly"));
+    verifyNoInteractions(document);
+  }
+
+  @Test
+  void filterFormatsAreNotReadFromTheFileAgain() {
+    var document = mock(YamlDocument.class);
+    when(document.getKeys("PlayerUI.Filter-Format")).thenReturn(Set.of("World"));
+    when(document.getString("PlayerUI.Filter-Format.World")).thenReturn("&a%s");
+    var sections = PromptConfig.Sections.read(document, new JsRuntime(), warning -> {});
+    clearInvocations(document);
+
+    assertEquals("&a%s", sections.filterFormats().get("World"));
+    verifyNoInteractions(document);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "screen-mappings: {shop: &l [[*l]]}",
+        "Input-Validation: {A: {Alias: &l [[*l]]}}",
+        "SignUI: {Material: &l [[*l]]}"
+      })
+  void aValueThatContainsItselfIsAConfigurationMistake(String promptConfig) throws Exception {
+    write("", promptConfig + "\n");
+
+    var error = assertThrows(ConfigurationException.class, () -> new PaperConfigLoader(plugin));
+
+    assertTrue(error.getMessage().contains("an alias that contains itself"), error::getMessage);
   }
 
   @Test
