@@ -3,10 +3,7 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptui.ComponentUtil;
-import dev.cyr1en.promptui.InputScreen;
-import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
-import dev.cyr1en.promptui.SignInputScreen;
 import dev.cyr1en.promptui.VirtualSignScreen;
 import io.papermc.paper.math.BlockPosition;
 import java.util.ArrayList;
@@ -14,7 +11,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
@@ -30,18 +26,14 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
   private final dev.cyr1en.promptpaper.preset.SignPrompt signPrompt;
 
   public SignPromptScreen(
-      CommandPrompter plugin,
-      Player player,
-      dev.cyr1en.promptpaper.preset.SignPrompt signPrompt,
-      List<ScreenProvider> providers) {
-    super(plugin, player, signPrompt.promptText(), providers);
+      CommandPrompter plugin, Player player, dev.cyr1en.promptpaper.preset.SignPrompt signPrompt) {
+    super(plugin, player, signPrompt.promptText());
     this.signPrompt = signPrompt;
   }
 
   /**
-   * Arranges prompt lines into sign slots and opens a {@link VirtualSignScreen}, or the sign screen
-   * of a {@link ScreenProvider} while the config selects the old input. Falls back to chat when no
-   * sign screen opens.
+   * Arranges prompt lines into sign slots and opens a {@link VirtualSignScreen}, falling back to
+   * chat when it does not open.
    */
   @Override
   public void open() {
@@ -84,57 +76,13 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
                 + " location="
                 + promptConfig.inputFieldLocation());
 
-    if (promptConfig.useOldSignInput()) {
-      for (var provider : providers) {
-        var name = provider.getClass().getSimpleName();
-        if (openSign(name, () -> provider.createSign(plugin, player, arranged), config)) return;
-      }
-    } else if (openSign(
-        "VirtualSignScreen", () -> new VirtualSignScreen(plugin, player, arranged), config)) {
-      return;
-    }
-    plugin.getPluginLogger().debug("No sign screen could be opened, falling back to chat");
-    wrapped = fallbackToChat();
+    var sign = new VirtualSignScreen(plugin, player, arranged);
+    sign.configure(config);
+    sign.onResult(this::handleResult);
+    sign.onOpenFailure(failure -> handleOpenFailure(sign, failure));
+    wrapped = sign;
     open = true;
-    try {
-      wrapped.open();
-    } catch (Throwable failure) {
-      open = false;
-      plugin
-          .getPluginLogger()
-          .warn("Chat fallback for sign prompt failed: " + failure.getMessage());
-    }
-  }
-
-  /** Creates and opens one sign screen. Returns false when it failed or is not a sign screen. */
-  private boolean openSign(String name, Supplier<InputScreen> source, Map<String, String> config) {
-    InputScreen candidate = null;
-    try {
-      plugin.getPluginLogger().debug("Attempting sign screen: " + name);
-      candidate = source.get();
-      if (!(candidate instanceof SignInputScreen signScreen)) return false;
-      signScreen.configure(config);
-      signScreen.onResult(this::handleResult);
-      this.wrapped = signScreen;
-      this.open = true;
-      signScreen.onOpenFailure(failure -> handleAsyncFailure(signScreen, failure));
-      signScreen.open();
-      plugin.getPluginLogger().debug("Sign screen succeeded: " + name);
-      return true;
-    } catch (Throwable t) {
-      open = false;
-      if (candidate != null) {
-        try {
-          candidate.close();
-        } catch (Throwable closeFailure) {
-          plugin
-              .getPluginLogger()
-              .debug("Sign screen cleanup failed: " + closeFailure.getMessage());
-        }
-      }
-      plugin.getPluginLogger().debug("Sign screen " + name + " failed: " + t.getMessage());
-      return false;
-    }
+    sign.open();
   }
 
   @Override
@@ -147,9 +95,9 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen implements Pro
     if (wrapped instanceof VirtualSignScreen sign) sign.cancel();
   }
 
-  private void handleAsyncFailure(SignInputScreen failed, Throwable failure) {
+  private void handleOpenFailure(VirtualSignScreen failed, Throwable failure) {
     if (!open || wrapped != failed) return;
-    plugin.getPluginLogger().debug("Asynchronous sign screen failure: " + failure.getMessage());
+    plugin.getPluginLogger().debug("Sign screen failed: " + failure.getMessage());
     open = false;
     try {
       failed.close();

@@ -1,36 +1,55 @@
 package dev.cyr1en.promptpaper.screen;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.MockBukkitTest;
-import dev.cyr1en.promptui.ScreenProvider;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptui.ScreenResult;
-import dev.cyr1en.promptui.SignInputScreen;
+import io.papermc.paper.math.Position;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Location;
+import org.bukkit.block.Sign;
+import org.bukkit.block.TileState;
+import org.bukkit.block.sign.Side;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class SignPromptScreenTest extends MockBukkitTest {
 
-  private List<ScreenProvider> emptyProviders;
+  /** Records the lines of the sign it is shown, and may refuse to open the editor. */
+  private final class SignPlayer extends TestPlayerMock {
+    private List<String> shownLines;
+    private RuntimeException refusal;
+
+    private SignPlayer() {
+      super(SignPromptScreenTest.this.server, "Signer");
+      SignPromptScreenTest.this.server.addPlayer(this);
+    }
+
+    @Override
+    public void sendBlockUpdate(Location location, TileState state) {
+      shownLines =
+          ((Sign) state)
+              .getSide(Side.FRONT).lines().stream()
+                  .map(PlainTextComponentSerializer.plainText()::serialize)
+                  .toList();
+    }
+
+    @Override
+    public void openVirtualSign(Position position, Side side) {
+      if (refusal != null) throw refusal;
+    }
+  }
 
   @BeforeEach
   void setUpSign() {
-    emptyProviders = List.of();
     lenient().when(promptConfig.sendCancelText()).thenReturn(false);
     lenient().when(promptConfig.inputFieldLocation()).thenReturn("bottom");
     lenient().when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
-    // These tests feed sign lines through a mocked provider, which only the old input asks.
-    lenient().when(promptConfig.useOldSignInput()).thenReturn(true);
   }
 
   @Test
@@ -41,38 +60,15 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter:", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter:", java.util.List.of(), true));
     assertNotNull(screen);
     assertFalse(screen.isOpen());
-  }
-
-  @Test
-  void openWithEmptyProvidersFallsBackToChat() {
-    var player = createPlayer();
-    var screen =
-        new SignPromptScreen(
-            plugin,
-            player,
-            new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter:", java.util.List.of(), true),
-            emptyProviders);
-    screen.open();
-    assertTrue(screen.isOpen());
   }
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
   void defaultLinesFollowTheInlineFlagNotTheIdPrefix(boolean inline) {
-    var player = createPlayer();
-    var mockProvider = mock(ScreenProvider.class);
-    var shownLines = new AtomicReference<String[]>();
-    when(mockProvider.createSign(any(CommandPrompter.class), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              shownLines.set(invocation.getArgument(2));
-              return mock(SignInputScreen.class);
-            });
+    var player = new SignPlayer();
 
     new SignPromptScreen(
             plugin,
@@ -85,61 +81,31 @@ class SignPromptScreenTest extends MockBukkitTest {
                 true,
                 null,
                 null,
-                inline),
-            List.of(mockProvider))
+                inline))
         .open();
 
-    assertEquals(!inline, List.of(shownLines.get()).contains("Preset line"));
+    assertEquals(!inline, player.shownLines.contains("Preset line"));
   }
 
   @Test
-  void openWithValidProviderDelegates() {
-    var player = createPlayer();
-    var mockProvider = mock(ScreenProvider.class);
-    var mockSign = mock(SignInputScreen.class);
-    when(mockProvider.createSign(any(CommandPrompter.class), any(), any())).thenReturn(mockSign);
-
+  void signThatFailsToOpenIsReplacedByChatAndItsAnswerCounts() {
+    var player = new SignPlayer();
+    player.refusal = new IllegalStateException("no editor");
     var screen =
         new SignPromptScreen(
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter:", java.util.List.of(), true),
-            List.of(mockProvider));
+                "sign", "inline-test", "First:{br}Last:", List.of(), true));
+    var result = new AtomicReference<ScreenResult>();
+    screen.onResult(result::set);
+
     screen.open();
 
     assertTrue(screen.isOpen());
-    verify(mockSign).open();
-  }
-
-  @Test
-  void asynchronousProviderFailureFallsBackToChat() {
-    var player = createPlayer();
-    var mockProvider = mock(ScreenProvider.class);
-    var mockSign = mock(SignInputScreen.class);
-    var failureCallback = new AtomicReference<Consumer<Throwable>>();
-    doAnswer(
-            invocation -> {
-              failureCallback.set(invocation.getArgument(0));
-              return null;
-            })
-        .when(mockSign)
-        .onOpenFailure(any());
-    when(mockProvider.createSign(any(CommandPrompter.class), any(), any())).thenReturn(mockSign);
-
-    var screen =
-        new SignPromptScreen(
-            plugin,
-            player,
-            new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter:", java.util.List.of(), true),
-            List.of(mockProvider));
-    screen.open();
-
-    assertNotNull(failureCallback.get());
-    failureCallback.get().accept(new IllegalStateException("async open failed"));
-    assertTrue(screen.isOpen());
-    verify(mockSign).close();
+    var chat = assertInstanceOf(ChatPromptScreen.class, screen.wrapped);
+    chat.handleInput("Ada Lovelace");
+    assertEquals("Ada Lovelace", result.get().answer(), "chat text has no labels to read");
   }
 
   @Test
@@ -150,8 +116,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -169,8 +134,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), false),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), false));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -189,8 +153,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -209,8 +172,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -228,8 +190,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
 
@@ -239,28 +200,18 @@ class SignPromptScreenTest extends MockBukkitTest {
 
   @Test
   void multiArgKeepsAllFourEditableLabels() {
-    var player = createPlayer();
-    var provider = mock(ScreenProvider.class);
-    var sign = mock(SignInputScreen.class);
-    var renderedLines = new AtomicReference<String[]>();
-    when(provider.createSign(any(CommandPrompter.class), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              renderedLines.set(invocation.getArgument(2));
-              return sign;
-            });
+    var player = new SignPlayer();
     var screen =
         new SignPromptScreen(
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "name:{br}age:{br}email:{br}city:", List.of(), true),
-            List.of(provider));
+                "sign", "inline-test", "name:{br}age:{br}email:{br}city:", List.of(), true));
     var result = new AtomicReference<ScreenResult>();
     screen.onResult(result::set);
 
     screen.open();
-    assertArrayEquals(new String[] {"name:", "age:", "email:", "city:"}, renderedLines.get());
+    assertEquals(List.of("name:", "age:", "email:", "city:"), player.shownLines);
     screen.handleResult(ScreenResult.answer("name:John\nage:30\nemail:john@test.com\ncity:Denver"));
     assertEquals("John 30 john@test.com Denver", result.get().answer());
   }
@@ -273,8 +224,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "name:{br}age:{br}email:", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "name:{br}age:{br}email:", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -293,8 +243,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value{br}Confirm", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value{br}Confirm", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -364,8 +313,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -384,8 +332,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Enter value{br}Confirm", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Enter value{br}Confirm", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -404,8 +351,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Prompt 1{br}Prompt 2", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Prompt 1{br}Prompt 2", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -424,8 +370,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Prompt 1", java.util.List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Prompt 1", java.util.List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -441,7 +386,7 @@ class SignPromptScreenTest extends MockBukkitTest {
     var preset =
         new dev.cyr1en.promptpaper.preset.SignPrompt(
             "sign", "preset-sign", "Enter value", List.of("Line 1", "Line 2", "", ""), true);
-    var screen = new SignPromptScreen(plugin, player, preset, emptyProviders);
+    var screen = new SignPromptScreen(plugin, player, preset);
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -461,8 +406,7 @@ class SignPromptScreenTest extends MockBukkitTest {
             plugin,
             player,
             new dev.cyr1en.promptpaper.preset.SignPrompt(
-                "sign", "inline-test", "Player:{br}Amount:", List.of(), true),
-            emptyProviders);
+                "sign", "inline-test", "Player:{br}Amount:", List.of(), true));
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();
@@ -479,7 +423,7 @@ class SignPromptScreenTest extends MockBukkitTest {
     var preset =
         new dev.cyr1en.promptpaper.preset.SignPrompt(
             "sign", "pin_prompt", "PIN:", List.of("^^^^^^^", "Enter PIN", "=======", ""), true);
-    var screen = new SignPromptScreen(plugin, player, preset, emptyProviders);
+    var screen = new SignPromptScreen(plugin, player, preset);
     var resultRef = new AtomicReference<ScreenResult>();
     screen.onResult(resultRef::set);
     screen.open();

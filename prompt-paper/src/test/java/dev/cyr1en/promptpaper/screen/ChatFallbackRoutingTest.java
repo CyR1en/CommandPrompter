@@ -10,9 +10,12 @@ import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptui.InputScreen;
+import io.papermc.paper.math.Position;
 import java.util.List;
 import java.util.Map;
+import org.bukkit.block.sign.Side;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -23,9 +26,14 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
   void fallbackCapturesChatAndAdvancesSession(String kind) {
     when(promptConfig.getScreenMappings()).thenReturn(Map.of("", ScreenType.CHAT));
     when(promptConfig.inputFieldLocation()).thenReturn("bottom");
-    // Without a provider, only the old sign input has no sign to open.
-    when(promptConfig.useOldSignInput()).thenReturn(true);
-    var player = createPlayer();
+    var player =
+        new TestPlayerMock(server, "Player") {
+          @Override
+          public void openVirtualSign(Position position, Side side) {
+            throw new IllegalStateException("no editor");
+          }
+        };
+    server.addPlayer(player);
     var engine = new PromptEngine(plugin, scheduler);
     var manager =
         new ScreenManager(
@@ -48,8 +56,7 @@ class ChatFallbackRoutingTest extends MockBukkitTest {
                     new SignPromptScreen(
                         plugin,
                         p,
-                        new SignPrompt("sign", "inline-test", "Enter:", List.of(), true),
-                        List.of());
+                        new SignPrompt("sign", "inline-test", "Enter:", List.of(), true));
               }
               return kind.equals("titled-sign")
                   ? new TitleWrapperScreen(

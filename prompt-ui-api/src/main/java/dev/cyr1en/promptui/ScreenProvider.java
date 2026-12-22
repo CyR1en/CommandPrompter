@@ -31,15 +31,18 @@ public interface ScreenProvider {
   /**
    * Create a sign input screen for the given player.
    *
-   * <p>CommandPrompter calls this only while {@code SignUI.Use-Old-Sign-Input} is on. Otherwise it
-   * opens a {@link VirtualSignScreen}, which needs no provider.
-   *
    * @param plugin the owning plugin (used for event registration & scheduler calls)
    * @param player the player that will interact with the screen
    * @param lines the default lines to display on the virtual sign
    * @return the new screen; the caller will configure and open it
+   * @throws UnsupportedOperationException unless the provider overrides this
+   * @deprecated CommandPrompter never calls this. It opens sign prompts with {@link
+   *     VirtualSignScreen}, which needs no provider. Create one of those instead.
    */
-  InputScreen createSign(JavaPlugin plugin, Player player, String[] lines);
+  @Deprecated
+  default InputScreen createSign(JavaPlugin plugin, Player player, String[] lines) {
+    throw new UnsupportedOperationException("Use VirtualSignScreen for sign input");
+  }
 
   /**
    * Returns the target Minecraft version this provider was built for (e.g., "26.1"). Used to warn

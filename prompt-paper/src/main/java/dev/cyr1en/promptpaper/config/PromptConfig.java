@@ -443,16 +443,6 @@ public record PromptConfig(
         })
         String inputFieldLocation,
     @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") String signMaterial,
-    @ConfigNode
-        @NodeName("SignUI.Use-Old-Sign-Input")
-        @NodeDefault("false")
-        @NodeComment({
-          "Open sign prompts and read their answers the way earlier releases did.",
-          "Turn it on only if sign prompts stopped working after an update, and report the problem.",
-          "It works only on the Minecraft versions this release supports; elsewhere sign prompts",
-          "then use chat. This setting goes away in the release after the next one."
-        })
-        boolean useOldSignInput,
 
     // ============================== Dialog UI ==============================
     @ConfigNode

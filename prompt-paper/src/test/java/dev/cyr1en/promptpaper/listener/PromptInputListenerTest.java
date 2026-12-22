@@ -1,7 +1,6 @@
 package dev.cyr1en.promptpaper.listener;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptcore.TitleConfig;
@@ -13,10 +12,7 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
-import dev.cyr1en.promptpaper.screen.SignPromptScreen;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
-import dev.cyr1en.promptui.ScreenProvider;
-import dev.cyr1en.promptui.SignInputScreen;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import io.papermc.paper.math.BlockPosition;
 import io.papermc.paper.math.Position;
@@ -248,23 +244,6 @@ class PromptInputListenerTest extends MockBukkitTest {
     performTicks(5);
 
     assertEquals(List.of("greet Alex"), dispatched);
-  }
-
-  @Test
-  void oldSignInputAsksTheProviderAndTheNewOneDoesNot() {
-    var provider = mock(ScreenProvider.class);
-    var providerSign = mock(SignInputScreen.class);
-    when(provider.createSign(any(), any(), any())).thenReturn(providerSign);
-    var prompt = new SignPrompt("sign", "named", "Name?", List.of(), true);
-
-    new SignPromptScreen(plugin, player, prompt, List.of(provider)).open();
-    verifyNoInteractions(provider);
-    assertEquals(1, player.signs.size());
-
-    when(promptConfig.useOldSignInput()).thenReturn(true);
-    new SignPromptScreen(plugin, player, prompt, List.of(provider)).open();
-    verify(providerSign).open();
-    assertEquals(1, player.signs.size(), "the old input must not open the new sign");
   }
 
   @Test

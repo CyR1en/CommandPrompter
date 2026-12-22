@@ -357,7 +357,7 @@ public class PromptFactory {
   }
 
   private SignPromptScreen createSign(Player player, SignPrompt sign) {
-    return new SignPromptScreen(plugin, player, sign, providers);
+    return new SignPromptScreen(plugin, player, sign);
   }
 
   private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui) {
