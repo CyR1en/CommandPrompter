@@ -219,6 +219,17 @@ class ConfigSectionsTest {
         () -> config.getPermissionAttachment("Hole"));
   }
 
+  @Test
+  void entriesThatContainThemselvesDoNotStopTheLoad() throws Exception {
+    var loader =
+        load(
+            "Permission-Attachment: {Permissions: {Loop: &loop [[*loop]], Fly: [a.fly]}}\n",
+            "PlayerUI: {Filter-Format: {Loop: &loop [[*loop]], World: '&a%s'}}\n");
+
+    assertArrayEquals(new String[] {"a.fly"}, loader.getConfig().getPermissionAttachment("Fly"));
+    assertEquals("&a%s", loader.getPromptConfig().getFilterFormat("World"));
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -247,7 +258,7 @@ class ConfigSectionsTest {
     var loader =
         load(
             "Prompt-Timeout-Warnings: [5]\nPermission-Attachment: {Permissions: {Fly: [a.fly]}}\n",
-            "PlayerUI: {Skull-Item-Model: Bad:Head}\n");
+            "PlayerUI: {Skull-Item-Model: Bad:Head}\nscreen-mappings: {shop: SIGN}\n");
     var config = loader.getConfig();
     var promptConfig = loader.getPromptConfig();
 

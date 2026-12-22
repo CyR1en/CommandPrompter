@@ -47,7 +47,8 @@ public final class SectionEntries<T> {
     try {
       var value = read.get();
       return () -> value;
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | StackOverflowError e) {
+      // An alias can make a list contain itself, and then reading it as text never ends.
       return () -> {
         throw e;
       };
