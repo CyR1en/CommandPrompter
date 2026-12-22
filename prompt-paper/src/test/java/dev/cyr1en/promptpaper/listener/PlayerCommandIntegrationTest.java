@@ -25,6 +25,7 @@ import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptui.InputScreen;
 import java.nio.file.Path;
 import java.util.List;
@@ -191,7 +192,10 @@ class PlayerCommandIntegrationTest extends MockBukkitTest {
     when(configLoader.getConfig())
         .thenReturn(
             loader.getConfig(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read));
-    var defaults = loader.getConfig(PromptConfig.class);
+    var defaults =
+        loader.getConfig(
+            PromptConfig.class,
+            document -> PromptConfig.Sections.read(document, new JsRuntime(), warning -> {}));
     when(configLoader.getPromptConfig()).thenReturn(defaults);
     engine = new PromptEngine(plugin, scheduler);
     var factory = new PromptFactory(plugin);

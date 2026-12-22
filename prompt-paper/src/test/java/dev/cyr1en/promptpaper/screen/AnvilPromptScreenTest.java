@@ -276,7 +276,12 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     for (String configuredText : List.of("", "Configured name")) {
       java.nio.file.Files.writeString(
           configDir.resolve("prompt-config.yml"), yaml.formatted(configuredText));
-      var cfg = loader.getConfig(dev.cyr1en.promptpaper.config.PromptConfig.class);
+      var cfg =
+          loader.getConfig(
+              dev.cyr1en.promptpaper.config.PromptConfig.class,
+              document ->
+                  dev.cyr1en.promptpaper.config.PromptConfig.Sections.read(
+                      document, new dev.cyr1en.promptpaper.validation.JsRuntime(), warning -> {}));
       when(configLoader.getPromptConfig()).thenReturn(cfg);
       var provider = mock(ScreenProvider.class);
       var anvil = mock(AnvilInputScreen.class);

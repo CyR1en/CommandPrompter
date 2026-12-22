@@ -13,6 +13,7 @@ import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.io.File;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -223,7 +224,12 @@ public class PaperConfigLoader {
             parserConfig.opening(), parserConfig.closing(), parserConfig.escape())) {
       plugin.getLogger().warning(warning);
     }
-    var newPromptConfig = load(PromptConfig.class, document -> document, PROMPT_CONFIG_SAMPLES);
+    var validatorWarnings = new ArrayList<String>();
+    var newPromptConfig =
+        load(
+            PromptConfig.class,
+            document -> PromptConfig.Sections.read(document, js, validatorWarnings::add),
+            PROMPT_CONFIG_SAMPLES);
     for (var warning : newPromptConfig.itemModelWarnings()) {
       plugin.getLogger().warning(warning);
     }
@@ -231,9 +237,9 @@ public class PaperConfigLoader {
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());
 
-    var newValidators =
-        ValidatorSet.read(
-            newPromptConfig.rawConfig(), js, warning -> plugin.getLogger().warning(warning));
+    for (var warning : validatorWarnings) {
+      plugin.getLogger().warning(warning);
+    }
 
     var newI18n =
         new PaperI18n(
@@ -246,7 +252,8 @@ public class PaperConfigLoader {
               return hooks != null ? hooks.placeholders().expandLocale(player, text) : text;
             });
     plugin.getLogger().fine("i18n reloaded for locale=" + newConfig.locale());
-    return new PreparedReload(newConfig, newPromptConfig, newI18n, newValidators);
+    return new PreparedReload(
+        newConfig, newPromptConfig, newI18n, newPromptConfig.sections().validators());
   }
 
   /**

@@ -39,7 +39,7 @@ class ConfigValidationTest {
         .thenReturn("[");
     assertThrows(
         IllegalArgumentException.class,
-        () -> new PromptConfigTestData().copy(Map.of("rawConfig", rawConfig)));
+        () -> new PromptConfigTestData().copy(Map.of("sections", sections(rawConfig))));
   }
 
   @Test
@@ -85,9 +85,15 @@ class ConfigValidationTest {
       org.mockito.Mockito.when(rawConfig.getString("screen-mappings." + key)).thenReturn("CHAT");
       assertThrows(
           IllegalArgumentException.class,
-          () -> new PromptConfigTestData().copy(Map.of("rawConfig", rawConfig)),
+          () -> new PromptConfigTestData().copy(Map.of("sections", sections(rawConfig))),
           "Should reject overriding reserved key: " + key);
     }
+  }
+
+  private static PromptConfig.Sections sections(
+      dev.cyr1en.promptcore.config.YamlDocument document) {
+    return PromptConfig.Sections.read(
+        document, new dev.cyr1en.promptpaper.validation.JsRuntime(), warning -> {});
   }
 
   /** Reflection helper keeps this test independent of the very wide flat config record. */
@@ -97,7 +103,7 @@ class ConfigValidationTest {
     private PromptConfigTestData() {
       base =
           new PromptConfig(
-              org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class),
+              sections(org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class)),
               "",
               "%s",
               0,
