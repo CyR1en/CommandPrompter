@@ -4,6 +4,7 @@ import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.screen.PromptInventoryHolder;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -41,6 +42,17 @@ public class PromptInputListener implements Listener {
     if (receiver != null && receiver.onSignChange(event.getEditedBlockPosition(), event.lines())) {
       event.setCancelled(true);
     }
+  }
+
+  /**
+   * Runs first, so that no other plugin sees what the player typed for the prompt. This is not the
+   * player's thread. The lookup reads a concurrent map, and the screen claims the message
+   * atomically.
+   */
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onChat(AsyncChatEvent event) {
+    var receiver = screenManager.getInputReceiver(event.getPlayer());
+    if (receiver != null && receiver.onChat(event.message())) event.setCancelled(true);
   }
 
   /** The server drops the sign changes of a dead player without an event. */

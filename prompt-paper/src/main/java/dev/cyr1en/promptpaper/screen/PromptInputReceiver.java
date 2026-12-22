@@ -10,7 +10,8 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 
 /**
  * A prompt screen that takes its player's input from server events. {@link PromptInputListener}
- * calls it on the player's scheduler. Each method does nothing unless the screen uses that input.
+ * calls it on the player's scheduler, except for {@link #onChat}. Each method does nothing unless
+ * the screen uses that input.
  */
 public interface PromptInputReceiver {
 
@@ -36,4 +37,15 @@ public interface PromptInputReceiver {
 
   /** Takes the close of this prompt's inventory. */
   default void onInventoryClose(InventoryCloseEvent event) {}
+
+  /**
+   * Takes a chat message the player sent. Paper fires chat events on a thread of their own, so this
+   * can run at the same time as every other method.
+   *
+   * @param message the message the player typed
+   * @return whether the prompt was waiting for this message; the event is then cancelled
+   */
+  default boolean onChat(Component message) {
+    return false;
+  }
 }
