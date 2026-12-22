@@ -85,9 +85,7 @@ public class PromptFactory {
     }
 
     String serverVersion = Bukkit.getMinecraftVersion();
-    // ServiceLoader yields providers in the order the service files list them, so when several
-    // cover
-    // the server, the same one wins on every start.
+    // ServiceLoader keeps the order of the service file, so the same provider wins on every start.
     for (var provider : loaded) {
       var target = supportedTarget(provider, serverVersion);
       if (target.isPresent()) {
