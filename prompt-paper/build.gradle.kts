@@ -423,6 +423,15 @@ tasks.register<Exec>("paperSmoke") {
     val offline = gradle.startParameter.isOffline
     val version = providers.gradleProperty("paperVersion").orNull
     val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    val anvilModule = project(":prompt-ui-26.1")
+    val anvilSources = anvilModule.fileTree("src/main/java")
+    val anvilClasses = anvilModule.tasks.named<JavaCompile>("compileJava").flatMap { it.destinationDirectory }
+    val anvilLibraries = anvilModule.configurations.named("compileClasspath").map { classpath ->
+        // The other modules are class directories here, and the server has no JetBrains annotations.
+        classpath.filter { it.isDirectory || it.name.startsWith("annotations-") }
+    }
+    val compiler = javaToolchains.compilerFor(java.toolchain)
+    dependsOn(anvilModule.tasks.named("compileJava"))
     doFirst {
         check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/paper-smoke.md." }
         val selected = smokeBuilds.filter { version == null || it.version == version }
@@ -442,6 +451,31 @@ tasks.register<Exec>("paperSmoke") {
             "--logs", logs.get().asFile,
         )
         args(servers)
+    }
+    // An anvil prompt whose server code does not fit only logs a debug line and opens in chat, so a
+    // boot does not show it. The code fits if a compile against that server gives the same classes.
+    doLast {
+        for (pin in smokeBuilds.filter { version == null || it.version == version }) {
+            val server = fileTree(cache.resolve("paper-${pin.version}-${pin.build}")) {
+                include("versions/**/*.jar", "libraries/**/*.jar")
+            }
+            val output = temporaryDir.resolve(pin.version).apply { deleteRecursively(); mkdirs() }
+            val classpath = (anvilLibraries.get() + server).joinToString(File.pathSeparator)
+            val command = listOf(compiler.get().executablePath.asFile.path, "-proc:none", "-g", "-nowarn") +
+                listOf("-d", output.path, "-cp", classpath) + anvilSources.map { it.path }
+            val javac = ProcessBuilder(command).redirectErrorStream(true).start()
+            val messages = javac.inputStream.bufferedReader().readText()
+            check(javac.waitFor() == 0) {
+                "prompt-ui-26.1 does not compile against Paper ${pin.version}. It needs a module of its own.\n$messages"
+            }
+            for (built in anvilClasses.get().asFileTree) {
+                val same = output.resolve(built.relativeTo(anvilClasses.get().asFile))
+                check(same.isFile && same.readBytes().contentEquals(built.readBytes())) {
+                    "${built.name} would differ if built against Paper ${pin.version}. It needs a module of its own."
+                }
+            }
+            println("Anvil code fits Paper ${pin.version}")
+        }
     }
 }
 
