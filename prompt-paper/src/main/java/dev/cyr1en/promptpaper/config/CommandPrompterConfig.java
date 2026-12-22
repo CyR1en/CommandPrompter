@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.ParserConfig;
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
@@ -19,8 +20,8 @@ import java.util.Objects;
 /**
  * Core plugin settings loaded from {@code config.yml}.
  *
- * <p>Controls timeouts, permissions, tab-completion, debug mode, and ignored commands. The raw YAML
- * is exposed via {@link #rawConfig()} for ad-hoc section reads (e.g. permission attachments).
+ * <p>Controls timeouts, permissions, tab-completion, debug mode, and ignored commands. What the
+ * file holds besides these settings, such as the permission attachments, is in {@link #sections()}.
  */
 @Configuration
 @ConfigPath("config.yml")
@@ -52,7 +53,7 @@ import java.util.Objects;
       comments = {"Usage - /playerdelegate <player> GAMEMODE <command>"})
 })
 public record CommandPrompterConfig(
-    YamlDocument rawConfig,
+    Sections sections,
     @ConfigNode
         @NodeName("Prompt-Prefix")
         @NodeDefault("<gradient:gold:yellow>[Prompter]</gradient> ")
@@ -211,17 +212,43 @@ public record CommandPrompterConfig(
           "Falls back to the standard Bedrock anvil (or chat) when disabled or unavailable.",
           "Changes take effect on /commandprompter reload."
         })
-        boolean geyserAnvilForms)
-    implements AliasedSection {
+        boolean geyserAnvilForms) {
+
+  /**
+   * What {@code config.yml} holds besides the nodes of the record, read once while the file loads.
+   *
+   * @param timeoutWarnings the {@code Prompt-Timeout-Warnings}, descending and distinct
+   * @param permissionGroups the permissions of each {@code Permission-Attachment} group
+   * @param clampedValues how many integers in the file are outside their allowed range
+   */
+  public record Sections(
+      List<Integer> timeoutWarnings,
+      SectionEntries<List<String>> permissionGroups,
+      int clampedValues) {
+
+    /**
+     * Reads the sections of a document that has its defaults.
+     *
+     * @throws RuntimeException if the timeout warnings are not whole seconds in range
+     */
+    public static Sections read(YamlDocument document) {
+      return new Sections(
+          readTimeoutWarnings(document),
+          SectionEntries.read(
+              document,
+              "Permission-Attachment.Permissions",
+              path -> document.getList(path).stream().map(Object::toString).toList()),
+          RecordConfigLoader.clampedValues(document, CommandPrompterConfig.class));
+    }
+  }
 
   /** Validate snapshot constraints and syntax consistency when constructed. */
   public CommandPrompterConfig {
-    Objects.requireNonNull(rawConfig, "rawConfig must not be null");
+    Objects.requireNonNull(sections, "sections must not be null");
     if (promptTimeout < 0 || promptTimeout > 3600) {
       throw new IllegalArgumentException(
           "Prompt-Timeout must be between 0 and 3600 (0=disabled); got: " + promptTimeout);
     }
-    readTimeoutWarnings(rawConfig);
     if (maxAnswerLength < 1
         || maxAnswerLength > dev.cyr1en.promptcore.session.PromptSession.MAX_ANSWER_LENGTH) {
       throw new IllegalArgumentException(
@@ -327,14 +354,9 @@ public record CommandPrompterConfig(
     return false;
   }
 
-  @Override
-  public YamlDocument rawConfig() {
-    return rawConfig;
-  }
-
   /** Descending, distinct warning thresholds. An existing config without the key stays silent. */
   public List<Integer> promptTimeoutWarnings() {
-    return readTimeoutWarnings(rawConfig);
+    return sections.timeoutWarnings();
   }
 
   private static List<Integer> readTimeoutWarnings(YamlDocument rawConfig) {
@@ -358,14 +380,8 @@ public record CommandPrompterConfig(
    * @return permission strings, or an empty array if the key is absent
    */
   public String[] getPermissionAttachment(String key) {
-    var configKeys = rawConfig.getKeys("Permission-Attachment.Permissions");
-    if (configKeys == null || configKeys.isEmpty()) return new String[0];
-    var keyExist = configKeys.contains(key);
-    return keyExist
-        ? rawConfig.getList(YamlDocument.path("Permission-Attachment", "Permissions", key)).stream()
-            .map(Object::toString)
-            .toArray(String[]::new)
-        : new String[0];
+    var permissions = sections.permissionGroups().get(key);
+    return permissions != null ? permissions.toArray(String[]::new) : new String[0];
   }
 
   /**
@@ -374,8 +390,6 @@ public record CommandPrompterConfig(
    * @return key names, or an empty array if none are configured
    */
   public String[] getPermissionKeys() {
-    var configKeys = rawConfig.getKeys("Permission-Attachment.Permissions");
-    if (configKeys == null || configKeys.isEmpty()) return new String[0];
-    return configKeys.toArray(String[]::new);
+    return sections.permissionGroups().keys().toArray(String[]::new);
   }
 }

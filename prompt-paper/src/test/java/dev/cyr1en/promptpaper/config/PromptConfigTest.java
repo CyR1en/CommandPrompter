@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.YamlDocument;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -15,9 +16,13 @@ class PromptConfigTest {
     return makeDefaultCfg(mock(YamlDocument.class));
   }
 
+  private static PromptConfig.Sections sections(YamlDocument document) {
+    return PromptConfig.Sections.read(document, new JsRuntime(), warning -> {});
+  }
+
   private PromptConfig makeDefaultCfg(YamlDocument rawConfig) {
     return new PromptConfig(
-        rawConfig,
+        sections(rawConfig),
         "",
         "%s",
         0,
@@ -236,7 +241,7 @@ class PromptConfigTest {
   void dialogConfigCustomValuesPropagate() {
     var cfg =
         new PromptConfig(
-            mock(YamlDocument.class),
+            sections(mock(YamlDocument.class)),
             "",
             "%s",
             0,
@@ -395,7 +400,7 @@ class PromptConfigTest {
 
     var customCfg =
         new PromptConfig(
-            mock(YamlDocument.class),
+            sections(mock(YamlDocument.class)),
             "",
             "%s",
             0,
@@ -544,25 +549,25 @@ class PromptConfigTest {
 
   @Test
   void commandPrompterConfigAcceptsTheWholeTimeoutRange() {
-    var rawConfig = mock(YamlDocument.class);
+    var sections = CommandPrompterConfig.Sections.read(mock(YamlDocument.class));
 
     // 0 (disabled), 1, and 3600 are valid
     var cfg0 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            sections, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
             "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(0, cfg0.promptTimeout());
 
     var cfg1 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            sections, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
             "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(1, cfg1.promptTimeout());
 
     var cfg3600 =
         new CommandPrompterConfig(
-            rawConfig, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<",
-            ">", "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            sections, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
     assertEquals(3600, cfg3600.promptTimeout());
 
     // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns
@@ -573,7 +578,7 @@ class PromptConfigTest {
   void itemModelConfigNodesDefaultEmptyAndLoadFromYaml(
       @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
     var loader = new dev.cyr1en.promptcore.config.RecordConfigLoader(dir.toFile());
-    var defaults = loader.getConfig(PromptConfig.class);
+    var defaults = loader.getConfig(PromptConfig.class, PromptConfigTest::sections);
     assertEquals("", defaults.playerUi().customTitle());
     assertEquals("", defaults.playerUi().skullItemModel());
     assertEquals("", defaults.playerUi().previous().itemModel());
@@ -674,7 +679,7 @@ class PromptConfigTest {
             Item-Model: mypack:item/empty
         """);
 
-    var custom = loader.getConfig(PromptConfig.class);
+    var custom = loader.getConfig(PromptConfig.class, PromptConfigTest::sections);
     assertEquals("&6Pick (%player_name%)", custom.playerUi().customTitle());
     assertEquals("mypack:pui/head", custom.playerUi().skullItemModel());
     assertEquals("mypack:pui/prev", custom.playerUi().previous().itemModel());
