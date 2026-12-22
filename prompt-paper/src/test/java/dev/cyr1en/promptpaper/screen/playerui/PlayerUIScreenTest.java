@@ -685,7 +685,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     when(promptConfig.skullNameFormat()).thenReturn("%server_name% %s");
     when(papi.expand(any(), anyString()))
         .thenAnswer(call -> call.<String>getArgument(1).replace("%server_name%", "Initial"));
-    var cachedAlice = cache.getHeadFor(alice).orElseThrow();
+    cache.getHeadFor(alice);
 
     when(papi.expand(alice, "%server_name% Alice")).thenReturn("Zulu Alice");
     when(papi.expand(zoe, "%server_name% Zoe")).thenReturn("Alpha Zoe");
@@ -700,7 +700,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     assertEquals(
         "Initial Alice",
         PlainTextComponentSerializer.plainText()
-            .serialize(cachedAlice.getItemMeta().displayName()));
+            .serialize(cache.getHeadFor(alice).orElseThrow().getItemMeta().displayName()));
   }
 
   @Test
@@ -718,6 +718,47 @@ class PlayerUIScreenTest extends MockBukkitTest {
     buildFilteredScreen("w").open();
 
     assertEquals(List.of("Zoe", "TestPlayer", "Alice"), displayedPlayers(player));
+  }
+
+  @Test
+  void changingAStackFromTheCacheDoesNotChangeThePicker() {
+    var cache = stubRealCacheWithBuiltins();
+    createPlayer("Alice");
+    screen.open();
+    var shown = displayedHeads(player);
+
+    vandalize(cache.getHeadFor(player).orElseThrow());
+    screen.open();
+    assertEquals(shown, displayedHeads(player), "a head from getHeadFor must be a copy");
+
+    cache.getHeads().forEach(PlayerUIScreenTest::vandalize);
+    screen.open();
+    assertEquals(shown, displayedHeads(player), "the heads from getHeads must be copies");
+  }
+
+  private static void vandalize(ItemStack head) {
+    var meta = head.getItemMeta();
+    meta.displayName(Component.text("Renamed"));
+    meta.lore(List.of(Component.text("Added lore")));
+    head.setItemMeta(meta);
+    head.setAmount(5);
+  }
+
+  /** The player heads in the open picker. */
+  private static List<ItemStack> displayedHeads(Player viewer) {
+    return Arrays.stream(viewer.getOpenInventory().getTopInventory().getContents())
+        .filter(item -> item != null && item.getType() == Material.PLAYER_HEAD)
+        .map(PlayerUIScreenTest::withoutGuiId)
+        .toList();
+  }
+
+  /** Each GUI item gets a new random id on every open, which is no part of the head. */
+  private static ItemStack withoutGuiId(ItemStack item) {
+    var copy = item.clone();
+    var meta = copy.getItemMeta();
+    meta.getPersistentDataContainer().remove(GuiItem.getUUIDKey());
+    copy.setItemMeta(meta);
+    return copy;
   }
 
   @Test

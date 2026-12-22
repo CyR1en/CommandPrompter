@@ -268,7 +268,7 @@ public class PlayerUIScreen implements InputScreen {
     for (var owner : filteredPlayers) {
       var cached = headCache.getHeadFor(owner);
       if (cached.isPresent()) {
-        var head = cached.get().clone();
+        var head = cached.get();
         var meta = head.getItemMeta();
         if (meta != null) {
           meta.displayName(

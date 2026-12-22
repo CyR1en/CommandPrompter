@@ -216,8 +216,8 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns a cached {@link Material#PLAYER_HEAD} for the given player, creating and styling it on
-   * cache miss.
+   * Returns a copy of the cached {@link Material#PLAYER_HEAD} for the given player, creating and
+   * styling it on cache miss. The caller may change the copy.
    *
    * <p>Vanished players always return {@link Optional#empty()} without caching, so no path
    * (filtered or unfiltered) can reveal them and no stale empty entry survives after the player
@@ -235,7 +235,7 @@ public class HeadCache implements Listener {
       if (cached != null && !Objects.equals(cached.textures(), liveTextures)) cache.remove(uuid);
       var head = cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
       // Not cached: the player is not online, so there is nothing to show and no entry to clean up.
-      return head != null ? Optional.of(head.item()) : Optional.empty();
+      return head != null ? Optional.of(head.item().clone()) : Optional.empty();
     }
   }
 
@@ -397,8 +397,8 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns all cached heads, excluding entries whose owner is offline or has vanished after being
-   * cached.
+   * Returns copies of all cached heads, excluding entries whose owner is offline or has vanished
+   * after being cached. The caller may change them.
    */
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
@@ -412,11 +412,11 @@ public class HeadCache implements Listener {
               var cachedPlayer = Bukkit.getPlayer(entry.getKey());
               return cachedPlayer != null && !isVanished(cachedPlayer);
             })
-        .map(entry -> entry.getValue().item())
+        .map(entry -> entry.getValue().item().clone())
         .toList();
   }
 
-  /** Returns all cached heads sorted alphabetically by display name. */
+  /** Returns copies of all cached heads sorted alphabetically by display name. */
   public List<ItemStack> getHeadsSorted() {
     var list = new ArrayList<>(getHeads());
     var serializer = PlainTextComponentSerializer.plainText();
