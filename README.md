@@ -1,4 +1,4 @@
-![](https://cyr1en.gitbook.io/commandprompter/~gitbook/image?url=https%3A%2F%2F2106637744-files.gitbook.io%2F%7E%2Ffiles%2Fv0%2Fb%2Fgitbook-x-prod.appspot.com%2Fo%2Fspaces%252FDaCb7lTXGFkT8XKPSg62%252Fuploads%252Fwk7HgDvFXOlkedwSBG01%252Fimage.png%3Falt%3Dmedia%26token%3De2e0cdeb-8096-4f8c-b71f-8f24d2e97c79&width=768&dpr=2&quality=100&sign=19482eee&sv=2)  
+![](https://github.com/CyR1en/CommandPrompter/blob/dfe8453b969d210be42250a3ac7200b6f181513e/assets/logo-social.png)  
 
 <p align="center">
   <a href="https://github.com/CyR1en/CommandPrompter/actions/workflows/gradle.yml"><img src="https://img.shields.io/github/actions/workflow/status/cyr1en/commandprompter/gradle.yml?style=for-the-badge&logo=githubactions&logoColor=a6da95"></a>
