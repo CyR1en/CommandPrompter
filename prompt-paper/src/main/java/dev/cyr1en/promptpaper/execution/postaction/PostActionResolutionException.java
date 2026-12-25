@@ -19,7 +19,7 @@ public class PostActionResolutionException extends RuntimeException {
   }
 
   public PostActionResolutionException(DispatchErrorKind kind, String message, Throwable cause) {
-    this(DispatchError.of(kind, cause));
+    this(DispatchError.of(kind, message, cause));
   }
 
   public DispatchError getError() {

@@ -268,4 +268,18 @@ class CompiledActionTemplateTest {
       Locale.setDefault(original);
     }
   }
+
+  @Test
+  @DisplayName("an escaped quote is a plain quote in literal text and stays escaped in an argument")
+  void escapedQuoteInLiteralTextAndInQuotedArgument() {
+    var literal = ActionTemplateCompiler.compile("tell {0} \\\"quoted\\\"");
+    assertEquals(
+        "tell Steve \"quoted\"",
+        literal.render(ActionTemplateBindings.ofAnswers(List.of("Steve"))).renderedText());
+
+    var withDefault = ActionTemplateCompiler.compile("say {0:default=\"Say \\\"hello\\\"\"}");
+    assertEquals(
+        "say Say \"hello\"",
+        withDefault.render(ActionTemplateBindings.ofAnswers(List.of(""))).renderedText());
+  }
 }

@@ -2,6 +2,7 @@ package dev.cyr1en.promptcore;
 
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 
@@ -284,7 +285,21 @@ public record ParsedCommand(
       command.append(unescape(rawTemplate.substring(cursor), parsed.parserConfig()));
     }
 
-    var trimmed = command.toString().trim();
+    return partialCommandText(command.toString(), stoppedAtUnanswered);
+  }
+
+  /**
+   * Ends the partial command in a space. When it stops at an unanswered prompt glued to text
+   * ({@code minecraft:<d:tab>}), the prompt completes the argument that text begins, so the text is
+   * left as the last, unfinished token instead.
+   */
+  private static String partialCommandText(String assembled, boolean stoppedAtPrompt) {
+    var trimmed = assembled.trim();
+    boolean gluedToText =
+        stoppedAtPrompt
+            && !trimmed.isEmpty()
+            && !Character.isWhitespace(assembled.charAt(assembled.length() - 1));
+    if (gluedToText) return trimmed;
     return trimmed.endsWith(" ") ? trimmed : trimmed + " ";
   }
 
@@ -292,17 +307,25 @@ public record ParsedCommand(
    * Arity-aware fallback for the old four-argument constructor (no source spans). Mirrors the
    * span-based assembly: consume recorded counts per prompt, drop zero-count tags, and stop at the
    * first prompt without a recorded count.
+   *
+   * <p>Without spans, tags are located by searching the template for their raw text, skipping
+   * occurrences preceded by an escape. If the template still holds more occurrences of a tag than
+   * there are prompts with that text (for example the unescaped {@link #templateCommand()} of
+   * {@code \<a:X\> <a:X>}), the real prompt cannot be told apart from a literal lookalike and the
+   * reconstruction is rejected rather than replacing the wrong one.
    */
   private static String buildLegacyPartialCommand(
       ParsedCommand parsed, List<String> answers, List<Integer> submittedCounts) {
     var template = parsed.templateCommand;
+    var config = parsed.parserConfig();
+    rejectAmbiguousLegacyTags(template, parsed.promptTags, config);
     var answerIndex = 0;
     var countIndex = 0;
     var cursor = 0;
     var stoppedEarly = false;
     var command = new StringBuilder(template.length());
     for (var tag : parsed.promptTags) {
-      var index = template.indexOf(tag.rawTag(), cursor);
+      var index = indexOfUnescaped(template, tag.rawTag(), cursor, config);
       if (index < 0) {
         stoppedEarly = true;
         break;
@@ -336,8 +359,51 @@ public record ParsedCommand(
       command.append(unescape(template.substring(cursor), parsed.parserConfig()));
     }
     // Do not use a wildcard PCM expression here: only spans from the parser are authoritative.
-    var trimmed = command.toString().trim();
-    return trimmed.endsWith(" ") ? trimmed : trimmed + " ";
+    return partialCommandText(command.toString(), stoppedEarly);
+  }
+
+  private static void rejectAmbiguousLegacyTags(
+      String template, List<PromptTag> tags, ParserConfig config) {
+    var expected = new HashMap<String, Integer>();
+    for (var tag : tags) expected.merge(tag.rawTag(), 1, Integer::sum);
+    for (var entry : expected.entrySet()) {
+      var rawTag = entry.getKey();
+      if (rawTag.isEmpty()) continue;
+      int occurrences = 0;
+      for (int i = indexOfUnescaped(template, rawTag, 0, config);
+          i >= 0;
+          i = indexOfUnescaped(template, rawTag, i + rawTag.length(), config)) {
+        occurrences++;
+      }
+      if (occurrences > entry.getValue()) {
+        throw new IllegalArgumentException(
+            "Cannot assemble a command without source spans: prompt tag '"
+                + rawTag
+                + "' appears "
+                + occurrences
+                + " times but only "
+                + entry.getValue()
+                + " prompt(s) use it; construct the command with its raw template and spans");
+      }
+    }
+  }
+
+  /** Finds {@code needle} at or after {@code from}, skipping occurrences preceded by an escape. */
+  private static int indexOfUnescaped(
+      String template, String needle, int from, ParserConfig config) {
+    var escape = config.escape();
+    var index = template.indexOf(needle, from);
+    while (index >= 0 && !escape.isEmpty()) {
+      int escapes = 0;
+      int at = index - escape.length();
+      while (at >= 0 && template.startsWith(escape, at)) {
+        escapes++;
+        at -= escape.length();
+      }
+      if (escapes % 2 == 0) break;
+      index = template.indexOf(needle, index + 1);
+    }
+    return index;
   }
 
   /**

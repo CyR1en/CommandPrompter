@@ -15,6 +15,7 @@ import java.util.Objects;
  * @param buttonIcon the Bukkit {@code Material} name
  * @param buttonHoverText the lore line(s) shown on hover
  * @param customModelData the integer custom-model-data tag applied to the item stack
+ * @param itemModel optional {@code minecraft:item_model} resource location; {@code null} when unset
  */
 public record UIButton(
     boolean show,
@@ -22,7 +23,18 @@ public record UIButton(
     @SerializedName("button_text") String buttonText,
     @SerializedName("button_icon") String buttonIcon,
     @SerializedName("button_hover_text") String buttonHoverText,
-    @SerializedName("custom_model_data") int customModelData) {
+    @SerializedName("custom_model_data") int customModelData,
+    @SerializedName("item_model") String itemModel) {
+
+  public UIButton(
+      boolean show,
+      int slot,
+      String buttonText,
+      String buttonIcon,
+      String buttonHoverText,
+      int customModelData) {
+    this(show, slot, buttonText, buttonIcon, buttonHoverText, customModelData, null);
+  }
 
   /** Canonical constructor with null-checks and slot validation. */
   public UIButton {

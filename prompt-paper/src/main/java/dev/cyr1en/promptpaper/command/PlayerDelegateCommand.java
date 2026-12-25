@@ -50,7 +50,7 @@ public class PlayerDelegateCommand extends PromptCommand implements Command<Comm
     return Commands.literal(name())
         .requires(src -> allowed(src.getSender()))
         .then(
-            argument("target", ArgumentTypes.player())
+            argument("target", ArgumentTypes.players())
                 .then(
                     argument("permissionKey", StringArgumentType.word())
                         .suggests(

@@ -305,6 +305,23 @@ public final class PostActionRunner {
       return;
     }
 
+    if (resolved.guardsAnswers()) {
+      var unsafe =
+          ConsoleAnswerRule.firstUnsafeAnswer(resolved.template(), inputCompletion.answers());
+      if (unsafe.isPresent()) {
+        instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);
+        notifyComplete(
+            PostActionResult.failure(
+                DispatchErrorKind.INVALID_REQUEST,
+                "Answer "
+                    + unsafe.getAsInt()
+                    + " for console action '"
+                    + resolved.sourceId()
+                    + "' is not a single argument; the action was not dispatched"));
+        return;
+      }
+    }
+
     ActionTemplateResult renderResult;
     try {
       ActionTemplateBindings bindings =

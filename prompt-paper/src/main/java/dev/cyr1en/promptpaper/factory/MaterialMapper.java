@@ -13,8 +13,9 @@ import org.bukkit.Material;
  * <ol>
  *   <li>{@code null} or blank input → {@link Material#PAPER}, with a warning.
  *   <li>The {@code minecraft:} namespace prefix is stripped (case-insensitive).
- *   <li>{@link Material#matchMaterial(String)} is tried. If it returns {@code null} the fallback
- *       {@link Material#PAPER} is returned and a warning is logged.
+ *   <li>{@link Material#matchMaterial(String)} is tried. If it returns {@code null}, or a
+ *       block-only material that cannot be an {@code ItemStack} (for example {@code CARROTS} or
+ *       {@code WATER}), the fallback {@link Material#PAPER} is returned and a warning is logged.
  * </ol>
  *
  * <p>Per the spec, a missing or invalid material must <b>not</b> crash the prompt flow — the
@@ -47,7 +48,8 @@ public final class MaterialMapper {
       normalized = normalized.substring(10);
     }
     var mat = Material.matchMaterial(normalized);
-    if (mat == null) {
+    // Every caller builds an ItemStack, which rejects block-only materials.
+    if (mat == null || !mat.isItem()) {
       logger.warn(
           "[MaterialMapper] Invalid button_icon '"
               + name

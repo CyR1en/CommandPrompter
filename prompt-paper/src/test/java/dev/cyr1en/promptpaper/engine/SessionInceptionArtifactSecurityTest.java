@@ -12,8 +12,6 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
@@ -45,7 +43,6 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
   private final List<Captured> captured = new ArrayList<>();
   private final Map<String, PostCommand> presetCommands = new HashMap<>();
   private PresetRegistry registry;
-  private HookContainer hookContainer;
   private PromptEngine engine;
   private PromptFactory factory;
   private ScreenManager screenManager;
@@ -53,13 +50,10 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
   @BeforeEach
   void setUp() {
     registry = mock(PresetRegistry.class);
-    hookContainer = mock(HookContainer.class);
     presetCommands.clear();
     captured.clear();
 
     when(plugin.getPresetRegistry()).thenReturn(registry);
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
-    when(hookContainer.getHook(PapiHook.class)).thenReturn(Optional.empty());
 
     when(registry.snapshot())
         .thenAnswer(
@@ -310,7 +304,7 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
       "ScreenManager handleSubmitted with missing artifacts fails closed: no primary, no PCM")
   void screenManagerHandleSubmittedMissingArtifactsFailsClosed() {
     var player = createPlayer("SMFailClosedUser");
-    screenManager.startSession(player, "/primary Steve <a:Reason> <!say post_pcm>");
+    screenManager.startSession(player, "primary Steve <a:Reason> <!say post_pcm>");
     assertTrue(engine.hasActiveSession(player));
 
     var session = engine.getSession(player).orElseThrow();
@@ -334,7 +328,7 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
       "ScreenManager handleSubmitted with mismatched incarnation fails closed and preserves newer artifacts")
   void screenManagerHandleSubmittedMismatchedIncarnationFailsClosedAndPreservesNewer() {
     var player = createPlayer("SMMismatchUser");
-    screenManager.startSession(player, "/primary Steve <a:Reason> <!say post_first>");
+    screenManager.startSession(player, "primary Steve <a:Reason> <!say post_first>");
     assertTrue(engine.hasActiveSession(player));
 
     var session = engine.getSession(player).orElseThrow();
@@ -370,7 +364,7 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
       "ScreenManager handleSubmitted with mismatched generation fails closed and preserves newer artifacts")
   void screenManagerHandleSubmittedMismatchedGenerationFailsClosedAndPreservesNewer() {
     var player = createPlayer("SMGenMismatchUser");
-    screenManager.startSession(player, "/primary Steve <a:Reason> <!say post_first>");
+    screenManager.startSession(player, "primary Steve <a:Reason> <!say post_first>");
     assertTrue(engine.hasActiveSession(player));
 
     var session = engine.getSession(player).orElseThrow();
@@ -409,7 +403,7 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
       "ScreenManager handleSubmitted with exact generation succeeds and consumes artifacts")
   void screenManagerHandleSubmittedExactGenerationSucceeds() {
     var player = createPlayer("SMExactGenUser");
-    screenManager.startSession(player, "/primary Steve <a:Reason> <!say post_exact>");
+    screenManager.startSession(player, "primary Steve <a:Reason> <!say post_exact>");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "Griefing");
@@ -445,7 +439,7 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
     var player = createPlayer("SMReloadUser");
     player.setOp(true);
 
-    screenManager.startSession(player, "/primary Steve <a:Reason> <!@complete_hook>");
+    screenManager.startSession(player, "primary Steve <a:Reason> <!@complete_hook>");
     assertTrue(engine.hasActiveSession(player));
 
     // Live configuration reload occurs: preset definition changes

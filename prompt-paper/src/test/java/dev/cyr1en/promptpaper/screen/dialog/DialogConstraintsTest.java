@@ -190,6 +190,109 @@ class DialogConstraintsTest {
     assertEquals(5.0f, c.initial(), 0.0001f, "Per-tag initial wins over midpoint re-resolution");
   }
 
+  /**
+   * Values a vanilla client can send for a number-range input: it anchors the steps on the initial
+   * value ({@code initial + round((v - initial) / step) * step}) and moves an out-of-range result
+   * one step back inside.
+   */
+  private static java.util.SortedSet<Float> clientReachableValues(DialogConstraints c) {
+    var values = new java.util.TreeSet<Float>();
+    for (int i = 0; i <= 20_000; i++) {
+      float raw = c.min() + (i / 20_000f) * (c.max() - c.min());
+      int steps = Math.round((raw - c.initial()) / c.step());
+      float value = c.initial() + steps * c.step();
+      if (value < c.min()) value = c.initial() + (steps + 1) * c.step();
+      if (value > c.max()) value = c.initial() + (steps - 1) * c.step();
+      values.add(value);
+    }
+    return values;
+  }
+
+  private static void assertWholeSliderReachesBothEnds(DialogConstraints c) {
+    var values = clientReachableValues(c);
+    assertEquals(c.min(), values.first(), 0f, "the minimum must be reachable");
+    assertEquals(c.max(), values.last(), 0f, "the maximum must be reachable");
+    for (var value : values) {
+      assertEquals(Math.floor(value), value, 0f, "every value must be whole: " + values);
+      assertTrue(c.acceptsNumber(value), "the server must accept " + value);
+    }
+  }
+
+  @Test
+  void numOddRangeMidpointIsOnTheStepGrid() {
+    var c = DialogConstraints.from("num[1,64]", defaults);
+    assertEquals(32f, Math.floor(c.initial()), 1f);
+    assertEquals(Math.floor(c.initial()), c.initial(), 0f, "initial must not be 32.5");
+    assertWholeSliderReachesBothEnds(c);
+    assertWholeSliderReachesBothEnds(DialogConstraints.from("num[1,10]", defaults));
+    // Max defaults to 100, so the plain midpoint would be 50.5.
+    assertWholeSliderReachesBothEnds(DialogConstraints.from("num[1]", defaults));
+  }
+
+  @Test
+  void numPresetRowOddRangeMidpointIsOnTheStepGrid() {
+    var c = DialogConstraints.number(List.of("1", "64"), "", defaults);
+    assertWholeSliderReachesBothEnds(c);
+  }
+
+  @Test
+  void numConfigRangeWithoutInitialUsesMidpointOnTheStepGrid() {
+    var cfg =
+        new DialogConfig(
+            "T",
+            new DialogConfig.ConfirmButton("OK", ""),
+            new DialogConfig.CancelButton("Cancel", ""),
+            DialogConfig.TextDefaults.DEFAULTS,
+            DialogConfig.ChoiceDefaults.DEFAULTS,
+            new DialogConfig.NumberDefaults(1f, 64f, 1f, null),
+            DialogConfig.TabDefaults.DEFAULTS);
+    assertWholeSliderReachesBothEnds(DialogConstraints.from("num", cfg));
+  }
+
+  @Test
+  void numMidpointSnapsToCoarseAndFractionalSteps() {
+    // Grid 0, 3, 6, 9: the plain midpoint 5 is off the grid.
+    assertEquals(6f, DialogConstraints.from("num[0,10,3]", defaults).initial(), 0f);
+    assertEquals(0.5f, DialogConstraints.from("num[0,1,0.1]", defaults).initial(), 0f);
+    assertEquals(32f, DialogConstraints.from("num[0,64,8]", defaults).initial(), 0f);
+  }
+
+  @Test
+  void numExplicitInitialIsKeptAsWritten() {
+    var cfg =
+        new DialogConfig(
+            "T",
+            new DialogConfig.ConfirmButton("OK", ""),
+            new DialogConfig.CancelButton("Cancel", ""),
+            DialogConfig.TextDefaults.DEFAULTS,
+            DialogConfig.ChoiceDefaults.DEFAULTS,
+            new DialogConfig.NumberDefaults(0f, 100f, 1f, 75.5f),
+            DialogConfig.TabDefaults.DEFAULTS);
+    assertEquals(75.5f, DialogConstraints.from("num", cfg).initial(), 0f);
+    assertEquals(2.5f, DialogConstraints.from("num[1,64,1,2.5]", defaults).initial(), 0f);
+  }
+
+  @Test
+  void numberAnswersAreWholeWhenTheValueIsWhole() {
+    var coarse = DialogConstraints.from("num[0,64,8]", defaults);
+    assertEquals("32", coarse.formatNumber(32f));
+    var wide = DialogConstraints.from("num[0,100000000,1000000]", defaults);
+    assertEquals("25000000", wide.formatNumber(25_000_000f));
+    assertEquals("32", DialogConstraints.from("num[0,64]", defaults).formatNumber(32f));
+    assertEquals("0", DialogConstraints.from("num[-1,1]", defaults).formatNumber(-0f));
+  }
+
+  @Test
+  void fractionalNumberAnswersUsePlainNotationOnTheStepGrid() {
+    var tiny = DialogConstraints.number(List.of("0", "0.01", "0.0005"), "", defaults);
+    // What the client's float arithmetic sends for the lowest notch above zero.
+    assertEquals("0.0005", tiny.formatNumber(4.999996E-4f));
+    var tenths = DialogConstraints.from("num[0,1,0.1]", defaults);
+    assertEquals("0.7", tenths.formatNumber(0.70000005f));
+    var offset = DialogConstraints.from("num[0,10,1,0.25]", defaults);
+    assertEquals("3.25", offset.formatNumber(3.25f));
+  }
+
   @Test
   void textOverrideMaxLength() {
     var c = DialogConstraints.from("text[64]", defaults);
@@ -227,6 +330,25 @@ class DialogConstraintsTest {
   void textOverrideMaxLengthClamped() {
     var c = DialogConstraints.from("text[99999]", defaults);
     assertEquals(8192, c.maxLength()); // clamped to upper bound
+  }
+
+  @Test
+  void textWidthIsCappedAtPaperLimit() {
+    assertEquals(1024, DialogConstraints.from("text[width=2000]", defaults).width());
+    assertEquals(1024, DialogConstraints.from("text[64,1,1500]", defaults).width());
+    assertEquals(1, DialogConstraints.from("text[width=0]", defaults).width());
+    var cfg =
+        new DialogConfig(
+            "T",
+            new DialogConfig.ConfirmButton("OK", ""),
+            new DialogConfig.CancelButton("Cancel", ""),
+            new DialogConfig.TextDefaults(32, false, 1, 1500),
+            DialogConfig.ChoiceDefaults.DEFAULTS,
+            DialogConfig.NumberDefaults.DEFAULTS,
+            DialogConfig.TabDefaults.DEFAULTS);
+    // The configured default reaches plain <d:Name> rows and the tab-completion fallback input.
+    assertEquals(1024, DialogConstraints.from(null, cfg).width());
+    assertEquals(1024, DialogConstraints.from("text", cfg).width());
   }
 
   @Test
@@ -380,6 +502,65 @@ class DialogConstraintsTest {
     assertEquals(DialogInputKind.BODY, c.kind());
     assertEquals("item", c.rawFilter());
     assertEquals(250, c.width());
+    org.junit.jupiter.api.Assertions.assertNull(c.bodyItemModel());
+  }
+
+  @Test
+  void bodyItemParsesOptionalItemModelInAnyOrderAndWarnsOnUnknownOptions() {
+    var withType = DialogConstraints.from("body[item, item_model=mypack:ui/badge]", defaults);
+    assertEquals(DialogInputKind.BODY, withType.kind());
+    assertEquals("item", withType.rawFilter());
+    assertEquals("mypack:ui/badge", withType.bodyItemModel());
+    assertTrue(withType.warnings().isEmpty());
+
+    var withWidthAndModel =
+        DialogConstraints.from("body[item, width=250, item_model=mypack:ui/icon]", defaults);
+    assertEquals("item", withWidthAndModel.rawFilter());
+    assertEquals(250, withWidthAndModel.width());
+    assertEquals("mypack:ui/icon", withWidthAndModel.bodyItemModel());
+    assertTrue(withWidthAndModel.warnings().isEmpty());
+
+    // Order-independent: item_model first followed by width still infers item body type.
+    var modelFirstWithWidth =
+        DialogConstraints.from("body[item_model=mypack:ui/badge, width=200]", defaults);
+    assertEquals("item", modelFirstWithWidth.rawFilter());
+    assertEquals(200, modelFirstWithWidth.width());
+    assertEquals("mypack:ui/badge", modelFirstWithWidth.bodyItemModel());
+    assertTrue(modelFirstWithWidth.warnings().isEmpty());
+
+    // Whitespace around '=' is tolerated.
+    var spacedEq = DialogConstraints.from("body[item_model = diamond_sword]", defaults);
+    assertEquals("item", spacedEq.rawFilter());
+    assertEquals("diamond_sword", spacedEq.bodyItemModel());
+    assertTrue(spacedEq.warnings().isEmpty());
+
+    // Cleared value in body[item_model=] keeps item body type with no override and warns.
+    var clearedModel = DialogConstraints.from("body[item_model=]", defaults);
+    assertEquals("item", clearedModel.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(clearedModel.bodyItemModel());
+    assertFalse(clearedModel.warnings().isEmpty());
+
+    var clearedWithWidth = DialogConstraints.from("body[item_model=, width=200]", defaults);
+    assertEquals("item", clearedWithWidth.rawFilter());
+    assertEquals(200, clearedWithWidth.width());
+    org.junit.jupiter.api.Assertions.assertNull(clearedWithWidth.bodyItemModel());
+    assertFalse(clearedWithWidth.warnings().isEmpty());
+
+    // Misspelled keys and plain+item_model emit warnings instead of failing silently.
+    var hyphenated = DialogConstraints.from("body[item, item-model=mypack:ui/badge]", defaults);
+    assertEquals("item", hyphenated.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(hyphenated.bodyItemModel());
+    assertFalse(hyphenated.warnings().isEmpty());
+
+    var upperKey = DialogConstraints.from("body[item, ITEM_MODEL=mypack:ui/badge]", defaults);
+    org.junit.jupiter.api.Assertions.assertNull(upperKey.bodyItemModel());
+    assertFalse(upperKey.warnings().isEmpty());
+
+    var plainWithModel =
+        DialogConstraints.from("body[plain, item_model=mypack:ui/badge]", defaults);
+    assertEquals("plain", plainWithModel.rawFilter());
+    org.junit.jupiter.api.Assertions.assertNull(plainWithModel.bodyItemModel());
+    assertFalse(plainWithModel.warnings().isEmpty());
   }
 
   @Test

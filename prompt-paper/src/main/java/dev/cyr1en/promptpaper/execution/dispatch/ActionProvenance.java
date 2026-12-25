@@ -5,6 +5,9 @@ import org.bukkit.entity.Player;
 /** Explicit provenance descriptor indicating source trust level and console delegation status. */
 public record ActionProvenance(
     ActionTrustLevel trustLevel, boolean consoleDelegated, String sourceId) {
+  /** The one node that lets a trusted preset action run as console. */
+  public static final String CONSOLE_PERMISSION = "promptpaper.pcm.console";
+
   public ActionProvenance {
     if (trustLevel == null) {
       trustLevel = ActionTrustLevel.UNTRUSTED_INLINE;
@@ -39,6 +42,11 @@ public record ActionProvenance(
   /**
    * Checks whether this action provenance authorizes console execution for the given player.
    *
+   * <p>A console-delegated action is always authorized. A trusted preset action is authorized only
+   * when the player holds {@value #CONSOLE_PERMISSION}; ops get it through the node's {@code
+   * default: op} and {@code promptpaper.admin} through its child entry, so an explicit negation of
+   * the node is honoured for both.
+   *
    * @param player the player initiating the flow
    * @return true if authorized to execute as console; false otherwise
    */
@@ -52,9 +60,6 @@ public record ActionProvenance(
     if (player == null) {
       return false;
     }
-    return player.isOp()
-        || player.hasPermission("promptpaper.pcm.console")
-        || player.hasPermission("promptpaper.admin")
-        || player.hasPermission("promptpaper.consoledelegate");
+    return player.hasPermission(CONSOLE_PERMISSION);
   }
 }

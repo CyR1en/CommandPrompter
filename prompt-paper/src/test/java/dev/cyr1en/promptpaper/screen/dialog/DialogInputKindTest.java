@@ -2,97 +2,41 @@ package dev.cyr1en.promptpaper.screen.dialog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
-class DialogInputKindTest extends MockBukkitTest {
+class DialogInputKindTest {
 
   @Test
   void nullFilterReturnsText() {
     assertEquals(DialogInputKind.TEXT, DialogInputKind.parse(null));
   }
 
-  @Test
-  void emptyFilterReturnsText() {
-    assertEquals(DialogInputKind.TEXT, DialogInputKind.parse(""));
-  }
-
-  @Test
-  void textReturnsText() {
-    assertEquals(DialogInputKind.TEXT, DialogInputKind.parse("text"));
-  }
-
-  @Test
-  void numReturnsNumber() {
-    assertEquals(DialogInputKind.NUMBER, DialogInputKind.parse("num"));
-  }
-
-  @Test
-  void choiceReturnsChoice() {
-    assertEquals(DialogInputKind.CHOICE, DialogInputKind.parse("choice"));
-  }
-
-  @Test
-  void numberReturnsNumber() {
-    assertEquals(DialogInputKind.NUMBER, DialogInputKind.parse("number"));
-  }
-
-  @Test
-  void numberrangeReturnsNumber() {
-    assertEquals(DialogInputKind.NUMBER, DialogInputKind.parse("numberrange"));
-  }
-
-  @Test
-  void unknownReturnsText() {
-    assertEquals(DialogInputKind.TEXT, DialogInputKind.parse("slider"));
-  }
-
-  @Test
-  void caseInsensitive() {
-    assertEquals(DialogInputKind.NUMBER, DialogInputKind.parse("Num"));
-    assertEquals(DialogInputKind.TEXT, DialogInputKind.parse("Text"));
-    assertEquals(DialogInputKind.CHOICE, DialogInputKind.parse("Choice"));
-  }
-
-  @Test
-  void stripsBracket() {
-    assertEquals(DialogInputKind.TEXT, DialogInputKind.parse("text[100]"));
-  }
-
-  @Test
-  void stripsBracketAndCase() {
-    assertEquals(DialogInputKind.CHOICE, DialogInputKind.parse("Choice[opt1,opt2]"));
-  }
-
-  @Test
-  void malformedBracketStillResolvesKind() {
-    assertEquals(DialogInputKind.NUMBER, DialogInputKind.parse("num[malformed"));
-  }
-
-  // ============================== Tab-completion prompt ==============================
-
-  @Test
-  void tabReturnsTab() {
-    assertEquals(DialogInputKind.TAB, DialogInputKind.parse("tab"));
-  }
-
-  @Test
-  void tabWithBracketReturnsTab() {
-    assertEquals(DialogInputKind.TAB, DialogInputKind.parse("tab[5]"));
-  }
-
-  @Test
-  void tabIsCaseInsensitive() {
-    assertEquals(DialogInputKind.TAB, DialogInputKind.parse("Tab"));
-    assertEquals(DialogInputKind.TAB, DialogInputKind.parse("TAB"));
-    assertEquals(DialogInputKind.TAB, DialogInputKind.parse("Tab[42]"));
-  }
-
-  @Test
-  void tabDoesNotMisparseChoiceOptionsContainingTab() {
-    // `choice[tab,foo,bar]` should resolve to CHOICE, not TAB. The
-    // bracket-aware kind parser must not mistake the literal token
-    // `tab` inside the options list for the TAB kind.
-    assertEquals(DialogInputKind.CHOICE, DialogInputKind.parse("choice[tab,foo,bar]"));
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "'' | TEXT",
+        "text | TEXT",
+        "Text | TEXT",
+        "text[100] | TEXT",
+        "slider | TEXT",
+        "num | NUMBER",
+        "Num | NUMBER",
+        "number | NUMBER",
+        "numberrange | NUMBER",
+        "num[malformed | NUMBER",
+        "choice | CHOICE",
+        "Choice[opt1,opt2] | CHOICE",
+        "choice[tab,foo,bar] | CHOICE",
+        "tab | TAB",
+        "tab[5] | TAB",
+        "Tab | TAB",
+        "TAB | TAB",
+        "Tab[42] | TAB"
+      })
+  void parsesFilterTokensCaseInsensitivelyAndBracketAware(String filter, DialogInputKind expected) {
+    assertEquals(expected, DialogInputKind.parse(filter));
   }
 }

@@ -148,10 +148,24 @@ public final class TemplateCompiler {
         i += open.length(); // skip open delimiter
 
         boolean inQuotes = false;
+        boolean inMathArgs = false;
         boolean closed = false;
         StringBuilder body = new StringBuilder();
 
         while (i < n) {
+          if (inMathArgs) {
+            // Math operands cannot be quoted, so configured tokens made of '(' ')' or math
+            // operators must not be recognized until the math call is closed.
+            char m = source.charAt(i);
+            if (m == ')' || isMathArgChar(m)) {
+              inMathArgs = m != ')';
+              body.append(m);
+              i++;
+              continue;
+            }
+            inMathArgs = false;
+          }
+
           if (source.startsWith(escape, i)) {
             int nextIdx = i + escape.length();
             if (nextIdx >= n) {
@@ -165,7 +179,8 @@ public final class TemplateCompiler {
                 i = nextIdx + 1;
                 continue;
               } else if (source.startsWith(escape, nextIdx)) {
-                body.append('\\').append('\\');
+                // The body is re-read with backslash escapes, so emit the literal escape token.
+                body.append(escape.replace("\\", "\\\\"));
                 i = nextIdx + escape.length();
                 continue;
               } else {
@@ -181,6 +196,12 @@ public final class TemplateCompiler {
           }
 
           char inner = source.charAt(i);
+          if (inQuotes && inner == '\\') {
+            // Only reachable with a custom escape token: a raw backslash is literal text.
+            body.append('\\').append('\\');
+            i++;
+            continue;
+          }
           if (inner == '"') {
             inQuotes = !inQuotes;
             body.append(inner);
@@ -189,6 +210,12 @@ public final class TemplateCompiler {
           }
 
           if (!inQuotes) {
+            if (inner == '(' && opensMathArgs(body, syntax.transformSeparator())) {
+              inMathArgs = true;
+              body.append(inner);
+              i++;
+              continue;
+            }
             if (source.startsWith(open, i)) {
               throw new TransformException(
                   TransformErrorCode.MALFORMED_PLACEHOLDER,
@@ -230,6 +257,23 @@ public final class TemplateCompiler {
     flushLiteral(segments, literalBuffer);
 
     return new CompiledTemplate(source, segments);
+  }
+
+  /** Whether the placeholder body so far ends with {@code <separator> math}, before its '('. */
+  private static boolean opensMathArgs(CharSequence body, String separator) {
+    var text = body.toString().stripTrailing();
+    if (!text.endsWith("math")) return false;
+    return text.substring(0, text.length() - "math".length()).stripTrailing().endsWith(separator);
+  }
+
+  private static boolean isMathArgChar(char c) {
+    return (c >= '0' && c <= '9')
+        || c == '.'
+        || c == ' '
+        || c == '+'
+        || c == '-'
+        || c == '*'
+        || c == '/';
   }
 
   private static void checkSourceLength(String source) {
@@ -297,7 +341,14 @@ public final class TemplateCompiler {
           continue;
         }
         char c = transformSpec.charAt(j);
-        if (c == '"') {
+        int mathArgsEnd =
+            !specInQuotes && c == '(' && transformSpec.substring(0, j).strip().equals("math")
+                ? transformSpec.indexOf(')', j)
+                : -1;
+        if (mathArgsEnd != -1) {
+          // A separator token inside the math arguments is an operator, not a chain.
+          j = mathArgsEnd + 1;
+        } else if (c == '"') {
           specInQuotes = !specInQuotes;
           j++;
         } else if (!specInQuotes && transformSpec.startsWith(sep, j)) {

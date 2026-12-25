@@ -5,14 +5,19 @@ import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.factory.InlineTagMapper;
+import dev.cyr1en.promptpaper.preset.AnvilButton;
+import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.CancelBehavior;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
+import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PresetGson;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptui.ItemModelUtil;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.command.CommandSender;
@@ -104,18 +109,28 @@ public final class PresetCommand extends PromptCommand {
             throw new IllegalArgumentException("Supply exactly one complete inline prompt");
           }
           var tag = parsed.promptTags().getFirst();
-          var config = plugin.getConfigLoader().getPromptConfig();
-          if (tag.validatorAlias() != null && !config.hasValidator(tag.validatorAlias())) {
-            throw new IllegalArgumentException("Unknown validator: " + tag.validatorAlias());
-          }
+          var snapshot = plugin.getConfigLoader().snapshot();
+          var config = snapshot.promptConfig();
           var definition =
               InlineTagMapper.toPromptDefinition(
                   tag, config.getScreenMappings(), id, config.dialogConfig());
-          if (tag.isCompound()
-              && !(definition instanceof dev.cyr1en.promptpaper.preset.DialogPrompt)) {
+          for (var alias : definition.validatorAliases()) {
+            if (!snapshot.validators().has(alias)) {
+              throw new IllegalArgumentException("Unknown validator: " + alias);
+            }
+          }
+          if (tag.isCompound() && !(definition instanceof DialogPrompt)) {
             throw new IllegalArgumentException("Compound presets must use a dialog prompt type");
           }
-          var gson = PresetGson.presetGson(plugin.getConfigLoader().getConfig().templateSyntax());
+          if (definition instanceof DialogPrompt dialog && dialog.base() != null) {
+            for (var body : dialog.base().body()) {
+              if (body.itemModel() != null && !ItemModelUtil.isValid(body.itemModel())) {
+                throw new IllegalArgumentException(
+                    "Invalid item_model: " + ItemModelUtil.summarize(body.itemModel()));
+              }
+            }
+          }
+          var gson = PresetGson.presetGson(snapshot.config().templateSyntax());
           json = gson.toJsonTree(definition).getAsJsonObject();
           if (definition instanceof ChatPrompt) {
             json.add(
@@ -126,6 +141,36 @@ public final class PresetCommand extends PromptCommand {
                         config.textCancelMessage(),
                         config.sendCancelText(),
                         config.textCancelHoverMessage())));
+          } else if (definition instanceof AnvilPrompt) {
+            // Presets take every anvil cosmetic from the JSON, so save the configured look the
+            // inline prompt was using instead of the mapper's placeholders.
+            var leftItemModel = validItemModelOrNull(config.itemItemModel());
+            var rightItemModel = validItemModelOrNull(config.cancelItemItemModel());
+            json.addProperty(
+                "title",
+                config.enableTitle() ? Objects.requireNonNullElse(config.customTitle(), "") : " ");
+            json.add(
+                "left_button",
+                gson.toJsonTree(
+                    new AnvilButton(
+                        true,
+                        "",
+                        Objects.requireNonNullElse(config.anvilItem(), "PAPER"),
+                        Objects.requireNonNullElse(config.itemHoverText(), ""),
+                        config.itemCustomModelData(),
+                        config.itemDamage(),
+                        leftItemModel)));
+            json.add(
+                "right_button",
+                gson.toJsonTree(
+                    new AnvilButton(
+                        config.enableCancelItem(),
+                        Objects.requireNonNullElse(config.cancelItemName(), ""),
+                        Objects.requireNonNullElse(config.anvilCancelItem(), "BARRIER"),
+                        Objects.requireNonNullElse(config.cancelItemHoverText(), ""),
+                        config.cancelItemCustomModelData(),
+                        0,
+                        rightItemModel)));
           }
         }
         registry.editPrompt(edit, id, json);
@@ -143,6 +188,10 @@ public final class PresetCommand extends PromptCommand {
           Component.text(e.getMessage() == null ? "Unable to edit preset" : e.getMessage()));
       return 0;
     }
+  }
+
+  private static String validItemModelOrNull(String raw) {
+    return raw != null && ItemModelUtil.isValid(raw) ? raw : null;
   }
 
   private void message(CommandSender sender, String key, Placeholder... placeholders) {

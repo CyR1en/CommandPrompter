@@ -106,9 +106,9 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     Player playerB = createPlayer("PlayerB");
     Player playerBuiltIn = createPlayer("PlayerBuiltIn");
 
-    screenManager.startSession(playerA, "/cmd <screen_a:Prompt A>");
-    screenManager.startSession(playerB, "/cmd <screen_b:Prompt B>");
-    screenManager.startSession(playerBuiltIn, "/cmd <Built-in Chat>");
+    screenManager.startSession(playerA, "cmd <screen_a:Prompt A>");
+    screenManager.startSession(playerB, "cmd <screen_b:Prompt B>");
+    screenManager.startSession(playerBuiltIn, "cmd <Built-in Chat>");
 
     getExecutor(playerA).runAll();
     getExecutor(playerB).runAll();
@@ -149,7 +149,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "strictscreen", (p, ctx) -> stub);
 
     Player player = createPlayer("StrictUser");
-    screenManager.startSession(player, "/cmd <strictscreen:Prompt>");
+    screenManager.startSession(player, "cmd <strictscreen:Prompt>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll(); // open screen
@@ -181,7 +181,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "retirescreen", (p, ctx) -> stub);
 
     Player player = createPlayer("RetireUser");
-    screenManager.startSession(player, "/cmd <retirescreen:Prompt>");
+    screenManager.startSession(player, "cmd <retirescreen:Prompt>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -206,7 +206,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "auditscreen", (p, ctx) -> stub);
 
     Player player = createPlayer("AuditUser");
-    screenManager.startSession(player, "/cmd <auditscreen:Prompt>");
+    screenManager.startSession(player, "cmd <auditscreen:Prompt>");
     getExecutor(player).runAll();
 
     // First disable
@@ -234,7 +234,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     long providerId = regHandle.providerId();
 
     Player player = createPlayer("QuitUser");
-    screenManager.startSession(player, "/cmd <quitkey:Prompt>");
+    screenManager.startSession(player, "cmd <quitkey:Prompt>");
     getExecutor(player).runAll();
 
     assertEquals(
@@ -258,7 +258,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "affine_key", (p, ctx) -> stub);
 
     Player player = createPlayer("AffineUser");
-    screenManager.startSession(player, "/cmd <affine_key:Prompt>");
+    screenManager.startSession(player, "cmd <affine_key:Prompt>");
     getExecutor(player).runAll();
 
     assertTrue(screenManager.hasActiveScreen(player));
@@ -305,7 +305,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "offline_key", (p, ctx) -> stub);
 
     var player = createPlayer("OfflineUser");
-    screenManager.startSession(player, "/cmd <offline_key:Prompt>");
+    screenManager.startSession(player, "cmd <offline_key:Prompt>");
     getExecutor(player).runAll();
 
     assertTrue(screenManager.hasActiveScreen(player));
@@ -334,7 +334,7 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     registry.registerScreen(pluginA, "throw_key", (p, ctx) -> stub);
 
     Player player = createPlayer("ThrowExecUser");
-    screenManager.startSession(player, "/cmd <throw_key:Prompt>");
+    screenManager.startSession(player, "cmd <throw_key:Prompt>");
     getExecutor(player).runAll();
 
     assertTrue(screenManager.hasActiveScreen(player));
@@ -356,6 +356,53 @@ class ProviderLifecycleCoordinatorTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player), "Session must be discarded");
     assertFalse(screenManager.hasActiveScreen(player), "Screen must be cleared");
     assertEquals(0, stub.closeCalls.get());
+  }
+
+  @Test
+  void oneOwnerWithMultipleRegistrationsRetiresOnlyTheCapturedAttempts() {
+    registry.registerScreen(pluginA, "first", (p, context) -> new StrictProviderStub());
+    registry.registerScreen(pluginA, "second", (p, context) -> new StrictProviderStub());
+    var first = createPlayer("First");
+    var second = createPlayer("Second");
+    screenManager.startSession(first, "say <first:Question>");
+    screenManager.startSession(second, "say <second:Question>");
+    getExecutor(first).runAll();
+    getExecutor(second).runAll();
+
+    var screens = spy(screenManager);
+    var shutdown =
+        new ProviderLifecycleCoordinator(
+            registry, screens, auditEvents::add, player -> (task, retired) -> retired.run());
+    shutdown.onProviderDisable(pluginA);
+
+    assertFalse(engine.hasActiveSession(first));
+    assertFalse(engine.hasActiveSession(second));
+    assertTrue(auditEvents.getLast().detail().contains("2 active player(s)"));
+    // A UUID-only discard after checking the handle would race a reconnect.
+    verify(screens, never()).discardState(any(UUID.class));
+    verify(screens, never()).getActivePlayersForProvider(anyLong());
+  }
+
+  @Test
+  void queuedProviderRetirementLeavesReplacementSessionAlone() {
+    registry.registerScreen(pluginA, "old_screen", (p, context) -> new StrictProviderStub());
+    var player = createPlayer();
+    screenManager.startSession(player, "say <old_screen:Question>");
+    getExecutor(player).runAll();
+    var old = screenManager.getActiveScreenHandle(player.getUniqueId());
+    assertTrue(old.isCustom());
+
+    coordinator.onProviderDisable(pluginA);
+    screenManager.discardState(player.getUniqueId());
+    screenManager.startSession(player, "say <replacement>");
+    var current = screenManager.getActiveScreen(player);
+
+    getExecutor(player).retireAll();
+    screenManager.teardownCustomProvider(player, old);
+
+    assertTrue(engine.hasActiveSession(player));
+    assertTrue(screenManager.hasChatScreen(player));
+    assertSame(current, screenManager.getActiveScreen(player));
   }
 
   // =========================================================================

@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.cyr1en.promptcore.PromptTag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit coverage for the {@code <@id>} and {@code <!@id>} preset tag forms. The legacy inline forms
@@ -164,6 +166,66 @@ class PresetTagParserTest {
     assertFalse(parser.hasTagForm(null));
     assertFalse(parser.hasTagForm(""));
     assertFalse(parser.hasTagForm("   "));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<@reason_prompt -allowargs>",
+        "<@reason_prompt -ds -timeout:5>",
+        "<@reason_prompt && d:Extra>",
+        "<@reason_prompt extra>",
+        "<@reason_prompt\t-allowargs>"
+      })
+  void textAfterPresetPromptIdFailsClosed(String tag) {
+    var command = "/consoledelegate Steve kick2 %target_player% " + tag;
+    assertTrue(parser.hasTagForm(command), "hasTagForm must agree that the command has a tag");
+    var error = assertThrows(IllegalArgumentException.class, () -> parser.parse(command));
+    assertTrue(error.getMessage().contains(tag), error.getMessage());
+    assertTrue(error.getMessage().contains("behavior"), error.getMessage());
+    assertTrue(error.getMessage().contains("\"allowargs\""), error.getMessage());
+    assertTrue(error.getMessage().contains("\"timeout\""), error.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<@my_prompt   >", "<@my_prompt\t>", "<@my_prompt\n>"})
+  void whitespaceAfterPresetPromptIdIsAccepted(String tag) {
+    var result = parser.parse("/cmd " + tag);
+    assertEquals(1, result.promptTags().size());
+    var parsed = result.promptTags().get(0);
+    assertTrue(parsed.isPreset());
+    assertEquals("my_prompt", parsed.displayText());
+    assertEquals(tag, parsed.rawTag());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<!@log {0}>",
+        "<!@log @console>",
+        "<!@log @player>",
+        "<! @console ban {0}>",
+        "<!!@refund_fee extra>",
+        "<!:20@delayed_thing {0}>",
+        "<!!:50@warn_admins @console>",
+        "<!:5 @log extra>"
+      })
+  void textAfterPresetPostCommandIdFailsClosed(String tag) {
+    var command = "/kick <a:Who?> " + tag;
+    assertTrue(parser.hasTagForm(command), "hasTagForm must agree that the command has a tag");
+    var error = assertThrows(IllegalArgumentException.class, () -> parser.parse(command));
+    assertTrue(error.getMessage().contains(tag), error.getMessage());
+    assertTrue(error.getMessage().contains("takes no arguments"), error.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<!@log_reason  >", "<! @log_reason>", "<!!:5 @log_reason\t>"})
+  void whitespaceAroundPresetPostCommandIdIsAccepted(String tag) {
+    var result = parser.parse("/cmd " + tag);
+    assertEquals(1, result.postCmds().size());
+    var pcm = result.postCmds().get(0);
+    assertTrue(pcm.isPreset());
+    assertEquals("log_reason", pcm.command());
   }
 
   @Test

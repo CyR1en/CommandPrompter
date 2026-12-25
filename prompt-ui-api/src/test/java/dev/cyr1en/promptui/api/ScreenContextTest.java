@@ -66,6 +66,15 @@ class ScreenContextTest {
   }
 
   @Test
+  @DisplayName("Filter is kept, and a missing or null filter normalizes to an empty string")
+  void filterIsKeptAndNullNormalizesToEmpty() {
+    assertEquals("Note", new ScreenContext("ecoitem", "Display", Map.of(), true, "Note").filter());
+    assertEquals("", new ScreenContext("ecoitem", "Display", Map.of(), true, null).filter());
+    assertEquals("", new ScreenContext("ecoitem", "Display", Map.of(), true).filter());
+    assertEquals("", new ScreenContext("ecoitem", "Display").filter());
+  }
+
+  @Test
   @DisplayName("Null flags map normalizes to empty immutable map")
   void nullFlagsNormalizesToEmptyMap() {
     var context = new ScreenContext("ecoitem", "Display", null, true);

@@ -73,11 +73,27 @@ public final class ActionTemplateCompiler {
               source,
               syntax,
               (body, sourceOffset) -> normalizePlaceholderBody(body, sourceOffset, syntax),
-              Set.of("%"));
+              // An escaped quote in literal text is a plain quote. Inline post-commands reach
+              // here with their escaped quotes intact, because inside a placeholder the same
+              // escape belongs to a quoted argument.
+              Set.of("%", "\""));
     } catch (TransformException error) {
       throw new ActionTemplateException(
           ActionTemplateError.fromCoreCode(error.code()), error.getMessage(), error);
     }
+
+    return compile(coreTemplate, trustLevel);
+  }
+
+  /**
+   * Builds a {@link CompiledActionTemplate} from an already-compiled core template, preserving its
+   * original syntax and reference segments while parsing trusted PlaceholderAPI tokens only within
+   * literal segments.
+   */
+  public static CompiledActionTemplate compile(
+      CompiledTemplate coreTemplate, ActionTrustLevel trustLevel) {
+    Objects.requireNonNull(coreTemplate, "coreTemplate must not be null");
+    Objects.requireNonNull(trustLevel, "trustLevel must not be null");
 
     boolean trusted =
         trustLevel == ActionTrustLevel.TRUSTED_PRESET
@@ -117,7 +133,7 @@ public final class ActionTemplateCompiler {
               + segments.size());
     }
 
-    return new CompiledActionTemplate(source, trustLevel, segments);
+    return new CompiledActionTemplate(coreTemplate.source(), trustLevel, segments);
   }
 
   private static void appendLiteralWithPapi(

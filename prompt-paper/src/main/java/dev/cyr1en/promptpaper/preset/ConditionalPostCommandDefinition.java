@@ -4,6 +4,7 @@ import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.logic.condition.Condition;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -54,9 +55,28 @@ public record ConditionalPostCommandDefinition(
       ExecutionPolicy executionPolicy,
       TrustedPresetAction ifTrueAction,
       TrustedPresetAction ifFalseAction) {
+    return compile(
+        id, conditionSource, executionPolicy, ifTrueAction, ifFalseAction, TemplateSyntax.DEFAULT);
+  }
+
+  /**
+   * Compiles the condition so it also accepts answer references written with the configured
+   * template delimiters, as the branch commands do.
+   */
+  public static ConditionalPostCommandDefinition compile(
+      String id,
+      String conditionSource,
+      ExecutionPolicy executionPolicy,
+      TrustedPresetAction ifTrueAction,
+      TrustedPresetAction ifFalseAction,
+      TemplateSyntax syntax) {
     Objects.requireNonNull(conditionSource, "conditionSource must not be null");
+    var effective = syntax != null ? syntax : TemplateSyntax.DEFAULT;
     Condition compiledCondition =
-        ConditionCompiler.compile(conditionSource, ConditionCompileOptions.forPreset());
+        ConditionCompiler.compile(
+            conditionSource,
+            ConditionCompileOptions.forPreset()
+                .withAnswerRefDelimiters(effective.open(), effective.close()));
     return new ConditionalPostCommandDefinition(
         id, compiledCondition, executionPolicy, ifTrueAction, ifFalseAction);
   }

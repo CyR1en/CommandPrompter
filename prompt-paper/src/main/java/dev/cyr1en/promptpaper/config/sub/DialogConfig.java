@@ -90,7 +90,7 @@ public record DialogConfig(
    * Defaults for the {@code <d:tab:display>} and {@code <d:tab[N]:display>} forms.
    *
    * <p>The {@code maxButtons} threshold controls when the screen switches from a multi-action
-   * button grid to the text-input fallback dialog. A per-tag {@code N} (in the bracket) always
+   * button grid to searchable pages of suggestions. A per-tag {@code N} (in the bracket) always
    * wins; the config default applies when the tag omits it.
    */
   public record TabDefaults(int maxButtons // default 5

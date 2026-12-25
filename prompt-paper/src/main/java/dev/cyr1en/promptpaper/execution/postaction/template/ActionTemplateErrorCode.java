@@ -24,5 +24,7 @@ public enum ActionTemplateErrorCode {
   TOO_MANY_OPERATIONS,
   MATH_SYNTAX_ERROR,
   MAGNITUDE_EXCEEDED,
-  DIVISION_BY_ZERO
+  DIVISION_BY_ZERO,
+  /** A console action would receive an answer that is not a single argument. */
+  UNSAFE_CONSOLE_ARGUMENT
 }

@@ -89,6 +89,43 @@ class ComponentUtilTest {
   // ---- New tests for legacy code compatibility (Step 6 of PLANS.md) ----
 
   @Test
+  void miniRendersSectionSignColorAndDecoration() {
+    var component = ComponentUtil.mini("§6§lGold");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(component).color());
+    assertTrue(hasDecorationAnywhere(component, TextDecoration.BOLD));
+  }
+
+  @Test
+  void miniRendersBothSectionSignHexFormats() {
+    for (var input : java.util.List.of("§#123456Hi", "§x§1§2§3§4§5§6Hi")) {
+      assertEquals(0x123456, findStyleWithColor(ComponentUtil.mini(input)).color().value());
+    }
+  }
+
+  @Test
+  void miniMixesLegacyAndMiniMessage() {
+    assertEquals(
+        ComponentUtil.mini("&6<bold>Gold</bold>&bBlue"),
+        ComponentUtil.mini("§6<bold>Gold</bold>&bBlue"));
+  }
+
+  @Test
+  void miniPreservesSectionSignsInsideTagArgumentsAndEscapedCodes() {
+    var component = ComponentUtil.mini("<click:run_command:'/say §6gold'>run</click>");
+    assertEquals("/say §6gold", clickValue(findClickEvent(component)));
+    assertEquals(Component.text("&6 §6"), ComponentUtil.mini("\\&6 \\§6"));
+  }
+
+  @Test
+  void miniSectionRendersSectionSignCodesWithoutRewritingLiteralAmpersands() {
+    assertEquals(Component.text("Gold", NamedTextColor.GOLD), ComponentUtil.miniSection("§6Gold"));
+    assertEquals(
+        0x123456, findStyleWithColor(ComponentUtil.miniSection("§#123456Hi")).color().value());
+    assertEquals(
+        Component.text("R&D ?a=1&b=2 &6raw"), ComponentUtil.miniSection("R&D ?a=1&b=2 &6raw"));
+  }
+
+  @Test
   void miniRendersLegacyColorCode() {
     var c = ComponentUtil.mini("&6Hello");
     assertNotNull(c);
@@ -124,6 +161,41 @@ class ComponentUtilTest {
     assertNotNull(style, "expected a style with a color in the component tree");
     assertEquals(NamedTextColor.GOLD, style.color());
     assertTrue(hasDecorationAnywhere(c, TextDecoration.BOLD));
+  }
+
+  @Test
+  void miniLeavesAmpersandsInsideTagArgumentsAlone() {
+    var url = "https://x.io/?a=1&lang=en&ref=7";
+    var c = ComponentUtil.mini("<click:open_url:'" + url + "'>link</click> &6gold");
+    var click = findClickEvent(c);
+    assertNotNull(click, "expected a click event in the component tree");
+    assertEquals(url, clickValue(click));
+    Style style = findStyleWithColor(c);
+    assertNotNull(style, "&6 outside the tag should still be converted");
+    assertEquals(NamedTextColor.GOLD, style.color());
+
+    var cmd = ComponentUtil.mini("<click:run_command:/say a&lb>run</click>");
+    assertEquals("/say a&lb", clickValue(findClickEvent(cmd)));
+  }
+
+  @Test
+  void miniConvertsLegacyCodesAfterAnUnclosedOrEscapedBracket() {
+    var c = ComponentUtil.mini("I <3 you &6gold");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(c).color());
+    var escaped = ComponentUtil.mini("\\<not a tag &6gold>");
+    assertEquals(NamedTextColor.GOLD, findStyleWithColor(escaped).color());
+  }
+
+  @Test
+  void miniRejectsSpelledOutHexWithoutTheLastAmpersand() {
+    var c = ComponentUtil.mini("&x&1&2&3&4&5Z6Hi");
+    assertTrue(
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(c)
+            .endsWith("Z6Hi"),
+        "a malformed &x sequence must not swallow the Z");
+    var valid = ComponentUtil.mini("&x&1&2&3&4&5&6Hi");
+    assertEquals(0x123456, findStyleWithColor(valid).color().value());
   }
 
   @Test
@@ -165,6 +237,19 @@ class ComponentUtilTest {
    * if none. Needed because MiniMessage may emit the color on a child component rather than the
    * root depending on the input shape.
    */
+  private static net.kyori.adventure.text.event.ClickEvent findClickEvent(Component root) {
+    if (root.clickEvent() != null) return root.clickEvent();
+    for (Component child : root.children()) {
+      var found = findClickEvent(child);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private static String clickValue(net.kyori.adventure.text.event.ClickEvent click) {
+    return ((net.kyori.adventure.text.event.ClickEvent.Payload.Text) click.payload()).value();
+  }
+
   private static Style findStyleWithColor(Component root) {
     if (root.style().color() != null) return root.style();
     for (Component child : root.children()) {

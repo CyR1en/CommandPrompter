@@ -128,6 +128,31 @@ class CustomFlagsParserTest {
   }
 
   @Test
+  @DisplayName("Custom flag values are unescaped")
+  void customFlagValuesAreUnescaped() {
+    var quoted = parser.parse("/give <ecoitem:Pick -desc:\"Say \\\"hi\\\"\">").promptTags().get(0);
+    assertEquals(Map.of("desc", "Say \"hi\""), quoted.flags());
+
+    var delimiter = parser.parse("/give <ecoitem:Pick -label:a\\>b>").promptTags().get(0);
+    assertEquals(Map.of("label", "a>b"), delimiter.flags());
+
+    var colon = parser.parse("/give <ecoitem:Pick -desc:\"a: \\\"b\\\"\">").promptTags().get(0);
+    assertEquals(Map.of("desc", "a: \"b\""), colon.flags());
+  }
+
+  @Test
+  @DisplayName("Display text ending in an escaped quote is not a quoted flag value")
+  void escapedTrailingQuoteIsDisplayText() {
+    var tag = parser.parse("/give <ecoitem:Name your \\\"legendary\\\">").promptTags().get(0);
+    assertEquals("Name your \\\"legendary\\\"", tag.displayText());
+    assertTrue(tag.flags().isEmpty());
+
+    var flagged = parser.parse("/give <ecoitem:Say \\\"hi\\\" -glow>").promptTags().get(0);
+    assertEquals("Say \\\"hi\\\"", flagged.displayText());
+    assertEquals(Map.of("glow", "true"), flagged.flags());
+  }
+
+  @Test
   @DisplayName("Fails closed on exceeding flag count limit (16)")
   void failsOnExcessiveFlagCount() {
     var sb = new StringBuilder("/give <custom:Pick");
@@ -184,6 +209,23 @@ class CustomFlagsParserTest {
     assertEquals("Title", tag.title().main());
     // Only arbitrary custom flags appear in flags()
     assertEquals(Map.of("source", "inventory"), tag.flags());
+  }
+
+  @Test
+  @DisplayName("Custom flags whose name starts with 'timeout' are not timeout flags")
+  void timeoutPrefixedCustomFlagIsNotATimeout() {
+    var tag = parser.parse("/give <ecoitem:Pick a weapon -timeout_mode:soft>").promptTags().get(0);
+    assertNull(tag.timeout());
+    assertEquals("Pick a weapon", tag.displayText());
+    assertEquals(Map.of("timeout_mode", "soft"), tag.flags());
+
+    var both =
+        parser
+            .parse("/give <ecoitem:Pick a weapon -timeout:30 -timeout_mode:soft>")
+            .promptTags()
+            .get(0);
+    assertEquals(30, both.timeout());
+    assertEquals(Map.of("timeout_mode", "soft"), both.flags());
   }
 
   @Test

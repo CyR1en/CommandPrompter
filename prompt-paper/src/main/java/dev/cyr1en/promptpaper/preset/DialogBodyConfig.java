@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.preset;
 
+import com.google.gson.annotations.SerializedName;
 import java.util.Objects;
 
 /**
@@ -9,10 +10,10 @@ import java.util.Objects;
  * <p>Field applicability depends on {@link #type()}:
  *
  * <ul>
- *   <li>{@link DialogBodyType#PLAIN_MESSAGE}: {@code content} is meaningful; {@code material} and
- *       {@code amount} are ignored.
- *   <li>{@link DialogBodyType#ITEM}: {@code material} and {@code amount} are meaningful; {@code
- *       content} is ignored.
+ *   <li>{@link DialogBodyType#PLAIN_MESSAGE}: {@code content} is meaningful; {@code material},
+ *       {@code amount}, and {@code itemModel} are ignored.
+ *   <li>{@link DialogBodyType#ITEM}: {@code material}, {@code amount}, and optional {@code
+ *       itemModel} are meaningful; {@code content} is ignored.
  * </ul>
  *
  * @param type the kind of body element
@@ -23,9 +24,16 @@ import java.util.Objects;
  * @param width optional pixel width for {@link DialogBodyType#PLAIN_MESSAGE} text wrapping; {@code
  *     null} means the client auto-calculates. Clamped to the Paper-supported range {@code [1,
  *     1024]} when present.
+ * @param itemModel optional {@code minecraft:item_model} resource location for {@link
+ *     DialogBodyType#ITEM}; {@code null} when unset
  */
 public record DialogBodyConfig(
-    DialogBodyType type, String content, String material, Integer amount, Integer width) {
+    DialogBodyType type,
+    String content,
+    String material,
+    Integer amount,
+    Integer width,
+    @SerializedName("item_model") String itemModel) {
 
   /** Canonical constructor. Enforces non-null {@code type} and {@code amount >= 1}. */
   public DialogBodyConfig {
@@ -41,8 +49,14 @@ public record DialogBodyConfig(
     }
   }
 
-  /** Backward-compatible constructor without the width field. */
+  /** Backward-compatible constructor without the itemModel field. */
+  public DialogBodyConfig(
+      DialogBodyType type, String content, String material, Integer amount, Integer width) {
+    this(type, content, material, amount, width, null);
+  }
+
+  /** Backward-compatible constructor without the width and itemModel fields. */
   public DialogBodyConfig(DialogBodyType type, String content, String material, Integer amount) {
-    this(type, content, material, amount, null);
+    this(type, content, material, amount, null, null);
   }
 }

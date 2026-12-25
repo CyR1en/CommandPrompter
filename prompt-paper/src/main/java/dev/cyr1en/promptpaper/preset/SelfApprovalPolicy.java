@@ -13,8 +13,13 @@ public enum SelfApprovalPolicy {
   REQUIRE_CONFIRM;
 
   public static SelfApprovalPolicy fromString(String name) {
-    if (name == null || name.isBlank()) {
+    if (name == null) {
       return AUTO_APPROVE;
+    }
+    if (name.isBlank()) {
+      // Fail closed: a blank value is a mistake, not a request for the permissive default.
+      throw new IllegalArgumentException(
+          "self_approval_policy must not be blank (use auto_approve or require_confirm)");
     }
     for (SelfApprovalPolicy policy : values()) {
       if (policy.name().equalsIgnoreCase(name)

@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.custom;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -29,6 +30,8 @@ import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CustomScreenRuntimeTest extends MockBukkitTest {
 
@@ -75,6 +78,121 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     return playerExecutors.computeIfAbsent(player.getUniqueId(), k -> new FakePlayerExecutor());
   }
 
+  private ScreenContext contextFor(String command) {
+    AtomicReference<ScreenContext> capturedContext = new AtomicReference<>();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "ecoitem",
+        (p, ctx) -> {
+          capturedContext.set(ctx);
+          return new MockCustomInputScreen();
+        });
+    Player player = createPlayer("FilterUser");
+    screenManager.startSession(player, command);
+    getExecutor(player).runAll();
+    // A title flag opens the provider's screen only after the title has shown.
+    performTicks(200);
+    getExecutor(player).runAll();
+    assertNotNull(capturedContext.get(), "ScreenContext must be passed to custom factory");
+    return capturedContext.get();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"untrusted", "permitted", "console", "attachment"})
+  void customDisplayTextAndTitleUseInlineTrust(String origin) throws Exception {
+    var player = createPlayer("CustomPapi");
+    if (origin.equals("permitted")) {
+      player.addAttachment(plugin, "promptpaper.inline.placeholders", true);
+    }
+    var capturedContext = new AtomicReference<ScreenContext>();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "ecoitem",
+        (owner, ctx) -> {
+          capturedContext.set(ctx);
+          return new MockCustomInputScreen();
+        });
+    var papi = mockPlaceholders();
+    lenient().when(papi.expand(player, "%display%")).thenReturn("Choose");
+    lenient().when(papi.expand(player, "%title%")).thenReturn("Title");
+    var command = "cmd <ecoitem:%filter%:%display% -t:%title% -tier:%tier% -ds>";
+    switch (origin) {
+      case "console" ->
+          screenManager.startDelegatedSession(
+              player, command, ScreenManager.DispatchMode.CONSOLE, null);
+      case "attachment" ->
+          screenManager.startDelegatedSession(
+              player, command, ScreenManager.DispatchMode.ATTACHMENT, "custom.access");
+      default -> screenManager.startSession(player, command);
+    }
+    getExecutor(player).runAll();
+    var wrapper = screenManager.getActiveScreen(player);
+    var field =
+        dev.cyr1en.promptpaper.screen.TitleWrapperScreen.class.getDeclaredField("titleConfig");
+    field.setAccessible(true);
+    var title = (TitleConfig) field.get(wrapper);
+
+    performTicks(200);
+    getExecutor(player).runAll();
+
+    var ctx = capturedContext.get();
+    assertNotNull(ctx);
+    boolean trusted = !origin.equals("untrusted");
+    assertEquals(trusted ? "Choose" : "%display%", ctx.displayText());
+    assertEquals(trusted ? "Title" : "%title%", title.main());
+    assertEquals("%filter%", ctx.filter());
+    assertEquals(Map.of("tier", "%tier%"), ctx.flags());
+    assertFalse(ctx.sanitize());
+    if (trusted) {
+      verify(papi).expand(player, "%display%");
+      verify(papi).expand(player, "%title%");
+      verifyNoMoreInteractions(papi);
+    } else {
+      verifyNoInteractions(papi);
+    }
+  }
+
+  @Test
+  @DisplayName("A leading Word: on a custom tag reaches the provider as ScreenContext.filter()")
+  void customTagFilterReachesProvider() {
+    var context = contextFor("cmd <ecoitem:Note:pick one -glow>");
+    assertEquals("Note", context.filter());
+    assertEquals("pick one", context.displayText());
+    assertEquals(Map.of("glow", "true"), context.flags());
+  }
+
+  @Test
+  @DisplayName("A custom tag without a filter gives an empty ScreenContext.filter()")
+  void customTagWithoutFilterHasEmptyFilter() {
+    var context = contextFor("cmd <ecoitem:Pick weapon>");
+    assertEquals("", context.filter());
+    assertEquals("Pick weapon", context.displayText());
+  }
+
+  @Test
+  @DisplayName("An escaped colon keeps a leading Word: in the custom tag's display text")
+  void escapedColonKeepsWordPrefixInDisplayText() {
+    var context = contextFor("cmd <ecoitem:Note\\:pick one>");
+    assertEquals("", context.filter());
+    assertEquals("Note:pick one", context.displayText());
+  }
+
+  @Test
+  @DisplayName("Built-in flags are read by CommandPrompter and do not reach a custom tag's flags")
+  void builtInFlagsAreConsumedOnCustomTags() {
+    var context = contextFor("cmd <ecoitem:Pick -int -timeout:30 -tier:3>");
+    assertEquals(Map.of("tier", "3"), context.flags());
+    assertEquals("Pick", context.displayText());
+  }
+
+  @Test
+  @DisplayName("The title and -str flags are read by CommandPrompter on custom tags too")
+  void titleAndStrFlagsAreConsumedOnCustomTags() {
+    var context = contextFor("cmd <ecoitem:Pick -str -t:Title -tier:3>");
+    assertEquals(Map.of("tier", "3"), context.flags());
+    assertEquals("Pick", context.displayText());
+  }
+
   @Test
   @DisplayName(
       "API-04/05: Registered custom tag creates ScreenContext with exact display/flags/sanitize and factory called on player executor")
@@ -93,7 +211,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "ecoitem", customFactory);
 
     Player player = createPlayer("CustomUser");
-    screenManager.startSession(player, "/cmd <ecoitem:Pick weapon -glow -rarity:legendary -ds>");
+    screenManager.startSession(player, "cmd <ecoitem:Pick weapon -glow -rarity:legendary -ds>");
 
     FakePlayerExecutor executor = getExecutor(player);
     assertEquals(1, executor.queueSize(), "Adapter open task should be queued on player executor");
@@ -121,7 +239,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "nullscreen", nullFactory);
 
     var player = createPlayer("NullScreenUser");
-    screenManager.startSession(player, "/give diamonds <nullscreen:Choose>");
+    screenManager.startSession(player, "give diamonds <nullscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -142,7 +260,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "throwscreen", throwingFactory);
 
     Player player = createPlayer("ThrowUser");
-    screenManager.startSession(player, "/give diamonds <throwscreen:Choose>");
+    screenManager.startSession(player, "give diamonds <throwscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -161,7 +279,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "brokenscreen", (p, ctx) -> brokenScreen);
 
     Player player = createPlayer("BrokenOpenUser");
-    screenManager.startSession(player, "/cmd <brokenscreen:Choose>");
+    screenManager.startSession(player, "cmd <brokenscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -177,7 +295,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "asyncscreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("AsyncUser");
-    screenManager.startSession(player, "/cmd <asyncscreen:Choose>");
+    screenManager.startSession(player, "cmd <asyncscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll(); // open screen
@@ -212,7 +330,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "stalescreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("StaleUser");
-    screenManager.startSession(player, "/cmd <stalescreen:Choose>");
+    screenManager.startSession(player, "cmd <stalescreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -236,7 +354,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     registry.registerScreen(dummyOwnerPlugin, "dupscreen", (p, ctx) -> mockScreen);
 
     Player player = createPlayer("DupUser");
-    screenManager.startSession(player, "/cmd <dupscreen:Choose>");
+    screenManager.startSession(player, "cmd <dupscreen:Choose>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -283,7 +401,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
 
     Player player = createPlayer("ValidationUser");
     // -int enforces integer validation
-    screenManager.startSession(player, "/cmd <valscreen:Enter number -int>");
+    screenManager.startSession(player, "cmd <valscreen:Enter number -int>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();
@@ -318,6 +436,51 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "A provider that answers from open() with a rejected value is cancelled, not recursed")
+  void testSelfAnsweringProviderWithRejectedAnswerIsBounded() {
+    var opens = new java.util.concurrent.atomic.AtomicInteger();
+    registry.registerScreen(
+        dummyOwnerPlugin,
+        "autoscreen",
+        (p, ctx) ->
+            new dev.cyr1en.promptui.InputScreen() {
+              private java.util.function.Consumer<ScreenResult> callback;
+
+              @Override
+              public void open() {
+                opens.incrementAndGet();
+                // Auto-selects its only option, which the -int prompt rejects.
+                callback.accept(ScreenResult.answer("diamond_sword"));
+              }
+
+              @Override
+              public void close() {}
+
+              @Override
+              public boolean isOpen() {
+                return true;
+              }
+
+              @Override
+              public void onResult(java.util.function.Consumer<ScreenResult> callback) {
+                this.callback = callback;
+              }
+            });
+    var inlineManager =
+        new ScreenManager(
+            plugin, engine, factory, scheduler, null, p -> (task, retired) -> task.run());
+    Player player = createPlayer("AutoUser");
+
+    assertDoesNotThrow(
+        () -> inlineManager.startSession(player, "give <autoscreen:How many? -int>"));
+
+    assertEquals(ScreenManager.MAX_CONSECUTIVE_REJECTED_ANSWERS + 1, opens.get());
+    assertFalse(engine.hasActiveSession(player), "the session must not be left stuck");
+    assertFalse(inlineManager.hasActiveScreen(player));
+  }
+
+  @Test
   @DisplayName("API-09/10: Normal completion and cancellation unlinks the reverse index")
   void testNormalCompletionAndCancelUnlinksReverseIndex() {
     MockCustomInputScreen mockScreen = new MockCustomInputScreen();
@@ -327,7 +490,7 @@ class CustomScreenRuntimeTest extends MockBukkitTest {
     long providerId = regHandle.providerId();
 
     Player player = createPlayer("ReverseUser");
-    screenManager.startSession(player, "/cmd <reversescreen:Prompt>");
+    screenManager.startSession(player, "cmd <reversescreen:Prompt>");
 
     FakePlayerExecutor executor = getExecutor(player);
     executor.runAll();

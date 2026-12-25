@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.ParserConfig;
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
@@ -19,13 +20,19 @@ import java.util.Objects;
 /**
  * Core plugin settings loaded from {@code config.yml}.
  *
- * <p>Controls timeouts, permissions, tab-completion, debug mode, and ignored commands. The raw YAML
- * is exposed via {@link #rawConfig()} for ad-hoc section reads (e.g. permission attachments).
+ * <p>Controls timeouts, permissions, tab-completion, debug mode, and ignored commands. What the
+ * file holds besides these settings, such as the permission attachments, is in {@link #sections()}.
  */
 @Configuration
 @ConfigPath("config.yml")
 @ConfigHeader({"Command PrompterPaper", "Configuration"})
 @SectionComments({
+  @SectionComment(
+      path = "Prompt-Timeout-Warnings",
+      comments = {
+        "Seconds remaining when a player receives a warning, for example [30, 10, 5].",
+        "An empty list disables warnings. Values at or above the prompt timeout are skipped."
+      }),
   @SectionComment(
       path = "Syntax",
       comments = {"Syntax Configuration"}),
@@ -40,10 +47,13 @@ import java.util.Objects;
       comments = {"Permission Attachment Config"}),
   @SectionComment(
       path = "Permission-Attachment.Permissions",
-      comments = {"Permissions to temporarily attach to the player."})
+      comments = {"Permissions to temporarily attach to the player."}),
+  @SectionComment(
+      path = "Permission-Attachment.Permissions.GAMEMODE",
+      comments = {"Usage - /playerdelegate <player> GAMEMODE <command>"})
 })
 public record CommandPrompterConfig(
-    YamlDocument rawConfig,
+    Sections sections,
     @ConfigNode
         @NodeName("Prompt-Prefix")
         @NodeDefault("<gradient:gold:yellow>[Prompter]</gradient> ")
@@ -53,7 +63,11 @@ public record CommandPrompterConfig(
         @NodeName("Prompt-Timeout")
         @NodeDefault("300")
         @IntegerConstraint(min = 0, max = 3600)
-        @NodeComment({"After how many seconds until CommandPrompter cancels a prompt"})
+        @NodeComment({
+          "After how many seconds until CommandPrompter cancels a prompt",
+          "0 disables the timeout; a dialog prompt still ends after 12 hours, when its buttons",
+          "expire"
+        })
         int promptTimeout,
     @ConfigNode
         @NodeName("Cancel-Keyword")
@@ -91,7 +105,8 @@ public record CommandPrompterConfig(
         @NodeName("Show-Complete-Command")
         @NodeDefault("true")
         @NodeComment({
-          "Should CommandPrompter send the completed command to the player before dispatching it?"
+          "Should CommandPrompter send the completed command to the player after it runs?",
+          "Commands containing a sensitive prompt always skip this message."
         })
         boolean showCompleted,
     @ConfigNode
@@ -107,7 +122,8 @@ public record CommandPrompterConfig(
           "This will determine if a part of a command is a prompt.",
           "",
           "ONLY CHANGE THE FIRST AND LAST. The opening and closing delimiters",
-          "must each be a single character (e.g. (.*?), {.*?}, or [.*?]).",
+          "must each be a single character (e.g. [.*?]) and must not overlap",
+          "Syntax.Template.Open/Close, which default to { and }.",
           "Changes take effect on /commandprompter reload."
         })
         String argumentRegex,
@@ -179,14 +195,6 @@ public record CommandPrompterConfig(
         })
         int permissionAttachmentTicks,
     @ConfigNode
-        @NodeName("Permission-Attachment.Permissions.GAMEMODE")
-        @NodeDefault(
-            "bukkit.command.gamemode, "
-                + "essentials.gamemode.survival,"
-                + "essentials.gamemode.creative")
-        @NodeComment({"Usage - /playerdelegate <player> GAMEMODE <command>"})
-        List<String> attachmentPermissions,
-    @ConfigNode
         @NodeName("Locale")
         @NodeDefault("en_US")
         @NodeComment({
@@ -196,24 +204,47 @@ public record CommandPrompterConfig(
         })
         String locale,
     @ConfigNode
-        @NodeName("Geyser-Anvil-Patch")
+        @NodeName("Geyser-Anvil-Forms")
         @NodeDefault("false")
         @NodeComment({
-          "Opt in to experimental Bedrock anvil fixes and arbitrary input/cancel materials.",
-          "Replaces Geyser's anvil translator for all Bedrock anvils. Geyser-Spigot is patched in memory.",
-          "Attempts the patch on any Geyser version; compatibility is not guaranteed.",
-          "For Geyser-Standalone, put its JAR in compat/ and run /cmdp patch <jar>. Start the generated JAR on the proxy.",
-          "If setup fails, logs the error and keeps the standard Bedrock fallback.",
-          "Requires Geyser custom content. Vanilla texture aliases are supplied as a small Bedrock resource pack when needed.",
-          "New input/cancel materials require a full restart and, for Standalone, rebuilding the patched JAR.",
-          "Requires a full server restart when changed; /commandprompter reload does not apply it."
+          "Opt in to substituting Anvil UI prompts (including PlayerUI search) with a native",
+          "Bedrock CustomForm for Bedrock players when Geyser or Floodgate is available.",
+          "Falls back to the standard Bedrock anvil (or chat) when disabled or unavailable.",
+          "Changes take effect on /commandprompter reload."
         })
-        boolean geyserAnvilPatch)
-    implements AliasedSection {
+        boolean geyserAnvilForms) {
+
+  /**
+   * What {@code config.yml} holds besides the nodes of the record, read once while the file loads.
+   *
+   * @param timeoutWarnings the {@code Prompt-Timeout-Warnings}, descending and distinct
+   * @param permissionGroups the permissions of each {@code Permission-Attachment} group
+   * @param clampedValues how many integers in the file are outside their allowed range
+   */
+  public record Sections(
+      List<Integer> timeoutWarnings,
+      SectionEntries<List<String>> permissionGroups,
+      int clampedValues) {
+
+    /**
+     * Reads the sections of a document that has its defaults.
+     *
+     * @throws RuntimeException if the timeout warnings are not whole seconds in range
+     */
+    public static Sections read(YamlDocument document) {
+      return new Sections(
+          readTimeoutWarnings(document),
+          SectionEntries.read(
+              document,
+              "Permission-Attachment.Permissions",
+              path -> document.getList(path).stream().map(Object::toString).toList()),
+          RecordConfigLoader.clampedValues(document, CommandPrompterConfig.class));
+    }
+  }
 
   /** Validate snapshot constraints and syntax consistency when constructed. */
   public CommandPrompterConfig {
-    Objects.requireNonNull(rawConfig, "rawConfig must not be null");
+    Objects.requireNonNull(sections, "sections must not be null");
     if (promptTimeout < 0 || promptTimeout > 3600) {
       throw new IllegalArgumentException(
           "Prompt-Timeout must be between 0 and 3600 (0=disabled); got: " + promptTimeout);
@@ -229,6 +260,7 @@ public record CommandPrompterConfig(
 
     String effectivePromptOpen = syntaxPromptOpen;
     String effectivePromptClose = syntaxPromptClose;
+    boolean derivedFromArgumentRegex = false;
 
     if (argumentRegex != null && !argumentRegex.isBlank() && !argumentRegex.equals("<.*?>")) {
       if ("<".equals(syntaxPromptOpen) && ">".equals(syntaxPromptClose)) {
@@ -236,18 +268,35 @@ public record CommandPrompterConfig(
           var derived = ParserConfig.fromArgumentRegex(argumentRegex);
           effectivePromptOpen = derived.opening();
           effectivePromptClose = derived.closing();
+          derivedFromArgumentRegex = true;
         } catch (IllegalArgumentException ignored) {
         }
       }
     }
 
-    SyntaxValidator.validateCrossSyntax(
-        effectivePromptOpen,
-        effectivePromptClose,
-        syntaxTemplateOpen,
-        syntaxTemplateClose,
-        syntaxTransformSeparator,
-        syntaxTemplateEscape);
+    try {
+      SyntaxValidator.validateCrossSyntax(
+          effectivePromptOpen,
+          effectivePromptClose,
+          syntaxTemplateOpen,
+          syntaxTemplateClose,
+          syntaxTransformSeparator,
+          syntaxTemplateEscape);
+    } catch (IllegalArgumentException e) {
+      if (!derivedFromArgumentRegex) throw e;
+      // The admin never wrote Syntax.Prompt; say where the prompt delimiters came from.
+      throw new IllegalArgumentException(
+          "Argument-Regex '"
+              + argumentRegex
+              + "' sets the prompt delimiters to '"
+              + effectivePromptOpen
+              + "' and '"
+              + effectivePromptClose
+              + "', which conflict with Syntax.Template. Choose other delimiters, or change"
+              + " Syntax.Template.Open/Close. "
+              + e.getMessage(),
+          e);
+    }
   }
 
   /**
@@ -305,9 +354,23 @@ public record CommandPrompterConfig(
     return false;
   }
 
-  @Override
-  public YamlDocument rawConfig() {
-    return rawConfig;
+  /** Descending, distinct warning thresholds. An existing config without the key stays silent. */
+  public List<Integer> promptTimeoutWarnings() {
+    return sections.timeoutWarnings();
+  }
+
+  private static List<Integer> readTimeoutWarnings(YamlDocument rawConfig) {
+    var values = rawConfig.getList("Prompt-Timeout-Warnings");
+    if (values.isEmpty()) return List.of();
+    var warnings = new java.util.TreeSet<Integer>(java.util.Comparator.reverseOrder());
+    for (var value : values) {
+      if (!(value instanceof Integer seconds) || seconds < 1 || seconds > 3600) {
+        throw new IllegalArgumentException(
+            "Prompt-Timeout-Warnings must contain whole seconds from 1 to 3600");
+      }
+      warnings.add(seconds);
+    }
+    return List.copyOf(warnings);
   }
 
   /**
@@ -317,14 +380,8 @@ public record CommandPrompterConfig(
    * @return permission strings, or an empty array if the key is absent
    */
   public String[] getPermissionAttachment(String key) {
-    var configKeys = rawConfig.getKeys("Permission-Attachment.Permissions");
-    if (configKeys == null || configKeys.isEmpty()) return new String[0];
-    var keyExist = configKeys.contains(key);
-    return keyExist
-        ? rawConfig.getList("Permission-Attachment.Permissions." + key).stream()
-            .map(Object::toString)
-            .toArray(String[]::new)
-        : new String[0];
+    var permissions = sections.permissionGroups().get(key);
+    return permissions != null ? permissions.toArray(String[]::new) : new String[0];
   }
 
   /**
@@ -333,8 +390,6 @@ public record CommandPrompterConfig(
    * @return key names, or an empty array if none are configured
    */
   public String[] getPermissionKeys() {
-    var configKeys = rawConfig.getKeys("Permission-Attachment.Permissions");
-    if (configKeys == null || configKeys.isEmpty()) return new String[0];
-    return configKeys.toArray(String[]::new);
+    return sections.permissionGroups().keys().toArray(String[]::new);
   }
 }

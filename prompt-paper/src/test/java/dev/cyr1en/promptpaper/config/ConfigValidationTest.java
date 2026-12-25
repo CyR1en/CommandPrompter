@@ -2,14 +2,13 @@ package dev.cyr1en.promptpaper.config;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.lang.reflect.Constructor;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-class ConfigValidationTest extends MockBukkitTest {
+class ConfigValidationTest {
 
   @Test
   void playerUiSizeMustBeAValidChestSize() {
@@ -31,8 +30,16 @@ class ConfigValidationTest extends MockBukkitTest {
 
   @Test
   void allConfiguredValidatorRegexesAreCompiledDuringConstruction() {
-    var data = new PromptConfigTestData();
-    assertThrows(IllegalArgumentException.class, () -> data.copy(Map.of("intSampleRegex", "[")));
+    var rawConfig = org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class);
+    org.mockito.Mockito.when(rawConfig.getKeys("Input-Validation"))
+        .thenReturn(Set.of("Integer-Sample"));
+    org.mockito.Mockito.when(rawConfig.getKeys("Input-Validation.Integer-Sample"))
+        .thenReturn(Set.of("Alias", "Regex"));
+    org.mockito.Mockito.when(rawConfig.getString("Input-Validation.Integer-Sample.Regex"))
+        .thenReturn("[");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PromptConfigTestData().copy(Map.of("sections", sections(rawConfig))));
   }
 
   @Test
@@ -59,23 +66,14 @@ class ConfigValidationTest extends MockBukkitTest {
   }
 
   @Test
-  void confirmationGuiItemSlotsMustBeBetween0And26() {
+  void confirmationGuiItemSlotsAcceptTheWholeChestRange() {
+    // A file cannot reach the constructor with a slot outside 0-26: the loader clamps it and warns
+    // (PaperConfigLoaderTest.outOfRangeConfirmationSlotIsClampedAndWarned).
     var data = new PromptConfigTestData();
-    // Slot 26 accepted
     var cfg26 = data.copy(Map.of("confirmationConfirmItemSlot", 26));
     org.junit.jupiter.api.Assertions.assertEquals(26, cfg26.confirmationConfirmItemSlot());
-
-    // Slot 27 rejected
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", 27)));
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationCancelItemSlot", 27)));
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationInfoItemSlot", 27)));
-
-    // Negative slot rejected
-    assertThrows(
-        IllegalArgumentException.class, () -> data.copy(Map.of("confirmationConfirmItemSlot", -1)));
+    var cfg0 = data.copy(Map.of("confirmationInfoItemSlot", 0));
+    org.junit.jupiter.api.Assertions.assertEquals(0, cfg0.confirmationInfoItemSlot());
   }
 
   @Test
@@ -87,9 +85,15 @@ class ConfigValidationTest extends MockBukkitTest {
       org.mockito.Mockito.when(rawConfig.getString("screen-mappings." + key)).thenReturn("CHAT");
       assertThrows(
           IllegalArgumentException.class,
-          () -> new PromptConfigTestData().copy(Map.of("rawConfig", rawConfig)),
+          () -> new PromptConfigTestData().copy(Map.of("sections", sections(rawConfig))),
           "Should reject overriding reserved key: " + key);
     }
+  }
+
+  private static PromptConfig.Sections sections(
+      dev.cyr1en.promptcore.config.YamlDocument document) {
+    return PromptConfig.Sections.read(
+        document, new dev.cyr1en.promptpaper.validation.JsRuntime(), warning -> {});
   }
 
   /** Reflection helper keeps this test independent of the very wide flat config record. */
@@ -99,34 +103,54 @@ class ConfigValidationTest extends MockBukkitTest {
     private PromptConfigTestData() {
       base =
           new PromptConfig(
-              org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class),
+              sections(org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class)),
+              "",
               "%s",
               0,
+              "",
               54,
               256,
               1,
               "Feather",
               0,
+              "",
               3,
               "Previous",
               "Feather",
               0,
+              "",
               7,
               "Next",
               "Barrier",
               0,
+              "",
               5,
               "Cancel",
               "Name_Tag",
               0,
+              "",
               9,
               "Search",
               "Player Search",
               "PAPER",
               0,
+              "",
               "Enter Player Name",
+              "PAPER",
+              false,
+              0,
+              "",
+              false,
+              "BARRIER",
+              "&cCancel",
+              false,
+              0,
+              "",
+              false,
+              "&cClick to Cancel",
               false,
               "No players",
+              "",
               "World %s",
               "Radial %s",
               true,
@@ -138,15 +162,18 @@ class ConfigValidationTest extends MockBukkitTest {
               "",
               false,
               0,
+              "",
               false,
               "Paper",
               false,
               0,
+              "",
               false,
               "Barrier",
               "Cancel",
               false,
               0,
+              "",
               false,
               "Cancel",
               true,
@@ -155,12 +182,6 @@ class ConfigValidationTest extends MockBukkitTest {
               "LOWEST",
               "bottom",
               "OAK_SIGN",
-              "is",
-              "^\\d+",
-              "bad int",
-              "ss",
-              "[A-Za-z ]+",
-              "bad string",
               "Prompt",
               "Confirm",
               "Confirm tooltip",
@@ -180,14 +201,25 @@ class ConfigValidationTest extends MockBukkitTest {
               "LIME_CONCRETE",
               "&aConfirm",
               11,
+              "",
               "RED_CONCRETE",
               "&cCancel",
               15,
+              "",
               "PAPER",
               "&eInformation",
               13,
+              "",
+              "",
               "&aConfirm",
               "&cCancel",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
               "");
     }
 

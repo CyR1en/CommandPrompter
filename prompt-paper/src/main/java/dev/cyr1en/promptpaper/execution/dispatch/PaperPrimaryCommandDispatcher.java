@@ -66,7 +66,9 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
       return;
     }
 
-    String commandToExecute = DispatchSanitizer.stripLeadingSlash(rawCommand);
+    // The typed or authored slash was removed where the command entered the plugin. A slash left
+    // here belongs to the label (WorldEdit's //set is the command "/set"), so it is kept.
+    String commandToExecute = rawCommand.strip();
 
     switch (request.mode()) {
       case PLAYER -> dispatchPlayer(initiator, player, commandToExecute, safeCallback);

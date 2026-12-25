@@ -18,25 +18,27 @@ import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.PluginHook;
-import dev.cyr1en.promptpaper.hook.geyser.GeyserStandaloneSupport;
-import dev.cyr1en.promptpaper.hook.hooks.ChatListenerHook;
+import dev.cyr1en.promptpaper.hook.ChatInputRouter;
+import dev.cyr1en.promptpaper.hook.HookManager;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
-import dev.cyr1en.promptpaper.listener.ChatPromptListener;
 import dev.cyr1en.promptpaper.listener.CommandSendListener;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
+import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.util.Scheduler;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
+import dev.cyr1en.promptui.gui.Gui;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.util.Map;
 import org.bstats.bukkit.Metrics;
@@ -59,15 +61,16 @@ import org.bukkit.plugin.java.JavaPlugin;
  */
 public class CommandPrompter extends JavaPlugin implements Listener {
 
+  private final JsRuntime js;
   private PaperConfigLoader configLoader;
   private PluginLogger pluginLogger;
   private PromptEngine engine;
   private ScreenManager screenManager;
   private HeadCache headCache;
-  private HookContainer hookContainer;
-  private ChatPromptListener fallbackChatListener;
-  private GeyserStandaloneSupport geyserStandaloneSupport;
+  private volatile HookManager hookManager;
+  private ChatInputRouter chatInputRouter;
   private PresetRegistry presetRegistry;
+  private StudioBridge studio;
   private ItemCatalogRegistry itemCatalogRegistry;
   private PromptFactory promptFactory;
   private Scheduler scheduler;
@@ -83,6 +86,15 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private ExecutionCoordinator executionCoordinator;
   private volatile boolean activeLifecycle;
 
+  public CommandPrompter() {
+    this(new JsRuntime());
+  }
+
+  /** Creates the plugin with the runtime that compiles its JS validators. */
+  protected CommandPrompter(JsRuntime js) {
+    this.js = js;
+  }
+
   /**
    * Initializes all plugin subsystems: config, scheduler, engine, screen manager, listeners, hooks,
    * and the head cache. Finally registers a {@code LifecycleEvents.COMMANDS} handler that builds
@@ -94,13 +106,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     try {
       new Metrics(this, 5359);
 
+      this.hookManager = new HookManager(this, BuiltInHooks.all());
       initLoggerAndConfig();
       initPresets();
       initItemCatalogs();
       initCustomScreenRegistryAndResolver();
       initCoreSubsystems();
-      geyserStandaloneSupport = new GeyserStandaloneSupport(this);
-      geyserStandaloneSupport.enable();
       initListeners();
       initHooks();
       initCommands();
@@ -119,7 +130,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void initLoggerAndConfig() {
     this.pluginLogger = new PluginLogger(this);
-    this.configLoader = new PaperConfigLoader(this);
+    this.configLoader = new PaperConfigLoader(this, js);
     pluginLogger.reload(configLoader.getConfig());
     pluginLogger.debug(
         "Config loaded, debugMode="
@@ -132,13 +143,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initPresets() {
     this.presetRegistry = new PresetRegistry(this);
     this.presetRegistry.reload();
-    var presetMsg =
-        "Loaded presets: <green>"
-            + presetRegistry.promptCount()
-            + " prompts</green>, <gold>"
-            + presetRegistry.postCommandCount()
-            + " post commands</gold>";
-    pluginLogger.info(presetMsg);
+    var presetMsg = "Loaded presets: <green>%s prompts</green>, <gold>%s post commands</gold>";
+    pluginLogger.info(presetMsg, presetRegistry.promptCount(), presetRegistry.postCommandCount());
     pluginLogger.debug("Loaded prompt IDs: " + String.join(", ", presetRegistry.getPromptIds()));
     pluginLogger.debug(
         "Loaded post-command IDs: " + String.join(", ", presetRegistry.getPostCommandIds()));
@@ -148,13 +154,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     this.itemCatalogRegistry = new ItemCatalogRegistry(this);
     this.itemCatalogRegistry.reload();
     var snapshot = itemCatalogRegistry.getSnapshot();
-    var catalogMsg =
-        "Loaded item catalogs: <green>"
-            + snapshot.categoryCount()
-            + " categories</green>, <gold>"
-            + snapshot.totalEntryCount()
-            + " items</gold>";
-    pluginLogger.info(catalogMsg);
+    var catalogMsg = "Loaded item catalogs: <green>%s categories</green>, <gold>%s items</gold>";
+    pluginLogger.info(catalogMsg, snapshot.categoryCount(), snapshot.totalEntryCount());
     pluginLogger.debug("Loaded catalog categories: " + String.join(", ", snapshot.categories()));
   }
 
@@ -245,12 +246,14 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void initListeners() {
     this.headCache = new HeadCache(this, scheduler);
+    this.headCache.registerBuiltInFilters();
     registerEvents(headCache);
     pluginLogger.debug("HeadCache registered");
 
     registerEvents(new PlayerCommandListener(this, screenManager));
     registerEvents(new CommandSendListener(this));
     registerEvents(new PluginDisableListener(this, screenManager));
+    registerEvents(new PromptInputListener(screenManager));
     registerEvents(this);
     pluginLogger.debug("Listeners registered");
   }
@@ -267,7 +270,13 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void cleanupEnableFailure() {
     activeLifecycle = false;
-    if (geyserStandaloneSupport != null) geyserStandaloneSupport.close();
+    if (chatInputRouter != null) {
+      chatInputRouter.detach();
+    }
+    var hooks = hooks();
+    if (hooks != null) {
+      hooks.disableAll();
+    }
     if (customScreenRegistry != null) {
       customScreenRegistry.freeze();
     }
@@ -283,16 +292,18 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   }
 
   private void initHooks() {
-    this.hookContainer = new HookContainer(this);
-    hookContainer.initHooks();
-    headCache.registerFilters(hookContainer);
-    var hookedCount = hookContainer.getHooksImplementing(PluginHook.class).size();
-    pluginLogger.debug("Hooks initialized: " + hookedCount + " active");
-
-    resolveChatListener();
+    hookManager.enableAll();
+    this.chatInputRouter = new ChatInputRouter(this, screenManager);
+    this.chatInputRouter.attach(hookManager);
   }
 
   private void initCommands() {
+    studio =
+        new StudioBridge(
+            presetRegistry,
+            getServer().getName() + " " + getServer().getMinecraftVersion(),
+            () -> !activeLifecycle || engine.isReloadInProgress(),
+            message -> getLogger().info("[Studio] " + message));
     getLifecycleManager()
         .registerEventHandler(
             LifecycleEvents.COMMANDS,
@@ -300,30 +311,24 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     pluginLogger.debug("Command registrar registered");
   }
 
-  /**
-   * Selects the best available chat input listener. Iterates registered {@link ChatListenerHook}
-   * implementations (e.g. CarbonChat) and subscribes the first one that succeeds; otherwise falls
-   * back to the default Bukkit listener.
-   */
-  private void resolveChatListener() {
-    var chatHooks = hookContainer.getHooksImplementing(ChatListenerHook.class);
-    for (var hook : chatHooks) {
-      if (hook.subscribe(screenManager)) {
-        pluginLogger.info("Using " + hook.getClass().getSimpleName() + " for chat input");
-        return;
-      }
-    }
-    fallbackChatListener = new ChatPromptListener(this, screenManager);
-    refreshChatListenerPriority();
-    pluginLogger.info("Using default Bukkit chat listener");
-  }
-
   /** Applies the chat event priority when Bukkit is handling chat responses. */
   public void refreshChatListenerPriority() {
-    if (fallbackChatListener != null) fallbackChatListener.refreshRegistration();
+    if (chatInputRouter != null) chatInputRouter.refreshPriority();
   }
 
-  /** Cancels all active screens and sessions for a disconnecting player. */
+  /**
+   * Registers the default chat listener's legacy chat handler if another plugin has started
+   * listening on the legacy chat events. Called each time a chat prompt opens; does nothing when
+   * CarbonChat or another hook handles chat input.
+   */
+  public void refreshLegacyChatHandler() {
+    if (chatInputRouter != null) chatInputRouter.refreshLegacyHandler();
+  }
+
+  /**
+   * Cancels all active screens and sessions for a disconnecting player. This closes the player's
+   * prompt screen without a result, so no screen handles the quit itself.
+   */
   @EventHandler
   public void onPlayerQuit(PlayerQuitEvent event) {
     var player = event.getPlayer();
@@ -355,7 +360,11 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   @Override
   public void onDisable() {
     activeLifecycle = false;
-    fallbackChatListener = null;
+    if (studio != null) studio.close();
+    if (chatInputRouter != null) {
+      chatInputRouter.detach();
+      chatInputRouter = null;
+    }
     var registry = getCustomScreenRegistry();
     if (registry != null) {
       registry.freeze();
@@ -377,13 +386,14 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       screens.bulkTeardownCustomScreens();
     }
 
-    var hooks = getHookContainer();
+    var hooks = hooks();
     if (hooks != null) hooks.disableAll();
 
     var eng = getEngine();
     if (eng != null) eng.cancelAll(CancellationMode.DISCARD_ONLY);
-    if (approvalCoordinator != null) {
-      approvalCoordinator.shutdown();
+    var appCoord = getApprovalCoordinator();
+    if (appCoord != null) {
+      appCoord.shutdown();
     }
     var execCoord = getExecutionCoordinator();
     if (execCoord != null) execCoord.cancelAll();
@@ -396,7 +406,13 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (screens != null) {
       screens.teardownBuiltInScreens();
     }
-    if (geyserStandaloneSupport != null) geyserStandaloneSupport.close();
+    // Backstop for framework GUIs no screen tracks any more: Bukkit unregisters the GUI listener
+    // after this method returns, and an open GUI without it lets players take its items.
+    try {
+      Gui.closeAllGuis();
+    } catch (Throwable t) {
+      if (logger != null) logger.debug("Unable to close GUIs on disable: " + t.getMessage());
+    }
 
     if (logger != null) {
       logger.info("CommandPrompterPaper disabled.");
@@ -464,16 +480,20 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     return headCache;
   }
 
-  public HookContainer getHookContainer() {
-    return hookContainer;
+  public HookManager hooks() {
+    return hookManager;
   }
 
-  public GeyserStandaloneSupport getGeyserStandaloneSupport() {
-    return geyserStandaloneSupport;
+  public ChatInputRouter getChatInputRouter() {
+    return chatInputRouter;
   }
 
   public PresetRegistry getPresetRegistry() {
     return presetRegistry;
+  }
+
+  public StudioBridge getStudio() {
+    return studio;
   }
 
   public ItemCatalogRegistry getItemCatalogRegistry() {

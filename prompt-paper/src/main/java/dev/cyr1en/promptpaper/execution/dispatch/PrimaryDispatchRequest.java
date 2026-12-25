@@ -5,7 +5,14 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import org.bukkit.entity.Player;
 
-/** Immutable request parameters for executing a primary prompt command. */
+/**
+ * Immutable request parameters for executing a primary prompt command.
+ *
+ * @param canDispatch a last check for a console command. A console command runs from a task that is
+ *     queued when the request is made, so the dispatcher asks this inside that task, immediately
+ *     before the command, and does not run the command on {@code false}. A command run as the
+ *     player is dispatched without asking.
+ */
 public record PrimaryDispatchRequest(
     Player player,
     String command,

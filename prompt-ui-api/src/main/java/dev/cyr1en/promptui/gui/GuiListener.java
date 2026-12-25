@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -36,12 +37,33 @@ public final class GuiListener implements Listener {
     plugin.getServer().getPluginManager().registerEvents(this, plugin);
   }
 
-  /** Tracks the GUI when a player opens its inventory. */
-  @EventHandler(priority = EventPriority.LOWEST)
+  /**
+   * Tracks the GUI when a player opens its inventory. An inventory that is not registered is
+   * registered here when its holder is a {@link Gui}, so a GUI that other code opens directly still
+   * receives its events and still blocks item transfers. No other handler of this listener asks an
+   * inventory for its holder.
+   *
+   * <p>The inventory is registered and its viewer marked under the GUI's lock, whether or not the
+   * lookup found it. On Folia the last viewer can close in another region after the lookup, and
+   * that close removes the entry.
+   *
+   * <p>Runs at {@link EventPriority#MONITOR} so an open that a handler of a lower priority cancels
+   * registers neither an inventory nor a viewer. A cancelled open fires no close event, so neither
+   * would be released. A {@code MONITOR} handler that cancels after this one still leaves both.
+   */
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void onInventoryOpen(@NotNull InventoryOpenEvent event) {
-    Gui gui = Gui.getGui(event.getInventory());
-    if (gui != null && !event.isCancelled()) {
-      gui.markViewer(event.getPlayer());
+    if (event.isCancelled()) return;
+    Inventory inventory = event.getInventory();
+    Gui gui = Gui.getGui(inventory);
+    if (gui == null && inventory.getHolder() instanceof Gui held) {
+      gui = held;
+    }
+    if (gui == null) return;
+    HumanEntity player = event.getPlayer();
+    synchronized (gui) {
+      Gui.addInventory(inventory, gui);
+      gui.markViewer(player);
     }
   }
 
@@ -194,13 +216,17 @@ public final class GuiListener implements Listener {
   public void closeAll() {
     Set<Gui> guis = new HashSet<>(Gui.getGuis());
     guis.addAll(Gui.getActiveGuis());
+    // On a live Folia plugin disable, a platform inventory may belong to another region.
+    // Use only our own tracking there. Normal server shutdown owns all players.
+    boolean ownsAll = Bukkit.getOnlinePlayers().stream().allMatch(Bukkit::isOwnedByCurrentRegion);
     for (Gui gui : guis) {
       Set<HumanEntity> viewers = new HashSet<>(gui.getViewers());
-      Inventory guiInventory = gui.getInventory();
-      if (guiInventory != null) {
-        viewers.addAll(new HashSet<>(guiInventory.getViewers()));
+      if (ownsAll) {
+        var inventory = gui.getInventory();
+        if (inventory != null) viewers.addAll(inventory.getViewers());
       }
       for (HumanEntity viewer : viewers) {
+        if (!Bukkit.isOwnedByCurrentRegion(viewer)) continue;
         try {
           viewer.closeInventory();
         } finally {
@@ -210,7 +236,10 @@ public final class GuiListener implements Listener {
       }
       // A close event is not guaranteed during plugin shutdown. Restore
       // any cached entity not present in the platform viewer list too.
-      gui.getHumanEntityCache().restoreAll();
+      var cache = gui.getHumanEntityCache();
+      for (var cached : cache.getCachedEntities()) {
+        if (Bukkit.isOwnedByCurrentRegion(cached)) cache.restoreAndForget(cached);
+      }
       Gui.removeInventories(gui);
       gui.removeViewerAll();
     }

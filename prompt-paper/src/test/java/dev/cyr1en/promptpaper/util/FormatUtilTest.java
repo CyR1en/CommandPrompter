@@ -77,4 +77,13 @@ class FormatUtilTest {
     String result = FormatUtil.safeFormat("Hello %s %s", "World");
     assertTrue(result.contains("World"));
   }
+
+  @Test
+  void hugeWidthOrPrecisionIsEscapedInsteadOfPadded() {
+    assertFalse(FormatUtil.validFormats("x %2147483647s y"));
+    assertEquals(0, FormatUtil.countValidFormatSpecifiers("%2147483647s %.2147483647f"));
+    assertEquals("x %2147483647s y", FormatUtil.safeFormat("x %2147483647s y"));
+    assertEquals("x %.999999999f 1", FormatUtil.safeFormat("x %.999999999f %s", 1));
+    assertEquals("[  a]", FormatUtil.safeFormat("[%3s]", "a"));
+  }
 }

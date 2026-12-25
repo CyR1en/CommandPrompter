@@ -3,49 +3,54 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptui.ComponentUtil;
-import dev.cyr1en.promptui.InputScreen;
-import dev.cyr1en.promptui.ScreenProvider;
 import dev.cyr1en.promptui.ScreenResult;
-import dev.cyr1en.promptui.SignInputScreen;
+import dev.cyr1en.promptui.VirtualSignScreen;
+import io.papermc.paper.math.BlockPosition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
 /**
  * Prompt screen that presents a sign GUI for text input, supporting single-line and multi-arg modes
  * with configurable input-field placement.
  */
-public class SignPromptScreen extends AbstractWrapperPromptScreen {
+public class SignPromptScreen extends AbstractWrapperPromptScreen implements PromptInputReceiver {
 
   private String[] promptLines;
   private boolean multiArg;
+  private int labelCount;
   private final dev.cyr1en.promptpaper.preset.SignPrompt signPrompt;
 
   public SignPromptScreen(
-      CommandPrompter plugin,
-      Player player,
-      dev.cyr1en.promptpaper.preset.SignPrompt signPrompt,
-      List<ScreenProvider> providers) {
-    super(plugin, player, signPrompt.promptText(), providers);
+      CommandPrompter plugin, Player player, dev.cyr1en.promptpaper.preset.SignPrompt signPrompt) {
+    super(plugin, player, signPrompt.promptText());
     this.signPrompt = signPrompt;
   }
 
   /**
-   * Arranges prompt lines into sign slots and tries each {@link ScreenProvider} to create a sign
-   * screen, falling back to chat if none succeed.
+   * Arranges prompt lines into sign slots and opens a {@link VirtualSignScreen}, falling back to
+   * chat when it does not open.
    */
   @Override
   public void open() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
     var parts = displayText.split("\\{br\\}");
-    this.multiArg = Arrays.stream(parts).anyMatch(p -> p.matches("[\\S]+:"));
+    var usesDefaultLines = !signPrompt.inline() && !signPrompt.defaultLines().isEmpty();
+    // A preset's default lines replace the prompt parts on the sign, so their labels are not shown
+    // and the result must not be read as labelled fields.
+    this.labelCount =
+        usesDefaultLines
+            ? 0
+            : (int) Arrays.stream(parts).limit(4).filter(p -> p.matches("[\\S]+:")).count();
+    this.multiArg = labelCount > 0;
     var config = buildConfig(promptConfig);
 
     String[] arranged;
-    if (!signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty()) {
+    if (usesDefaultLines) {
       arranged = new String[4];
       Arrays.fill(arranged, "");
       for (int i = 0; i < Math.min(4, signPrompt.defaultLines().size()); i++) {
@@ -71,68 +76,29 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
                 + " location="
                 + promptConfig.inputFieldLocation());
 
-    for (var provider : providers) {
-      InputScreen candidate = null;
-      try {
-        plugin
-            .getPluginLogger()
-            .debug("Attempting sign provider: " + provider.getClass().getSimpleName());
-        var nms = provider.createSign(plugin, player, arranged);
-        candidate = nms;
-        if (nms instanceof SignInputScreen signScreen) {
-          signScreen.configure(config);
-          signScreen.onResult(this::handleResult);
-          this.wrapped = signScreen;
-          this.open = true;
-          signScreen.onOpenFailure(failure -> handleAsyncProviderFailure(signScreen, failure));
-          signScreen.open();
-          plugin
-              .getPluginLogger()
-              .debug("Sign provider succeeded: " + provider.getClass().getSimpleName());
-          return;
-        }
-      } catch (Throwable t) {
-        open = false;
-        if (candidate != null) {
-          try {
-            candidate.close();
-          } catch (Throwable closeFailure) {
-            plugin
-                .getPluginLogger()
-                .debug("Sign provider cleanup failed: " + closeFailure.getMessage());
-          }
-        }
-        plugin
-            .getPluginLogger()
-            .debug(
-                "Sign provider "
-                    + provider.getClass().getSimpleName()
-                    + " failed: "
-                    + t.getMessage());
-      }
-    }
-    plugin.getPluginLogger().debug("All sign providers failed, falling back to chat");
-    wrapped = fallbackToChat();
+    var sign = new VirtualSignScreen(plugin, player, arranged);
+    sign.configure(config);
+    sign.onResult(this::handleResult);
+    sign.onOpenFailure(this::handleOpenFailure);
+    wrapped = sign;
     open = true;
-    try {
-      wrapped.open();
-    } catch (Throwable failure) {
-      open = false;
-      plugin
-          .getPluginLogger()
-          .warn("Chat fallback for sign prompt failed: " + failure.getMessage());
-    }
+    sign.open();
   }
 
-  private void handleAsyncProviderFailure(SignInputScreen failed, Throwable failure) {
-    if (!open || wrapped != failed) return;
-    plugin.getPluginLogger().debug("Asynchronous sign provider failed: " + failure.getMessage());
+  @Override
+  public boolean onSignChange(BlockPosition position, List<Component> lines) {
+    return wrapped instanceof VirtualSignScreen sign && sign.submit(position, lines);
+  }
+
+  @Override
+  public void onSignUnreachable() {
+    if (wrapped instanceof VirtualSignScreen sign) sign.cancel();
+  }
+
+  private void handleOpenFailure(Throwable failure) {
+    if (!open) return;
+    plugin.getPluginLogger().debug("Sign screen failed: " + failure.getMessage());
     open = false;
-    try {
-      failed.close();
-    } catch (Throwable closeFailure) {
-      plugin.getPluginLogger().debug("Sign provider cleanup failed: " + closeFailure.getMessage());
-    }
     try {
       var fallback = fallbackToChat();
       wrapped = fallback;
@@ -213,8 +179,17 @@ public class SignPromptScreen extends AbstractWrapperPromptScreen {
       for (var line : lines) {
         if (line.matches("[\\S]+:.*")) parts.add(line.split(":", 2)[1].trim());
       }
+      if (parts.size() != labelCount || parts.contains("")) {
+        // A blank field or a removed label would move the remaining values into the wrong
+        // arguments, so it counts as a blank sign.
+        plugin
+            .getPluginLogger()
+            .debug("Sign result for " + player.getName() + " has a blank or missing field");
+        callback.accept(ScreenResult.blankInput());
+        return;
+      }
       processed = String.join(" ", parts);
-    } else if (!signPrompt.id().startsWith("inline-") && !signPrompt.defaultLines().isEmpty()) {
+    } else if (!signPrompt.inline() && !signPrompt.defaultLines().isEmpty()) {
       processed = joinAnswerLines(lines, 0, lines.length);
     } else {
       if (lines.length < 4) {

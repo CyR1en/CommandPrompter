@@ -186,7 +186,9 @@ public sealed interface PostActionSpec
       String presetId, int[] answerIndices, ActionTrigger trigger, DispatchTarget target)
       implements PostActionSpec {
 
-    private static final Pattern VALID_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_.-]+$");
+    // Legacy post-command IDs are free-form in the registry; a tag reference can only carry a
+    // single whitespace-free token, which is resolved by exact lookup.
+    private static final Pattern VALID_ID_PATTERN = Pattern.compile("^[^\\s\\p{Cntrl}]+$");
 
     public PresetReference {
       Objects.requireNonNull(presetId, "presetId must not be null");

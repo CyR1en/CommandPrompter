@@ -64,6 +64,11 @@
           "minimum": 1,
           "maximum": 3600
         },
+        "sensitive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Suppress completed-command feedback for the entire command, including rewrites."
+        },
         "flags": {
           "type": "object",
           "additionalProperties": {
@@ -98,6 +103,12 @@
         "hover_message": { "type": "string", "minLength": 1 }
       }
     },
+    "itemModel": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$",
+      "maxLength": 256,
+      "description": "Optional Minecraft item_model resource location ([namespace:]path). Omit to use the base item model; do not use '0'."
+    },
     "anvilButton": {
       "type": "object",
       "additionalProperties": false,
@@ -108,7 +119,8 @@
         "button_icon": { "type": "string", "minLength": 1 },
         "button_hover_text": { "type": "string", "minLength": 1 },
         "custom_model_data": { "type": "integer", "minimum": 0 },
-        "damage": { "type": "integer", "minimum": 0, "default": 0 }
+        "damage": { "type": "integer", "minimum": 0, "default": 0 },
+        "item_model": { "$ref": "#/$defs/itemModel" }
       }
     },
     "uiButton": {
@@ -121,7 +133,8 @@
         "button_text": { "type": "string", "minLength": 1 },
         "button_icon": { "type": "string", "minLength": 1 },
         "button_hover_text": { "type": "string", "minLength": 1 },
-        "custom_model_data": { "type": "integer", "minimum": 0 }
+        "custom_model_data": { "type": "integer", "minimum": 0 },
+        "item_model": { "$ref": "#/$defs/itemModel" }
       }
     },
     "chatPrompt": {
@@ -246,12 +259,14 @@
         "command": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 1024,
           "description": "Command template to execute. Supports template placeholders (e.g. '{player}', '{0}', '{1:upper}'; delimiters configurable in config.yml under Syntax.Template). Leading slash is optional.",
           "examples": ["say [Audit] Completed by {player}", "eco give {player} 100"]
         },
         "execution_policy": { "type": "string", "enum": ["on_complete", "on_cancel"], "description": "Execution policy determining when this post-command runs." },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
-        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." }
+        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
       }
     },
     "trustedPresetAction": {
@@ -267,7 +282,8 @@
           "examples": ["eco give {player} 50", "msg {player} Standard transfer recorded."]
         },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
-        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." }
+        "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
       }
     },
     "approvalGate": {
@@ -315,7 +331,8 @@
               "examples": ["msg {player} {0} declined your request."]
             },
             "execute_as": { "type": "string", "enum": ["console", "player"] },
-            "delay_ticks": { "type": "integer", "enum": [0], "default": 0 }
+            "delay_ticks": { "type": "integer", "enum": [0], "default": 0 },
+            "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
           }
         }
       }
@@ -353,6 +370,7 @@
       "properties": {
         "label": { "type": "string", "minLength": 1 },
         "input_type": { "type": "string", "enum": ["text", "number", "choice"] },
+        "validator": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Input-Validation alias for this field, in addition to the prompt's behavior.validator." },
         "constraints": {
           "type": "array",
           "items": { "type": ["string", "number"] }
@@ -370,6 +388,15 @@
         "label": { "type": "string", "minLength": 1 },
         "tooltip": { "type": "string" },
         "return": { "type": "string" }
+      }
+    },
+    "dialogButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "tooltip": { "type": "string" }
       }
     },
     "dialogTypeConfig": {
@@ -392,7 +419,7 @@
                 "items": { "$ref": "#/$defs/actionButton" }
               },
               "actions_source": { "type": "string", "const": "tab_completion" },
-              "exit_action": { "$ref": "#/$defs/actionButton" }
+              "exit_action": { "$ref": "#/$defs/dialogButton" }
             },
             "oneOf": [
               { "required": ["actions"] },
@@ -405,8 +432,8 @@
           "then": {
             "required": ["confirm_action"],
             "properties": {
-              "confirm_action": { "$ref": "#/$defs/actionButton" },
-              "cancel_action": { "$ref": "#/$defs/actionButton" }
+              "confirm_action": { "$ref": "#/$defs/dialogButton" },
+              "cancel_action": { "$ref": "#/$defs/dialogButton" }
             }
           }
         }
@@ -436,7 +463,8 @@
                   "content": { "type": "string" },
                   "material": { "type": "string" },
                   "amount": { "type": "integer", "minimum": 1 },
-                  "width": { "type": "integer", "minimum": 1, "maximum": 1024 }
+                  "width": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                  "item_model": { "$ref": "#/$defs/itemModel" }
                 }
               }
             },

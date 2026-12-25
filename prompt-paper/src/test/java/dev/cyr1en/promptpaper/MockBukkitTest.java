@@ -4,30 +4,43 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
+import dev.cyr1en.promptpaper.config.ConfigSnapshot;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
+import dev.cyr1en.promptpaper.hook.HookManager;
+import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
+import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
+import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
-public class MockBukkitTest {
+public abstract class MockBukkitTest {
 
   protected ServerMock server;
   protected CommandPrompter plugin;
@@ -36,15 +49,25 @@ public class MockBukkitTest {
   protected PaperConfigLoader configLoader;
   protected CommandPrompterConfig config;
   protected PromptConfig promptConfig;
+  protected ValidatorSet validators;
   protected PaperI18n i18n;
+  protected HookManager.TestHookManager hooks;
+  private PromptInputListener promptInputListener;
+
+  protected PlaceholderProvider mockPlaceholders() {
+    var provider = mock(PlaceholderProvider.class);
+    hooks.replace(PlaceholderProvider.class, provider);
+    return provider;
+  }
 
   @BeforeEach
   void setUp() {
-    server = MockBukkit.mock();
+    server = MockBukkit.mock(new TestServerMock());
 
     plugin = mock(CommandPrompter.class);
     when(plugin.getServer()).thenReturn(server);
     when(plugin.getName()).thenReturn("CommandPrompterPaper");
+    when(plugin.namespace()).thenReturn("commandprompterpaper");
     when(plugin.getLogger()).thenReturn(Logger.getLogger("CommandPrompterPaper"));
     when(plugin.getComponentLogger()).thenReturn(ComponentLogger.logger("CommandPrompterPaper"));
     when(plugin.isEnabled()).thenReturn(true);
@@ -72,6 +95,7 @@ public class MockBukkitTest {
     when(config.templateSyntax())
         .thenReturn(dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT);
     when(config.ignoreMiniMessage()).thenReturn(false);
+    when(config.geyserAnvilForms()).thenReturn(false);
 
     configLoader = mock(PaperConfigLoader.class);
     when(configLoader.getConfig()).thenReturn(config);
@@ -87,6 +111,16 @@ public class MockBukkitTest {
                 "Cancel this action"));
 
     when(configLoader.getPromptConfig()).thenReturn(promptConfig);
+    validators = mock(ValidatorSet.class);
+    // Follows whatever a test makes the single getters return.
+    when(configLoader.snapshot())
+        .thenAnswer(
+            call ->
+                new ConfigSnapshot(
+                    configLoader.getConfig(),
+                    configLoader.getPromptConfig(),
+                    configLoader.getI18n(),
+                    validators));
     when(plugin.getConfigLoader()).thenReturn(configLoader);
 
     i18n = mock(PaperI18n.class);
@@ -94,6 +128,11 @@ public class MockBukkitTest {
     // Default: any key without context returns empty component
     when(i18n.get(anyString())).thenReturn(Component.empty());
     when(i18n.get(anyString(), any(Placeholder[].class))).thenReturn(Component.empty());
+
+    for (var command : java.util.List.of("migrate", "preset")) {
+      when(i18n.get(eq("command." + command + ".help"), nullable(Player.class)))
+          .thenReturn(Component.empty());
+    }
 
     // Key-specific stubs (no-context overload)
     when(i18n.get("prompt.cancelled")).thenReturn(Component.text("Prompt cancelled."));
@@ -126,7 +165,7 @@ public class MockBukkitTest {
     when(i18n.get(eq("command.reload.failed"), any(Placeholder[].class)))
         .thenReturn(Component.text("Failed to reload."));
     when(i18n.get(eq("command.version"), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.3.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
     when(i18n.get(eq("dialog.too_many_options"), any(Placeholder[].class)))
         .thenReturn(Component.text("Too many options, enter argument manually."));
     when(i18n.get(eq("validation.answer_too_long"), any(Placeholder[].class)))
@@ -141,9 +180,9 @@ public class MockBukkitTest {
     when(i18n.get(eq("command.delegate.unknown_permission"), isNull(), any(Placeholder[].class)))
         .thenReturn(Component.text("Unknown permission key."));
     when(i18n.get(eq("command.version"), any(Player.class), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.3.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
     when(i18n.get(eq("command.version"), isNull(), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.3.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
     when(i18n.get(eq("dialog.no_options"), any(Player.class)))
         .thenReturn(Component.text("No options available, enter argument manually."));
     when(i18n.get(eq("dialog.too_many_options"), any(Player.class), any(Placeholder[].class)))
@@ -157,6 +196,8 @@ public class MockBukkitTest {
     // call sites that send a message directly to a Player)
     when(i18n.get(eq("validation.invalid_integer"), any(Player.class)))
         .thenReturn(Component.text("Please enter a valid integer."));
+    when(i18n.get(eq("validation.dialog_field"), any(Player.class), any(Placeholder[].class)))
+        .thenReturn(Component.text("Check field."));
     when(i18n.get(eq("validation.invalid_string"), any(Player.class)))
         .thenReturn(Component.text("Input cannot be empty."));
     when(i18n.get(eq("prompt.error.session_active"), any(Player.class)))
@@ -169,10 +210,6 @@ public class MockBukkitTest {
         .thenReturn(Component.text("Prompt cancelled."));
     when(i18n.get(eq("prompt.timed_out"), any(Player.class)))
         .thenReturn(Component.text("Prompt timed out."));
-    when(i18n.get(eq("validation.invalid_integer"), any(Player.class)))
-        .thenReturn(Component.text("Please enter a valid integer."));
-    when(i18n.get(eq("validation.invalid_string"), any(Player.class)))
-        .thenReturn(Component.text("Input cannot be empty."));
     when(i18n.get(eq("prompt.error.invalid_title_filter"), any(Player.class)))
         .thenReturn(
             Component.text(
@@ -198,8 +235,13 @@ public class MockBukkitTest {
     pluginLogger = new PluginLogger(plugin);
     when(plugin.getPluginLogger()).thenReturn(pluginLogger);
 
-    var hookContainer = new HookContainer(plugin);
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
+    hooks = HookManager.forTesting(plugin);
+    for (var descriptor : BuiltInHooks.all()) {
+      for (var key : descriptor.reservedFilters()) {
+        hooks.withReservedFilters(key);
+      }
+    }
+    when(plugin.hooks()).thenReturn(hooks);
 
     scheduler = new MockScheduler(plugin);
     when(plugin.getScheduler()).thenReturn(scheduler);
@@ -213,7 +255,68 @@ public class MockBukkitTest {
 
   @AfterEach
   void tearDown() {
+    dev.cyr1en.promptui.ItemModelUtil.reset();
+    unregisterPromptHandlers();
     MockBukkit.unmock();
+  }
+
+  /**
+   * Registers the handlers through which enable passes a player's events to their prompt: {@link
+   * PromptInputListener} and the plugin's own quit handler.
+   */
+  protected void registerPromptHandlers(ScreenManager screenManager) {
+    unregisterPromptHandlers();
+    when(plugin.getScreenManager()).thenReturn(screenManager);
+    doCallRealMethod().when(plugin).onPlayerQuit(any(PlayerQuitEvent.class));
+    promptInputListener = new PromptInputListener(screenManager);
+    server.getPluginManager().registerEvents(promptInputListener, plugin);
+    server
+        .getPluginManager()
+        .registerEvent(
+            PlayerQuitEvent.class,
+            plugin,
+            EventPriority.NORMAL,
+            (listener, event) -> plugin.onPlayerQuit((PlayerQuitEvent) event),
+            plugin);
+  }
+
+  /** MockBukkit does not know the mocked plugin, so its handlers would run in the next test. */
+  private void unregisterPromptHandlers() {
+    if (promptInputListener == null) return;
+    HandlerList.unregisterAll(promptInputListener);
+    HandlerList.unregisterAll((Listener) plugin);
+  }
+
+  /** How many handlers the plugin has on the server's events. */
+  protected int registeredHandlers() {
+    return HandlerList.getRegisteredListeners(plugin).size();
+  }
+
+  protected static final org.bukkit.NamespacedKey TEST_ITEM_MODEL_KEY =
+      new org.bukkit.NamespacedKey("test", "captured_item_model");
+
+  /**
+   * Routes {@link dev.cyr1en.promptui.ItemModelUtil} writes into the target {@code ItemMeta}'s PDC
+   * so tests on MockBukkit 1.21 observe exact applied keys and catch missing {@code setItemMeta}
+   * calls.
+   */
+  protected void installItemModelCapture() {
+    dev.cyr1en.promptui.ItemModelUtil.setApplier(
+        (meta, key) -> {
+          meta.getPersistentDataContainer()
+              .set(
+                  TEST_ITEM_MODEL_KEY,
+                  org.bukkit.persistence.PersistentDataType.STRING,
+                  key.toString());
+          return true;
+        });
+  }
+
+  protected String capturedItemModel(org.bukkit.inventory.ItemStack item) {
+    if (item == null || !item.hasItemMeta()) return null;
+    return item.getItemMeta()
+        .getPersistentDataContainer()
+        .get(TEST_ITEM_MODEL_KEY, org.bukkit.persistence.PersistentDataType.STRING);
   }
 
   protected PlayerMock createPlayer() {

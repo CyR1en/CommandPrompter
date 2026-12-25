@@ -10,8 +10,14 @@ import java.util.regex.Pattern;
  */
 public final class FormatUtil {
 
+  /**
+   * A specifier this class treats as valid. Width and precision are limited to three digits: a
+   * longer one (such as {@code %2147483647s}) would make {@code String.format} build a string of
+   * that many characters, so it is escaped like any other invalid specifier.
+   */
   public static final Pattern FORMAT_SPECIFIER_PATTERN =
-      Pattern.compile("%([1-9]\\d*\\$)?[-#+ 0,(]*\\d*(\\.\\d+)?[a-zA-Z%](?![a-zA-Z%])");
+      Pattern.compile("%([1-9]\\d{0,2}\\$)?[-#+ 0,(]*\\d{0,3}(\\.\\d{1,3})?[a-zA-Z%](?![a-zA-Z%])");
+
   private static final Pattern ALL_FORMATS_PATTERN = Pattern.compile("%[^\\s%]*[a-zA-Z%]");
   public static final Pattern ANSI_ESCAPE_PATTERN = Pattern.compile("\\u001B\\[[;\\d]*m");
 

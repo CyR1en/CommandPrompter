@@ -90,25 +90,43 @@ public final class InlineTagMapper {
   public static PromptDefinition toPromptDefinition(
       PromptTag tag, Map<String, ScreenType> mappings) {
     return toPromptDefinition(
-        tag, mappings, nextInlineId(), DialogConfig.legacy("Dialog", "Confirm", "", "Cancel", ""));
+        tag,
+        mappings,
+        nextInlineId(),
+        DialogConfig.legacy("Dialog", "Confirm", "", "Cancel", ""),
+        true);
   }
 
   /** Converts an inline prompt into a persistable definition with the requested ID. */
   public static PromptDefinition toPromptDefinition(
       PromptTag tag, Map<String, ScreenType> mappings, String id, DialogConfig dialogDefaults) {
+    return toPromptDefinition(tag, mappings, id, dialogDefaults, false);
+  }
+
+  /**
+   * @param inline whether the definition stands in for the inline tag at runtime ({@link
+   *     PromptDefinition#inline()}), rather than becoming a preset
+   */
+  private static PromptDefinition toPromptDefinition(
+      PromptTag tag,
+      Map<String, ScreenType> mappings,
+      String id,
+      DialogConfig dialogDefaults,
+      boolean inline) {
     if (tag == null) throw new IllegalArgumentException("tag must not be null");
     if (tag.isPreset())
       throw new IllegalArgumentException("Expected an inline prompt, not a preset reference");
     var behavior = PromptBehavior.fromTag(tag);
     var text = tag.displayText() == null ? "" : tag.displayText();
     var sanitize = tag.sanitize();
-    var title = resolveTitle(tag);
+    var title = resolveTitle(tag, text);
     var screenType = resolveScreenType(tag, mappings);
     if (tag.isCompound()) {
       for (var row : tag.subTags()) resolveScreenType(row, mappings);
     }
     return switch (screenType) {
-      case CHAT -> new ChatPrompt("chat", id, text, defaultCancel(), sanitize, title, behavior);
+      case CHAT ->
+          new ChatPrompt("chat", id, text, defaultCancel(), sanitize, title, behavior, inline);
       case ANVIL ->
           new AnvilPrompt(
               "anvil",
@@ -119,14 +137,25 @@ public final class InlineTagMapper {
               defaultAnvilButton(),
               sanitize,
               title,
-              behavior);
-      case SIGN -> new SignPrompt("sign", id, text, List.of(), sanitize, title, behavior);
+              behavior,
+              inline);
+      case SIGN -> new SignPrompt("sign", id, text, List.of(), sanitize, title, behavior, inline);
       case PLAYER ->
           new PlayerUiPrompt(
-              "player_ui", id, text, tag.filter(), null, null, null, sanitize, title, behavior);
-      case DIALOG -> toDialogPrompt(tag, id, sanitize, title, dialogDefaults);
-      case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, title);
-      case ITEM -> toItemPrompt(tag, id, sanitize, title);
+              "player_ui",
+              id,
+              text,
+              tag.filter(),
+              null,
+              null,
+              null,
+              sanitize,
+              title,
+              behavior,
+              inline);
+      case DIALOG -> toDialogPrompt(tag, id, sanitize, dialogDefaults, inline);
+      case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, inline);
+      case ITEM -> toItemPrompt(tag, id, sanitize, inline);
     };
   }
 
@@ -146,18 +175,19 @@ public final class InlineTagMapper {
    * Resolves the title-wrapper config for an inline tag.
    *
    * <p>If the tag has no {@code -t} flag, returns {@code null}. If the flag is the standalone
-   * {@code -t} (no parameters), the prompt's display text supplies the main title.
+   * {@code -t} (no parameters), {@code promptText} supplies the main title.
    *
    * @param tag the parsed inline tag
-   * @return a resolved {@link TitleConfig} with a non-empty {@code main}, or {@code null}
+   * @param promptText the text the screen shows as its prompt: the grammar's prompt text for
+   *     confirmation and item tags, never their raw button and flag source
+   * @return a resolved {@link TitleConfig}, or {@code null}
    */
-  private static TitleConfig resolveTitle(PromptTag tag) {
+  private static TitleConfig resolveTitle(PromptTag tag, String promptText) {
     var raw = tag.title();
     if (raw == null) return null;
     if (raw.main().isEmpty()) {
-      // Standalone -t flag: inject the prompt's display text as the main title.
-      var displayText = tag.displayText() == null ? "" : tag.displayText();
-      return new TitleConfig(displayText, raw.sub(), raw.ticks());
+      // Standalone -t flag: inject the prompt's text as the main title.
+      return new TitleConfig(promptText == null ? "" : promptText, raw.sub(), raw.ticks());
     }
     return raw;
   }
@@ -174,7 +204,7 @@ public final class InlineTagMapper {
 
   /** Maps layout rows, input constraints, and tab completion to their JSON fields. */
   private static DialogPrompt toDialogPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig, DialogConfig defaults) {
+      PromptTag tag, String id, boolean sanitize, DialogConfig defaults, boolean inline) {
     var sourceRows = tag.isCompound() ? tag.subTags() : List.of(tag);
     var rows = new ArrayList<DialogRow>();
     var body = new ArrayList<DialogBodyConfig>();
@@ -185,6 +215,11 @@ public final class InlineTagMapper {
     for (var sub : sourceRows) {
       var c = DialogConstraints.from(sub.filter(), defaults);
       var label = sub.displayText();
+      // Rows inherit the block alias unless they declare their own field check.
+      var validator =
+          java.util.Objects.equals(sub.validatorAlias(), tag.validatorAlias())
+              ? null
+              : sub.validatorAlias();
       switch (c.kind()) {
         case TITLE -> {
           if (!foundTitle) dialogTitle = label;
@@ -193,7 +228,8 @@ public final class InlineTagMapper {
         case BODY ->
             body.add(
                 c.rawFilter().equalsIgnoreCase("item")
-                    ? new DialogBodyConfig(DialogBodyType.ITEM, null, label, 1)
+                    ? new DialogBodyConfig(
+                        DialogBodyType.ITEM, null, label, 1, null, c.bodyItemModel())
                     : new DialogBodyConfig(
                         DialogBodyType.PLAIN_MESSAGE,
                         label,
@@ -208,7 +244,8 @@ public final class InlineTagMapper {
                     List.of(),
                     c.maxLength(),
                     c.multilineMaxLines(),
-                    c.width()));
+                    c.width(),
+                    validator));
         case NUMBER ->
             rows.add(
                 new DialogRow(
@@ -218,15 +255,17 @@ public final class InlineTagMapper {
                         new JsonPrimitive(c.min()),
                         new JsonPrimitive(c.max()),
                         new JsonPrimitive(c.step()),
-                        new JsonPrimitive(c.initial()))));
+                        new JsonPrimitive(c.initial())),
+                    validator));
         case CHOICE ->
             rows.add(
                 c.options().isEmpty()
-                    ? new DialogRow(label, InputType.TEXT, List.of())
+                    ? new DialogRow(label, InputType.TEXT, List.of(), validator)
                     : new DialogRow(
                         label,
                         InputType.CHOICE,
-                        c.options().stream().<JsonElement>map(JsonPrimitive::new).toList()));
+                        c.options().stream().<JsonElement>map(JsonPrimitive::new).toList(),
+                        validator));
         case TAB -> {
           tab = true;
           tabMaxButtons = c.maxButtons();
@@ -258,12 +297,14 @@ public final class InlineTagMapper {
         new DialogBaseConfig(body, rows),
         dialogType,
         sanitize,
-        titleConfig,
-        PromptBehavior.fromTag(tag));
+        // A compound tag has no display text of its own; its dialog title is the prompt text.
+        resolveTitle(tag, tag.isCompound() ? dialogTitle : tag.displayText()),
+        PromptBehavior.fromTag(tag),
+        inline);
   }
 
   private static ConfirmationPrompt toConfirmationPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig) {
+      PromptTag tag, String id, boolean sanitize, boolean inline) {
     var syntax = ConfirmationGrammar.parse(tag.grammarSource());
     return new ConfirmationPrompt(
         "confirmation",
@@ -276,13 +317,14 @@ public final class InlineTagMapper {
         syntax.valueMode(),
         syntax.soundKey(),
         sanitize,
-        titleConfig,
+        resolveTitle(tag, syntax.promptText()),
         tag.timeout(),
-        PromptBehavior.fromTag(tag));
+        PromptBehavior.fromTag(tag),
+        inline);
   }
 
   private static ItemPrompt toItemPrompt(
-      PromptTag tag, String id, boolean sanitize, TitleConfig titleConfig) {
+      PromptTag tag, String id, boolean sanitize, boolean inline) {
     var syntax = ItemGrammar.parse(tag.grammarSource());
     return new ItemPrompt(
         "item",
@@ -293,8 +335,9 @@ public final class InlineTagMapper {
         syntax.category(),
         syntax.soundKey(),
         sanitize,
-        titleConfig,
+        resolveTitle(tag, syntax.promptText()),
         tag.timeout(),
-        PromptBehavior.fromTag(tag));
+        PromptBehavior.fromTag(tag),
+        inline);
   }
 }

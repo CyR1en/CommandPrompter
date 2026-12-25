@@ -19,6 +19,8 @@ import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,6 +62,8 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
 
     pluginLogger = spy(pluginLogger);
     when(plugin.getPluginLogger()).thenReturn(pluginLogger);
+    when(i18n.get(eq("prompt.error.malformed_tag"), any(Player.class)))
+        .thenReturn(Component.text("Malformed prompt tag."));
 
     engine = new PromptEngine(plugin, scheduler, resolver);
 
@@ -220,7 +224,7 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
   @Test
   @DisplayName("Missing validator alias returns REJECTED_FAIL_CLOSED")
   void testMissingValidatorAliasRejects() {
-    when(promptConfig.hasValidator("unknown_val")).thenReturn(false);
+    when(validators.has("unknown_val")).thenReturn(false);
     var player = createPlayer("ValUser");
 
     var result = engine.interceptResult(player, "/cmd <a:why -iv:unknown_val>");
@@ -268,6 +272,49 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("A delegated session skips the target's promptpaper.use check")
+  void delegatedSessionSkipsThePermissionCheck() {
+    when(config.enablePermission()).thenReturn(true);
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+    when(player.getName()).thenReturn("NoPermUser");
+    when(player.hasPermission("promptpaper.use")).thenReturn(false);
+
+    var result = engine.interceptResult(player, "/cmd <a:prompt>", true);
+
+    assertInstanceOf(InterceptResult.Started.class, result);
+    org.mockito.Mockito.verify(player, org.mockito.Mockito.never())
+        .hasPermission("promptpaper.use");
+  }
+
+  @Test
+  @DisplayName("A delegated session still fails closed on a malformed tag and during a reload")
+  void delegatedSessionKeepsTheOtherRejections() {
+    when(config.enablePermission()).thenReturn(true);
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.getUniqueId()).thenReturn(java.util.UUID.randomUUID());
+    when(player.getName()).thenReturn("NoPermUser");
+    when(player.hasPermission("promptpaper.use")).thenReturn(false);
+
+    assertInstanceOf(
+        InterceptResult.RejectedFailClosed.class,
+        engine.interceptResult(player, "/cmd <@no_such_preset>", true));
+    assertTrue(engine.beginReload());
+    try {
+      assertInstanceOf(
+          InterceptResult.RejectedFailClosed.class,
+          engine.interceptResult(player, "/cmd <a:prompt>", true));
+    } finally {
+      engine.endReload();
+    }
+    var first = engine.interceptResult(player, "/cmd <a:prompt>", true);
+    assertInstanceOf(InterceptResult.Started.class, first);
+    assertInstanceOf(
+        InterceptResult.RejectedActiveSession.class,
+        engine.interceptResult(player, "/cmd <a:again>", true));
+  }
+
+  @Test
   @DisplayName("Active session rejection returns REJECTED_ACTIVE_SESSION")
   void testActiveSessionRejection() {
     var player = createPlayer("ActiveUser");
@@ -312,13 +359,23 @@ class PromptEngineInterceptResultTest extends MockBukkitTest {
     var result = engine.interceptResult(player, "/cmd <" + dangerousKey + ":prompt>");
 
     assertInstanceOf(InterceptResult.RejectedFailClosed.class, result);
-    verify(plugin.getPluginLogger())
-        .warn(
-            argThat(
+    var warnings =
+        org.mockito.Mockito.mockingDetails(pluginLogger).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("warn"))
+            .map(
+                invocation ->
+                    dev.cyr1en.promptpaper.util.FormatUtil.safeFormat(
+                        (String) invocation.getRawArguments()[0],
+                        (Object[]) invocation.getRawArguments()[1]))
+            .toList();
+    assertTrue(
+        warnings.stream()
+            .anyMatch(
                 msg ->
                     msg.contains("badkeyname")
                         && !msg.contains("\u0000")
                         && !msg.contains("\u001F")
-                        && msg.contains("DiagUser")));
+                        && msg.contains("DiagUser")),
+        warnings.toString());
   }
 }

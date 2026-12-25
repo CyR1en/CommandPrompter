@@ -25,7 +25,9 @@ public final class ChatApprovalPresenter {
   public static final String ACTION_DECLINE = "decline";
 
   public static final int MAX_INPUT_LENGTH = 2048;
-  private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
+  // The client applies legacy section-sign codes inside literal text, so they are removed too.
+  private static final Pattern UNSAFE_CHARACTERS =
+      Pattern.compile("[\\u0000-\\u001F\\u007F\\u00A7]");
 
   public static final Component DEFAULT_CONFIRM_LABEL =
       Component.text("[Approve]").color(NamedTextColor.GREEN).decorate(TextDecoration.BOLD);
@@ -59,7 +61,8 @@ public final class ChatApprovalPresenter {
   }
 
   /**
-   * Sanitizes a raw input string to ensure it is bounded and C0-control free.
+   * Sanitizes a raw input string to ensure it is bounded and free of C0 controls and legacy {@code
+   * §} formatting codes.
    *
    * @param raw the raw input text
    * @return sanitized string
@@ -68,7 +71,7 @@ public final class ChatApprovalPresenter {
     if (raw == null) {
       return "";
     }
-    String cleaned = C0_CONTROLS.matcher(raw).replaceAll("").strip();
+    String cleaned = UNSAFE_CHARACTERS.matcher(raw).replaceAll("").strip();
     if (cleaned.length() > MAX_INPUT_LENGTH) {
       return cleaned.substring(0, MAX_INPUT_LENGTH);
     }
@@ -167,6 +170,26 @@ public final class ChatApprovalPresenter {
   public void present(Audience audience, ApprovalCapability capability, String rawPrompt) {
     Objects.requireNonNull(audience, "audience must not be null");
     audience.sendMessage(render(capability, rawPrompt));
+  }
+
+  /**
+   * Sends the rendered approval prompt from a raw prompt string, with {@code typedHint} on a line
+   * of its own under the buttons. The hint tells the approver they can also answer by typing a
+   * command, which is the only way for a client that cannot click chat buttons.
+   *
+   * @param audience recipient audience (e.g. Player)
+   * @param capability the approval capability
+   * @param rawPrompt the raw prompt text
+   * @param typedHint the line offering the typed commands, or null for none
+   */
+  public void present(
+      Audience audience, ApprovalCapability capability, String rawPrompt, Component typedHint) {
+    Objects.requireNonNull(audience, "audience must not be null");
+    Component message = render(capability, rawPrompt);
+    if (typedHint != null && !typedHint.equals(Component.empty())) {
+      message = message.append(Component.newline()).append(typedHint);
+    }
+    audience.sendMessage(message);
   }
 
   @Override

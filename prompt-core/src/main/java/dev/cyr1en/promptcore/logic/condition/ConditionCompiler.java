@@ -16,6 +16,12 @@ public final class ConditionCompiler {
   public static final int MAX_AST_DEPTH = 10;
   public static final int MAX_AST_NODES = 128;
 
+  /**
+   * Maximum nesting of parentheses and negations while parsing. Redundant grouping adds no AST
+   * depth, so this separately bounds parser recursion before an AST exists.
+   */
+  public static final int MAX_PARSE_NESTING = 64;
+
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
 
   private ConditionCompiler() {}
@@ -97,6 +103,29 @@ public final class ConditionCompiler {
       if (c == ' ') {
         i++;
         continue;
+      }
+
+      // Answer reference with configured template delimiters, e.g. [[N]]
+      if (options.hasCustomAnswerRefDelimiters()) {
+        int end = customAnswerRefEnd(source, i, options);
+        if (end != -1) {
+          String indexStr = source.substring(i + options.answerRefOpen().length(), end).trim();
+          int index;
+          try {
+            index = Integer.parseInt(indexStr);
+          } catch (NumberFormatException e) {
+            throw new ConditionParseException(
+                "Invalid answer index in "
+                    + options.answerRefOpen()
+                    + indexStr
+                    + options.answerRefClose()
+                    + " at position "
+                    + i);
+          }
+          tokens.add(new Token(TokenType.ANSWER_REF, index, i));
+          i = end + options.answerRefClose().length();
+          continue;
+        }
       }
 
       if (c == '(') {
@@ -331,6 +360,23 @@ public final class ConditionCompiler {
     return tokens;
   }
 
+  /**
+   * Returns the index of the closing delimiter when a custom answer reference whose body is only
+   * digits starts at {@code start}, or -1 so ordinary tokenization handles the text instead.
+   */
+  private static int customAnswerRefEnd(String source, int start, ConditionCompileOptions options) {
+    if (!source.startsWith(options.answerRefOpen(), start)) return -1;
+    int bodyStart = start + options.answerRefOpen().length();
+    int end = source.indexOf(options.answerRefClose(), bodyStart);
+    if (end == -1) return -1;
+    String body = source.substring(bodyStart, end).trim();
+    if (body.isEmpty()) return -1;
+    for (int j = 0; j < body.length(); j++) {
+      if (!isDigit(body.charAt(j))) return -1;
+    }
+    return end;
+  }
+
   private static boolean isDigit(char c) {
     return c >= '0' && c <= '9';
   }
@@ -340,9 +386,14 @@ public final class ConditionCompiler {
   }
 
   private static final class Parser {
+    private static final int PREC_OR = 0;
+    private static final int PREC_AND = 1;
+    private static final int PREC_UNARY = 2;
+
     private final String source;
     private final List<Token> tokens;
     private int cursor = 0;
+    private int nesting = 0;
 
     Parser(String source, List<Token> tokens) {
       this.source = source;
@@ -350,7 +401,7 @@ public final class ConditionCompiler {
     }
 
     ConditionNode parse() {
-      ConditionNode root = parseOr();
+      ConditionNode root = parseExpression(PREC_OR);
       if (!isAtEnd()) {
         Token trailing = peek();
         throw new ConditionParseException(
@@ -360,47 +411,60 @@ public final class ConditionCompiler {
       return root;
     }
 
-    private ConditionNode parseOr() {
-      ConditionNode node = parseAnd();
-      while (match(TokenType.OR)) {
-        ConditionNode right = parseAnd();
-        node = new OrNode(node, right);
-        enforceBounds(node);
+    private ConditionNode parseExpression(int minPrecedence) {
+      int notCount = 0;
+      while (match(TokenType.NOT)) {
+        enterNesting();
+        notCount++;
       }
-      return node;
-    }
 
-    private ConditionNode parseAnd() {
-      ConditionNode node = parseUnary();
-      while (match(TokenType.AND)) {
-        ConditionNode right = parseUnary();
-        node = new AndNode(node, right);
-        enforceBounds(node);
-      }
-      return node;
-    }
-
-    private ConditionNode parseUnary() {
-      if (match(TokenType.NOT)) {
-        ConditionNode child = parseUnary();
-        ConditionNode node = new NotNode(child);
-        enforceBounds(node);
-        return node;
-      }
-      return parsePrimary();
-    }
-
-    private ConditionNode parsePrimary() {
+      ConditionNode node;
       if (match(TokenType.LPAREN)) {
         int pos = previous().position;
         if (match(TokenType.RPAREN)) {
           throw new ConditionParseException("Empty parentheses '()' at position " + pos);
         }
-        ConditionNode expr = parseOr();
+        enterNesting();
+        node = parseExpression(PREC_OR);
+        nesting--;
         consume(TokenType.RPAREN, "Expected closing ')' after parenthesized expression");
-        return expr;
+      } else {
+        node = parseComparison();
       }
-      return parseComparison();
+
+      nesting -= notCount;
+      for (int i = 0; i < notCount; i++) {
+        node = new NotNode(node);
+        enforceBounds(node);
+      }
+
+      while (true) {
+        if (minPrecedence <= PREC_AND && match(TokenType.AND)) {
+          ConditionNode right = parseExpression(PREC_UNARY);
+          node = new AndNode(node, right);
+          enforceBounds(node);
+        } else if (minPrecedence <= PREC_OR && match(TokenType.OR)) {
+          ConditionNode right = parseExpression(PREC_AND);
+          node = new OrNode(node, right);
+          enforceBounds(node);
+        } else {
+          break;
+        }
+      }
+      return node;
+    }
+
+    private void enterNesting() {
+      if (++nesting > MAX_PARSE_NESTING) {
+        // Explicit StringBuilder avoids invokedynamic StringConcatFactory bootstrap frames at max
+        // parser recursion depth.
+        throw new ConditionDepthException(
+            new StringBuilder("Condition expression exceeds maximum nesting of ")
+                .append(MAX_PARSE_NESTING)
+                .append(" at position ")
+                .append(previous().position)
+                .toString());
+      }
     }
 
     private ConditionNode parseComparison() {

@@ -23,8 +23,6 @@ import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ConditionalPostCommandDefinition;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
@@ -42,7 +40,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.bukkit.command.Command;
@@ -63,7 +60,6 @@ class PostActionLifecycleIntegrationTest extends MockBukkitTest {
   private ScreenManager screenManager;
   private ImmediateActionDispatcher immediateActionDispatcher;
   private PrimaryCommandDispatcher primaryDispatcher;
-  private HookContainer hookContainer;
   private List<String> dispatchedCommands;
   private Map<String, PostCommand> presetPostCommands;
   private Map<String, ConditionalPostCommandDefinition> conditionalPostCommands;
@@ -115,10 +111,6 @@ class PostActionLifecycleIntegrationTest extends MockBukkitTest {
     dispatchedCommands = new ArrayList<>();
     presetPostCommands = new ConcurrentHashMap<>();
     conditionalPostCommands = new ConcurrentHashMap<>();
-
-    hookContainer = mock(HookContainer.class);
-    lenient().when(plugin.getHookContainer()).thenReturn(hookContainer);
-    lenient().when(hookContainer.getHook(PapiHook.class)).thenReturn(Optional.empty());
 
     var presetRegistry = mock(PresetRegistry.class);
     lenient().when(plugin.getPresetRegistry()).thenReturn(presetRegistry);
@@ -633,9 +625,8 @@ class PostActionLifecycleIntegrationTest extends MockBukkitTest {
     var player = createPlayer("PapiUser");
     player.setOp(true);
 
-    var papi = mock(PapiHook.class);
-    when(papi.setPlaceholder(eq(player), eq("%server_name%"))).thenReturn("SurvivalCraft");
-    when(hookContainer.getHook(PapiHook.class)).thenReturn(Optional.of(papi));
+    var papi = mockPlaceholders();
+    when(papi.expand(eq(player), eq("%server_name%"))).thenReturn("SurvivalCraft");
 
     var preset =
         new PostCommand(

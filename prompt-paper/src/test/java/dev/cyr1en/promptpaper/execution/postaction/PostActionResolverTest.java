@@ -8,6 +8,7 @@ import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompiler;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchErrorKind;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
 import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
@@ -19,6 +20,7 @@ import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -107,6 +109,103 @@ class PostActionResolverTest {
               pcm, ExecutionPolicy.ON_COMPLETE, completion, PapiReferenceResolver.empty());
       assertNotNull(resolved);
       assertTrue(resolved.template().papiTokens().isEmpty());
+    }
+
+    @Test
+    void onlyConsoleDelegatedInlineCommandsResolvePapi() {
+      var pcm =
+          new PostCommandMeta(
+              "say %server_name% {0}", new int[] {0}, 0, false, DispatchTarget.PASSTHROUGH, false);
+      var answers = List.of("%answer_token%");
+      var resolver =
+          (PapiReferenceResolver)
+              token -> {
+                assertEquals("server_name", token);
+                return Optional.of("TestServer");
+              };
+      var bindings = ActionTemplateBindings.of(answers, "Player", resolver);
+
+      var console =
+          new InputCompletion(
+              initiator,
+              1L,
+              0L,
+              answers,
+              "primary",
+              null,
+              PresetSnapshot.empty(),
+              DispatchContextSnapshot.console());
+      var trusted = PostActionResolver.resolve(pcm, ExecutionPolicy.ON_COMPLETE, console, resolver);
+      assertEquals(ActionTrustLevel.CONSOLE_DELEGATED, trusted.template().trustLevel());
+      assertEquals(
+          "say TestServer %answer_token%", trusted.template().render(bindings).renderedText());
+
+      var player = createCompletion(answers, PresetSnapshot.empty());
+      var untrusted =
+          PostActionResolver.resolve(pcm, ExecutionPolicy.ON_COMPLETE, player, resolver);
+      assertEquals(ActionTrustLevel.UNTRUSTED_INLINE, untrusted.template().trustLevel());
+      assertEquals(
+          "say %server_name% %answer_token%", untrusted.template().render(bindings).renderedText());
+    }
+
+    @Test
+    @DisplayName("Console-delegated session runs PASSTHROUGH as console and authorises @console")
+    void consoleDelegatedSessionAppliesToInlinePcm() {
+      var completion =
+          new InputCompletion(
+              initiator,
+              1L,
+              0L,
+              List.of("Steve"),
+              "primary",
+              null,
+              PresetSnapshot.empty(),
+              DispatchContextSnapshot.console());
+
+      var passthrough =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "eco give {0} 5", new int[] {0}, 0, false, DispatchTarget.PASSTHROUGH, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.CONSOLE, passthrough.executeAs());
+      assertTrue(passthrough.provenance().isConsoleAuthorized(null));
+
+      var console =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "say thanks {0}", new int[] {0}, 0, false, DispatchTarget.CONSOLE, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.CONSOLE, console.executeAs());
+      assertTrue(console.provenance().isConsoleAuthorized(null));
+
+      var player =
+          PostActionResolver.resolve(
+              new PostCommandMeta("say hi", new int[] {}, 0, false, DispatchTarget.PLAYER, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.PLAYER, player.executeAs());
+    }
+
+    @Test
+    @DisplayName("Player session keeps PASSTHROUGH as player and @console unauthorised")
+    void playerSessionInlinePcmStaysUntrusted() {
+      var completion = createCompletion(List.of("Steve"), PresetSnapshot.empty());
+
+      var passthrough =
+          PostActionResolver.resolve(
+              new PostCommandMeta(
+                  "eco give {0} 5", new int[] {0}, 0, false, DispatchTarget.PASSTHROUGH, false),
+              ExecutionPolicy.ON_COMPLETE,
+              completion,
+              PapiReferenceResolver.empty());
+      assertEquals(ExecuteAs.PLAYER, passthrough.executeAs());
+      assertFalse(passthrough.provenance().consoleDelegated());
+      assertFalse(passthrough.provenance().isConsoleAuthorized(null));
     }
   }
 
@@ -418,6 +517,8 @@ class PostActionResolverTest {
                   PostActionResolver.resolve(
                       pcm, ExecutionPolicy.ON_COMPLETE, completion, PapiReferenceResolver.empty()));
       assertEquals(DispatchErrorKind.INVALID_REQUEST, ex.getError().kind());
+      assertTrue(ex.getError().detail().contains("cond_papi_miss"), ex.getError().detail());
+      assertNotNull(ex.getError().cause());
     }
 
     @Test

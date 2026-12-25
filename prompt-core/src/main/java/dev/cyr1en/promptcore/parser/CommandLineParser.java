@@ -23,8 +23,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.logging.Logger;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -41,27 +43,37 @@ import java.util.regex.Pattern;
  * <b>skipped</b> — it is neither treated as a prompt tag nor as a PCM, and is left intact in the
  * template command. This is how MiniMessage syntax (e.g. {@code <red>}, {@code </red>}, {@code
  * <gradient:gold:yellow>}) is ignored when the prompt delimiters are angle brackets.
+ *
+ * <h2>Key aliases</h2>
+ *
+ * <p>An optional key resolver maps a key that is not built in (for example a {@code
+ * screen-mappings} alias such as {@code approve}) to the {@link BuiltInPromptType} it stands for. A
+ * tag with such a key is parsed exactly like a tag with the built-in key it maps to: the same
+ * flags, the same confirmation or item grammar and the same compound rules. Its {@link
+ * PromptTag#key()} stays the key as written; {@link #resolvePromptType(String)} gives the type.
  */
 public class CommandLineParser {
 
   private static final Logger LOG = Logger.getLogger(CommandLineParser.class.getName());
   private static final Pattern PCM_TARGET = Pattern.compile("(?<!\\S)@(console|player)(?=\\s|$)");
   private static final Pattern ANSWER_REF = Pattern.compile("\\{(\\d+)}");
-  private static final Pattern VALIDATOR_FLAG = Pattern.compile("(?<!\\S)-iv:(\\S*)(?!\\S)");
-  private static final Pattern DS_FLAG = Pattern.compile("(?<!\\S)-ds(?!\\S)");
-  private static final Pattern INT_FLAG = Pattern.compile("(?<!\\S)-int(?!\\S)");
-  private static final Pattern STR_FLAG = Pattern.compile("(?<!\\S)-str(?!\\S)");
-  private static final Pattern ALLOW_ARGS_FLAG =
-      Pattern.compile("(?<!\\S)-" + PromptTag.ALLOW_ARGS_FLAG + "(?!\\S)");
-  private static final Pattern TITLE_FLAG =
-      Pattern.compile("(?<!\\S)-t(?:\\b|(?=:))(?::(?:[^\"\\s]+|\"[^\"]*\")*)?");
-  private static final Pattern TIMEOUT_FLAG = Pattern.compile("(?<!\\S)-timeout(?:\\S*)");
+  private static final Pattern FIELD_VALIDATOR =
+      Pattern.compile("(?<!\\S)-field-iv(?![A-Za-z0-9_])(\\S*)");
   private static final Pattern TRAILING_KIND_DETECT =
       Pattern.compile("\\b(?:text|bool|num)(?:\\[[^\\]]*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
+  private static final String DISPLAY_ESCAPABLE = "&:";
+  private static final String VALUE_ESCAPABLE = "\"|";
+  private static final Pattern GATE_KEYWORD =
+      Pattern.compile("gate\\s*[:@]", Pattern.CASE_INSENSITIVE);
+  private static final Pattern GATE_EXECUTOR_PREFIX =
+      Pattern.compile("@(?:console|player)\\s+", Pattern.CASE_INSENSITIVE);
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
-  private final AtomicBoolean trailingKindWarningLogged = new AtomicBoolean();
+  private final Function<String, Optional<BuiltInPromptType>> keyResolver;
+  private final FlagSet standardFlags;
+  private final FlagSet confirmationFlags;
+  private final AtomicBoolean trailingKindWarningLogged;
 
   /** Maximum allowed prompt tags in a single command. */
   public static final int MAX_PROMPT_TAGS = 16;
@@ -123,8 +135,103 @@ public class CommandLineParser {
    *     disable filtering
    */
   public CommandLineParser(ParserConfig config, TagFilter tagFilter) {
+    this(config, tagFilter, null);
+  }
+
+  /**
+   * Creates a parser with the given config, an optional tag filter and an optional key resolver.
+   *
+   * <p>The resolver is asked only about keys that are not built in, and receives the key trimmed
+   * and lower-cased. When it returns a type, the tag is parsed as if it had been written with that
+   * type's built-in key, while {@link PromptTag#key()} keeps the key as written. Built-in keys
+   * always resolve to their own type and cannot be redirected.
+   *
+   * @param config the delimiter configuration
+   * @param tagFilter a predicate that returns {@code true} for tags to skip, or {@code null} to
+   *     disable filtering
+   * @param keyResolver maps a custom key to the built-in prompt type it aliases, returning an empty
+   *     {@link Optional} for any other key, or {@code null} to recognise only the built-in keys
+   */
+  public CommandLineParser(
+      ParserConfig config,
+      TagFilter tagFilter,
+      Function<String, Optional<BuiltInPromptType>> keyResolver) {
     this.config = config;
     this.tagFilter = tagFilter;
+    this.keyResolver = keyResolver;
+    this.trailingKindWarningLogged = new AtomicBoolean();
+    this.standardFlags = flagSet("\\s", config.escape());
+    this.confirmationFlags = flagSet("\\s|", config.escape());
+  }
+
+  private CommandLineParser(
+      CommandLineParser base, Function<String, Optional<BuiltInPromptType>> keyResolver) {
+    this.config = base.config;
+    this.tagFilter = base.tagFilter;
+    this.keyResolver = keyResolver;
+    this.standardFlags = base.standardFlags;
+    this.confirmationFlags = base.confirmationFlags;
+    this.trailingKindWarningLogged = base.trailingKindWarningLogged;
+  }
+
+  /** Whether this parser has a key resolver, so it recognises key aliases at all. */
+  public boolean hasKeyResolver() {
+    return keyResolver != null;
+  }
+
+  /**
+   * A parser identical to this one except for its key resolver. The copy shares this parser's
+   * compiled flag patterns and its one-shot deprecation warning, so it is cheap to make per parse,
+   * for example to resolve keys against one fixed snapshot of the key aliases.
+   *
+   * @param keyResolver the resolver for the copy, as for {@link #CommandLineParser(ParserConfig,
+   *     TagFilter, Function)}
+   * @return the copy
+   */
+  public CommandLineParser withKeyResolver(
+      Function<String, Optional<BuiltInPromptType>> keyResolver) {
+    return new CommandLineParser(this, keyResolver);
+  }
+
+  /** The built-in flag patterns for one set of token separators. */
+  private record FlagSet(
+      Pattern validator,
+      Pattern ds,
+      Pattern intFlag,
+      Pattern strFlag,
+      Pattern allowArgs,
+      Pattern sensitive,
+      Pattern timeout,
+      Pattern title) {}
+
+  /**
+   * Builds the built-in flag patterns. A flag starts and ends at one of {@code separators}: only
+   * whitespace normally, and whitespace or a {@code |} in a confirmation tag, whose grammar splits
+   * prompt and button segments at pipes. The {@code -timeout} name must end after "timeout", so
+   * custom flags such as {@code -timeout_mode} are left alone while malformed uses of the exact
+   * name ({@code -timeout}, {@code -timeout=10}) are still matched and rejected.
+   *
+   * <p>The title flag is a bare {@code -t} or {@code -t:} followed by unquoted and quoted parameter
+   * text. Its value may contain pipes (they separate title, subtitle and duration), so it always
+   * starts after whitespace. Inside the value the configured escape and a backslash before a quote
+   * are escapes, so an escaped quote never ends a quoted part.
+   */
+  private static FlagSet flagSet(String separators, String escape) {
+    var before = "(?<![^" + separators + "])";
+    var after = "(?![^" + separators + "])";
+    var value = "[^" + separators + "]*";
+    var esc = Pattern.quote(escape);
+    var unquoted = "(?:" + esc + "\\S|\\\\\"|[^\"\\s])++";
+    var quoted = "\"(?:" + esc + ".|\\\\.|[^\"\\\\])*\"";
+    return new FlagSet(
+        Pattern.compile(before + "-iv:(" + value + ")" + after),
+        Pattern.compile(before + "-ds" + after),
+        Pattern.compile(before + "-int" + after),
+        Pattern.compile(before + "-str" + after),
+        Pattern.compile(before + "-" + PromptTag.ALLOW_ARGS_FLAG + after),
+        Pattern.compile(before + "-" + PromptTag.SENSITIVE_FLAG + after),
+        Pattern.compile(before + "-timeout(?![A-Za-z0-9_])" + value),
+        Pattern.compile("(?<!\\S)-t(?:" + after + "|:(?:" + unquoted + "|" + quoted + ")*+)"));
   }
 
   /** Returns the {@link ParserConfig} used by this parser. */
@@ -244,42 +351,55 @@ public class CommandLineParser {
     return tagFilter;
   }
 
+  /**
+   * The built-in prompt type a tag key stands for: the type of a built-in key, else the type the
+   * key resolver maps it to. This is how the parser itself treats the key.
+   *
+   * @param key a tag key as written, in any case
+   * @return the prompt type, or empty for a custom key (and for {@code null})
+   */
+  public Optional<BuiltInPromptType> resolvePromptType(String key) {
+    if (key == null) return Optional.empty();
+    var builtIn = BuiltInPromptType.resolve(key);
+    if (builtIn.isPresent() || keyResolver == null) return builtIn;
+    var aliased = keyResolver.apply(key.trim().toLowerCase(Locale.ROOT));
+    return aliased == null ? Optional.empty() : aliased;
+  }
+
+  private boolean isGrammarType(Optional<BuiltInPromptType> type) {
+    return type.isPresent()
+        && (type.get() == BuiltInPromptType.CONFIRMATION || type.get() == BuiltInPromptType.ITEM);
+  }
+
   private boolean isGateTag(String content) {
     if (content == null) return false;
-    if (content.startsWith("!gate:")
-        || content.startsWith("! gate:")
-        || content.startsWith("!gate@")
-        || content.startsWith("! gate@")
-        || content.startsWith("!gate :")
-        || content.startsWith("!gate\t")) {
+    if (content.startsWith("!gate\t")) {
       return true;
     }
-    if (content.startsWith("!!") && isGateKeyword(content.substring(2))) {
-      return true;
-    }
-    if (content.startsWith("!") && isDelayedOrTargetedGate(content)) {
-      return true;
-    }
-    return false;
+    return content.startsWith("!") && looksLikeGate(content);
   }
 
-  private static boolean isGateKeyword(String rest) {
-    var trimmed = rest.trim();
-    return trimmed.startsWith("gate:")
-        || trimmed.startsWith("gate@")
-        || trimmed.startsWith("gate :")
-        || trimmed.equals("gate")
-        || trimmed.startsWith("gate ");
-  }
-
-  private static boolean isDelayedOrTargetedGate(String content) {
-    if (content.matches("^!:\\d+\\s*gate(?:[:@].*|\\s*:.*)")) {
-      return true;
+  /**
+   * Whether a {@code !}-tag is evidently meant as an approval gate: after the {@code !}/{@code !!}
+   * marker, an optional {@code :N} delay and an optional executor prefix, the body starts with
+   * {@code gate:}, {@code gate@} or {@code gate :} in any case and spacing. Such a tag must never
+   * run as an ordinary post-command, so every spelling other than {@code <!gate:@id>} is rejected
+   * by {@link #parseGateTag}. A body such as {@code gate open} stays a post-command.
+   */
+  private static boolean looksLikeGate(String content) {
+    var body = (content.startsWith("!!") ? content.substring(2) : content.substring(1)).strip();
+    if (body.startsWith(":")) {
+      var end = 1;
+      while (end < body.length() && Character.isDigit(body.charAt(end))) {
+        end++;
+      }
+      body = body.substring(end).strip();
     }
-    if (content.matches("^!\\s*@(console|player)\\s+gate(?:[:@].*|\\s*:.*)")) {
-      return true;
+    var executor = GATE_EXECUTOR_PREFIX.matcher(body);
+    if (executor.lookingAt()) {
+      body = body.substring(executor.end());
     }
-    return false;
+    return GATE_KEYWORD.matcher(body).lookingAt();
   }
 
   private PreDispatchGateSpec parseGateTag(
@@ -388,6 +508,8 @@ public class CommandLineParser {
           } else {
             i = nextIdx;
           }
+        } else if (backslashEscapeLength(rawCommand, i, inQuotes) > 0) {
+          i += backslashEscapeLength(rawCommand, i, inQuotes);
         } else {
           char current = rawCommand.charAt(i);
           if (current == '"') {
@@ -410,7 +532,10 @@ public class CommandLineParser {
         }
       }
       if (!closed) {
-        if (inQuotes || isConfirmation || isItem) {
+        if (inQuotes
+            || isConfirmation
+            || isItem
+            || isGrammarAliasOpener(rawCommand.substring(start + opening.length()))) {
           throw new IllegalArgumentException(
               "Unclosed tag or unbalanced quotes: " + rawCommand.substring(start));
         }
@@ -430,7 +555,38 @@ public class CommandLineParser {
     return s.regionMatches(true, index, "i:", 0, 2) || s.regionMatches(true, index, "item:", 0, 5);
   }
 
+  /**
+   * Whether an unclosed tag body starts with a key alias of a confirmation or item prompt, read the
+   * way {@link #splitTagContent} reads the key of a closed tag. Like the built-in openers, such a
+   * tag must not silently fall back to plain text.
+   */
+  private boolean isGrammarAliasOpener(String content) {
+    if (keyResolver == null || content.startsWith("@") || content.startsWith("!")) return false;
+    var key = splitTagContent(content, false).key();
+    return BuiltInPromptType.resolve(key).isEmpty() && isGrammarType(resolvePromptType(key));
+  }
+
   private record TagMatch(int start, int end, String content, String rawText) {}
+
+  /**
+   * Length of the escape sequence starting at {@code i}, or 0 when there is none. The configured
+   * escape consumes itself and the character after it. Independently of that token, a backslash
+   * before a quote (and, inside quotes, before another backslash) is an escape too, because the
+   * condition, confirmation and item languages embedded in tags always escape with a backslash.
+   * With the default backslash escape the two rules coincide.
+   */
+  private static int escapeLength(String s, int i, String escape, boolean inQuotes) {
+    if (s.startsWith(escape, i)) {
+      return Math.min(escape.length() + 1, s.length() - i);
+    }
+    return backslashEscapeLength(s, i, inQuotes);
+  }
+
+  private static int backslashEscapeLength(String s, int i, boolean inQuotes) {
+    if (s.charAt(i) != '\\' || i + 1 >= s.length()) return 0;
+    char next = s.charAt(i + 1);
+    return next == '"' || (inQuotes && next == '\\') ? 2 : 0;
+  }
 
   private void parsePCM(String rawContent, String fullTag, List<PostCommandMeta> postCmds) {
     var content = rawContent;
@@ -470,11 +626,14 @@ public class CommandLineParser {
 
     // Parse preset post-command reference: <!@id>
     if (content.startsWith("@")) {
-      var id = content.substring(1);
-      var space = id.indexOf(' ');
-      if (space >= 0) id = id.substring(0, space);
-      id = id.trim();
+      var id = presetId(content);
       if (!id.isEmpty()) {
+        if (!content.substring(id.length() + 1).isBlank()) {
+          throw new IllegalArgumentException(
+              "Text after the preset id in "
+                  + fullTag
+                  + ": a preset post-command takes no arguments");
+        }
         LOG.fine("Preset PCM: id=" + id + " onCancel=" + onCancel + " delay=" + delay);
         postCmds.add(
             new PostCommandMeta(id, new int[0], delay, onCancel, DispatchTarget.PASSTHROUGH, true));
@@ -504,7 +663,7 @@ public class CommandLineParser {
     }
 
     // Clean up command text
-    var command = content.trim();
+    var command = unescapePostCommand(content.trim());
 
     LOG.fine("PCM: delay=" + delay + " onCancel=" + onCancel + " target=" + target);
 
@@ -518,14 +677,81 @@ public class CommandLineParser {
             false));
   }
 
+  /**
+   * Undoes the parser's own escapes in an inline post-command body: an escaped delimiter or
+   * {@code @} (which keeps {@code @console}/{@code @player} literal) becomes the plain character.
+   * An escaped escape and an escaped quote are left as both characters, so the template compiler's
+   * own escapes (an escaped backslash, brace, percent sign or quote) reach it unchanged and are
+   * decoded exactly once there. The quote has to stay escaped because inside a placeholder it
+   * belongs to a quoted argument, as in {@code {0:default="Say \"hi\""}}; in literal text the
+   * compiler turns it into a plain quote.
+   */
+  private String unescapePostCommand(String input) {
+    var escape = config.escape();
+    var opening = config.opening();
+    var closing = config.closing();
+    var result = new StringBuilder(input.length());
+    int i = 0;
+    while (i < input.length()) {
+      if (input.startsWith(escape, i)) {
+        int next = i + escape.length();
+        if (input.startsWith(escape, next)) {
+          result.append(escape).append(escape);
+          i = next + escape.length();
+          continue;
+        } else if (input.startsWith(opening, next)) {
+          result.append(opening);
+          i = next + opening.length();
+          continue;
+        } else if (input.startsWith(closing, next)) {
+          result.append(closing);
+          i = next + closing.length();
+          continue;
+        } else if (next < input.length() && input.charAt(next) == '@') {
+          result.append('@');
+          i = next + 1;
+          continue;
+        } else if (next < input.length() && input.charAt(next) == '"') {
+          result.append(escape).append('"');
+          i = next + 1;
+          continue;
+        }
+      } else if (backslashEscapeLength(input, i, false) > 0) {
+        result.append('"');
+        i += 2;
+        continue;
+      }
+      result.append(input.charAt(i));
+      i++;
+    }
+    return result.toString();
+  }
+
+  /**
+   * The preset id of a reference body that starts with {@code @}: the text after the {@code @} up
+   * to the first whitespace. A preset alone defines its prompt or action, so the caller rejects
+   * anything but whitespace after the id.
+   */
+  private static String presetId(String body) {
+    int end = 1;
+    while (end < body.length() && !Character.isWhitespace(body.charAt(end))) {
+      end++;
+    }
+    return body.substring(1, end);
+  }
+
   private void parsePromptTag(String rawContent, String fullTag, List<PromptTag> promptTags) {
     // Parse preset prompt reference: <@id>
     if (rawContent.startsWith("@")) {
-      var id = rawContent.substring(1);
-      var space = id.indexOf(' ');
-      if (space >= 0) id = id.substring(0, space);
-      id = id.trim();
+      var id = presetId(rawContent);
       if (!id.isEmpty()) {
+        if (!rawContent.substring(id.length() + 1).isBlank()) {
+          throw new IllegalArgumentException(
+              "Text after the preset id in "
+                  + fullTag
+                  + ": options belong in the preset's behavior block (for example"
+                  + " \"flags\": {\"allowargs\": \"true\"} or \"timeout\")");
+        }
         LOG.fine("Preset prompt tag: id=" + id);
         promptTags.add(
             new PromptTag(
@@ -557,51 +783,61 @@ public class CommandLineParser {
     var key = tagContent.key().toLowerCase(Locale.ROOT);
     var filter = tagContent.filter();
     var remainder = tagContent.remainder();
+    var promptType = resolvePromptType(key).orElse(null);
+    var builtIn = promptType != null;
 
     Condition breakIf = null;
-    if (isBuiltInKey(key)) {
+    if (builtIn) {
       var breakIfResult = extractBreakIf(remainder, config);
       remainder = breakIfResult.remainingContent();
       breakIf = breakIfResult.condition();
     }
 
-    var newRemainder = stripFlags(DS_FLAG, remainder, false);
+    var flagSet = promptType == BuiltInPromptType.CONFIRMATION ? confirmationFlags : standardFlags;
+    var newRemainder = stripFlags(flagSet.ds(), remainder, false);
     var sanitize = remainder.length() == newRemainder.length();
     remainder = newRemainder;
-    var allowArgs = false;
-    if (isBuiltInKey(key)) {
-      var withoutAllowArgs = stripFlags(ALLOW_ARGS_FLAG, remainder, false);
-      allowArgs = remainder.length() != withoutAllowArgs.length();
-      remainder = withoutAllowArgs;
+    Map<String, String> flags = Map.of();
+    if (builtIn) {
+      var extracted = extractInputFlags(remainder, flagSet);
+      flags = extracted.flags();
+      remainder = extracted.remainingContent();
     }
-    var timeout = extractTimeout(remainder);
+    var timeout = extractTimeout(remainder, flagSet);
     if (timeout != null) {
-      remainder = stripFlags(TIMEOUT_FLAG, remainder, true);
+      remainder = stripFlags(flagSet.timeout(), remainder, true);
     }
-    var validatorAlias = extractValidator(remainder);
-    remainder = stripFlags(VALIDATOR_FLAG, remainder, false);
-    var type = extractType(remainder);
-    remainder = stripFlags(INT_FLAG, remainder, false);
-    remainder = stripFlags(STR_FLAG, remainder, false);
-    var title = extractTitle(remainder);
-    remainder = stripTitleFlag(remainder, title);
+    var validatorAlias = extractValidator(remainder, flagSet);
+    remainder = stripFlags(flagSet.validator(), remainder, false);
+    var type = extractType(remainder, flagSet);
+    remainder = stripFlags(flagSet.intFlag(), remainder, false);
+    remainder = stripFlags(flagSet.strFlag(), remainder, false);
+    var title = extractTitle(remainder, flagSet);
+    remainder = stripTitleFlag(remainder, title, flagSet);
+
+    if (promptType == BuiltInPromptType.DIALOG
+        && !flagMatches(FIELD_VALIDATOR, remainder).isEmpty()) {
+      throw new IllegalArgumentException(
+          "Use -iv for a single input. -field-iv requires a compound dialog.");
+    }
 
     // Log a one-shot migration hint if using the deprecated trailing-kind form.
-    if (filter == null) warnIfTrailingKind(rawContent);
+    if (filter == null) warnIfTrailingKind(key, remainder);
 
-    Map<String, String> flags = allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of();
-    if (!isBuiltInKey(key)) {
+    if (!builtIn) {
       var flagResult = extractTrailingCustomFlags(remainder);
       remainder = flagResult.remainingContent();
-      flags = flagResult.flags();
+      var unescapedFlags = new LinkedHashMap<String, String>();
+      flagResult.flags().forEach((name, value) -> unescapedFlags.put(name, unescapeValue(value)));
+      flags = Collections.unmodifiableMap(unescapedFlags);
     }
 
-    var displayText = unescape(remainder);
+    var displayText = unescapeDisplay(remainder);
     // Confirmation and item parse backslash escapes themselves.
     var grammarSource = config.escape().equals("\\") ? remainder : displayText;
-    if (ConfirmationGrammar.isConfirmationKey(key)) {
+    if (promptType == BuiltInPromptType.CONFIRMATION) {
       ConfirmationGrammar.parse(grammarSource);
-    } else if (ItemGrammar.isItemKey(key)) {
+    } else if (promptType == BuiltInPromptType.ITEM) {
       ItemGrammar.parse(grammarSource);
     }
 
@@ -639,7 +875,7 @@ public class CommandLineParser {
 
     var key = prefix.trim();
     var rest = content.substring(firstColon + 1);
-    if (ConfirmationGrammar.isConfirmationKey(key) || ItemGrammar.isItemKey(key)) {
+    if (isGrammarType(resolvePromptType(key))) {
       return new TagContent(key, null, rest);
     }
     var filterEnd = findFilterSeparator(rest);
@@ -651,8 +887,9 @@ public class CommandLineParser {
     int depth = 0;
     boolean inQuotes = false;
     for (int i = 0; i < content.length(); i++) {
-      if (content.startsWith(config.escape(), i)) {
-        i += config.escape().length();
+      int escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       char c = content.charAt(i);
@@ -670,7 +907,7 @@ public class CommandLineParser {
 
   /**
    * Whether {@code content} contains a top-level {@code &&} delimiter (bracket, paren, quote, and
-   * flag depth aware).
+   * flag depth aware) that is followed by a row, so {@code <a:Rock && roll?>} stays one prompt.
    *
    * <p>A literal {@code &&} inside a filter's constraint block (e.g. <code>num[0,24,&&step]</code>
    * ), inside parentheses/quotes, or inside a {@code -breakIf:} condition is ignored.
@@ -681,8 +918,9 @@ public class CommandLineParser {
     var inQuotes = false;
     for (var i = 0; i < content.length() - 1; i++) {
       var c = content.charAt(i);
-      if (c == '\\') {
-        i++;
+      var escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       if (c == '"') {
@@ -695,12 +933,11 @@ public class CommandLineParser {
         } else if (c == ']' || c == ')') {
           if (depth > 0) depth--;
         } else if (depth == 0) {
-          boolean atTokenStart = (i == 0 || Character.isWhitespace(content.charAt(i - 1)));
-          if (atTokenStart && content.regionMatches(true, i, "-breakif:", 0, 9)) {
-            i = findBreakIfExpressionEnd(content, i + 9) - 1;
+          if (isBreakIfStart(content, i) && content.regionMatches(true, i, "-breakif:", 0, 9)) {
+            i = findBreakIfExpressionEnd(content, i + 9, config.escape()) - 1;
             continue;
           }
-          if (c == '&' && content.charAt(i + 1) == '&') {
+          if (c == '&' && content.charAt(i + 1) == '&' && isRowSeparator(content, i, false)) {
             return true;
           }
         }
@@ -709,15 +946,16 @@ public class CommandLineParser {
     return false;
   }
 
-  private static List<String> splitCompound(String s) {
+  private List<String> splitCompound(String s) {
     var parts = new ArrayList<String>();
     var depth = 0;
     var inQuotes = false;
     var start = 0;
     for (var i = 0; i < s.length() - 1; i++) {
       var c = s.charAt(i);
-      if (c == '\\') {
-        i++;
+      var escapeLength = escapeLength(s, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength - 1;
         continue;
       }
       if (c == '"') {
@@ -730,15 +968,16 @@ public class CommandLineParser {
         } else if (c == ']' || c == ')') {
           if (depth > 0) depth--;
         } else if (depth == 0) {
-          boolean atTokenStart = (i == 0 || Character.isWhitespace(s.charAt(i - 1)));
-          if (atTokenStart && s.regionMatches(true, i, "-breakif:", 0, 9)) {
-            i = findBreakIfExpressionEnd(s, i + 9) - 1;
+          if (isBreakIfStart(s, i) && s.regionMatches(true, i, "-breakif:", 0, 9)) {
+            i = findBreakIfExpressionEnd(s, i + 9, config.escape()) - 1;
             continue;
           }
           if (c == '&' && s.charAt(i + 1) == '&') {
-            parts.add(s.substring(start, i));
+            if (isRowSeparator(s, i, true)) {
+              parts.add(s.substring(start, i));
+              start = i + 2;
+            }
             i++;
-            start = i + 1;
           }
         }
       }
@@ -748,18 +987,52 @@ public class CommandLineParser {
   }
 
   /**
+   * Whether the {@code &&} at {@code i} separates compound rows rather than being literal prompt
+   * text: what follows it (skipping whitespace and further {@code &&}) must start a row or a flag,
+   * per {@link #isValidFollowingSubTag}. A separator at the very end only counts when {@code
+   * trailingCounts} is set, which the splitter uses after block flags have been stripped.
+   */
+  private static boolean isRowSeparator(String s, int i, boolean trailingCounts) {
+    int k = i + 2;
+    while (true) {
+      while (k < s.length() && Character.isWhitespace(s.charAt(k))) {
+        k++;
+      }
+      if (!s.startsWith("&&", k)) break;
+      k += 2;
+    }
+    if (k >= s.length()) return trailingCounts;
+    return isValidFollowingSubTag(s, k);
+  }
+
+  /**
+   * Whether a {@code -breakIf} flag can begin at {@code i}: at the start, after whitespace,
+   * directly after a {@code &&} row separator, or directly after the colon that ends a key or
+   * filter. The compound scanners and {@link #extractBreakIf(String, ParserConfig)} share this test
+   * so that a flag one of them skips is always extracted by the other.
+   */
+  private static boolean isBreakIfStart(String content, int i) {
+    if (i == 0) return true;
+    char previous = content.charAt(i - 1);
+    return Character.isWhitespace(previous)
+        || previous == ':'
+        || (previous == '&' && i >= 2 && content.charAt(i - 2) == '&');
+  }
+
+  /**
    * Helper that scans forward from {@code exprStart} across a {@code -breakIf:} condition
    * expression until the end of the expression (next flag boundary, compound sub-tag delimiter, or
    * end of string).
    */
-  private static int findBreakIfExpressionEnd(String content, int exprStart) {
+  private static int findBreakIfExpressionEnd(String content, int exprStart, String escape) {
     int j = exprStart;
     boolean exprInQuotes = false;
     int exprParenDepth = 0;
     while (j < content.length()) {
       char ec = content.charAt(j);
-      if (ec == '\\') {
-        j += (j + 1 < content.length()) ? 2 : 1;
+      int escapeLength = escapeLength(content, j, escape, exprInQuotes);
+      if (escapeLength > 0) {
+        j += escapeLength;
         continue;
       }
       if (ec == '"') {
@@ -833,13 +1106,17 @@ public class CommandLineParser {
     }
 
     // Case 2: Sub-tag starts with a prompt key followed by a colon (e.g. d:text:..., dialog:...,
-    // custom:...)
+    // custom:..., or a padded d :body:...)
     if (Character.isLetter(s.charAt(k))) {
       int idStart = k;
       while (k < s.length() && (Character.isLetterOrDigit(s.charAt(k)) || s.charAt(k) == '_')) {
         k++;
       }
-      if (k > idStart && k < s.length() && s.charAt(k) == ':') {
+      int idEnd = k;
+      while (k < s.length() && (s.charAt(k) == ' ' || s.charAt(k) == '\t')) {
+        k++;
+      }
+      if (idEnd > idStart && k < s.length() && s.charAt(k) == ':') {
         return true;
       }
     }
@@ -857,24 +1134,24 @@ public class CommandLineParser {
     var contentWithoutBreakIf = breakIfResult.remainingContent();
     var breakIf = breakIfResult.condition();
 
-    var contentWithoutDs = stripFlags(DS_FLAG, contentWithoutBreakIf, false);
+    var flagSet = standardFlags;
+    var contentWithoutDs = stripFlags(flagSet.ds(), contentWithoutBreakIf, false);
     var sanitize = contentWithoutBreakIf.length() == contentWithoutDs.length();
-    var withoutAllowArgs = stripFlags(ALLOW_ARGS_FLAG, contentWithoutDs, false);
-    var allowArgs = contentWithoutDs.length() != withoutAllowArgs.length();
-    contentWithoutDs = withoutAllowArgs;
-    var timeout = extractTimeout(contentWithoutDs);
+    var inputFlags = extractInputFlags(contentWithoutDs, flagSet);
+    contentWithoutDs = inputFlags.remainingContent();
+    var timeout = extractTimeout(contentWithoutDs, flagSet);
     if (timeout != null) {
-      contentWithoutDs = stripFlags(TIMEOUT_FLAG, contentWithoutDs, true);
+      contentWithoutDs = stripFlags(flagSet.timeout(), contentWithoutDs, true);
     }
-    var validatorAlias = extractValidator(contentWithoutDs);
-    var type = extractType(contentWithoutDs);
-    var title = extractTitle(contentWithoutDs);
+    var validatorAlias = extractValidator(contentWithoutDs, flagSet);
+    var type = extractType(contentWithoutDs, flagSet);
+    var title = extractTitle(contentWithoutDs, flagSet);
 
     // Strip flags from the compound tag content.
-    var stripped = stripTitleFlag(contentWithoutDs, title);
-    stripped = stripFlags(VALIDATOR_FLAG, stripped, false);
-    stripped = stripFlags(INT_FLAG, stripped, false);
-    stripped = stripFlags(STR_FLAG, stripped, false).trim();
+    var stripped = stripTitleFlag(contentWithoutDs, title, flagSet);
+    stripped = stripFlags(flagSet.validator(), stripped, false);
+    stripped = stripFlags(flagSet.intFlag(), stripped, false);
+    stripped = stripFlags(flagSet.strFlag(), stripped, false).trim();
 
     var subContents = splitCompound(stripped);
     var subTags = new ArrayList<PromptTag>();
@@ -898,7 +1175,21 @@ public class CommandLineParser {
       }
     }
 
+    // Only a dialog renders rows: a compound led by another built-in screen would open that screen
+    // with no text and the wrong answer count. Confirmation and item rows carry a grammar that a
+    // dialog row cannot honour. Mirrors the "Compound presets must use a dialog prompt type" check.
     var compoundKey = subTags.get(0).key();
+    var compoundType = resolvePromptType(compoundKey);
+    if (compoundType.isPresent() && compoundType.get() != BuiltInPromptType.DIALOG) {
+      throw new IllegalArgumentException(
+          "Compound prompt tags must use dialog rows (d:...): <" + rawContent + ">");
+    }
+    for (var sub : subTags) {
+      if (isGrammarType(resolvePromptType(sub.key()))) {
+        throw new IllegalArgumentException(
+            "Confirmation and item prompts cannot be compound rows: <" + rawContent + ">");
+      }
+    }
     LOG.fine(
         "Compound tag: key="
             + compoundKey
@@ -927,13 +1218,13 @@ public class CommandLineParser {
             false,
             title,
             timeout,
-            allowArgs ? Map.of(PromptTag.ALLOW_ARGS_FLAG, "true") : Map.of(),
+            inputFlags.flags(),
             breakIf));
   }
 
   /**
    * Parse one sub-content of a compound block. Reuses the standard key/filter/display extraction
-   * but skips the flag detection — block-level flags have already been extracted by the caller.
+   * after the block flags have been extracted. A field check supplements the block validator.
    */
   private PromptTag buildSubTag(
       String subContent,
@@ -942,7 +1233,22 @@ public class CommandLineParser {
       String validatorAlias,
       PromptTag.AnswerType type) {
     var content = splitTagContent(subContent, true);
-    var displayText = unescape(content.remainder());
+    var text = content.remainder();
+    var matches = flagMatches(FIELD_VALIDATOR, text);
+    if (!matches.isEmpty()) {
+      if (matches.size() > 1) throw new IllegalArgumentException("Duplicate -field-iv flag in row");
+      var value = matches.getFirst().group(1);
+      if (!value.startsWith(":") || value.length() == 1) {
+        throw new IllegalArgumentException("Expected -field-iv:alias on a dialog input");
+      }
+      var kind = filterKind(content.filter());
+      if (kind.equals("title") || kind.equals("body")) {
+        throw new IllegalArgumentException("Layout rows cannot have a field validator");
+      }
+      validatorAlias = value.substring(1);
+      text = stripFlags(FIELD_VALIDATOR, text, true);
+    }
+    var displayText = unescapeDisplay(text);
     return new PromptTag(
         fullTag,
         content.key(),
@@ -957,7 +1263,7 @@ public class CommandLineParser {
         null,
         Map.of(),
         null,
-        config.escape().equals("\\") ? content.remainder() : displayText);
+        config.escape().equals("\\") ? text : displayText);
   }
 
   /**
@@ -978,9 +1284,12 @@ public class CommandLineParser {
    * are removed from each part. An empty part (from {@code ||}) is treated as "skip" (null) for
    * {@code sub} and {@code ticks}; an empty {@code main} is preserved as an empty string.
    */
-  TitleConfig extractTitle(String content) {
-    var matches = flagMatches(TITLE_FLAG, content);
+  TitleConfig extractTitle(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.title(), content);
     if (matches.isEmpty()) return null;
+    if (matches.size() > 1) {
+      throw new IllegalArgumentException("Duplicate -t flag in tag");
+    }
     var matched = matches.getFirst().group();
     if (matched.equals("-t")) {
       return new TitleConfig("", null, null);
@@ -988,11 +1297,11 @@ public class CommandLineParser {
     var params = matched.substring(3);
     var parts = splitTitleParams(params);
     // main title
-    var main = unquote(parts.get(0));
+    var main = unescapeValue(unquote(parts.get(0)));
     // sub title
     String sub = null;
     if (parts.size() > 1 && !parts.get(1).isEmpty()) {
-      sub = unquote(parts.get(1));
+      sub = unescapeValue(unquote(parts.get(1)));
     }
     // ticks
     Integer ticks = null;
@@ -1002,6 +1311,10 @@ public class CommandLineParser {
       } catch (NumberFormatException e) {
         LOG.fine("Title ticks not a valid integer");
       }
+      // The prompt opens through a delayed task, and the scheduler rejects delays below one tick.
+      if (ticks != null && ticks < 1) {
+        throw new IllegalArgumentException("Title duration must be at least 1 tick: " + ticks);
+      }
     }
     return new TitleConfig(main, sub, ticks);
   }
@@ -1010,20 +1323,26 @@ public class CommandLineParser {
    * Strips the first {@code -t…} match from {@code content}. If {@code title} is {@code null} (no
    * title flag was found), the content is returned unchanged.
    */
-  String stripTitleFlag(String content, TitleConfig title) {
+  String stripTitleFlag(String content, TitleConfig title, FlagSet flagSet) {
     if (title == null) return content;
-    return stripFlags(TITLE_FLAG, content, true);
+    return stripFlags(flagSet.title(), content, true);
   }
 
   /**
-   * Splits the title parameter string by {@code |}, respecting double-quoted segments so that a
-   * pipe inside quotes is not treated as a delimiter.
+   * Splits the title parameter string by {@code |}, respecting double-quoted segments and escapes
+   * so that a quoted or escaped pipe is not treated as a delimiter.
    */
-  private static List<String> splitTitleParams(String s) {
+  private List<String> splitTitleParams(String s) {
     var parts = new ArrayList<String>();
     var current = new StringBuilder();
     var inQuotes = false;
     for (var i = 0; i < s.length(); i++) {
+      var escapeLength = escapeLength(s, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        current.append(s, i, i + escapeLength);
+        i += escapeLength - 1;
+        continue;
+      }
       var c = s.charAt(i);
       if (c == '"') {
         inQuotes = !inQuotes;
@@ -1049,8 +1368,8 @@ public class CommandLineParser {
     return s;
   }
 
-  Integer extractTimeout(String content) {
-    var matches = flagMatches(TIMEOUT_FLAG, content);
+  Integer extractTimeout(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.timeout(), content);
     if (matches.isEmpty()) return null;
     var matched = matches.getFirst().group();
     if (!matched.startsWith("-timeout:") || matched.length() <= "-timeout:".length()) {
@@ -1072,9 +1391,22 @@ public class CommandLineParser {
     return val;
   }
 
-  private String extractValidator(String content) {
-    var matches = flagMatches(VALIDATOR_FLAG, content);
+  private CustomFlagsResult extractInputFlags(String content, FlagSet flagSet) {
+    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), content, false);
+    var stripped = stripFlags(flagSet.sensitive(), withoutAllowArgs, false);
+    if (stripped.length() == content.length()) return new CustomFlagsResult(content, Map.of());
+    var flags = new LinkedHashMap<String, String>();
+    if (withoutAllowArgs.length() != content.length()) flags.put(PromptTag.ALLOW_ARGS_FLAG, "true");
+    if (stripped.length() != withoutAllowArgs.length()) flags.put(PromptTag.SENSITIVE_FLAG, "true");
+    return new CustomFlagsResult(stripped, Map.copyOf(flags));
+  }
+
+  private String extractValidator(String content, FlagSet flagSet) {
+    var matches = flagMatches(flagSet.validator(), content);
     if (matches.isEmpty()) return null;
+    if (matches.size() > 1) {
+      throw new IllegalArgumentException("Duplicate -iv flag in tag");
+    }
     var alias = matches.getFirst().group(1);
     if (alias.isBlank()) {
       throw new IllegalArgumentException("Blank input-validator alias: ''");
@@ -1087,17 +1419,23 @@ public class CommandLineParser {
     var matcher = pattern.matcher(content);
     int cursor = 0;
     int searchFrom = 0;
+    int escapedUpTo = -1;
     boolean inQuotes = false;
     while (matcher.find(searchFrom)) {
       while (cursor < matcher.start()) {
-        if (content.startsWith(config.escape(), cursor)) {
-          cursor += config.escape().length() + 1;
+        int escapeLength = escapeLength(content, cursor, config.escape(), inQuotes);
+        if (escapeLength > 0) {
+          cursor += escapeLength;
+          escapedUpTo = cursor;
         } else {
           if (content.charAt(cursor) == '"') inQuotes = !inQuotes;
           cursor++;
         }
       }
-      if (!inQuotes && cursor == matcher.start()) {
+      // An escaped pipe is literal text, so it cannot be the boundary a confirmation flag needs.
+      boolean afterEscapedPipe =
+          escapedUpTo == matcher.start() && content.charAt(matcher.start() - 1) == '|';
+      if (!inQuotes && cursor == matcher.start() && !afterEscapedPipe) {
         matches.add(matcher.toMatchResult());
         searchFrom = matcher.end();
       } else {
@@ -1118,24 +1456,24 @@ public class CommandLineParser {
     return output.append(content, cursor, content.length()).toString();
   }
 
-  private PromptTag.AnswerType extractType(String content) {
-    if (!flagMatches(INT_FLAG, content).isEmpty()) return PromptTag.AnswerType.INTEGER;
-    if (!flagMatches(STR_FLAG, content).isEmpty()) return PromptTag.AnswerType.STRING;
+  private PromptTag.AnswerType extractType(String content, FlagSet flagSet) {
+    if (!flagMatches(flagSet.intFlag(), content).isEmpty()) return PromptTag.AnswerType.INTEGER;
+    if (!flagMatches(flagSet.strFlag(), content).isEmpty()) return PromptTag.AnswerType.STRING;
     return PromptTag.AnswerType.NONE;
   }
 
   /**
    * Log a one-shot deprecation warning for the legacy trailing-kind dialog form ({@code <d:Title
    * bool>}). Only fires when the key is {@code d} to avoid noise from sign prompts ending in
-   * "text".
+   * "text". It inspects the label after the flags have been stripped, so a flag value such as
+   * {@code -t:text} does not trigger it and trailing flags do not hide a legacy label.
+   *
+   * @param key the lower-cased tag key
+   * @param label the tag text with its key, filter and built-in flags removed
    */
-  private void warnIfTrailingKind(String rawContent) {
-    if (rawContent == null) return;
-    var firstColon = rawContent.indexOf(':');
-    if (firstColon <= 0) return; // no key, can't be a dialog tag
-    var key = rawContent.substring(0, firstColon).trim();
+  private void warnIfTrailingKind(String key, String label) {
     if (!"d".equals(key)) return; // only warn for the default dialog key
-    if (!TRAILING_KIND_DETECT.matcher(rawContent).find()) return;
+    if (!TRAILING_KIND_DETECT.matcher(label).find()) return;
     if (!trailingKindWarningLogged.compareAndSet(false, true)) return;
     LOG.warning(
         "Deprecated trailing-kind dialog syntax detected. Use the unified form '<d:kind[constraints]:display>'. "
@@ -1143,11 +1481,29 @@ public class CommandLineParser {
   }
 
   private String unescape(String input) {
-    return unescape(input, config, false);
+    return unescape(input, config, false, "");
+  }
+
+  /**
+   * Unescapes prompt display text. Besides the delimiters and the escape itself, the escape also
+   * protects the characters the tag grammar would otherwise treat as structure: {@code &} (the
+   * compound row separator {@code &&}) and {@code :} (the key and filter separator).
+   */
+  private String unescapeDisplay(String input) {
+    return unescape(input, config, false, DISPLAY_ESCAPABLE);
+  }
+
+  /**
+   * Unescapes a flag value: the delimiters and the escape itself, plus an escaped quote or pipe. A
+   * backslash before a quote is an escaped quote whatever the configured escape is.
+   */
+  private String unescapeValue(String input) {
+    var unescaped = unescape(input, config, false, VALUE_ESCAPABLE);
+    return config.escape().equals("\\") ? unescaped : unescaped.replace("\\\"", "\"");
   }
 
   private static String unescape(
-      String input, ParserConfig config, boolean preserveQuotedLiterals) {
+      String input, ParserConfig config, boolean preserveQuotedLiterals, String literals) {
     if (input == null || input.isEmpty()) return input;
     String escape = config.escape();
     String opening = config.opening();
@@ -1180,6 +1536,10 @@ public class CommandLineParser {
           result.append(escape);
           i = nextIdx + escape.length();
           continue;
+        } else if (nextIdx < input.length() && literals.indexOf(input.charAt(nextIdx)) >= 0) {
+          result.append(input.charAt(nextIdx));
+          i = nextIdx + 1;
+          continue;
         }
       }
       result.append(input.charAt(i));
@@ -1193,15 +1553,18 @@ public class CommandLineParser {
    * or empty filter returns {@code false}.
    */
   static boolean isTabFilter(String filter) {
-    if (filter == null || filter.isEmpty()) return false;
-    var base = filter;
-    var bracket = base.indexOf('[');
-    if (bracket >= 0) base = base.substring(0, bracket);
-    return base.trim().toLowerCase(Locale.ROOT).equals("tab");
+    return filterKind(filter).equals("tab");
+  }
+
+  private static String filterKind(String filter) {
+    if (filter == null) return "";
+    int bracket = filter.indexOf('[');
+    return (bracket >= 0 ? filter.substring(0, bracket) : filter).trim().toLowerCase(Locale.ROOT);
   }
 
   /**
    * Checks whether the specified key is a built-in or reserved prompt type key (case-insensitive).
+   * It does not know a parser's key aliases; {@link #resolvePromptType(String)} does.
    *
    * @param key the key to check
    * @return {@code true} if built-in or empty, {@code false} for custom third-party keys
@@ -1238,8 +1601,9 @@ public class CommandLineParser {
     boolean inQuotes = false;
     while (i < content.length()) {
       char c = content.charAt(i);
-      if (c == '\\') {
-        i += (i + 1 < content.length()) ? 2 : 1;
+      int escapeLength = escapeLength(content, i, config.escape(), inQuotes);
+      if (escapeLength > 0) {
+        i += escapeLength;
         continue;
       }
       if (c == '"') {
@@ -1248,8 +1612,7 @@ public class CommandLineParser {
         continue;
       }
       if (!inQuotes) {
-        boolean atTokenStart = (i == 0 || Character.isWhitespace(content.charAt(i - 1)));
-        if (atTokenStart && content.regionMatches(true, i, "-breakif", 0, 8)) {
+        if (isBreakIfStart(content, i) && content.regionMatches(true, i, "-breakif", 0, 8)) {
           int candidateStart = i;
           if (i + 8 >= content.length() || content.charAt(i + 8) != ':') {
             int tokenEnd = i + 8;
@@ -1266,7 +1629,7 @@ public class CommandLineParser {
           }
 
           // Scan expression
-          int exprEnd = findBreakIfExpressionEnd(content, exprStart);
+          int exprEnd = findBreakIfExpressionEnd(content, exprStart, config.escape());
           String rawExpr = content.substring(exprStart, exprEnd).trim();
           if (rawExpr.isEmpty()) {
             throw new IllegalArgumentException("Empty condition in -breakIf flag");
@@ -1296,7 +1659,7 @@ public class CommandLineParser {
     try {
       condition =
           ConditionCompiler.compile(
-              unescape(conditionSource, config, true), ConditionCompileOptions.forInline());
+              unescape(conditionSource, config, true, ""), ConditionCompileOptions.forInline());
     } catch (ConditionException e) {
       throw new IllegalArgumentException("Invalid -breakIf condition: " + e.getMessage(), e);
     }
@@ -1333,6 +1696,14 @@ public class CommandLineParser {
 
       if (remaining.endsWith("\"")) {
         int quoteEnd = remaining.length() - 1;
+        int trailingBackslashes = 0;
+        for (int j = quoteEnd - 1; j >= 0 && remaining.charAt(j) == '\\'; j--) {
+          trailingBackslashes++;
+        }
+        if (trailingBackslashes % 2 != 0) {
+          // An escaped quote is display text, not the end of a -flag:"value".
+          break;
+        }
         int quoteStart = -1;
         for (int i = quoteEnd - 1; i >= 0; i--) {
           if (remaining.charAt(i) == '"') {

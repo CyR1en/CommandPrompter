@@ -4,9 +4,17 @@ import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 
-/** Minimal Folia entity-scheduler implementation for MockBukkit tests. */
+/**
+ * Minimal Folia entity-scheduler implementation for MockBukkit tests.
+ *
+ * <p>Like Paper's {@code FoliaEntityScheduler}, {@code run}, {@code runDelayed} and {@code
+ * runAtFixedRate} refuse a task from a disabled plugin. Paper clears {@code isEnabled} before it
+ * calls {@code onDisable}, so a test that disables the plugin must stub {@code isEnabled()} to
+ * false first to see what a real server does.
+ */
 public final class MockEntityScheduler implements EntityScheduler {
 
   @Override
@@ -14,14 +22,15 @@ public final class MockEntityScheduler implements EntityScheduler {
     if (delay <= 0) {
       task.run();
     } else {
-      Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, task, delay);
+      Bukkit.getScheduler().runTaskLater(plugin, task, delay);
     }
     return true;
   }
 
   @Override
   public ScheduledTask run(Plugin plugin, Consumer<ScheduledTask> task, Runnable retired) {
-    var scheduled = new MockScheduledTask(plugin);
+    requireEnabled(plugin);
+    var scheduled = new MockScheduledTask(plugin, false);
     scheduled.state = ScheduledTask.ExecutionState.RUNNING;
     task.accept(scheduled);
     scheduled.state = ScheduledTask.ExecutionState.FINISHED;
@@ -31,10 +40,11 @@ public final class MockEntityScheduler implements EntityScheduler {
   @Override
   public ScheduledTask runDelayed(
       Plugin plugin, Consumer<ScheduledTask> task, Runnable retired, long delay) {
-    var scheduled = new MockScheduledTask(plugin);
-    scheduled.taskId =
+    requireEnabled(plugin);
+    var scheduled = new MockScheduledTask(plugin, false);
+    scheduled.bukkitTask =
         Bukkit.getScheduler()
-            .scheduleSyncDelayedTask(
+            .runTaskLater(
                 plugin,
                 () -> {
                   if (scheduled.cancelled) return;
@@ -53,10 +63,11 @@ public final class MockEntityScheduler implements EntityScheduler {
       Runnable retired,
       long initialDelay,
       long period) {
-    var scheduled = new MockScheduledTask(plugin);
-    scheduled.taskId =
+    requireEnabled(plugin);
+    var scheduled = new MockScheduledTask(plugin, true);
+    scheduled.bukkitTask =
         Bukkit.getScheduler()
-            .scheduleSyncRepeatingTask(
+            .runTaskTimer(
                 plugin,
                 () -> {
                   if (!scheduled.cancelled) {
@@ -70,14 +81,22 @@ public final class MockEntityScheduler implements EntityScheduler {
     return scheduled;
   }
 
+  private static void requireEnabled(Plugin plugin) {
+    if (!plugin.isEnabled()) {
+      throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+    }
+  }
+
   private static final class MockScheduledTask implements ScheduledTask {
     private final Plugin plugin;
-    private int taskId = -1;
+    private final boolean repeating;
+    private org.bukkit.scheduler.BukkitTask bukkitTask;
     private boolean cancelled;
     private ExecutionState state = ExecutionState.IDLE;
 
-    private MockScheduledTask(Plugin plugin) {
+    private MockScheduledTask(Plugin plugin, boolean repeating) {
       this.plugin = plugin;
+      this.repeating = repeating;
     }
 
     @Override
@@ -87,14 +106,14 @@ public final class MockEntityScheduler implements EntityScheduler {
 
     @Override
     public boolean isRepeatingTask() {
-      return false;
+      return repeating;
     }
 
     @Override
     public CancelledState cancel() {
       if (cancelled) return CancelledState.CANCELLED_ALREADY;
       cancelled = true;
-      if (taskId >= 0) Bukkit.getScheduler().cancelTask(taskId);
+      if (bukkitTask != null) bukkitTask.cancel();
       state = ExecutionState.CANCELLED;
       return CancelledState.CANCELLED_BY_CALLER;
     }

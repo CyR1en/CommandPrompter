@@ -15,6 +15,7 @@ import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
@@ -37,19 +38,28 @@ import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.AnvilPromptScreen;
 import dev.cyr1en.promptpaper.screen.ChatPromptScreen;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.SignPromptScreen;
 import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.item.ItemScreenMode;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ScreenProvider;
+import io.papermc.paper.math.Position;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.bukkit.block.sign.Side;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 /**
@@ -114,6 +124,15 @@ class PromptFactoryTest extends MockBukkitTest {
     var mapper = new MaterialMapper(plugin.getPluginLogger());
     var mat = mapper.resolveOrDefault("DEFINITELY_NOT_A_MATERIAL", "test ctx");
     assertEquals(org.bukkit.Material.PAPER, mat);
+  }
+
+  @Test
+  void materialMapperFallsBackToPaperOnBlockOnlyMaterial() {
+    var mapper = new MaterialMapper(plugin.getPluginLogger());
+    for (var name : List.of("CARROTS", "water", "minecraft:wall_torch", "redstone_wire")) {
+      assertEquals(org.bukkit.Material.PAPER, mapper.resolveOrDefault(name, "test ctx"), name);
+    }
+    assertEquals(org.bukkit.Material.CARROT, mapper.resolveOrDefault("carrot", "test ctx"));
   }
 
   @Test
@@ -420,6 +439,94 @@ class PromptFactoryTest extends MockBukkitTest {
     assertInstanceOf(PlayerUIScreen.class, screen);
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "none",
+      value = {
+        "26.3, 26.3",
+        "26.3.2, 26.3",
+        "26.4, 26.4",
+        "26.4.1, 26.4",
+        "26.2, none",
+        "26.5, none",
+        "26.40, none",
+        "26.4-rc-2, none"
+      })
+  void providerCoversItsVersionsAndTheirPatchReleases(String serverVersion, String target) {
+    var provider = Mockito.mock(ScreenProvider.class);
+    Mockito.when(provider.getSupportedVersions()).thenReturn(List.of("26.3", "26.4"));
+
+    assertEquals(
+        Optional.ofNullable(target), PromptFactory.supportedTarget(provider, serverVersion));
+  }
+
+  @Test
+  void providerThatOnlyNamesItsTargetCoversOnlyThat() {
+    var provider = Mockito.mock(ScreenProvider.class, Mockito.CALLS_REAL_METHODS);
+    Mockito.when(provider.getTargetVersion()).thenReturn("26.3");
+
+    assertEquals(Optional.of("26.3"), PromptFactory.supportedTarget(provider, "26.3.1"));
+    assertEquals(Optional.empty(), PromptFactory.supportedTarget(provider, "26.4"));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "none",
+      value = {
+        "26.1.2, 26.1",
+        "26.2, 26.2",
+        "26.3, 26.3",
+        "26.4.1, 26.4",
+        "26.5, none",
+      })
+  void shippedProviderServesTheSupportedVersions(String serverVersion, String target) {
+    var onVersion = factoryOn(serverVersion);
+
+    assertEquals(Optional.ofNullable(target), onVersion.selectedProviderTarget());
+    assertEquals(target == null ? 0 : 1, onVersion.providerCount());
+  }
+
+  @Test
+  void unservedVersionOpensAnvilPromptsInChatAndSignPromptsOnASign() {
+    var logger = Mockito.mock(PluginLogger.class);
+    Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    Mockito.when(plugin.getSLF4JLogger()).thenReturn(Mockito.mock(org.slf4j.Logger.class));
+    Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("a", ScreenType.ANVIL, "s", ScreenType.SIGN));
+    Mockito.when(promptConfig.inputFieldLocation()).thenReturn("bottom");
+    Mockito.when(promptConfig.signMaterial()).thenReturn("OAK_SIGN");
+    var signs = new ArrayList<Position>();
+    var player =
+        new TestPlayerMock(server, "Player") {
+          @Override
+          public void openVirtualSign(Position position, Side side) {
+            signs.add(position);
+          }
+        };
+    server.addPlayer(player);
+
+    var unserved = factoryOn("26.5");
+
+    assertEquals(0, unserved.providerCount());
+    Mockito.verify(logger)
+        .warn(
+            "Supported screen targets: [26.1, 26.2, 26.3, 26.4]; current server version: 26.5."
+                + " Anvil prompts will fall back to chat.");
+    var manager =
+        new ScreenManager(plugin, new PromptEngine(plugin, scheduler), unserved, scheduler);
+    manager.startSession(player, "greet <a:Name?>");
+    assertTrue(manager.hasChatScreen(player));
+    manager.cancelAll(player);
+    manager.startSession(player, "greet <s:Name?>");
+    assertFalse(manager.hasChatScreen(player));
+    assertEquals(1, signs.size());
+  }
+
+  private PromptFactory factoryOn(String serverVersion) {
+    ((TestServerMock) server).setMinecraftVersion(serverVersion);
+    return new PromptFactory(plugin);
+  }
+
   @Test
   void createDialogPromptYieldsDialogScreen() {
     // The factory now supports JSON-sourced DialogPrompt. A well-formed
@@ -503,6 +610,36 @@ class PromptFactoryTest extends MockBukkitTest {
     assertInstanceOf(PlayerUIScreen.class, screen);
   }
 
+  @Test
+  void factoryWarnsOnInvalidItemModelWithoutCrashing() {
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    var anvil =
+        new AnvilPrompt(
+            "anvil",
+            "p_bad_model",
+            "T",
+            "X",
+            new AnvilButton(true, "L", "PAPER", "H", 0, 0, "Bad:Left"),
+            new AnvilButton(true, "R", "BARRIER", "H", 0, 0, "mypack:ok"),
+            true);
+    assertInstanceOf(AnvilPromptScreen.class, factory.create(createPlayer(), anvil));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Left"));
+
+    var pui =
+        new PlayerUiPrompt(
+            "player_ui",
+            "pui_bad_model",
+            "Choose",
+            null,
+            new UIButton(true, 0, "X", "BARRIER", "H", 0, "Bad:Cancel"),
+            null,
+            null,
+            true);
+    assertInstanceOf(PlayerUIScreen.class, factory.create(createPlayer(), pui));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:Cancel"));
+  }
+
   // ------------------------------------------------------------------
   // PromptFactory.createFromTag (legacy)
   // ------------------------------------------------------------------
@@ -512,6 +649,22 @@ class PromptFactoryTest extends MockBukkitTest {
     var tag = new PromptTag("<test>", "", null, "Enter value");
     var screen = factory.createFromTag(createPlayer(), tag);
     assertInstanceOf(ChatPromptScreen.class, screen);
+  }
+
+  /** An inline tag has no presentation of its own, so its screen shows the configured one. */
+  @Test
+  void createFromTagChatShowsTheConfiguredCancelText() {
+    Mockito.when(promptConfig.sendCancelText()).thenReturn(true);
+    Mockito.when(promptConfig.textCancelMessage()).thenReturn(" (Cancel)");
+    Mockito.when(promptConfig.textCancelHoverMessage()).thenReturn("Click to cancel");
+    var player = createPlayer();
+
+    factory.createFromTag(player, new PromptTag("<Name?>", "", null, "Name?")).open();
+
+    var message = player.nextMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("Name?"), message);
+    assertTrue(message.contains("(Cancel)"), message);
   }
 
   @Test
@@ -697,6 +850,20 @@ class PromptFactoryTest extends MockBukkitTest {
     assertInstanceOf(TitleWrapperScreen.class, screen);
     var wrapper = (TitleWrapperScreen) screen;
     assertInstanceOf(AnvilPromptScreen.class, wrapper.delegate());
+  }
+
+  @Test
+  void compoundDialogBareTitleFallsBackToDialogTitle() {
+    var parser = new dev.cyr1en.promptcore.parser.CommandLineParser();
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var withTitle = parser.parse("/x <d:title:Form && d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Form", PromptFactory.dialogTitleFor(withTitle, promptConfig));
+    var withoutTitle = parser.parse("/x <d:text:Name && d:text:Age -t>").promptTags().getFirst();
+    assertEquals(
+        promptConfig.dialogConfig().title(),
+        PromptFactory.dialogTitleFor(withoutTitle, promptConfig));
+    var single = parser.parse("/x <d:text:Name -t>").promptTags().getFirst();
+    assertEquals("Name", PromptFactory.dialogTitleFor(single, promptConfig));
   }
 
   @Test
@@ -944,7 +1111,7 @@ class PromptFactoryTest extends MockBukkitTest {
   }
 
   @Test
-  void createConfirmation_globalTimeoutZero_usesDefaultCallbackLifetime() {
+  void createConfirmation_globalTimeoutZero_chatNonceNeverExpires() {
     Mockito.when(config.promptTimeout()).thenReturn(0);
     var preset =
         new ConfirmationPrompt(
@@ -971,7 +1138,9 @@ class PromptFactoryTest extends MockBukkitTest {
             .map(v -> (dev.cyr1en.promptpaper.screen.confirmation.ConfirmationChatView) v)
             .findFirst()
             .orElseThrow();
-    assertEquals(net.kyori.adventure.text.event.ClickCallback.DEFAULT_LIFETIME, chatView.getTtl());
+    assertEquals(
+        dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry.NO_EXPIRY,
+        chatView.getTtl());
   }
 
   @Test

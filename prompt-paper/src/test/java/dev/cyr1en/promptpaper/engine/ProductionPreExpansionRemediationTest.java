@@ -129,7 +129,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
   @DisplayName("Answer containing {player} is treated as opaque literal data in post-commands")
   void answerContainingPlayerPlaceholderIsOpaque() {
     var player = createPlayer("TestPlayer");
-    screenManager.startSession(player, "/testprimary <item -ds> <!logoutput Answer was {0}>");
+    screenManager.startSession(player, "testprimary <item -ds> <!logoutput Answer was {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Submit answer "{player}"
@@ -147,7 +147,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
   void answerContainingTransformSyntaxIsOpaque() {
     var player = createPlayer("TestPlayer");
     screenManager.startSession(
-        player, "/testprimary <p1 -ds> <p2 -ds> <!logoutput Res: {0} and {1}>");
+        player, "testprimary <p1 -ds> <p2 -ds> <!logoutput Res: {0} and {1}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Submit answer 0: "{1:upper}"
@@ -171,7 +171,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
       "Answer containing %papi% token is opaque and PAPI resolver is never called for answer tokens")
   void answerContainingPapiTokenIsOpaque() {
     var player = createPlayer("TestPlayer");
-    screenManager.startSession(player, "/testprimary <tag -ds> <!logoutput Token: {0}>");
+    screenManager.startSession(player, "testprimary <tag -ds> <!logoutput Token: {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "%player_name%");
@@ -206,7 +206,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
     org.mockito.Mockito.when(plugin.getPresetRegistry()).thenReturn(presetRegistry);
 
     var player = createPlayer("TestPlayer");
-    screenManager.startSession(player, "/testprimary <tag -ds> <!@trusted_stat_cmd>");
+    screenManager.startSession(player, "testprimary <tag -ds> <!@trusted_stat_cmd>");
     assertTrue(engine.hasActiveSession(player));
 
     // Player provides an answer containing another PAPI token %player_name%
@@ -227,7 +227,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
       "Answer containing C0 control characters is sanitized at answer boundary without modifying post-command source")
   void answerWithC0ControlsSanitizedAtIngestion() {
     var player = createPlayer("TestPlayer");
-    screenManager.startSession(player, "/testprimary <text -ds> <!logoutput Value={0}>");
+    screenManager.startSession(player, "testprimary <text -ds> <!logoutput Value={0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Submit answer containing C0 characters (e.g. NUL \u0000, BEL \u0007, LF \n)
@@ -244,7 +244,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
   @DisplayName("Answer containing special symbols, quotes, semicolon, and command prefix is opaque")
   void answerWithSpecialSymbolsQuotesAndSemicolonsIsOpaque() {
     var player = createPlayer("TestPlayer");
-    screenManager.startSession(player, "/testprimary <input -ds> <!logoutput Payload: \"{0}\">");
+    screenManager.startSession(player, "testprimary <input -ds> <!logoutput Payload: \"{0}\">");
     assertTrue(engine.hasActiveSession(player));
 
     screenManager.handleChatInput(player, "<c:x>; op \" ' `");
@@ -260,7 +260,7 @@ class ProductionPreExpansionRemediationTest extends MockBukkitTest {
   void cancellationPassesAnswersOpaquelyToOnCancelPCMs() {
     var player = createPlayer("TestPlayer");
     screenManager.startSession(
-        player, "/testprimary <p1 -ds> <p2 -ds> <!!logoutput Cancelled after {0}>");
+        player, "testprimary <p1 -ds> <p2 -ds> <!!logoutput Cancelled after {0}>");
     assertTrue(engine.hasActiveSession(player));
 
     // Submit answer 0 with special placeholder text

@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.item;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ItemOutputFormat;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
@@ -10,8 +11,10 @@ import dev.cyr1en.promptpaper.item.snapshot.ItemSlotMapping;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
 import dev.cyr1en.promptpaper.item.snapshot.VerificationResult;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.List;
 import java.util.Map;
@@ -24,15 +27,10 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
@@ -46,15 +44,15 @@ import org.bukkit.plugin.Plugin;
  *
  * <ul>
  *   <li>Opens and operates on player entity scheduler.
- *   <li>Unconditionally denies top/bottom clicks, drags, swaps, shift-clicks, and creative actions
- *       at {@link EventPriority#HIGHEST}.
+ *   <li>Unconditionally denies top/bottom clicks, drags, swaps, shift-clicks, and creative actions,
+ *       also when its inventory is on screen after the prompt has ended.
  *   <li>Revalidates physical inventory selections against immutable {@link ItemSnapshot} data.
  *   <li>Tolerates up to 2 physical mismatches with player notifications before cancelling with
  *       {@link CancelReason#MANUAL} on 3rd mismatch.
- *   <li>Emits exactly-once {@link ScreenResult} and unregisters listeners on every terminal path.
+ *   <li>Emits exactly-once {@link ScreenResult}.
  * </ul>
  */
-public class ItemPromptScreen implements InputScreen, Listener {
+public class ItemPromptScreen implements InputScreen, PromptInputReceiver {
 
   private final Plugin plugin;
   private final Player player;
@@ -79,9 +77,10 @@ public class ItemPromptScreen implements InputScreen, Listener {
   private int catalogPage;
   private int mismatchStrikes;
 
+  /** The verified snapshot of a slot-format pick from the player's own inventory. */
+  private volatile ItemSnapshot selectedSlotSnapshot;
+
   private boolean open;
-  private boolean programmaticClose;
-  private boolean listenerRegistered;
 
   public ItemPromptScreen(Plugin plugin, Player player, ItemPrompt prompt) {
     this(plugin, player, prompt, resolveCatalogSnapshot(plugin));
@@ -142,19 +141,20 @@ public class ItemPromptScreen implements InputScreen, Listener {
   public synchronized void open() {
     if (open) return;
     this.open = true;
-    this.programmaticClose = false;
     this.mismatchStrikes = 0;
-
-    registerListener();
 
     if (mode == ItemScreenMode.HAND) {
       int heldSlot = player.getInventory().getHeldItemSlot();
       this.capturedHandSlot = heldSlot;
-      this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
+      try {
+        // An oversized or unserializable held item fails the open like any other open error.
+        this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
+      } catch (Throwable t) {
+        failOpen(t);
+        return;
+      }
       if (capturedHandSnapshot.isEmpty()) {
         this.open = false;
-        this.programmaticClose = true;
-        unregisterListener();
         Consumer<ScreenResult> cb = this.callback;
         this.callback = null;
         this.openFailureCallback = null;
@@ -168,19 +168,22 @@ public class ItemPromptScreen implements InputScreen, Listener {
     try {
       openInventorySync();
     } catch (Throwable t) {
-      this.open = false;
-      this.programmaticClose = true;
-      unregisterListener();
-      Consumer<Throwable> failCb = this.openFailureCallback;
-      this.openFailureCallback = null;
-      this.callback = null;
-      if (failCb != null) {
-        failCb.accept(t);
-      } else if (t instanceof RuntimeException re) {
-        throw re;
-      } else {
-        throw new RuntimeException(t);
-      }
+      failOpen(t);
+    }
+  }
+
+  /** Resets the screen after a failed open and reports {@code t} through the failure callback. */
+  private void failOpen(Throwable t) {
+    this.open = false;
+    Consumer<Throwable> failCb = this.openFailureCallback;
+    this.openFailureCallback = null;
+    this.callback = null;
+    if (failCb != null) {
+      failCb.accept(t);
+    } else if (t instanceof RuntimeException re) {
+      throw re;
+    } else {
+      throw new RuntimeException(t);
     }
   }
 
@@ -202,10 +205,44 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     populateInventory();
 
-    player.openInventory(inventory);
+    // When another plugin cancels InventoryOpenEvent, nothing is shown. Treat it as an open
+    // failure so the prompt does not wait unseen until timeout. Paper returns null for it only
+    // when no menu was showing. It closes a showing menu before it fires the event, and then
+    // returns the player's own inventory view. So the open counts only when this inventory is the
+    // view's top inventory, as in ConfirmationGuiView.
+    var opened = player.openInventory(inventory);
+    // Paper fires the close event of a showing menu from inside openInventory. A plugin that
+    // cancels this prompt there closes the screen before its inventory shows. Check !open before
+    // validating the returned view: close() already cleared openFailureCallback, so throwing on a
+    // cancelled or redirected view would escape failOpen() as an uncaught IllegalStateException,
+    // and if the prompt inventory did open anyway it must be closed because its prompt has ended.
+    if (!open) {
+      closeInventoryIfCurrent();
+      return;
+    }
+    if (opened == null || !inventory.equals(opened.getTopInventory())) {
+      throw new IllegalStateException("Inventory opening was cancelled");
+    }
+  }
+
+  private ItemUiConfig resolveItemUiConfig() {
+    if (plugin instanceof CommandPrompter cp
+        && cp.getConfigLoader() != null
+        && cp.getConfigLoader().getPromptConfig() != null
+        && cp.getConfigLoader().getPromptConfig().itemUi() != null) {
+      return cp.getConfigLoader().getPromptConfig().itemUi();
+    }
+    return ItemUiConfig.empty();
+  }
+
+  private void warn(String message) {
+    if (plugin instanceof CommandPrompter cp && cp.getPluginLogger() != null) {
+      cp.getPluginLogger().warn(message);
+    }
   }
 
   private void populateInventory() {
+    var ui = resolveItemUiConfig();
     switch (mode) {
       case INVENTORY, ARMOR -> {
         this.snapshots = ItemSnapshot.captureInventory(player.getInventory());
@@ -230,7 +267,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
         // 36..44: divider row
         for (int gui = ItemScreenLayout.DIVIDER_START; gui <= ItemScreenLayout.DIVIDER_END; gui++) {
-          inventory.setItem(gui, ItemScreenLayout.dividerItem());
+          inventory.setItem(gui, ItemScreenLayout.dividerItem(ui.fillerItemModel(), this::warn));
         }
 
         // 45: offhand (player slot 40)
@@ -260,26 +297,26 @@ public class ItemPromptScreen implements InputScreen, Listener {
         // 50: info, 51..52: filler, 53: cancel
         Component promptComp = ComponentUtil.mini(promptText);
         inventory.setItem(
-            ItemScreenLayout.INFO_SLOT, ItemScreenLayout.infoItem("Information", promptComp));
+            ItemScreenLayout.INFO_SLOT,
+            ItemScreenLayout.infoItem("Information", promptComp, ui.infoItemModel(), this::warn));
         for (int gui = ItemScreenLayout.FILLER_START; gui <= ItemScreenLayout.FILLER_END; gui++) {
-          inventory.setItem(gui, ItemScreenLayout.fillerItem());
+          inventory.setItem(gui, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
         }
-        inventory.setItem(ItemScreenLayout.CANCEL_SLOT, ItemScreenLayout.cancelItem());
+        inventory.setItem(
+            ItemScreenLayout.CANCEL_SLOT,
+            ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
       }
       case HAND -> {
-        int heldSlot = player.getInventory().getHeldItemSlot();
-        this.capturedHandSlot = heldSlot;
-        this.capturedHandSnapshot = ItemSnapshot.capture(player.getInventory(), heldSlot);
-
+        // open() captured the held item.
         for (int i = 0; i < ItemScreenLayout.HAND_SIZE; i++) {
           if (i == ItemScreenLayout.HAND_ITEM_SLOT) {
             if (!capturedHandSnapshot.isEmpty()) {
               inventory.setItem(i, capturedHandSnapshot.item());
             }
           } else if (i == ItemScreenLayout.HAND_CANCEL_SLOT) {
-            inventory.setItem(i, ItemScreenLayout.cancelItem());
+            inventory.setItem(i, ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
           } else {
-            inventory.setItem(i, ItemScreenLayout.fillerItem());
+            inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
           }
         }
       }
@@ -291,6 +328,7 @@ public class ItemPromptScreen implements InputScreen, Listener {
   }
 
   private void renderCatalogPage() {
+    var ui = resolveItemUiConfig();
     int totalEntries = catalogSnapshot.entryCount(catalogCategory);
     int pageCount =
         catalogSnapshot.getPageCount(catalogCategory, ItemScreenLayout.CATALOG_PAGE_SIZE);
@@ -304,27 +342,40 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
 
     if (totalEntries == 0) {
-      inventory.setItem(ItemScreenLayout.CATALOG_EMPTY_SLOT, ItemScreenLayout.emptyCatalogItem());
+      inventory.setItem(
+          ItemScreenLayout.CATALOG_EMPTY_SLOT,
+          ItemScreenLayout.emptyCatalogItem(ui.emptyItemModel(), this::warn));
     } else {
       for (int i = 0; i < pageEntries.size(); i++) {
         CatalogEntry entry = pageEntries.get(i);
         int slot = ItemScreenLayout.CATALOG_CONTENT_START + i;
-        inventory.setItem(slot, new ItemStack(entry.material()));
+        var item = new ItemStack(entry.material());
+        if (entry.itemModel() != null) {
+          ItemModelUtil.apply(item, entry.itemModel());
+        }
+        inventory.setItem(slot, item);
       }
     }
 
-    inventory.setItem(ItemScreenLayout.CATALOG_PREV_SLOT, ItemScreenLayout.previousPageItem());
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_PREV_SLOT,
+        ItemScreenLayout.previousPageItem(ui.previousItemModel(), this::warn));
     for (int i = 46; i <= 48; i++) {
-      inventory.setItem(i, ItemScreenLayout.fillerItem());
+      inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
     }
     inventory.setItem(
         ItemScreenLayout.CATALOG_PAGE_INFO_SLOT,
-        ItemScreenLayout.pageInfoItem(catalogPage, pageCount, totalEntries));
+        ItemScreenLayout.pageInfoItem(
+            catalogPage, pageCount, totalEntries, ui.pageInfoItemModel(), this::warn));
     for (int i = 50; i <= 51; i++) {
-      inventory.setItem(i, ItemScreenLayout.fillerItem());
+      inventory.setItem(i, ItemScreenLayout.fillerItem(ui.fillerItemModel(), this::warn));
     }
-    inventory.setItem(ItemScreenLayout.CATALOG_NEXT_SLOT, ItemScreenLayout.nextPageItem());
-    inventory.setItem(ItemScreenLayout.CATALOG_CANCEL_SLOT, ItemScreenLayout.cancelItem());
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_NEXT_SLOT,
+        ItemScreenLayout.nextPageItem(ui.nextItemModel(), this::warn));
+    inventory.setItem(
+        ItemScreenLayout.CATALOG_CANCEL_SLOT,
+        ItemScreenLayout.cancelItem(ui.cancelItemModel(), this::warn));
   }
 
   private void playOpenSound() {
@@ -341,11 +392,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
   public synchronized void close() {
     if (!open) return;
     this.open = false;
-    this.programmaticClose = true;
     this.callback = null;
     this.openFailureCallback = null;
     closeInventoryIfCurrent();
-    unregisterListener();
   }
 
   private void closeInventoryIfCurrent() {
@@ -380,9 +429,9 @@ public class ItemPromptScreen implements InputScreen, Listener {
     this.openFailureCallback = callback;
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryClick(InventoryClickEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     // drops
     event.setCancelled(true);
@@ -490,10 +539,20 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
     try {
       String token = ItemAnswerTokens.fromSelection(outputFormat, expectedSnapshot, verifiedItem);
+      if (outputFormat == ItemOutputFormat.SLOT) selectedSlotSnapshot = expectedSnapshot;
       deliverResultAndClose(ScreenResult.answer(token));
     } catch (Throwable t) {
       deliverResultAndClose(ScreenResult.cancel(CancelReason.ERROR));
     }
+  }
+
+  /**
+   * The snapshot the delivered answer was verified against, when the player picked a slot of their
+   * own inventory, hand or armor and the answer is that slot. The command re-checks it before it
+   * runs. {@code null} for every other answer.
+   */
+  public ItemSnapshot selectedSlotSnapshot() {
+    return selectedSlotSnapshot;
   }
 
   private void handleMismatchOrEmptySelection() {
@@ -506,50 +565,22 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+  @Override
   public void onInventoryDrag(InventoryDragEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getWhoClicked())) return;
+    if (!isPromptPlayer(event.getWhoClicked())) return;
 
     event.setCancelled(true);
     event.setResult(org.bukkit.event.Event.Result.DENY);
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST)
+  @Override
   public void onInventoryClose(InventoryCloseEvent event) {
-    if (!isMatchingInventory(event.getView(), event.getInventory(), event.getPlayer())) return;
+    if (!isPromptPlayer(event.getPlayer())) return;
 
     Consumer<ScreenResult> cb = null;
     synchronized (this) {
-      if (!open || programmaticClose) {
-        unregisterListener();
-        return;
-      }
+      if (!open) return;
       this.open = false;
-      this.programmaticClose = true;
-      unregisterListener();
-      cb = this.callback;
-      this.callback = null;
-      this.openFailureCallback = null;
-    }
-
-    if (cb != null) {
-      cb.accept(ScreenResult.cancel(CancelReason.MANUAL));
-    }
-  }
-
-  @EventHandler(priority = EventPriority.MONITOR)
-  public void onPlayerQuit(PlayerQuitEvent event) {
-    if (!event.getPlayer().getUniqueId().equals(player.getUniqueId())) return;
-
-    Consumer<ScreenResult> cb = null;
-    synchronized (this) {
-      if (!open) {
-        unregisterListener();
-        return;
-      }
-      this.open = false;
-      this.programmaticClose = true;
-      unregisterListener();
       cb = this.callback;
       this.callback = null;
       this.openFailureCallback = null;
@@ -565,12 +596,10 @@ public class ItemPromptScreen implements InputScreen, Listener {
     synchronized (this) {
       if (!open) return;
       this.open = false;
-      this.programmaticClose = true;
       cb = this.callback;
       this.callback = null;
       this.openFailureCallback = null;
       closeInventoryIfCurrent();
-      unregisterListener();
     }
 
     if (cb != null) {
@@ -578,36 +607,11 @@ public class ItemPromptScreen implements InputScreen, Listener {
     }
   }
 
-  private boolean isMatchingInventory(InventoryView view, Inventory inv, HumanEntity who) {
-    if (who == null || !who.getUniqueId().equals(player.getUniqueId())) return false;
-    if (inventory == null && holder == null) return false;
-
-    var top = view != null ? view.getTopInventory() : null;
-    if (top != null) {
-      if (inventory != null && top.equals(inventory)) return true;
-      if (top.getHolder() instanceof ItemScreenHolder h
-          && (h == this.holder || h.getScreen() == this)) return true;
-    }
-    if (inv != null) {
-      if (inventory != null && inv.equals(inventory)) return true;
-      if (inv.getHolder() instanceof ItemScreenHolder h
-          && (h == this.holder || h.getScreen() == this)) return true;
-    }
-    return false;
-  }
-
-  private synchronized void registerListener() {
-    if (!listenerRegistered) {
-      plugin.getServer().getPluginManager().registerEvents(this, plugin);
-      listenerRegistered = true;
-    }
-  }
-
-  private synchronized void unregisterListener() {
-    if (listenerRegistered) {
-      HandlerList.unregisterAll(this);
-      listenerRegistered = false;
-    }
+  /**
+   * Whether the event is about the prompt's own player. Other code can show others the inventory.
+   */
+  private boolean isPromptPlayer(HumanEntity who) {
+    return who.getUniqueId().equals(player.getUniqueId());
   }
 
   public Player getPlayer() {
@@ -644,9 +648,5 @@ public class ItemPromptScreen implements InputScreen, Listener {
 
   public int getMismatchStrikes() {
     return mismatchStrikes;
-  }
-
-  public synchronized boolean isListenerRegistered() {
-    return listenerRegistered;
   }
 }

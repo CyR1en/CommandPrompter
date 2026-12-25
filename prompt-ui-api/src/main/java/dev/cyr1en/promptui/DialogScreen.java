@@ -24,4 +24,16 @@ public interface DialogScreen extends InputScreen {
   default int effectiveAnswerCount() {
     return -1;
   }
+
+  /**
+   * Which answers of this dialog's result the player typed as free text, in result order, as
+   * opposed to values picked from options the dialog offered.
+   *
+   * <p>A tab-completion prompt may accept either a button selection or manual entry. Read this when
+   * handling the result, after the player has chosen how to answer. Returns {@code null} when the
+   * opened flow is the one the tag or preset declares, so the caller can go by that declaration.
+   */
+  default boolean[] typedAnswers() {
+    return null;
+  }
 }

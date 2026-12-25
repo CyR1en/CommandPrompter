@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.preset;
 
 import dev.cyr1en.promptcore.TitleConfig;
+import java.util.List;
 
 /**
  * Common interface for every prompt definition loaded from {@code presets.json}.
@@ -28,6 +29,13 @@ public sealed interface PromptDefinition
   /** Optional execution options shared by every structured preset type. */
   PromptBehavior behavior();
 
+  /** Validator aliases used by this preset, in validation order. */
+  default List<String> validatorAliases() {
+    var options = behavior();
+    if (options == null || options.validatorAlias() == null) return List.of();
+    return List.of(options.validatorAlias());
+  }
+
   /** Optional top-level timeout in seconds, used when behavior does not override it. */
   default Integer timeout() {
     return null;
@@ -48,4 +56,12 @@ public sealed interface PromptDefinition
    * opening the underlying prompt. {@code null} when no title wrapper is requested.
    */
   TitleConfig titleDisplay();
+
+  /**
+   * Whether this definition was built from an inline prompt tag rather than defined as a preset.
+   * Only {@code InlineTagMapper} sets it; it is never read from or written to {@code presets.json}.
+   * An inline definition carries no presentation of its own, so screens use the configured defaults
+   * for it.
+   */
+  boolean inline();
 }

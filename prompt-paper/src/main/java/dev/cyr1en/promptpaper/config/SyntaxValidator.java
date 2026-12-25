@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.config;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -96,5 +97,40 @@ public final class SyntaxValidator {
         }
       }
     }
+  }
+
+  /**
+   * Returns warnings for accepted delimiter choices that collide with the fixed template grammar.
+   * They do not stop a load: servers migrated from 2.x use {@code (} and {@code )} as prompt
+   * delimiters.
+   *
+   * @param promptOpen effective opening prompt delimiter, including one derived from {@code
+   *     Argument-Regex}
+   * @param promptClose effective closing prompt delimiter
+   * @param escape template escape token
+   * @return one message per collision; empty when there is none
+   */
+  public static List<String> collisionWarnings(
+      String promptOpen, String promptClose, String escape) {
+    var warnings = new ArrayList<String>();
+    if (containsParenthesis(promptOpen) || containsParenthesis(promptClose)) {
+      warnings.add(
+          "The prompt delimiters '"
+              + promptOpen
+              + "' and '"
+              + promptClose
+              + "' contain a parenthesis, so math(...) cannot be used in an inline post-command."
+              + " Put such a post-command in a preset instead.");
+    }
+    if ("/".equals(escape)) {
+      warnings.add(
+          "Syntax.Template.Escape is '/', so '//' in a command is read as an escaped '/'"
+              + " (https://example.com becomes https:/example.com).");
+    }
+    return warnings;
+  }
+
+  private static boolean containsParenthesis(String token) {
+    return token != null && (token.indexOf('(') >= 0 || token.indexOf(')') >= 0);
   }
 }

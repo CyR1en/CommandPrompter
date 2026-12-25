@@ -202,6 +202,20 @@ class PostActionSpecTest {
   }
 
   @Test
+  void testPresetReferenceAcceptsNamespacedLegacyIds() {
+    var preset =
+        new PostActionSpec.PresetReference(
+            "audit:trade", new int[] {}, ActionTrigger.ON_SUCCESS, DispatchTarget.PLAYER);
+    assertEquals("audit:trade", preset.presetId());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            new PostActionSpec.PresetReference(
+                "bad\tid", new int[] {}, ActionTrigger.ON_SUCCESS, DispatchTarget.PLAYER));
+  }
+
+  @Test
   void testPresetReferenceRepeatedIndicesDeduplicatedPreservingOrder() {
     int[] seventeenZeros = new int[17];
     PostActionSpec.PresetReference preset =

@@ -30,6 +30,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -697,7 +699,7 @@ class PostActionRunnerTest extends MockBukkitTest {
     }
 
     @Test
-    @DisplayName("Strips leading slash only at dispatcher boundary")
+    @DisplayName("Strips the authored leading slash once, where the post-action enters dispatch")
     void stripsLeadingSlashAtDispatcherBoundary() {
       var pcm =
           new PostCommandMeta(
@@ -721,6 +723,30 @@ class PostActionRunnerTest extends MockBukkitTest {
       assertEquals(
           "teleport " + player.getName() + " 0 100 0",
           dispatcher.dispatchedRequests.get(0).command());
+    }
+
+    @Test
+    @DisplayName("A post-command for a label that starts with a slash keeps that slash")
+    void doubleSlashPostCommandKeepsTheLabelSlash() {
+      // WorldEdit registers //set as the Bukkit command "/set".
+      var pcm =
+          new PostCommandMeta("//set stone", new int[] {}, 0, false, DispatchTarget.PLAYER, false);
+      var instance = createPlanInstance(List.of(pcm), PresetSnapshot.empty(), List.of());
+      var dispatcher = new RecordingDispatcher();
+      var resultRef = new AtomicReference<PostActionResult>();
+
+      PostActionRunner.execute(
+          player,
+          playerExecutor,
+          instance,
+          ExecutionPolicy.ON_COMPLETE,
+          dispatcher,
+          testScheduler,
+          PapiReferenceResolver.empty(),
+          resultRef::set);
+
+      assertTrue(resultRef.get().isSuccess());
+      assertEquals("/set stone", dispatcher.dispatchedRequests.get(0).command());
     }
 
     private PostActionResult runConsolePreset(
@@ -1041,7 +1067,7 @@ class PostActionRunnerTest extends MockBukkitTest {
       dispatcher.setAsyncCallback(true);
 
       var resultRef = new AtomicReference<PostActionResult>();
-      var completedSignal = new AtomicBoolean(false);
+      var completedLatch = new CountDownLatch(1);
 
       PostActionRunner.execute(
           player,
@@ -1053,14 +1079,10 @@ class PostActionRunnerTest extends MockBukkitTest {
           PapiReferenceResolver.empty(),
           res -> {
             resultRef.set(res);
-            completedSignal.set(true);
+            completedLatch.countDown();
           });
 
-      // Wait up to 2 seconds for async completion
-      long start = System.currentTimeMillis();
-      while (!completedSignal.get() && (System.currentTimeMillis() - start) < 2000) {
-        Thread.sleep(20);
-      }
+      assertTrue(completedLatch.await(2, TimeUnit.SECONDS), "async completion timed out");
 
       assertNotNull(resultRef.get());
       assertTrue(resultRef.get().isSuccess());
@@ -1548,12 +1570,15 @@ class PostActionRunnerTest extends MockBukkitTest {
 
         var startLatch = new java.util.concurrent.CountDownLatch(1);
         var doneLatch = new java.util.concurrent.CountDownLatch(2);
+        var cancelFinished = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var cancelFinishedBeforeFire = new java.util.concurrent.atomic.AtomicBoolean(false);
 
         new Thread(
                 () -> {
                   try {
                     startLatch.await();
                     instance.cancel();
+                    cancelFinished.set(true);
                   } catch (InterruptedException ignored) {
                   } finally {
                     doneLatch.countDown();
@@ -1565,6 +1590,7 @@ class PostActionRunnerTest extends MockBukkitTest {
                 () -> {
                   try {
                     startLatch.await();
+                    cancelFinishedBeforeFire.set(cancelFinished.get());
                     timer.task().run();
                   } catch (InterruptedException ignored) {
                   } finally {
@@ -1579,7 +1605,39 @@ class PostActionRunnerTest extends MockBukkitTest {
         // At most 1 dispatch occurred, and runner completion/cancellation is clean
         assertTrue(dispatcher.dispatchedRequests.size() <= 1);
         assertTrue(callbackCount.get() <= 1);
+        if (cancelFinishedBeforeFire.get()) {
+          assertTrue(
+              dispatcher.dispatchedRequests.isEmpty(),
+              "A timer that fires after the cancel completed must not dispatch");
+        }
       }
+    }
+
+    @Test
+    @DisplayName("Timer firing after the instance was cancelled does not dispatch")
+    void timerFiringAfterCancelDoesNotDispatch() {
+      var sched = new ManualTestScheduler();
+      var pcm =
+          new PostCommandMeta(
+              "say late_cmd", new int[] {}, 10, false, DispatchTarget.PLAYER, false);
+      var instance = createPlanInstance(List.of(pcm), PresetSnapshot.empty(), List.of());
+      var dispatcher = new RecordingDispatcher();
+
+      PostActionRunner.execute(
+          player,
+          playerExecutor,
+          instance,
+          ExecutionPolicy.ON_COMPLETE,
+          dispatcher,
+          sched,
+          PapiReferenceResolver.empty(),
+          r -> {});
+
+      assertEquals(1, sched.scheduledTasks.size());
+      instance.cancel();
+      sched.scheduledTasks.get(0).task().run();
+
+      assertTrue(dispatcher.dispatchedRequests.isEmpty());
     }
 
     @Test

@@ -68,6 +68,26 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void fieldValidatorsMustExistBeforeSavingAndRoundTripInInputOrder() throws Exception {
+    var source =
+        "add form <d:title:Order && d:text:Name -field-iv:name && d:body:Note && d:num[1,3]:Count -field-iv:count && d:choice[A,B]:Kind -field-iv:kind -iv:common>";
+    when(validators.has("common")).thenReturn(true);
+    when(validators.has("name")).thenReturn(true);
+    when(validators.has("count")).thenReturn(true);
+    assertEquals(0, run(source));
+    assertTrue(registry.getPrompt("form").isEmpty());
+
+    when(validators.has("kind")).thenReturn(true);
+    assertEquals(1, run(source));
+    registry.reload();
+    var saved = assertInstanceOf(DialogPrompt.class, registry.getPrompt("form").orElseThrow());
+    assertEquals(java.util.List.of("common", "name", "count", "kind"), saved.validatorAliases());
+    assertEquals(
+        java.util.List.of("Name", "Count", "Kind"),
+        saved.renderedInputs().stream().map(DialogRow::label).toList());
+  }
+
+  @Test
   void savedChatPreservesConfiguredCancellationControls() throws Exception {
     var player = createPlayer();
     var tag = new CommandLineParser().parse("<What is your name?>").promptTags().getFirst();
@@ -89,6 +109,70 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void savedAnvilPreservesConfiguredLook() throws Exception {
+    when(promptConfig.enableTitle()).thenReturn(true);
+    when(promptConfig.customTitle()).thenReturn("&cRename item");
+    when(promptConfig.anvilItem()).thenReturn("NAME_TAG");
+    when(promptConfig.itemHoverText()).thenReturn("Type a name");
+    when(promptConfig.itemCustomModelData()).thenReturn(7);
+    when(promptConfig.itemDamage()).thenReturn(1);
+    when(promptConfig.itemItemModel()).thenReturn("mypack:anvil/input");
+    when(promptConfig.enableCancelItem()).thenReturn(true);
+    when(promptConfig.anvilCancelItem()).thenReturn("BARRIER");
+    when(promptConfig.cancelItemName()).thenReturn("&cCancel");
+    when(promptConfig.cancelItemHoverText()).thenReturn("Click to cancel");
+    when(promptConfig.cancelItemCustomModelData()).thenReturn(9);
+    when(promptConfig.cancelItemItemModel()).thenReturn("mypack:anvil/cancel");
+
+    assertEquals(1, run("add rename <a:Enter your new name>"));
+    registry.reload();
+    var saved = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
+    assertEquals("&cRename item", saved.title());
+    assertEquals(
+        new AnvilButton(true, "", "NAME_TAG", "Type a name", 7, 1, "mypack:anvil/input"),
+        saved.leftButton());
+    assertEquals(
+        new AnvilButton(
+            true, "&cCancel", "BARRIER", "Click to cancel", 9, 0, "mypack:anvil/cancel"),
+        saved.rightButton());
+
+    // Blank or invalid YAML item models are omitted (saved as null) on preset update.
+    when(promptConfig.itemItemModel()).thenReturn("");
+    when(promptConfig.cancelItemItemModel()).thenReturn("Bad:Model");
+    when(promptConfig.enableTitle()).thenReturn(false);
+    assertEquals(1, run("update rename <a:Enter your new name>"));
+    var untitled = assertInstanceOf(AnvilPrompt.class, registry.getPrompt("rename").orElseThrow());
+    assertTrue(untitled.title().isBlank());
+    assertFalse(untitled.title().isEmpty());
+    assertNull(untitled.leftButton().itemModel());
+    assertNull(untitled.rightButton().itemModel());
+  }
+
+  @Test
+  void rejectsInvalidInlineDialogItemModelAndPreservesValidOne() throws Exception {
+    var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
+    var snapshot = registry.getSnapshot();
+
+    assertEquals(0, run("add badmodel <d:body[item,item_model=Bad:Model]:PAPER && d:text:Name>"));
+    assertArrayEquals(bytes, Files.readAllBytes(registry.getPromptsFile().toPath()));
+    assertSame(snapshot, registry.getSnapshot());
+
+    assertEquals(
+        1,
+        run(
+            "add goodmodel <d:body[item_model=mypack:ui/badge,width=200]:PAPER &&"
+                + " d:text:Name>"));
+    registry.reload();
+    var saved =
+        assertInstanceOf(
+            dev.cyr1en.promptpaper.preset.DialogPrompt.class,
+            registry.getPrompt("goodmodel").orElseThrow());
+    assertEquals(
+        dev.cyr1en.promptpaper.preset.DialogBodyType.ITEM, saved.base().body().getFirst().type());
+    assertEquals("mypack:ui/badge", saved.base().body().getFirst().itemModel());
+  }
+
+  @Test
   void rejectsInvalidInputWithoutChangingFileOrSnapshot() throws Exception {
     var bytes = Files.readAllBytes(registry.getPromptsFile().toPath());
     var snapshot = registry.getSnapshot();
@@ -102,7 +186,7 @@ class PresetCommandTest extends MockBukkitTest {
           "<!say hello>",
           "<a:unfinished",
           "<unknown:hello>",
-          "<first && second>",
+          "<first && d:text:second>",
           "<text -iv:missing>"
         }) {
       assertEquals(0, run("add bad " + input), input);
@@ -111,6 +195,13 @@ class PresetCommandTest extends MockBukkitTest {
     }
     assertEquals(0, run("update absent <text>"));
     assertEquals(0, run("remove absent"));
+  }
+
+  @Test
+  void anInlinePrefixedIdIsAnOrdinaryPresetId() throws Exception {
+    assertEquals(1, run("add inline-reason <text>"));
+    registry.reload();
+    assertFalse(registry.getPrompt("inline-reason").orElseThrow().inline());
   }
 
   @Test

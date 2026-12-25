@@ -1,6 +1,7 @@
 package dev.cyr1en.promptcore.config;
 
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
+import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
 import dev.cyr1en.promptcore.config.annotations.field.Match;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
@@ -15,17 +16,38 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 public class RecordConfigLoader {
 
   private final File dataFolder;
+  private final Consumer<String> warnings;
 
   public RecordConfigLoader(File dataFolder) {
-    this.dataFolder = dataFolder;
+    this(dataFolder, warning -> {});
   }
 
-  public <T> T getConfig(Class<T> configClass) {
+  /**
+   * Creates a loader that reports problems that do not stop a load, such as an {@link
+   * IntegerConstraint} value clamped into range, to {@code warnings}. A warning is reported on
+   * every load that reads the value, whether or not the file is rewritten.
+   */
+  public RecordConfigLoader(File dataFolder, Consumer<String> warnings) {
+    this.dataFolder = dataFolder;
+    this.warnings = Objects.requireNonNull(warnings, "warnings");
+  }
+
+  /**
+   * Loads a record from its file, adding the defaults of nodes the file does not have.
+   *
+   * @param sections builds the record's first component from the document, once the defaults are in
+   *     it. The record's other components are the values of its nodes. What this throws rejects the
+   *     file, which is then left as it was.
+   */
+  public <T> T getConfig(Class<T> configClass, Function<YamlDocument, ?> sections) {
     if (configClass.getAnnotation(Configuration.class) == null)
       throw new IllegalArgumentException(
           "Class " + configClass.getSimpleName() + " is missing @Configuration annotation");
@@ -45,7 +67,6 @@ public class RecordConfigLoader {
             : headerAnnotation.value();
 
     var configValues = new ArrayList<>();
-    configValues.add(config);
 
     for (Field field : configClass.getDeclaredFields()) {
       if (field.getAnnotation(ConfigNode.class) == null) continue;
@@ -104,7 +125,9 @@ public class RecordConfigLoader {
         }
       }
 
-      configValues.add(handler.getValue(config, nodeName, field));
+      var value = handler.getValue(config, nodeName, field);
+      warnIfClamped(filePath, config, nodeName, field, value);
+      configValues.add(value);
     }
 
     var sectionComments = configClass.getAnnotation(SectionComments.class);
@@ -113,6 +136,8 @@ public class RecordConfigLoader {
         config.setComments(sc.path(), sc.comments());
       }
     }
+
+    configValues.addFirst(sections.apply(config));
 
     try {
       var recordConfig =
@@ -132,7 +157,48 @@ public class RecordConfigLoader {
     }
   }
 
-  public <T> T reload(Class<T> configClass) {
-    return getConfig(configClass);
+  /**
+   * Reports an integer that {@link IntegerConstraint} moved into range. The clamped value is not
+   * written back, so the file keeps the admin's value and the warning repeats on every load.
+   */
+  private void warnIfClamped(
+      String filePath, SnakeYamlDocument config, String nodeName, Field field, Object value) {
+    var constraint = field.getAnnotation(IntegerConstraint.class);
+    if (constraint == null || !(value instanceof Integer used) || config.get(nodeName) == null) {
+      return;
+    }
+    int written = config.getInt(nodeName);
+    if (written == used) return;
+    warnings.accept(
+        filePath
+            + ": '"
+            + nodeName
+            + "' is "
+            + written
+            + ", outside the allowed range "
+            + constraint.min()
+            + " to "
+            + constraint.max()
+            + "; using "
+            + used
+            + ".");
+  }
+
+  /**
+   * Returns how many integers in a document lie outside the range their {@link IntegerConstraint}
+   * allows. The record holds the clamped value of each.
+   */
+  public static int clampedValues(YamlDocument document, Class<?> configClass) {
+    int count = 0;
+    for (var field : configClass.getDeclaredFields()) {
+      var range = field.getAnnotation(IntegerConstraint.class);
+      if (range == null) continue;
+      var name = field.getAnnotation(NodeName.class);
+      var path = name == null ? field.getName() : name.value();
+      if (document.get(path) == null) continue;
+      int raw = document.getInt(path);
+      if (raw < range.min() || raw > range.max()) count++;
+    }
+    return count;
   }
 }

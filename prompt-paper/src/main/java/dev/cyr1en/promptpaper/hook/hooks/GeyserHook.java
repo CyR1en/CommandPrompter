@@ -1,86 +1,44 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
-import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.annotations.TargetPlugin;
-import dev.cyr1en.promptpaper.hook.geyser.BedrockAnvilItems;
-import dev.cyr1en.promptpaper.hook.geyser.GeyserAnvilPatch;
-import dev.cyr1en.promptui.AnvilItemPresentation;
-import java.util.logging.Level;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.Listener;
-import org.bukkit.event.server.ServerLoadEvent;
+import dev.cyr1en.promptpaper.hook.HookContext;
+import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 
-@TargetPlugin(pluginName = "Geyser-Spigot")
-public final class GeyserHook extends BaseHook implements Listener {
-  private volatile Runnable restore;
-  private volatile BedrockAnvilItems items;
+/**
+ * Provides {@link BedrockFormProvider} backed by the Geyser-Spigot API whenever Geyser is enabled
+ * and Cumulus forms are loadable. Deliberately NOT gated on {@code Geyser-Anvil-Forms}: hooks
+ * activate once at {@code onEnable()}, while the config flag is consulted live at prompt-open time
+ * so {@code /commandprompter reload} applies changes without a restart.
+ */
+public final class GeyserHook {
 
-  public GeyserHook(CommandPrompter plugin) {
-    super(plugin);
-  }
+  public static final String ID = "geyser";
 
-  public boolean isAnvilPatchEnabled() {
-    return restore != null;
-  }
+  public static final HookDescriptor DESCRIPTOR =
+      HookDescriptor.builder(ID, "Geyser-Spigot").activate(GeyserHook::activate).build();
 
-  public AnvilItemPresentation itemPresentation() {
-    var current = items;
-    if (current == null || !current.isReady()) {
-      throw new IllegalStateException("Bedrock anvil item definitions are unavailable");
-    }
-    return current;
-  }
+  private GeyserHook() {}
 
-  @Override
-  public void onEnable() {
-    if (!getPlugin().getConfigLoader().getConfig().geyserAnvilPatch()) return;
+  private static boolean activate(HookContext ctx) {
     try {
-      // Subscribe before Geyser's NORMAL ServerLoad listener initializes custom definitions.
-      items = BedrockAnvilItems.subscribe(getPlugin());
-    } catch (Exception | LinkageError e) {
-      getPlugin()
-          .getLogger()
-          .log(
-              Level.WARNING,
-              "Geyser-Anvil-Patch could not prepare custom items; using the Bedrock fallback",
-              e);
-    }
-  }
-
-  @EventHandler(priority = EventPriority.MONITOR)
-  public void onServerLoaded(ServerLoadEvent event) {
-    // Geyser initializes its registries in a NORMAL-priority ServerLoadEvent listener.
-    if (items == null || restore != null) return;
-    try {
-      items.completeRegistration();
-      if (!items.isReady()) {
-        throw new IllegalStateException(
-            "Geyser custom anvil items were not registered. Enable Geyser gameplay.enable-custom-content and fully restart the server.");
+      var geyserApi = Class.forName("org.geysermc.geyser.api.GeyserApi");
+      // Cumulus must be checked through the API class's own classloader: Geyser-Spigot bundles its
+      // own org.geysermc.cumulus.* copy, which can differ from the copy CommandPrompter's loader
+      // resolves when Floodgate is also installed.
+      var connection =
+          Class.forName(
+              "org.geysermc.geyser.api.connection.GeyserConnection",
+              false,
+              geyserApi.getClassLoader());
+      CumulusForms.verifyAvailable(connection);
+    } catch (ClassNotFoundException | LinkageError e) {
+      var logger = ctx.logger();
+      if (logger != null) {
+        logger.debug("Geyser form provider unavailable: " + e.getClass().getSimpleName());
       }
-      restore = GeyserAnvilPatch.install();
-      getPlugin()
-          .getPluginLogger()
-          .info("Geyser-Anvil-Patch enabled with custom prompt items (runtime only).");
-    } catch (Exception | LinkageError e) {
-      getPlugin()
-          .getLogger()
-          .log(
-              Level.WARNING,
-              "Geyser-Anvil-Patch could not be applied; using the Bedrock fallback",
-              e);
+      return false;
     }
-  }
-
-  @Override
-  public void onDisable() {
-    if (restore != null) {
-      restore.run();
-      restore = null;
-    }
-    if (items != null) {
-      items.close();
-      items = null;
-    }
+    ctx.provide(BedrockFormProvider.class, new GeyserFormProvider());
+    return true;
   }
 }

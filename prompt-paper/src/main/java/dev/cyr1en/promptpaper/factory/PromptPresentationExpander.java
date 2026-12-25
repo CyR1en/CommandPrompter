@@ -3,7 +3,6 @@ package dev.cyr1en.promptpaper.factory;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -19,6 +18,7 @@ import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import org.bukkit.entity.Player;
@@ -61,9 +61,9 @@ import org.bukkit.entity.Player;
  * <h2>Never expanded</h2>
  *
  * <p>Preset ids, tag keys, {@code rawTag}, filters, validator aliases, answer types, {@code
- * sanitize}, title ticks, material / icon names, slots, custom-model-data, dialog constraints,
- * action {@code return} values, {@code actions_source}, dimensions, numeric limits, and submitted
- * answers all pass through byte-for-byte unchanged.
+ * sanitize}, the {@code inline} marker, title ticks, material / icon names, slots,
+ * custom-model-data, dialog constraints, action {@code return} values, {@code actions_source},
+ * dimensions, numeric limits, and submitted answers all pass through byte-for-byte unchanged.
  *
  * <p>Null and empty strings are never sent to the expansion delegate: null stays null and an empty
  * {@code titleDisplay.main} keeps its "use the prompt text" fallback meaning for {@link
@@ -71,7 +71,7 @@ import org.bukkit.entity.Player;
  */
 final class PromptPresentationExpander {
 
-  static final int MAX_DISPLAY_LENGTH = 1024;
+  static final int MAX_DISPLAY_LENGTH = PapiTextUtil.MAX_DISPLAY_LENGTH;
 
   /** Opt-in permission that lets a player's own inline prompt text reach the expansion delegate. */
   static final String INLINE_PLACEHOLDER_PERMISSION = "promptpaper.inline.placeholders";
@@ -118,22 +118,17 @@ final class PromptPresentationExpander {
   }
 
   /**
-   * Production delegate: resolves PlaceholderAPI placeholders through the registered {@link
-   * PapiHook}, passing text through unchanged when the hook is absent. The hook lookup is
-   * deliberately lazy (inside the lambda) because {@code initHooks()} runs after the factory is
-   * constructed during plugin enable.
+   * Production delegate: resolves PlaceholderAPI placeholders through the registered hook, passing
+   * text through unchanged when the hook is absent. The hook lookup is deliberately lazy (inside
+   * the lambda) because {@code initHooks()} runs after the factory is constructed during plugin
+   * enable.
    *
    * <p>When an expanded display string exceeds {@value #MAX_DISPLAY_LENGTH}, it emits a safe
    * warning containing only player identity and lengths — never the expansion content.
    */
   static PromptPresentationExpander forPlugin(CommandPrompter plugin) {
     return new PromptPresentationExpander(
-        (player, text) ->
-            plugin
-                .getHookContainer()
-                .getHook(PapiHook.class)
-                .map(h -> h.setPlaceholder(player, text))
-                .orElse(text),
+        (player, text) -> PapiTextUtil.expandForPlayer(plugin, player, text),
         (player, origLen, maxLen) -> {
           if (plugin != null && plugin.getPluginLogger() != null) {
             var identity = player != null ? player.getName() : "unknown";
@@ -177,7 +172,8 @@ final class PromptPresentationExpander {
         item.sanitize(),
         expandTitle(player, item.titleDisplay()),
         item.timeout(),
-        item.behavior());
+        item.behavior(),
+        item.inline());
   }
 
   private dev.cyr1en.promptpaper.preset.ConfirmationPrompt expandConfirmation(
@@ -195,7 +191,8 @@ final class PromptPresentationExpander {
         confirmation.sanitize(),
         expandTitle(player, confirmation.titleDisplay()),
         confirmation.timeout(),
-        confirmation.behavior());
+        confirmation.behavior(),
+        confirmation.inline());
   }
 
   /**
@@ -238,8 +235,16 @@ final class PromptPresentationExpander {
     return forInline(player, trustedOrigin).expandTag(player, raw);
   }
 
+  PromptTag expandInlineTag(Player player, PromptTag raw, boolean trustedOrigin) {
+    return forInline(player, trustedOrigin).expandTagText(player, raw, raw.subTags());
+  }
+
   private PromptTag expandTag(Player player, PromptTag raw) {
     var subTags = raw.subTags().stream().map(sub -> expandTag(player, sub)).toList();
+    return expandTagText(player, raw, subTags);
+  }
+
+  private PromptTag expandTagText(Player player, PromptTag raw, java.util.List<PromptTag> subTags) {
     return new PromptTag(
         raw.rawTag(),
         raw.key(),
@@ -251,7 +256,10 @@ final class PromptPresentationExpander {
         subTags,
         raw.preset(),
         expandTitle(player, raw.title()),
-        raw.timeout());
+        raw.timeout(),
+        raw.flags(),
+        raw.breakIf(),
+        raw.grammarSource());
   }
 
   // Per-variant expansion
@@ -264,7 +272,8 @@ final class PromptPresentationExpander {
         expandCancel(player, chat.cancel()),
         chat.sanitize(),
         expandTitle(player, chat.titleDisplay()),
-        chat.behavior());
+        chat.behavior(),
+        chat.inline());
   }
 
   private CancelBehavior expandCancel(Player player, CancelBehavior cancel) {
@@ -286,7 +295,8 @@ final class PromptPresentationExpander {
         expandAnvilButton(player, anvil.rightButton()),
         anvil.sanitize(),
         expandTitle(player, anvil.titleDisplay()),
-        anvil.behavior());
+        anvil.behavior(),
+        anvil.inline());
   }
 
   private AnvilButton expandAnvilButton(Player player, AnvilButton button) {
@@ -297,7 +307,8 @@ final class PromptPresentationExpander {
         button.buttonIcon(),
         expand(player, button.buttonHoverText()),
         button.customModelData(),
-        button.damage());
+        button.damage(),
+        button.itemModel());
   }
 
   private SignPrompt expandSign(Player player, SignPrompt sign) {
@@ -308,7 +319,8 @@ final class PromptPresentationExpander {
         sign.defaultLines().stream().map(line -> expand(player, line)).toList(),
         sign.sanitize(),
         expandTitle(player, sign.titleDisplay()),
-        sign.behavior());
+        sign.behavior(),
+        sign.inline());
   }
 
   private PlayerUiPrompt expandPlayerUi(Player player, PlayerUiPrompt pui) {
@@ -322,7 +334,8 @@ final class PromptPresentationExpander {
         expandUiButton(player, pui.nextButton()),
         pui.sanitize(),
         expandTitle(player, pui.titleDisplay()),
-        pui.behavior());
+        pui.behavior(),
+        pui.inline());
   }
 
   private UIButton expandUiButton(Player player, UIButton button) {
@@ -333,7 +346,8 @@ final class PromptPresentationExpander {
         expand(player, button.buttonText()),
         button.buttonIcon(),
         expand(player, button.buttonHoverText()),
-        button.customModelData());
+        button.customModelData(),
+        button.itemModel());
   }
 
   private DialogPrompt expandDialog(Player player, DialogPrompt dialog) {
@@ -345,7 +359,8 @@ final class PromptPresentationExpander {
         expandDialogType(player, dialog.dialogType()),
         dialog.sanitize(),
         expandTitle(player, dialog.titleDisplay()),
-        dialog.behavior());
+        dialog.behavior(),
+        dialog.inline());
   }
 
   private DialogBaseConfig expandBase(Player player, DialogBaseConfig base) {
@@ -361,7 +376,8 @@ final class PromptPresentationExpander {
         body.content() == null ? null : expand(player, body.content()),
         body.material(),
         body.amount(),
-        body.width());
+        body.width(),
+        body.itemModel());
   }
 
   private DialogRow expandRow(Player player, DialogRow row) {
@@ -371,7 +387,8 @@ final class PromptPresentationExpander {
         row.constraints(),
         row.maxLength(),
         row.maxLines(),
-        row.width());
+        row.width(),
+        row.validatorAlias());
   }
 
   private DialogTypeConfig expandDialogType(Player player, DialogTypeConfig dt) {

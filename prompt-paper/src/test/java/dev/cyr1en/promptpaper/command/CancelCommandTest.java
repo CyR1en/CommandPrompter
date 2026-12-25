@@ -125,8 +125,8 @@ class CancelCommandTest extends MockBukkitTest {
     PlayerMock playerA = createPlayer("PlayerA");
     PlayerMock playerB = createPlayer("PlayerB");
 
-    realScreenManager.startSession(playerA, "/say <promptA>");
-    realScreenManager.startSession(playerB, "/say <promptB>");
+    realScreenManager.startSession(playerA, "say <promptA>");
+    realScreenManager.startSession(playerB, "say <promptB>");
 
     assertTrue(realEngine.hasActiveSession(playerA), "Player A must have an active session");
     assertTrue(realEngine.hasActiveSession(playerB), "Player B must have an active session");

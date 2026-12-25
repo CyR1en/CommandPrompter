@@ -36,8 +36,18 @@ public final class DialogInputBuilder {
 
   /** Build a text input under a specific key (used for compound-dialog rows). */
   public static DialogInput buildText(DialogConstraints c, Component label, String key) {
+    return buildText(c, label, key, "");
+  }
+
+  /** Preserve the search text when replacing a page of completion buttons. */
+  public static DialogInput buildText(
+      DialogConstraints c, Component label, String key, String initial) {
     var builder =
-        DialogInput.text(key, label).width(c.width()).labelVisible(true).maxLength(c.maxLength());
+        DialogInput.text(key, label)
+            .width(c.width())
+            .labelVisible(true)
+            .maxLength(c.maxLength())
+            .initial(initial);
     if (c.multiline()) {
       builder =
           builder.multiline(TextDialogInput.MultilineOptions.create(c.multilineMaxLines(), null));

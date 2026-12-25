@@ -2,11 +2,11 @@ package dev.cyr1en.promptpaper.screen.playerui;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -17,6 +17,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -44,29 +46,46 @@ public class HeadCache implements Listener {
 
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
-  private final int maxCacheSize;
   private final NamespacedKey ownerKey;
   // Compound operations hold the map's own lock (synchronized (cache)).
   private final Map<UUID, CachedHead> cache;
+  // The config the cached heads were built with; guarded by the cache lock. A reload publishes a
+  // new PromptConfig, and heads built with the old name format or model data are dropped.
+  private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
 
   /**
-   * A built head plus the textures key it was built from ({@code null} for a head built without
-   * textures). Both live in one value, so there is no second structure to keep in sync.
+   * A built head plus what it was built from: the textures key ({@code null} for a head built
+   * without textures) and the name text before placeholder expansion. All live in one value, so
+   * there is no second structure to keep in sync. The item never leaves the cache, only copies do,
+   * so its name is always the one made from {@code nameText}.
    */
-  private record CachedHead(ItemStack item, String textures) {}
+  private record CachedHead(ItemStack item, String textures, String nameText) {
+
+    /**
+     * Returns whether naming the head from {@code text} now would give the name it already has.
+     * That needs the same text, and a text that expansion cannot change: a provider only replaces
+     * {@code %} tokens, and a display text over the length limit is cut only while a provider is
+     * active.
+     */
+    boolean isNamedFrom(String text) {
+      return text.equals(nameText)
+          && text.indexOf('%') < 0
+          && text.length() <= PapiTextUtil.MAX_DISPLAY_LENGTH;
+    }
+  }
 
   public HeadCache(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = plugin;
     this.scheduler = scheduler;
-    this.maxCacheSize = plugin.getConfigLoader().getPromptConfig().cacheSize();
+    this.cachedWith = plugin.getConfigLoader().getPromptConfig();
     this.ownerKey = new NamespacedKey(plugin, "head_owner");
     this.cache =
         Collections.synchronizedMap(
             new LinkedHashMap<UUID, CachedHead>(16, 0.75f, true) {
               @Override
               protected boolean removeEldestEntry(Map.Entry<UUID, CachedHead> eldest) {
-                int max = maxCacheSize;
+                int max = cachedWith.cacheSize();
                 return max > 0 && size() > max;
               }
             });
@@ -74,14 +93,13 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Registers the built-in filters (world, radial, self) and any filters contributed by {@link
-   * FilterHook} hooks.
+   * Registers the built-in player-list filters (world, radial, self). Hook-contributed filters and
+   * reserved unavailable-hook patterns are resolved dynamically from {@code plugin.hooks()}.
    */
-  public void registerFilters(HookContainer hooks) {
+  public void registerBuiltInFilters() {
     registerFilter(new CacheFilter.WorldFilter());
     registerFilter(new CacheFilter.RadialFilter());
     registerFilter(new CacheFilter.SelfFilter());
-    hooks.getHooksImplementing(FilterHook.class).forEach(hook -> hook.registerFilters(this));
   }
 
   public void registerFilter(CacheFilter filter) {
@@ -89,7 +107,11 @@ public class HeadCache implements Listener {
   }
 
   public List<CacheFilter> getFilters() {
-    return List.copyOf(filters);
+    var combined = new ArrayList<>(filters);
+    for (var hookFilter : activeHookFilters()) {
+      if (!combined.contains(hookFilter)) combined.add(hookFilter);
+    }
+    return List.copyOf(combined);
   }
 
   /**
@@ -103,6 +125,10 @@ public class HeadCache implements Listener {
    * integration keys (e.g. {@code wgrm...;}). Each matched token is reconstructed via {@link
    * CacheFilter#reConstruct(String)} on the exact matched substring so hooks can extract their
    * parameters.
+   *
+   * <p>A key reserved by an optional hook whose filter is not registered (the hook's plugin is
+   * absent) is consumed as one token and becomes a filter that matches nobody, with a warning, so
+   * the picker is empty instead of restricted by unrelated built-in filters.
    *
    * <p>If no filter matches at a cursor position, the entire unrecognized span is skipped
    * (advancing until a position matches or the input ends), one debug line is logged with the
@@ -151,30 +177,119 @@ public class HeadCache implements Listener {
         best = new TokenMatch(filter, matcher.end());
       }
     }
+    for (CacheFilter filter : activeHookFilters()) {
+      var matcher = filter.getRegexKey().matcher(key);
+      matcher.region(pos, key.length());
+      if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
+        best = new TokenMatch(filter, matcher.end());
+      }
+    }
+    // A registered filter wins over a reserved key of the same length.
+    for (Pattern reserved : reservedHookFilterPatterns()) {
+      var matcher = reserved.matcher(key);
+      matcher.region(pos, key.length());
+      if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
+        best = new TokenMatch(new UnavailableHookFilter(reserved, plugin), matcher.end());
+      }
+    }
     return best;
   }
 
+  private List<CacheFilter> activeHookFilters() {
+    var hooks = plugin.hooks();
+    return hooks != null ? hooks.filters().activeFilters() : List.of();
+  }
+
+  private List<Pattern> reservedHookFilterPatterns() {
+    var hooks = plugin.hooks();
+    return hooks != null ? hooks.filters().reservedPatterns() : List.of();
+  }
+
+  /** Stands in for a hook filter whose plugin is absent: it matches no player. */
+  private static final class UnavailableHookFilter extends CacheFilter {
+    private final CommandPrompter plugin;
+
+    UnavailableHookFilter(Pattern key, CommandPrompter plugin) {
+      super(key, "UnavailableHook");
+      this.plugin = plugin;
+    }
+
+    @Override
+    public CacheFilter reConstruct(String promptKey) {
+      plugin
+          .getPluginLogger()
+          .warn(
+              "PlayerUI filter '"
+                  + promptKey
+                  + "' needs a plugin that is not installed or not hooked; it matches no players");
+      return this;
+    }
+
+    @Override
+    public List<Player> filter(Player relativePlayer) {
+      return List.of();
+    }
+  }
+
   /**
-   * Returns a cached {@link Material#PLAYER_HEAD} for the given player, creating and styling it on
-   * cache miss.
+   * Returns a copy of the cached {@link Material#PLAYER_HEAD} for the given player, creating and
+   * styling it on cache miss. Its name uses {@code PlayerUI.Skull-Name-Format}, with placeholders
+   * as they were when the head was built. The caller may change the copy.
    *
    * <p>Vanished players always return {@link Optional#empty()} without caching, so no path
    * (filtered or unfiltered) can reveal them and no stale empty entry survives after the player
    * unvanishes.
    */
   public Optional<ItemStack> getHeadFor(Player player) {
-    if (isVanished(player)) return Optional.empty();
+    var cached = cachedHeadFor(player);
+    return cached != null ? Optional.of(cached.item().clone()) : Optional.empty();
+  }
+
+  /**
+   * Returns the head from {@link #getHeadFor(Player)} named in the given format, with placeholders
+   * as they are now. The caller may change the returned copy.
+   *
+   * <p>A name that differs from the cached one is written to the copy only. The cached head keeps
+   * the configured format, so pickers with different filter formats do not undo each other's names.
+   */
+  public Optional<ItemStack> getHeadFor(Player player, String format) {
+    var cached = cachedHeadFor(player);
+    if (cached == null) return Optional.empty();
+    var head = cached.item().clone();
+    var nameText = formatName(format, player.getName());
+    if (!cached.isNamedFrom(nameText)) {
+      var meta = head.getItemMeta();
+      if (meta != null) {
+        meta.displayName(displayName(player, nameText));
+        head.setItemMeta(meta);
+      }
+    }
+    return Optional.of(head);
+  }
+
+  /** Returns the player's cache entry, built on a miss, or null if they are vanished or offline. */
+  private CachedHead cachedHeadFor(Player player) {
+    if (isVanished(player)) return null;
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
       if (cached != null && !Objects.equals(cached.textures(), liveTextures)) cache.remove(uuid);
-      var head = cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
-      // Not cached: the player is not online, so there is nothing to show and no entry to clean up.
-      return head != null ? Optional.of(head.item()) : Optional.empty();
+      // Null is not cached: the player is not online, so there is nothing to show and no entry to
+      // clean up.
+      return cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
     }
+  }
+
+  /** Clears the cache when a reload has published a new config. Call with the cache lock held. */
+  private void dropHeadsFromOldConfig() {
+    var current = plugin.getConfigLoader().getPromptConfig();
+    if (current == cachedWith) return;
+    cachedWith = current;
+    cache.clear();
   }
 
   /**
@@ -207,6 +322,8 @@ public class HeadCache implements Listener {
    */
   private CachedHead createHead(Player player, String textures) {
     if (!Bukkit.getOnlinePlayers().contains(player)) return null;
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    var nameText = formatName(promptConfig.skullNameFormat(), player.getName());
     var skull = new ItemStack(Material.PLAYER_HEAD);
     var meta = (SkullMeta) Bukkit.getItemFactory().getItemMeta(Material.PLAYER_HEAD);
     if (meta != null) {
@@ -216,16 +333,87 @@ public class HeadCache implements Listener {
         meta.setOwningPlayer(player);
       }
       meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, player.getName());
-      var promptConfig = plugin.getConfigLoader().getPromptConfig();
-      var format = promptConfig.skullNameFormat();
       var cmData = promptConfig.skullCustomModelData();
-      meta.displayName(ComponentUtil.mini("<!italic>" + format.formatted(player.getName())));
+      var itemModel = promptConfig.skullItemModel();
+      meta.displayName(displayName(player, nameText));
       if (cmData != 0) {
         applyCustomModelData(meta, cmData);
       }
+      ItemModelUtil.apply(
+          meta,
+          itemModel,
+          "PlayerUI.Skull-Item-Model",
+          msg -> {
+            if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
+          });
       skull.setItemMeta(meta);
     }
-    return new CachedHead(skull, textures);
+    return new CachedHead(skull, textures, nameText);
+  }
+
+  /** Expands the placeholders in a formatted name for the head's owner and parses the result. */
+  private Component displayName(Player owner, String nameText) {
+    return ComponentUtil.mini("<!italic>" + PapiTextUtil.expandForPlayer(plugin, owner, nameText));
+  }
+
+  /** Substitutes the owner name and escaped percents while preserving PlaceholderAPI tokens. */
+  static String formatName(String format, String name) {
+    var result = new StringBuilder(format.length());
+    for (int i = 0; i < format.length(); i++) {
+      char current = format.charAt(i);
+      if (current != '%' || i + 1 == format.length()) {
+        result.append(current);
+        continue;
+      }
+      int tokenEnd = papiTokenEnd(format, i);
+      if (tokenEnd > 0) {
+        result.append(format, i, tokenEnd + 1);
+        i = tokenEnd;
+      } else {
+        switch (format.charAt(i + 1)) {
+          case 's' -> {
+            result.append(name);
+            i++;
+          }
+          case '%' -> {
+            result.append('%');
+            i++;
+          }
+          default -> result.append(current);
+        }
+      }
+    }
+    return result.toString();
+  }
+
+  /**
+   * Returns the index of the closing {@code %} when {@code format} starts a PlaceholderAPI token
+   * ({@code %<identifier>_<params>%}) at {@code open}, or {@code -1} otherwise. Requiring an
+   * identifier + underscore + non-empty params keeps format directives like {@code
+   * %s-%player_health%}, {@code %s-%%}, and {@code %s_%player_health%} from being mistaken for a
+   * single placeholder token while preserving complete tokens such as {@code %s_rank%}.
+   */
+  private static int papiTokenEnd(String format, int open) {
+    int n = format.length();
+    int i = open + 1;
+    if (i >= n || !isAsciiAlphaNum(format.charAt(i))) return -1;
+    while (i < n && (isAsciiAlphaNum(format.charAt(i)) || format.charAt(i) == '-')) i++;
+    if (i >= n || format.charAt(i) != '_') return -1;
+    int idLen = i - (open + 1);
+    if (idLen == 0 || format.charAt(i - 1) == '-') return -1;
+    int paramsStart = i + 1;
+    int end = paramsStart;
+    while (end < n && isPapiParamChar(format.charAt(end))) end++;
+    if (end == paramsStart || end >= n || format.charAt(end) != '%') return -1;
+    return end;
+  }
+
+  private static boolean isAsciiAlphaNum(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+  }
+
+  private static boolean isPapiParamChar(char c) {
+    return isAsciiAlphaNum(c) || c == '_' || c == '.' || c == ':' || c == '-';
   }
 
   /**
@@ -255,12 +443,13 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns all cached heads, excluding entries whose owner is offline or has vanished after being
-   * cached.
+   * Returns copies of all cached heads, excluding entries whose owner is offline or has vanished
+   * after being cached. The caller may change them.
    */
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
     synchronized (cache) {
+      dropHeadsFromOldConfig();
       entries = cache.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
     }
     return entries.stream()
@@ -269,11 +458,11 @@ public class HeadCache implements Listener {
               var cachedPlayer = Bukkit.getPlayer(entry.getKey());
               return cachedPlayer != null && !isVanished(cachedPlayer);
             })
-        .map(entry -> entry.getValue().item())
+        .map(entry -> entry.getValue().item().clone())
         .toList();
   }
 
-  /** Returns all cached heads sorted alphabetically by display name. */
+  /** Returns copies of all cached heads sorted alphabetically by display name. */
   public List<ItemStack> getHeadsSorted() {
     var list = new ArrayList<>(getHeads());
     var serializer = PlainTextComponentSerializer.plainText();
@@ -407,12 +596,9 @@ public class HeadCache implements Listener {
     invalidate(player);
   }
 
-  /** Returns true if the given player is hidden by a vanish plugin. */
+  /** Returns true if the given player is hidden by any active vanish plugin. */
   public boolean isVanished(Player player) {
-    return plugin
-        .getHookContainer()
-        .getFirstHooked(VanishHook.class)
-        .map(h -> h.isInvisible(player))
-        .orElse(false);
+    var hooks = plugin.hooks();
+    return hooks != null && hooks.vanish().isVanished(player);
   }
 }

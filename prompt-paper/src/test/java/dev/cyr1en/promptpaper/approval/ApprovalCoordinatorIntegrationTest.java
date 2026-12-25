@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import dev.cyr1en.promptcore.logic.transform.CompiledTemplate;
 import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.MockBukkitTest;
@@ -21,6 +22,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
@@ -51,6 +53,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisplayName("Approval Coordinator Integration & Security Tests (Phase 5.4)")
 class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
@@ -81,9 +85,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     engine = new PromptEngine(plugin, scheduler, null, registry, leaseRegistry);
     lenient().when(plugin.getEngine()).thenReturn(engine);
 
-    screenManager =
-        new ScreenManager(
-            plugin, engine, plugin.getPromptFactory(), scheduler, null, null, null, null);
+    screenManager = new ScreenManager(plugin, engine, new PromptFactory(plugin), scheduler);
     lenient().when(plugin.getScreenManager()).thenReturn(screenManager);
 
     approvalCoordinator =
@@ -143,6 +145,120 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName(
+      "An approval clicked after the wall-clock timeout but before the tick timeout counts")
+  void approvalUnderLagIsAcceptedUntilTickTimeoutFires() {
+    Player initiator = createPlayer("Alice");
+    Player approver = createPlayer("Bob");
+    Clock capabilityClock = mock(Clock.class);
+    Instant start = Instant.parse("2026-08-18T12:00:00Z");
+    when(capabilityClock.instant()).thenReturn(start);
+    var laggyRegistry = new ApprovalCapabilityRegistry(capabilityClock);
+    var coordinator =
+        new ApprovalCoordinator(
+            plugin,
+            scheduler,
+            registry,
+            screenManager,
+            engine,
+            laggyRegistry,
+            leaseRegistry,
+            new ChatApprovalPresenter(),
+            p -> (task, retired) -> task.run(),
+            // The tick timeout has not fired yet: the server is lagging.
+            (player, delayTicks, onTimeout, onRetired) -> () -> {});
+    var gate =
+        new ApprovalGateDefinition(
+            "lag_gate",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("Approve?"),
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null);
+    var spec = new PreDispatchGateSpec.Approval("lag_gate");
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "primary",
+            new ExecutionPlanDefinition(
+                TemplateCompiler.compile("primary"), List.of(spec), List.of()),
+            new PresetSnapshot(Map.of(), Map.of(), Map.of("lag_gate", gate), Map.of(), 1L),
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+    coordinator.evaluateGate(initiator, instance, spec, 0, results::add);
+    ApprovalCapability cap = laggyRegistry.getByTarget(approver.getUniqueId()).orElseThrow();
+
+    when(capabilityClock.instant()).thenReturn(start.plusSeconds(35));
+    coordinator.handleResponse(approver, cap.nonce(), "confirm");
+
+    assertEquals(1, results.size());
+    assertEquals(PreDispatchGateResult.Status.APPROVED, results.get(0).status());
+  }
+
+  @Test
+  @DisplayName("Gate callbacks run after the coordinator monitor is released")
+  void gateCallbacksRunOutsideCoordinatorMonitor() {
+    Player initiator = createPlayer("Alice");
+    Player approver = createPlayer("Bob");
+    ApprovalGateDefinition gate =
+        new ApprovalGateDefinition(
+            "lock_gate",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("Approve?"),
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null);
+    PresetSnapshot snapshot =
+        new PresetSnapshot(Map.of(), Map.of(), Map.of("lock_gate", gate), Map.of(), 1L);
+    var spec = new PreDispatchGateSpec.Approval("lock_gate");
+    ExecutionPlanDefinition plan =
+        new ExecutionPlanDefinition(TemplateCompiler.compile("give"), List.of(spec), List.of());
+
+    java.util.function.Consumer<java.util.function.Consumer<ApprovalCapability>> runCase =
+        trigger -> {
+          InputCompletion completion =
+              new InputCompletion(
+                  initiator.getUniqueId(),
+                  1L,
+                  1L,
+                  List.of(),
+                  "give",
+                  plan,
+                  snapshot,
+                  DispatchContextSnapshot.player());
+          ExecutionPlanInstance instance =
+              new ExecutionPlanInstance(
+                  ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+          registry.register(instance);
+          List<Boolean> heldLock = new ArrayList<>();
+          approvalCoordinator.evaluateGate(
+              initiator,
+              instance,
+              spec,
+              0,
+              result -> heldLock.add(Thread.holdsLock(approvalCoordinator)));
+          ApprovalCapability cap =
+              capabilityRegistry.getByTarget(approver.getUniqueId()).orElseThrow();
+          trigger.accept(cap);
+          assertEquals(List.of(false), heldLock);
+          instance.tryTransitionTo(ExecutionStage.CANCELLED);
+          registry.removeIfExact(initiator.getUniqueId(), instance.getExecutionId());
+        };
+
+    runCase.accept(cap -> responseCommand.executeResponse(approver, cap.nonce(), "confirm"));
+    runCase.accept(cap -> responseCommand.executeResponse(approver, cap.nonce(), "decline"));
+    runCase.accept(cap -> approvalCoordinator.onTargetQuit(approver.getUniqueId()));
+    runCase.accept(cap -> approvalCoordinator.onInitiatorQuit(initiator.getUniqueId()));
+  }
+
+  @Test
   void rejectedTimeoutSchedulingReleasesApprovalAndReportsInitiatorDisconnect() {
     Player initiator = mock(Player.class);
     UUID initiatorId = UUID.randomUUID();
@@ -199,6 +315,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     assertEquals(0, leaseRegistry.size());
     assertEquals(0, coordinator.boundPlansCount());
     verify(presenter, never()).present(any(), any(), anyString());
+    verify(presenter, never()).present(any(), any(), anyString(), any());
   }
 
   // =========================================================================
@@ -941,16 +1058,14 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
 
   @Test
   @DisplayName("SEC-06: Target with active screen is rejected as busy")
-  void sec06_targetWithActiveScreenRejected() throws Exception {
+  void sec06_targetWithActiveScreenRejected() {
     Player initiator = createPlayer("Alice");
     Player approver = createPlayer("Bob");
 
-    // Put approver into active screen using reflection on activeScreens map
-    var field = ScreenManager.class.getDeclaredField("activeScreens");
-    field.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    var activeScreensMap = (Map<UUID, Object>) field.get(screenManager);
-    activeScreensMap.put(approver.getUniqueId(), mock(dev.cyr1en.promptui.InputScreen.class));
+    screenManager.startSession(approver, "say <answer>");
+    // Isolate the screen check from the session and interaction-lease checks.
+    engine.discard(approver.getUniqueId());
+    assertTrue(screenManager.hasActiveScreen(approver));
 
     ApprovalGateDefinition gate =
         new ApprovalGateDefinition(
@@ -1351,6 +1466,7 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
 
     // Verify presenter was NEVER called to send messages
     verify(mockPresenter, never()).present(any(), any(), anyString());
+    verify(mockPresenter, never()).present(any(), any(), anyString(), any());
     verify(mockPresenter, never())
         .present(any(), any(), any(net.kyori.adventure.text.Component.class));
   }
@@ -1516,6 +1632,147 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     verify(mockNonceRegistry, never())
         .consume(anyString(), any(UUID.class), anyLong(), anyLong(), anyInt(), anyString());
     assertFalse(engine.hasActiveSession(approver));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"valid", "unexpanded", "over_limit", "control", "throw", "missing_hook"})
+  void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = result.equals("missing_hook") ? null : mockPlaceholders();
+    if (papi != null) {
+      when(papi.expand(initiator, "%player_rank%"))
+          .thenAnswer(
+              call ->
+                  switch (result) {
+                    case "valid" -> "<red>Admin %nested%";
+                    case "unexpanded" -> "%player_rank%";
+                    case "over_limit" -> "x".repeat(1025);
+                    case "control" -> "a\u0001";
+                    case "throw" -> throw new IllegalStateException("private expansion payload");
+                    default -> throw new AssertionError(result);
+                  });
+    }
+    var gate =
+        new ApprovalGateDefinition(
+            "trade",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("{player} (%player_rank%) submits {0}"));
+    var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of("trade", gate), Map.of(), 1L);
+    var request = new PreDispatchGateSpec.Approval("trade");
+    var plan =
+        new ExecutionPlanDefinition(
+            TemplateCompiler.compile("say trade"), List.of(request), List.of());
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of("%answer_token%"),
+            "say trade",
+            plan,
+            snapshot,
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+
+    approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+    if (result.equals("valid")) {
+      assertTrue(results.isEmpty());
+      var message = approver.nextMessage();
+      assertTrue(message.contains("Alice (<red>Admin %nested%) submits %answer_token%"), message);
+      assertEquals(1, capabilityRegistry.size());
+    } else {
+      assertEquals(PreDispatchGateResult.Status.ERROR, results.getFirst().status());
+      assertNull(approver.nextMessage());
+      assertEquals(0, capabilityRegistry.size());
+      assertEquals(0, leaseRegistry.size());
+    }
+    if (papi != null) {
+      verify(papi).expand(initiator, "%player_rank%");
+      verifyNoMoreInteractions(papi);
+    }
+  }
+
+  @Test
+  void gateMessagePreservesCustomSyntaxAndCaseInsensitivePlayerWithPapi() {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var papi = mockPlaceholders();
+    when(papi.expand(initiator, "%player_rank%")).thenReturn("Admin");
+
+    var customSyntax = new TemplateSyntax("[[", "]]", ":", "\\");
+    var customGate =
+        ApprovalGateDefinition.of(
+            "custom_trade",
+            "Bob",
+            "[[PLAYER]] requests [[0]] (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            customSyntax);
+    var upperGate =
+        ApprovalGateDefinition.of(
+            "upper_trade",
+            "Bob",
+            "{PLAYER} requests {0} (%player_rank%)",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
+    var inputAliasGate =
+        ApprovalGateDefinition.of(
+            "input_alias_trade",
+            "Bob",
+            "Approve {input:upper} for %player_rank% ({0})",
+            30,
+            SelfApprovalPolicy.AUTO_APPROVE,
+            null,
+            TemplateSyntax.DEFAULT);
+
+    for (var gate : List.of(customGate, upperGate, inputAliasGate)) {
+      var snapshot = new PresetSnapshot(Map.of(), Map.of(), Map.of(gate.id(), gate), Map.of(), 1L);
+      var request = new PreDispatchGateSpec.Approval(gate.id());
+      var plan =
+          new ExecutionPlanDefinition(
+              TemplateCompiler.compile("say trade"), List.of(request), List.of());
+      var answer = gate.id().equals("input_alias_trade") ? "diamond" : "%answer_token%";
+      var completion =
+          new InputCompletion(
+              initiator.getUniqueId(),
+              1L,
+              1L,
+              List.of(answer),
+              "say trade",
+              plan,
+              snapshot,
+              DispatchContextSnapshot.player());
+      var instance =
+          new ExecutionPlanInstance(
+              ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+      registry.register(instance);
+      var results = new ArrayList<PreDispatchGateResult>();
+
+      approvalCoordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+      assertTrue(results.isEmpty(), gate.id() + ": " + results);
+      var message = approver.nextMessage();
+      assertNotNull(message, gate.id());
+      var expected =
+          gate.id().equals("input_alias_trade")
+              ? "Approve DIAMOND for Admin (diamond)"
+              : "Alice requests %answer_token% (Admin)";
+      assertTrue(message.contains(expected), message);
+
+      capabilityRegistry.clear();
+      leaseRegistry.releaseAllForExecution(instance.getExecutionId());
+    }
+    verify(papi, times(3)).expand(initiator, "%player_rank%");
+    verifyNoMoreInteractions(papi);
   }
 
   @Test

@@ -131,6 +131,14 @@ class AnvilInventoryImplTest {
   }
 
   @Test
+  void getRenameText_beforeAnyRenamePacket_returnsEmptyText() {
+    assertEquals("", anvilInventory.getRenameText());
+
+    container.itemName = "typed";
+    assertEquals("typed", anvilInventory.getRenameText());
+  }
+
+  @Test
   void onContainerRemoved_whenCurrentContainer_restoresExperienceAndRetiresFlag() throws Exception {
     serverPlayer.containerMenu = container;
     experienceFakedField.set(anvilInventory, true);
@@ -247,9 +255,9 @@ class AnvilInventoryImplTest {
   }
 
   @Test
-  void patchedBedrockPromptSuppliesClientXpAndRestoresCurrentRealXp() throws Exception {
+  void bedrockPromptSuppliesClientXpAndRestoresCurrentRealXp() throws Exception {
     serverPlayer.setUUID(java.util.UUID.fromString("00000000-0000-0000-0000-000000000001"));
-    anvilInventory = new AnvilInventoryImpl(craftPlayer, true);
+    anvilInventory = new AnvilInventoryImpl(craftPlayer);
     containerField.set(anvilInventory, container);
     parentField.set(container, anvilInventory);
     dev.cyr1en.promptui.util.BedrockUtil.setBedrockChecker(uuid -> true);
@@ -294,9 +302,9 @@ class AnvilInventoryImplTest {
   }
 
   @Test
-  void patchedJavaPromptDoesNotSendClientXp() throws Exception {
+  void javaPromptDoesNotSendClientXp() throws Exception {
     serverPlayer.setUUID(java.util.UUID.fromString("00000000-0000-0000-0000-000000000001"));
-    anvilInventory = new AnvilInventoryImpl(craftPlayer, true);
+    anvilInventory = new AnvilInventoryImpl(craftPlayer);
     containerField.set(anvilInventory, container);
     parentField.set(container, anvilInventory);
     dev.cyr1en.promptui.util.BedrockUtil.setBedrockChecker(uuid -> false);

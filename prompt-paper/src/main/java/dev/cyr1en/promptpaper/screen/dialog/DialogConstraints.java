@@ -1,7 +1,11 @@
 package dev.cyr1en.promptpaper.screen.dialog;
 
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Per-tag input constraints parsed from a {@code PromptTag} filter slot, merged with {@link
@@ -20,7 +24,77 @@ public record DialogConstraints(
     float max,
     float step,
     float initial,
-    /* tab-only */ Integer maxButtons) {
+    /* tab-only */ Integer maxButtons,
+    /* body[item]-only */ String bodyItemModel,
+    /* parse diagnostics */ List<String> warnings) {
+  /** Widest text input Paper's {@code TextDialogInput} builder accepts. */
+  public static final int MAX_TEXT_WIDTH = 1024;
+
+  public DialogConstraints {
+    warnings = warnings == null ? List.of() : List.copyOf(warnings);
+  }
+
+  public DialogConstraints(
+      DialogInputKind kind,
+      String rawFilter,
+      int maxLength,
+      boolean multiline,
+      int multilineMaxLines,
+      int width,
+      List<String> options,
+      float min,
+      float max,
+      float step,
+      float initial,
+      Integer maxButtons) {
+    this(
+        kind,
+        rawFilter,
+        maxLength,
+        multiline,
+        multilineMaxLines,
+        width,
+        options,
+        min,
+        max,
+        step,
+        initial,
+        maxButtons,
+        null,
+        List.of());
+  }
+
+  public DialogConstraints(
+      DialogInputKind kind,
+      String rawFilter,
+      int maxLength,
+      boolean multiline,
+      int multilineMaxLines,
+      int width,
+      List<String> options,
+      float min,
+      float max,
+      float step,
+      float initial,
+      Integer maxButtons,
+      String bodyItemModel) {
+    this(
+        kind,
+        rawFilter,
+        maxLength,
+        multiline,
+        multilineMaxLines,
+        width,
+        options,
+        min,
+        max,
+        step,
+        initial,
+        maxButtons,
+        bodyItemModel,
+        List.of());
+  }
+
   List<String> choiceIds() {
     var ids = options.stream().map(String::trim).filter(id -> !id.isEmpty()).toList();
     return ids.isEmpty() ? List.of("") : ids;
@@ -73,40 +147,89 @@ public record DialogConstraints(
   }
 
   private static DialogConstraints parseBody(String bracket, DialogConfig d) {
-    String type = bracket;
+    String explicitType = null;
     int width = 0; // 0 = no explicit width; let the client auto-wrap.
+    String itemModel = null;
+    boolean hasItemModelOption = false;
+    var warnings = new ArrayList<String>();
 
-    if (bracket.contains(",")) {
-      var parts = bracket.split(",", 2);
-      type = parts[0].trim();
-      var widthPart = parts[1].trim();
-      try {
-        if (widthPart.startsWith("width=")) {
-          width = clampInt(Integer.parseInt(widthPart.substring(6).trim()), 1, 1024);
+    if (!bracket.isBlank()) {
+      for (var rawPart : bracket.split(",")) {
+        var part = rawPart.trim();
+        if (part.isEmpty()) continue;
+        int eq = part.indexOf('=');
+        if (eq >= 0) {
+          var key = part.substring(0, eq).trim();
+          var val = part.substring(eq + 1).trim();
+          if (key.equals("width")) {
+            try {
+              width = clampInt(Integer.parseInt(val), 1, 1024);
+            } catch (NumberFormatException e) {
+              warnings.add("Invalid body[...] width '" + val + "', ignoring");
+            }
+          } else if (key.equals("item_model")) {
+            hasItemModelOption = true;
+            if (!val.isEmpty()) {
+              itemModel = val;
+            } else {
+              warnings.add("Empty item_model in body[...], ignoring");
+            }
+          } else {
+            warnings.add(
+                "Unknown body[...] option '" + key + "' (supported: width, item_model), ignoring");
+          }
+        } else if (part.equalsIgnoreCase("item")
+            || part.equalsIgnoreCase("plain")
+            || part.equalsIgnoreCase("text")) {
+          var normalized = part.toLowerCase(Locale.ROOT);
+          if (explicitType == null) {
+            explicitType = normalized;
+          } else if (!explicitType.equals(normalized)) {
+            warnings.add(
+                "Conflicting body[...] type '"
+                    + part
+                    + "' (already '"
+                    + explicitType
+                    + "'), ignoring");
+          }
         } else {
-          width = clampInt(Integer.parseInt(widthPart), 1, 1024);
+          try {
+            width = clampInt(Integer.parseInt(part), 1, 1024);
+          } catch (NumberFormatException e) {
+            warnings.add("Unknown body[...] option '" + part + "', ignoring");
+          }
         }
-      } catch (NumberFormatException ignored) {
-      }
-    } else if (bracket.startsWith("width=")) {
-      type = "";
-      try {
-        width = clampInt(Integer.parseInt(bracket.substring(6).trim()), 1, 1024);
-      } catch (NumberFormatException ignored) {
-      }
-    } else if (!bracket.equalsIgnoreCase("item")
-        && !bracket.equalsIgnoreCase("plain")
-        && !bracket.equalsIgnoreCase("text")
-        && !bracket.isBlank()) {
-      try {
-        width = clampInt(Integer.parseInt(bracket.trim()), 1, 1024);
-        type = "";
-      } catch (NumberFormatException ignored) {
       }
     }
 
+    String type;
+    if (explicitType != null) {
+      type = explicitType;
+      if (hasItemModelOption && !"item".equals(type)) {
+        warnings.add("item_model is only supported on body[item], ignoring");
+        itemModel = null;
+      }
+    } else if (hasItemModelOption) {
+      type = "item";
+    } else {
+      type = "";
+    }
+
     return new DialogConstraints(
-        DialogInputKind.BODY, type, 0, false, 0, width, List.of(), 0f, 0f, 0f, 0f, null);
+        DialogInputKind.BODY,
+        type,
+        0,
+        false,
+        0,
+        width,
+        List.of(),
+        0f,
+        0f,
+        0f,
+        0f,
+        null,
+        itemModel,
+        warnings);
   }
 
   private static DialogConstraints parseText(String bracket, DialogConfig d) {
@@ -133,7 +256,7 @@ public record DialogConstraints(
             }
           } else if (p.startsWith("width=")) {
             try {
-              width = clampInt(Integer.parseInt(p.substring(6)), 1, 8192);
+              width = Integer.parseInt(p.substring(6));
             } catch (NumberFormatException ignored) {
             }
           }
@@ -155,12 +278,14 @@ public record DialogConstraints(
         }
         if (parts.length >= 3) {
           try {
-            width = clampInt(Integer.parseInt(parts[2].trim()), 1, 8192);
+            width = Integer.parseInt(parts[2].trim());
           } catch (NumberFormatException ignored) {
           }
         }
       }
     }
+    // Paper's text input rejects widths outside [1, 1024]; the configured default is not capped.
+    width = clampInt(width, 1, MAX_TEXT_WIDTH);
     return new DialogConstraints(
         DialogInputKind.TEXT,
         bracket,
@@ -186,6 +311,15 @@ public record DialogConstraints(
   }
 
   private static DialogConstraints parseNumber(String bracket, DialogConfig d) {
+    return number(bracket.isEmpty() ? List.of() : List.of(bracket.split(",")), bracket, d);
+  }
+
+  /**
+   * Builds number constraints from positional {@code [min, max, step, initial]} values, falling
+   * back to the given {@link DialogConfig} defaults for blank, missing or malformed entries. Shared
+   * by inline {@code <d:num[...]>} tags and preset {@code number} rows.
+   */
+  public static DialogConstraints number(List<String> parts, String rawFilter, DialogConfig d) {
     var dNum = d.number();
     var min = dNum.min();
     var max = dNum.max();
@@ -194,37 +328,35 @@ public record DialogConstraints(
     // Resolve initial value based on per-tag range to avoid out-of-bounds exceptions.
     var rangeOverridden = false;
     var perTagInitialSupplied = false;
-    if (!bracket.isEmpty()) {
-      var parts = bracket.split(",");
-      try {
-        if (parts.length >= 1 && !parts[0].isBlank()) {
-          min = Float.parseFloat(parts[0].trim());
-          rangeOverridden = true;
-        }
-        if (parts.length >= 2 && !parts[1].isBlank()) {
-          max = Float.parseFloat(parts[1].trim());
-          rangeOverridden = true;
-        }
-        if (parts.length >= 3 && !parts[2].isBlank()) step = Float.parseFloat(parts[2].trim());
-        if (parts.length >= 4 && !parts[3].isBlank()) {
-          initial = Float.parseFloat(parts[3].trim());
-          perTagInitialSupplied = true;
-        }
-      } catch (NumberFormatException ignored) {
+    try {
+      if (parts.size() >= 1 && !parts.get(0).isBlank()) {
+        min = Float.parseFloat(parts.get(0).trim());
+        rangeOverridden = true;
       }
+      if (parts.size() >= 2 && !parts.get(1).isBlank()) {
+        max = Float.parseFloat(parts.get(1).trim());
+        rangeOverridden = true;
+      }
+      if (parts.size() >= 3 && !parts.get(2).isBlank())
+        step = Float.parseFloat(parts.get(2).trim());
+      if (parts.size() >= 4 && !parts.get(3).isBlank()) {
+        initial = Float.parseFloat(parts.get(3).trim());
+        perTagInitialSupplied = true;
+      }
+    } catch (NumberFormatException ignored) {
     }
     // Clamp min, max, and step defensively.
     if (min >= max) max = min + 1f;
     if (step <= 0f) step = 1f;
-    // Re-resolve midpoint initial value when range is overridden.
-    if (rangeOverridden && !perTagInitialSupplied) {
-      initial = (min + max) / 2.0f;
+    // The midpoint default is only a starting position: put it on the step grid anchored at min.
+    if (!perTagInitialSupplied && (rangeOverridden || dNum.initial() == null)) {
+      initial = midpointOnGrid(min, max, step);
     }
     // Clamp initial value to the valid range.
     initial = Math.max(min, Math.min(max, initial));
     return new DialogConstraints(
         DialogInputKind.NUMBER,
-        bracket,
+        rawFilter,
         0,
         false,
         0,
@@ -235,6 +367,44 @@ public record DialogConstraints(
         step,
         initial,
         null);
+  }
+
+  /**
+   * The slider position closest to the middle of {@code [min, max]} on the grid {@code min + k *
+   * step}. The client and {@link #acceptsNumber} anchor the steps on the initial value, so an
+   * initial value off that grid (such as 32.5 for {@code [1, 64]}) would make every reachable value
+   * fractional and the endpoints unreachable.
+   */
+  static float midpointOnGrid(float min, float max, float step) {
+    if (!Float.isFinite(min) || !Float.isFinite(max) || !Float.isFinite(step)) {
+      return (min + max) / 2.0f;
+    }
+    var minValue = new BigDecimal(Float.toString(min));
+    var stepValue = new BigDecimal(Float.toString(step));
+    var steps = Math.round(((max - min) / 2f) / step);
+    var snapped = minValue.add(stepValue.multiply(BigDecimal.valueOf(steps))).floatValue();
+    if (snapped > max) snapped -= step;
+    return Math.max(min, Math.min(max, snapped));
+  }
+
+  /**
+   * Formats a submitted number answer: whole values as integers, other values in plain notation
+   * rounded to the decimals of the slider's grid, so float noise ({@code 4.999996E-4}) and
+   * scientific notation ({@code 2.5E7}) never reach the command.
+   */
+  public String formatNumber(float value) {
+    var decimals =
+        Math.max(
+            Math.max(decimals(step), decimals(initial)), Math.max(decimals(min), decimals(max)));
+    return new BigDecimal(Float.toString(value))
+        .setScale(decimals, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString();
+  }
+
+  private static int decimals(float value) {
+    if (!Float.isFinite(value)) return 0;
+    return Math.max(0, new BigDecimal(Float.toString(value)).stripTrailingZeros().scale());
   }
 
   private static DialogConstraints parseTab(String bracket, DialogConfig d) {

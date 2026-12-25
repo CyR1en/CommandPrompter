@@ -1,12 +1,12 @@
 package dev.cyr1en.promptpaper.engine;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ParsedCommand;
 import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.SessionResult;
-import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptcore.plan.ExecutionPlanAdapter;
@@ -15,7 +15,7 @@ import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
-import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
@@ -29,6 +29,7 @@ import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
 
 /**
@@ -92,8 +92,60 @@ public class PromptEngine {
     }
   }
 
+  /**
+   * The outcome of the last {@link CommandLineParser#parse} call, either a result or the structural
+   * error it threw. One command event asks the engine several questions about the same command line
+   * (intercept, preset references, structural error); they share this one parse.
+   *
+   * <p>Besides the command line, a parse depends only on the parser and, when a tag uses a key that
+   * is not built in, on the screen mappings its aliases resolve against. {@code aliases} is the
+   * snapshot that parse resolved against, or {@code null} when it resolved no alias, in which case
+   * the outcome holds under any mappings.
+   */
+  private record ParseOutcome(
+      CommandLineParser parser,
+      String commandLine,
+      AliasSnapshot aliases,
+      ParsedCommand parsed,
+      IllegalArgumentException failure) {}
+
+  /**
+   * The screen mappings one parse resolves key aliases against. They are read at most once, on the
+   * first key that is not built in, so every alias in the command resolves against the same
+   * mappings, and those are the mappings the cached outcome is keyed on. A read that throws is
+   * retried on the next key, as before, and marks the snapshot failed: an outcome that depended on
+   * a failed read is never cached.
+   */
+  private final class AliasSnapshot {
+    private boolean read;
+    private boolean failed;
+    private Map<String, ScreenType> mappings;
+
+    Optional<BuiltInPromptType> resolve(String key) {
+      if (!read) {
+        try {
+          mappings = currentScreenMappings();
+        } catch (RuntimeException | Error e) {
+          failed = true;
+          throw e;
+        }
+        read = true;
+      }
+      return promptTypeFor(mappings, key);
+    }
+
+    boolean wasRead() {
+      return read;
+    }
+
+    boolean readFailed() {
+      return failed;
+    }
+  }
+
   private final CommandPrompter plugin;
   private volatile CommandLineParser parser;
+  private final AtomicReference<ParseOutcome> lastParse = new AtomicReference<>();
   private final Map<UUID, PromptSession> sessions;
   private final Map<UUID, SessionInceptionArtifacts> sessionInceptionArtifacts;
   private final Scheduler scheduler;
@@ -106,7 +158,6 @@ public class PromptEngine {
   private volatile ExecutionCoordinator executionCoordinator;
   private final Map<UUID, InterceptResult> lastInterceptResults;
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
-  private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
   private static final int MAX_SUMMARY_LENGTH = 256;
   private static final int MAX_ID_LENGTH = 64;
 
@@ -222,7 +273,29 @@ public class PromptEngine {
             && "<".equals(parserConfig.opening())
             && ">".equals(parserConfig.closing());
     var filter = useFilter ? new MiniMessageTagFilter() : null;
-    return new CommandLineParser(parserConfig, filter);
+    return new CommandLineParser(parserConfig, filter, this::resolveMappedPromptType);
+  }
+
+  /**
+   * The built-in prompt type a {@code screen-mappings} key aliases, so the parser reads an alias
+   * tag like the built-in key it maps to. The mappings are read when a tag is parsed, from the same
+   * published configuration the screen is later resolved from, so they follow a reload.
+   */
+  private Optional<BuiltInPromptType> resolveMappedPromptType(String key) {
+    return promptTypeFor(currentScreenMappings(), key);
+  }
+
+  /** The published screen mappings, or {@code null} when no prompt config is available. */
+  private Map<String, ScreenType> currentScreenMappings() {
+    if (plugin == null || plugin.getConfigLoader() == null) return null;
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    return promptConfig != null ? promptConfig.getScreenMappings() : null;
+  }
+
+  private static Optional<BuiltInPromptType> promptTypeFor(
+      Map<String, ScreenType> mappings, String key) {
+    var type = mappings != null ? mappings.get(key) : null;
+    return type != null ? Optional.of(BuiltInPromptType.valueOf(type.name())) : Optional.empty();
   }
 
   /** Publishes a parser returned by {@link #prepareParser(CommandPrompterConfig)}. */
@@ -232,6 +305,62 @@ public class PromptEngine {
 
   public CommandLineParser getParser() {
     return this.parser;
+  }
+
+  /**
+   * Parses {@code commandLine} with the current parser, reusing the previous outcome when the same
+   * command line was just parsed by the same parser and, if that parse resolved aliases, the screen
+   * mappings are still equal to the ones it resolved against. Parsing has no side effects and
+   * {@link ParsedCommand} is immutable, so a reused outcome is indistinguishable from a fresh one:
+   * the same result, or the same {@link IllegalArgumentException} thrown again.
+   */
+  private ParsedCommand parseCommand(String commandLine) {
+    var currentParser = getParser();
+    var previous = lastParse.get();
+    if (previous != null
+        && previous.parser() == currentParser
+        && Objects.equals(previous.commandLine(), commandLine)
+        && aliasesUnchanged(previous.aliases())) {
+      if (previous.failure() != null) throw previous.failure();
+      return previous.parsed();
+    }
+    var snapshot = new AliasSnapshot();
+    var parser =
+        currentParser.hasKeyResolver()
+            ? currentParser.withKeyResolver(snapshot::resolve)
+            : currentParser;
+    try {
+      var parsed = parser.parse(commandLine);
+      remember(
+          snapshot,
+          new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), parsed, null));
+      return parsed;
+    } catch (IllegalArgumentException e) {
+      remember(
+          snapshot, new ParseOutcome(currentParser, commandLine, aliasesOf(snapshot), null, e));
+      throw e;
+    }
+  }
+
+  /**
+   * Caches {@code outcome} unless reading the screen mappings failed during its parse: that failure
+   * is transient, so the next check must read them again rather than replay it.
+   */
+  private void remember(AliasSnapshot snapshot, ParseOutcome outcome) {
+    lastParse.set(snapshot.readFailed() ? null : outcome);
+  }
+
+  private static AliasSnapshot aliasesOf(AliasSnapshot snapshot) {
+    return snapshot.wasRead() ? snapshot : null;
+  }
+
+  private boolean aliasesUnchanged(AliasSnapshot aliases) {
+    if (aliases == null) return true;
+    try {
+      return Objects.equals(aliases.mappings, currentScreenMappings());
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   public ScreenKeyResolver getScreenKeyResolver() {
@@ -287,22 +416,14 @@ public class PromptEngine {
   }
 
   /**
-   * Sends the reload-gate feedback when a new player session is rejected.
-   *
-   * <p>This uses an existing localized reload failure key because the message catalog is owned by
-   * the resource/configuration lane. The raw tagged command is still rejected by the caller.
+   * Sends the reload-gate feedback when a new player session is rejected. The raw tagged command is
+   * still rejected by the caller.
    */
   public boolean rejectIfReloading(Player player) {
     if (!reloadInProgress.get()) return false;
     try {
       player.sendMessage(
-          plugin
-              .getConfigLoader()
-              .getI18n()
-              .get(
-                  "command.reload.failed",
-                  player,
-                  Placeholder.of("error", "a configuration reload is in progress")));
+          plugin.getConfigLoader().getI18n().get("prompt.error.reload_in_progress", player));
     } catch (Exception e) {
       plugin.getPluginLogger().debug("Unable to send reload-gate feedback: " + e.getMessage());
     }
@@ -336,6 +457,16 @@ public class PromptEngine {
   }
 
   /**
+   * Like {@link #intercept(Player, String)}, for a command line that a delegate command started.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session; such a session skips the target's {@code promptpaper.use} check
+   */
+  public Optional<ParsedCommand> intercept(Player player, String commandLine, boolean delegated) {
+    return interceptResult(player, commandLine, delegated).toOptional();
+  }
+
+  /**
    * Authoritative interception method that parses the command line, validates all preset
    * references, validator aliases, and screen keys fail-closed, and begins a new prompt session if
    * valid prompts are present.
@@ -345,6 +476,17 @@ public class PromptEngine {
    * @return the typed outcome of the interception attempt
    */
   public InterceptResult interceptResult(Player player, String commandLine) {
+    return interceptResult(player, commandLine, false);
+  }
+
+  /**
+   * Like {@link #interceptResult(Player, String)}.
+   *
+   * @param delegated whether {@code /consoledelegate} or {@code /playerdelegate} started this
+   *     session. Both are console-only, so the console wrote the command line and the target's
+   *     {@code promptpaper.use} is not checked. Every other rejection still applies.
+   */
+  public InterceptResult interceptResult(Player player, String commandLine, boolean delegated) {
     if (rejectIfReloading(player) || (plugin != null && !plugin.isPluginActive())) {
       return recordLastResult(
           player,
@@ -354,7 +496,10 @@ public class PromptEngine {
         plugin != null && plugin.getConfigLoader() != null
             ? plugin.getConfigLoader().getConfig()
             : null;
-    if (config != null && config.enablePermission() && !player.hasPermission("promptpaper.use")) {
+    if (!delegated
+        && config != null
+        && config.enablePermission()
+        && !player.hasPermission("promptpaper.use")) {
       plugin
           .getPluginLogger()
           .debug(
@@ -363,7 +508,7 @@ public class PromptEngine {
     }
     ParsedCommand parsed;
     try {
-      parsed = getParser().parse(commandLine);
+      parsed = parseCommand(commandLine);
     } catch (IllegalArgumentException e) {
       var safeMsg =
           C0_CONTROLS
@@ -372,7 +517,11 @@ public class PromptEngine {
       if (safeMsg.length() > 128) safeMsg = safeMsg.substring(0, 128);
       plugin
           .getPluginLogger()
-          .warn("Structural command parse failed for " + player.getName() + ": " + safeMsg);
+          .warn("Structural command parse failed for %s: %s", player.getName(), safeMsg);
+      if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        player.sendMessage(
+            plugin.getConfigLoader().getI18n().get("prompt.error.malformed_tag", player));
+      }
       return recordLastResult(
           player,
           new InterceptResult.RejectedFailClosed("Structural command parse failed: " + safeMsg));
@@ -385,7 +534,7 @@ public class PromptEngine {
     var missingPrompts = findMissingPromptPresets(parsed, presetSnapshot);
     var missingPostCmds = findMissingPostCommandPresets(parsed, presetSnapshot);
     parsed = applyPresetSanitize(parsed, presetSnapshot);
-    var missingValidators = findMissingValidators(parsed);
+    var missingValidators = findMissingValidators(parsed, presetSnapshot);
     var missingGates = findMissingGatePresets(parsed, presetSnapshot);
     if (!missingPrompts.isEmpty()
         || !missingPostCmds.isEmpty()
@@ -436,8 +585,13 @@ public class PromptEngine {
                   + player.getName()
                   + " already has an active session or execution, aborting new session");
       if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        // A waiting initiator or a reserved approver is told so; a prompt session stays generic.
+        var i18n = plugin.getConfigLoader().getI18n();
         player.sendMessage(
-            plugin.getConfigLoader().getI18n().get("prompt.error.session_active", player));
+            hasActiveSession(player)
+                ? i18n.get("prompt.error.session_active", player)
+                : dev.cyr1en.promptpaper.approval.ApprovalNotices.busyMessage(plugin, player)
+                    .orElseGet(() -> i18n.get("prompt.error.session_active", player)));
       }
       return recordLastResult(player, InterceptResult.RejectedActiveSession.INSTANCE);
     }
@@ -544,31 +698,13 @@ public class PromptEngine {
 
   ParsedCommand applyPresetSanitize(ParsedCommand parsed, PresetSnapshot snapshot) {
     if (parsed.promptTags().stream().noneMatch(PromptTag::isPreset)) return parsed;
-    var registry = plugin != null ? plugin.getPresetRegistry() : null;
     var adjustedTags =
         parsed.promptTags().stream()
             .map(
                 tag -> {
                   if (!tag.isPreset()) return tag;
-                  // Fail-fast above already rejected unknown ids; fall back defensively.
-                  var sanitize =
-                      (snapshot != null && snapshot.getPrompt(tag.displayText()).isPresent())
-                          ? snapshot
-                              .getPrompt(tag.displayText())
-                              .map(PromptDefinition::sanitize)
-                              .orElse(tag.sanitize())
-                          : (registry != null
-                              ? registry
-                                  .getPrompt(tag.displayText())
-                                  .map(PromptDefinition::sanitize)
-                                  .orElse(tag.sanitize())
-                              : tag.sanitize());
-                  var definition =
-                      snapshot != null
-                          ? snapshot.getPrompt(tag.displayText()).orElse(null)
-                          : registry != null
-                              ? registry.getPrompt(tag.displayText()).orElse(null)
-                              : null;
+                  var definition = presetDefinition(tag.displayText(), snapshot);
+                  var sanitize = definition != null ? definition.sanitize() : tag.sanitize();
                   var timeout = definition != null ? definition.timeout() : null;
                   return definition != null && definition.behavior() != null
                       ? definition.behavior().apply(tag, sanitize, timeout)
@@ -627,7 +763,7 @@ public class PromptEngine {
   public boolean hasPresetReferences(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      var parsed = getParser().parse(commandLine);
+      var parsed = parseCommand(commandLine);
       return parsed.promptTags().stream().anyMatch(PromptTag::isPreset)
           || parsed.postCmds().stream().anyMatch(PostCommandMeta::isPreset)
           || parsed.hasGates();
@@ -643,7 +779,7 @@ public class PromptEngine {
   public boolean hasStructuralParseError(String commandLine) {
     if (!getParser().hasTagForm(commandLine)) return false;
     try {
-      getParser().parse(commandLine);
+      parseCommand(commandLine);
       return false;
     } catch (IllegalArgumentException e) {
       return true;
@@ -1043,6 +1179,11 @@ public class PromptEngine {
     return Optional.empty();
   }
 
+  /** Completed and cancelled sessions are removed as part of their atomic update. */
+  public int activeSessionCount() {
+    return sessions.size();
+  }
+
   /** Returns whether the player has an active (non-complete, non-cancelled) session. */
   public boolean hasActiveSession(Player player) {
     var session = sessions.get(player.getUniqueId());
@@ -1085,32 +1226,18 @@ public class PromptEngine {
 
   // Preset validation (fail-fast)
 
-  /**
-   * Returns the list of preset prompt ids that appear in {@code parsed} but are not registered in
-   * the plugin's {@code PresetRegistry}. Order matches the order of occurrence in the parsed
-   * command.
-   */
-  private List<String> findMissingPromptPresets(ParsedCommand parsed, PresetSnapshot snapshot) {
+  /** Resolve against the captured generation, using the live registry only without a snapshot. */
+  private PromptDefinition presetDefinition(String id, PresetSnapshot snapshot) {
+    if (snapshot != null) return snapshot.getPrompt(id).orElse(null);
     var registry = plugin != null ? plugin.getPresetRegistry() : null;
-    if (registry == null && snapshot == null) {
-      return parsed.promptTags().stream()
-          .filter(PromptTag::isPreset)
-          .map(PromptTag::displayText)
-          .toList();
-    }
+    return registry != null ? registry.getPrompt(id).orElse(null) : null;
+  }
+
+  private List<String> findMissingPromptPresets(ParsedCommand parsed, PresetSnapshot snapshot) {
     return parsed.promptTags().stream()
         .filter(PromptTag::isPreset)
         .map(PromptTag::displayText)
-        .filter(
-            id -> {
-              if (snapshot != null && snapshot.getPrompt(id).isPresent()) {
-                return false;
-              }
-              if (registry != null && registry.getPrompt(id).isPresent()) {
-                return false;
-              }
-              return true;
-            })
+        .filter(id -> presetDefinition(id, snapshot) == null)
         .toList();
   }
 
@@ -1157,27 +1284,35 @@ public class PromptEngine {
 
   /**
    * Returns the list of validator aliases that appear in {@code parsed} but are not configured in
-   * {@code PromptConfig}. Order matches occurrence order.
+   * {@code Input-Validation}. Order matches occurrence order.
    */
-  private List<String> findMissingValidators(ParsedCommand parsed) {
+  private List<String> findMissingValidators(ParsedCommand parsed, PresetSnapshot snapshot) {
     var configLoader = plugin.getConfigLoader();
     if (configLoader == null) return List.of();
-    var promptConfig = configLoader.getPromptConfig();
-    if (promptConfig == null) return List.of();
+    var validators = configLoader.snapshot().validators();
     var missing = new ArrayList<String>();
     for (var tag : parsed.promptTags()) {
-      checkMissingValidator(tag.validatorAlias(), promptConfig, missing);
-      if (tag.subTags() != null) {
-        for (var subTag : tag.subTags()) {
-          checkMissingValidator(subTag.validatorAlias(), promptConfig, missing);
+      if (tag.isPreset()) {
+        var definition = presetDefinition(tag.displayText(), snapshot);
+        if (definition != null) {
+          for (var alias : definition.validatorAliases()) {
+            checkMissingValidator(alias, validators, missing);
+          }
+          continue;
+        }
+      }
+      checkMissingValidator(tag.validatorAlias(), validators, missing);
+      for (var subTag : tag.subTags()) {
+        if (!Objects.equals(subTag.validatorAlias(), tag.validatorAlias())) {
+          checkMissingValidator(subTag.validatorAlias(), validators, missing);
         }
       }
     }
     return missing;
   }
 
-  private void checkMissingValidator(String alias, PromptConfig config, List<String> missing) {
-    if (alias != null && !alias.isBlank() && !config.hasValidator(alias)) {
+  private void checkMissingValidator(String alias, ValidatorSet validators, List<String> missing) {
+    if (alias != null && !alias.isBlank() && !validators.has(alias)) {
       missing.add(alias);
     }
   }
@@ -1214,11 +1349,8 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .err(
-            "Fail-fast: command from "
-                + playerUuid
-                + " references unknown element(s) ["
-                + summary
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown element(s) [%s] — command NOT executed.",
+            playerUuid, summary);
     var i18n = plugin.getConfigLoader().getI18n();
     if (!missingValidators.isEmpty()
         && missingPrompts.isEmpty()
@@ -1236,7 +1368,8 @@ public class PromptEngine {
     if (clean.length() > MAX_ID_LENGTH) {
       clean = clean.substring(0, MAX_ID_LENGTH);
     }
-    return MINI_MESSAGE.escapeTags(clean);
+    // Only logged, and log text is literal: escaping tags would show the backslashes.
+    return clean;
   }
 
   private static List<String> sanitizeLogIdentifiers(List<String> ids) {
@@ -1277,11 +1410,8 @@ public class PromptEngine {
     plugin
         .getPluginLogger()
         .warn(
-            "Fail-fast: command from "
-                + safePlayer
-                + " references unknown screen key ["
-                + safeKey
-                + "] — command NOT executed.");
+            "Fail-fast: command from %s references unknown screen key [%s] — command NOT executed.",
+            safePlayer, safeKey);
     if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
       player.sendMessage(
           plugin.getConfigLoader().getI18n().get("command.error.missing_preset", player));

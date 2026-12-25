@@ -241,6 +241,15 @@ class ConfirmationGrammarTest {
   }
 
   @Test
+  void wordsSharingAFlagPrefix_remainPromptText() {
+    var syntax = ConfirmationGrammar.parse("Promote to -moderator? Reset -values -soundboard");
+    assertEquals("Promote to -moderator? Reset -values -soundboard", syntax.promptText());
+    assertFalse(syntax.valueMode());
+    assertEquals(
+        "Wait -timeouts", ConfirmationGrammar.parse("Wait -timeouts -mode:chat").promptText());
+  }
+
+  @Test
   void duplicateModeFlag_throws() {
     assertThrows(
         IllegalArgumentException.class,

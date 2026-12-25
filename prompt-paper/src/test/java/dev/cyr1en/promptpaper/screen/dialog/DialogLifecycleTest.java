@@ -69,6 +69,28 @@ class DialogLifecycleTest {
   }
 
   @Test
+  void queuedClicksFromReplacedPagesCannotAnswerOrCancelTheActivePage() {
+    var lifecycle = new DialogLifecycle();
+    lifecycle.beginRender();
+    long original = lifecycle.render();
+    lifecycle.opened();
+    assertTrue(lifecycle.isCurrent(original));
+    lifecycle.beginRender();
+    long filtered = lifecycle.render();
+    assertFalse(lifecycle.isCurrent(original));
+    assertTrue(lifecycle.isCurrent(filtered));
+    lifecycle.finish(ScreenResult.answer("stone"), () -> {});
+    assertFalse(lifecycle.isCurrent(filtered));
+    lifecycle.beginRender();
+    lifecycle.opened();
+    assertFalse(lifecycle.isCurrent(original));
+    assertFalse(lifecycle.isCurrent(filtered));
+    long reopened = lifecycle.render();
+    lifecycle.close(() -> {});
+    assertFalse(lifecycle.isCurrent(reopened));
+  }
+
+  @Test
   void externalCloseDoesNotDeliverAResult() {
     var lifecycle = new DialogLifecycle();
     var events = new ArrayList<String>();

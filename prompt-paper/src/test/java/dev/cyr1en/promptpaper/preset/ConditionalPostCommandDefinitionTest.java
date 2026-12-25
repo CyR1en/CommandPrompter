@@ -152,6 +152,34 @@ class ConditionalPostCommandDefinitionTest {
   }
 
   @Test
+  void conditionAcceptsTheConfiguredAnswerDelimiters() {
+    var syntax = new dev.cyr1en.promptcore.logic.transform.TemplateSyntax("[[", "]]", "|", "%%");
+    String json =
+        """
+        {
+          "id": "big_order",
+          "condition": "[[0]] >= 500 && {0} < 1000",
+          "execution_policy": "on_complete",
+          "if_true": {"command": "say amount [[0]]", "execute_as": "console"}
+        }
+        """;
+
+    ConditionalPostCommandDefinition def =
+        dev.cyr1en.promptpaper.preset.PresetGson.presetGson(syntax)
+            .fromJson(json, ConditionalPostCommandDefinition.class);
+
+    assertEquals("[[0]] >= 500 && {0} < 1000", def.condition().source());
+    assertNotNull(
+        ConditionalPostCommandDefinition.compile(
+            "big_order",
+            "[[0]] >= 500",
+            ExecutionPolicy.ON_COMPLETE,
+            def.ifTrueAction(),
+            null,
+            syntax));
+  }
+
+  @Test
   void jsonDeserializeFull() {
     String json =
         """

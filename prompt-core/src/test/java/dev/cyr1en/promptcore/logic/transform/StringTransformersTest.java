@@ -66,6 +66,17 @@ class StringTransformersTest {
   }
 
   @Test
+  void capitalizeTransformer_titleCasesTheFirstCodePoint() {
+    CapitalizeTransformer cap = CapitalizeTransformer.INSTANCE;
+
+    assertEquals("Sstraße", cap.transform("ßtraße", MathMode.LEGACY).value());
+    assertEquals("Fish", cap.transform("\uFB01sh", MathMode.LEGACY).value());
+    assertEquals("\u01C5ungla", cap.transform("\u01C6ungla", MathMode.LEGACY).value());
+    assertEquals("\u01C5ungla", cap.transform("\u01C4UNGLA", MathMode.LEGACY).value());
+    assertEquals("Élan", cap.transform("élan", MathMode.LEGACY).value());
+  }
+
+  @Test
   void trimTransformer_stripsWhitespace() {
     TrimTransformer trim = TrimTransformer.INSTANCE;
 
@@ -103,6 +114,18 @@ class StringTransformersTest {
             .transform(
                 "<gold><b><click:run_command:/test>Nested</click></b></gold>", MathMode.LEGACY)
             .value());
+  }
+
+  @Test
+  void stripColorTransformer_stripsCodesFormedByEarlierRemovals() {
+    StripColorTransformer stripColor = StripColorTransformer.INSTANCE;
+
+    assertEquals("", stripColor.transform("&&aa", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("&<x>a", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("&&#ff0000#ff0000", MathMode.LEGACY).value());
+    assertEquals("", stripColor.transform("§§cc", MathMode.LEGACY).value());
+    assertEquals(" hidden", stripColor.transform("&&cc&&kk hidden", MathMode.LEGACY).value());
+    assertEquals(" hidden", stripColor.transform("&<b>k hidden", MathMode.LEGACY).value());
   }
 
   @Test

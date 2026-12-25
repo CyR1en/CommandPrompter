@@ -61,6 +61,35 @@ class PresetSchemaTest {
   }
 
   @Test
+  void onlyActionEntriesAcceptAReturnValueInBothCopies() throws Exception {
+    for (String content : List.of(readRootSchema(), readResourceSchema())) {
+      var defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+      assertTrue(defs.getAsJsonObject("actionButton").getAsJsonObject("properties").has("return"));
+      var dialogButton = defs.getAsJsonObject("dialogButton");
+      assertFalse(dialogButton.getAsJsonObject("properties").has("return"));
+      assertFalse(dialogButton.get("additionalProperties").getAsBoolean());
+
+      var branches = defs.getAsJsonObject("dialogTypeConfig").getAsJsonArray("allOf");
+      var refs = new java.util.HashMap<String, String>();
+      for (var branch : branches) {
+        var properties =
+            branch.getAsJsonObject().getAsJsonObject("then").getAsJsonObject("properties");
+        for (var entry : properties.entrySet()) {
+          var value = entry.getValue().getAsJsonObject();
+          if (value.has("$ref")) refs.put(entry.getKey(), value.get("$ref").getAsString());
+          if (value.has("items")) {
+            refs.put(entry.getKey(), value.getAsJsonObject("items").get("$ref").getAsString());
+          }
+        }
+      }
+      assertEquals("#/$defs/actionButton", refs.get("actions"));
+      assertEquals("#/$defs/dialogButton", refs.get("exit_action"));
+      assertEquals("#/$defs/dialogButton", refs.get("confirm_action"));
+      assertEquals("#/$defs/dialogButton", refs.get("cancel_action"));
+    }
+  }
+
+  @Test
   void anvilPromptTextIsRequiredStringAllowingEmptyInBothCopies() throws Exception {
     for (String content : List.of(readRootSchema(), readResourceSchema())) {
       var defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
@@ -232,6 +261,26 @@ class PresetSchemaTest {
   }
 
   @Test
+  void everyConsoleCapableActionDeclaresABooleanAllowArgsDefaultingToFalse() throws Exception {
+    for (String content : List.of(readResourceSchema(), readRootSchema())) {
+      JsonObject defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+      var actions =
+          List.of(
+              defs.getAsJsonObject("postCommand"),
+              defs.getAsJsonObject("trustedPresetAction"),
+              defs.getAsJsonObject("approvalGate")
+                  .getAsJsonObject("properties")
+                  .getAsJsonObject("on_deny"));
+      for (JsonObject action : actions) {
+        JsonObject allowArgs = action.getAsJsonObject("properties").getAsJsonObject("allow_args");
+        assertNotNull(allowArgs, action.toString());
+        assertEquals("boolean", allowArgs.get("type").getAsString());
+        assertFalse(allowArgs.get("default").getAsBoolean());
+      }
+    }
+  }
+
+  @Test
   void legacyPostCommandDelayBoundsInSchema() throws Exception {
     String content = readResourceSchema();
     JsonObject root = JsonParser.parseString(content).getAsJsonObject();
@@ -288,5 +337,42 @@ class PresetSchemaTest {
     assertEquals("integer", timeoutProp.get("type").getAsString());
     assertEquals(1, timeoutProp.get("minimum").getAsInt());
     assertEquals(3600, timeoutProp.get("maximum").getAsInt());
+  }
+
+  @Test
+  void itemModelPropertyIsOptionalWithSharedDefOnButtonsAndDialogBody() throws Exception {
+    String content = readResourceSchema();
+    JsonObject defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");
+
+    JsonObject itemModelDef = defs.getAsJsonObject("itemModel");
+    assertNotNull(itemModelDef, "$defs must define shared 'itemModel'");
+    assertEquals("string", itemModelDef.get("type").getAsString());
+    assertEquals(
+        dev.cyr1en.promptui.ItemModelUtil.KEY_PATTERN.pattern(),
+        itemModelDef.get("pattern").getAsString());
+    assertEquals(
+        dev.cyr1en.promptui.ItemModelUtil.MAX_KEY_LENGTH, itemModelDef.get("maxLength").getAsInt());
+
+    for (String defName : List.of("uiButton", "anvilButton")) {
+      JsonObject def = defs.getAsJsonObject(defName);
+      JsonObject prop = def.getAsJsonObject("properties").getAsJsonObject("item_model");
+      assertNotNull(prop, defName + " must define optional item_model");
+      assertEquals("#/$defs/itemModel", prop.get("$ref").getAsString());
+      assertFalse(
+          def.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("item_model")),
+          defName + " must keep item_model optional");
+    }
+
+    JsonObject bodyItemProps =
+        defs.getAsJsonObject("dialogPrompt")
+            .getAsJsonObject("properties")
+            .getAsJsonObject("base")
+            .getAsJsonObject("properties")
+            .getAsJsonObject("body")
+            .getAsJsonObject("items")
+            .getAsJsonObject("properties");
+    JsonObject bodyModel = bodyItemProps.getAsJsonObject("item_model");
+    assertNotNull(bodyModel, "dialogPrompt base.body items must define optional item_model");
+    assertEquals("#/$defs/itemModel", bodyModel.get("$ref").getAsString());
   }
 }

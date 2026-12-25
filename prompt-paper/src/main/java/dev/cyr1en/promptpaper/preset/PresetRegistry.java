@@ -6,14 +6,28 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
+import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -51,6 +65,9 @@ public class PresetRegistry {
 
   /** Maximum allowed definitions per array/kind. */
   public static final int MAX_ENTRIES_PER_KIND = 256;
+
+  private static final java.util.logging.Logger LOGGER =
+      java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
 
   private final JavaPlugin plugin;
   private final java.util.function.Supplier<InputStream> defaultResource;
@@ -156,7 +173,21 @@ public class PresetRegistry {
             null);
       }
 
-      return parseDocument(bytes, syntax);
+      var prepared = parseDocument(bytes, syntax);
+      try {
+        checkJsonText(new String(bytes, StandardCharsets.UTF_8), Strictness.LENIENT);
+      } catch (IllegalArgumentException duplicate) {
+        warn(
+            "presets.json: "
+                + duplicate.getMessage()
+                + "; only the last copy is used. In-game preset edits are refused until it is"
+                + " removed.");
+      } catch (IOException ignored) {
+        // Not reachable for JSON that parseDocument accepted.
+      }
+      warnUnusableIds(prepared);
+      warnIgnoredDialogSettings(prepared);
+      return prepared;
     } catch (PresetLoadException e) {
       throw e;
     } catch (IOException | JsonParseException | IllegalArgumentException | NullPointerException e) {
@@ -188,11 +219,19 @@ public class PresetRegistry {
 
     var root = document.getAsJsonObject();
     Map<String, String> seenIds = new LinkedHashMap<>();
-    Gson gson = PresetGson.presetGson(syntax != null ? syntax : TemplateSyntax.DEFAULT);
+    TemplateSyntax effectiveSyntax = syntax != null ? syntax : TemplateSyntax.DEFAULT;
+    Gson gson = PresetGson.presetGson(effectiveSyntax);
 
     var newPrompts =
         loadDefinitions(
-            gson, root, "prompts", "prompt", PromptDefinition.class, PromptDefinition::id, seenIds);
+            gson,
+            root,
+            "prompts",
+            "prompt",
+            PromptDefinition.class,
+            PromptDefinition::id,
+            seenIds,
+            effectiveSyntax);
     var newPostCommands =
         loadDefinitions(
             gson,
@@ -201,7 +240,8 @@ public class PresetRegistry {
             "post-command",
             PostCommand.class,
             PostCommand::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
     var newApprovalGates =
         loadDefinitions(
             gson,
@@ -210,7 +250,8 @@ public class PresetRegistry {
             "approval gate",
             ApprovalGateDefinition.class,
             ApprovalGateDefinition::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
     var newConditionalPostCommands =
         loadDefinitions(
             gson,
@@ -219,7 +260,8 @@ public class PresetRegistry {
             "conditional post-command",
             ConditionalPostCommandDefinition.class,
             ConditionalPostCommandDefinition::id,
-            seenIds);
+            seenIds,
+            effectiveSyntax);
 
     long nextGeneration = this.snapshot.generation() + 1;
     return new PresetSnapshot(
@@ -242,6 +284,12 @@ public class PresetRegistry {
     REMOVE
   }
 
+  public static final class EditConflict extends IllegalStateException {
+    public EditConflict() {
+      super("presets.json changed during the edit; retry the command");
+    }
+  }
+
   /** Serializes edits with reloads and publishes only after the validated file is replaced. */
   public synchronized void editPrompt(Edit edit, String id, JsonObject definition) {
     if (id == null || id.isBlank())
@@ -249,7 +297,6 @@ public class PresetRegistry {
     if (edit != Edit.REMOVE && (definition == null || !id.equals(readId(definition)))) {
       throw new IllegalArgumentException("Preset definition must have the requested ID");
     }
-    java.nio.file.Path temporary = null;
     try {
       ensureFileExists();
       byte[] original;
@@ -272,6 +319,19 @@ public class PresetRegistry {
       if (edit != Edit.ADD && !exists)
         throw new IllegalArgumentException("Prompt preset does not exist: " + id);
       var text = new String(original, StandardCharsets.UTF_8).trim();
+      if (!text.isEmpty()) {
+        // The edit rewrites the whole file, so refuse content the rewrite would silently lose.
+        try {
+          checkJsonText(text, Strictness.STRICT);
+        } catch (IOException | IllegalArgumentException e) {
+          throw new IllegalStateException(
+              "presets.json contains comments, duplicate keys or other non-standard JSON that an"
+                  + " in-game edit would lose ("
+                  + e.getMessage()
+                  + "); edit the file directly or remove them first",
+              e);
+        }
+      }
       var document = text.isEmpty() ? new JsonObject() : JsonParser.parseString(text);
       var root = document.isJsonNull() ? new JsonObject() : document.getAsJsonObject();
       var prompts = readArray(root, "prompts");
@@ -299,25 +359,105 @@ public class PresetRegistry {
       if (bytes.length > MAX_FILE_SIZE_BYTES)
         throw new IllegalArgumentException("Presets would exceed 1 MiB");
       var prepared = parseDocument(bytes, syntax);
-      var target = promptsFile.toPath().toAbsolutePath();
+      // Write through a symlinked presets.json to the file it shares, keep its permissions, and
+      // force the data to disk before the rename.
+      replaceDocument(
+          promptsFile.toPath().toRealPath(), original, bytes, prepared, Replacement::apply);
+    } catch (IOException | JsonParseException e) {
+      throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);
+    }
+  }
+
+  /** Validates Studio input with exactly the syntax and adapters used at reload time. */
+  synchronized PresetSnapshot prepareEdit(byte[] bytes) {
+    return parseDocument(bytes, syntaxSupplier.get());
+  }
+
+  /** Resolve references against the same live configuration used by in-game preset edits. */
+  synchronized void validateEditReferences(PresetSnapshot next) {
+    if (!(plugin instanceof CommandPrompter cp)) return;
+    var validators = cp.getConfigLoader().snapshot().validators();
+    var catalog = cp.getItemCatalogRegistry().getSnapshot();
+    var checked = new HashSet<String>();
+    for (var prompt : next.prompts().values()) {
+      if (prompt.equals(snapshot.prompts().get(prompt.id()))) continue;
+      for (var alias : prompt.validatorAliases()) {
+        if (checked.add(alias) && !validators.has(alias)) {
+          throw new IllegalArgumentException(
+              "Unknown validator '"
+                  + alias
+                  + "' on preset '"
+                  + prompt.id()
+                  + "'. Check Input-Validation on the server.");
+        }
+      }
+      if (prompt instanceof ItemPrompt item
+          && item.source() == dev.cyr1en.promptcore.ItemSource.CATALOG
+          && !catalog.hasCategory(item.category())) {
+        throw new IllegalArgumentException(
+            "Unknown item catalog '" + item.category() + "' on preset '" + item.id() + "'.");
+      }
+    }
+  }
+
+  @FunctionalInterface
+  interface Replacement {
+    void apply() throws IOException;
+  }
+
+  @FunctionalInterface
+  interface Publication {
+    void publish(Replacement replacement) throws IOException;
+  }
+
+  /** Both editors share the same final compare, atomic move and snapshot publication. */
+  synchronized void replaceDocument(
+      java.nio.file.Path target,
+      byte[] original,
+      byte[] bytes,
+      PresetSnapshot prepared,
+      Publication publication)
+      throws IOException {
+    if (prepared.generation() != snapshot.generation() + 1) {
+      throw new EditConflict();
+    }
+    java.nio.file.Path temporary = null;
+    try {
       temporary = Files.createTempFile(target.getParent(), ".presets-", ".json.tmp");
-      Files.write(temporary, bytes);
+      Files.copy(
+          target,
+          temporary,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS,
+          StandardCopyOption.REPLACE_EXISTING,
+          StandardCopyOption.COPY_ATTRIBUTES);
+      try (var channel =
+          FileChannel.open(
+              temporary,
+              StandardOpenOption.WRITE,
+              StandardOpenOption.TRUNCATE_EXISTING,
+              java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        var buffer = ByteBuffer.wrap(bytes);
+        while (buffer.hasRemaining()) channel.write(buffer);
+        channel.force(true);
+      }
       // Detect an external edit made while this operation was preparing the document.
       byte[] latest;
-      try (var in = Files.newInputStream(target)) {
+      try (var in = Files.newInputStream(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         latest = in.readNBytes((int) MAX_FILE_SIZE_BYTES + 1);
       }
       if (!java.util.Arrays.equals(original, latest)) {
-        throw new IllegalStateException("presets.json changed during the edit; retry the command");
+        throw new EditConflict();
       }
-      Files.move(
-          temporary,
-          target,
-          java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      publishReload(prepared);
-    } catch (IOException | JsonParseException e) {
-      throw new PresetLoadException("Unable to save presets: " + safeMessage(e), e);
+      var staged = temporary;
+      publication.publish(
+          () -> {
+            Files.move(
+                staged,
+                target,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+            publishReload(prepared);
+          });
     } finally {
       if (temporary != null) {
         try {
@@ -424,7 +564,8 @@ public class PresetRegistry {
       String kindLabel,
       Class<T> type,
       java.util.function.Function<T, String> idExtractor,
-      Map<String, String> seenIds) {
+      Map<String, String> seenIds,
+      TemplateSyntax syntax) {
     var array = readArray(root, arrayName);
     if (array == null || array.isEmpty()) {
       return Map.of();
@@ -461,10 +602,17 @@ public class PresetRegistry {
           if (delay != null && !delay.isJsonNull()) {
             PresetGson.readInteger(delay, "Post-command delay_ticks");
           }
+          if (element.getAsJsonObject().has("allow_args")) {
+            PresetGson.readBoolean(
+                element.getAsJsonObject().get("allow_args"), "Post-command allow_args");
+          }
         }
         definition = gson.fromJson(element, type);
         if (definition == null) {
           throw new NullPointerException(kindLabel + " definition deserialized to null");
+        }
+        if (definition instanceof PostCommand postCommand) {
+          validatePostCommandTemplate(postCommand, syntax);
         }
       } catch (RuntimeException e) {
         throw malformed(kindLabel, id, location, e);
@@ -511,6 +659,130 @@ public class PresetRegistry {
     }
 
     return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+  }
+
+  /**
+   * Walks {@code text} as JSON at the given strictness and rejects duplicate keys in any object.
+   *
+   * @throws IOException if the text is not JSON at that strictness
+   * @throws IllegalArgumentException if an object repeats a key
+   */
+  static void checkJsonText(String text, Strictness strictness) throws IOException {
+    // A StringReader holds no resources, so the reader is left open to report where it stopped.
+    var reader = new JsonReader(new StringReader(text));
+    reader.setStrictness(strictness);
+    Deque<Set<String>> objects = new ArrayDeque<>();
+    int depth = 0;
+    try {
+      while (reader.peek() != JsonToken.END_DOCUMENT) {
+        if (strictness == Strictness.STRICT && depth > 64) {
+          throw new IOException("JSON nesting exceeds 64 levels");
+        }
+        switch (reader.peek()) {
+          case BEGIN_OBJECT -> {
+            depth++;
+            reader.beginObject();
+            objects.push(new HashSet<>());
+          }
+          case END_OBJECT -> {
+            depth--;
+            reader.endObject();
+            objects.pop();
+          }
+          case BEGIN_ARRAY -> {
+            depth++;
+            reader.beginArray();
+          }
+          case END_ARRAY -> {
+            depth--;
+            reader.endArray();
+          }
+          case NAME -> {
+            var name = reader.nextName();
+            if (!objects.peek().add(name)) {
+              throw new IllegalArgumentException(
+                  "duplicate key '" + name + "' at " + reader.getPath());
+            }
+          }
+          default -> reader.skipValue();
+        }
+      }
+    } catch (MalformedJsonException e) {
+      throw new IOException("not standard JSON at " + reader.getPath(), e);
+    }
+  }
+
+  /**
+   * Compiles a legacy post-command template the same way dispatch does, so a broken template fails
+   * the load instead of the player's flow.
+   */
+  private static void validatePostCommandTemplate(PostCommand postCommand, TemplateSyntax syntax) {
+    if (postCommand.command().isBlank()) {
+      throw new IllegalArgumentException("command must not be blank");
+    }
+    ActionTemplateCompiler.compile(postCommand.command(), syntax, ActionTrustLevel.TRUSTED_PRESET);
+  }
+
+  /**
+   * Warns about prompt and post-command ids that load but cannot work as intended. They are not
+   * rejected, so one such entry does not stop the rest of the file from loading.
+   */
+  private void warnUnusableIds(PresetSnapshot prepared) {
+    for (var id : prepared.getPromptIds()) {
+      warnIfUnreferenceable("prompt", id);
+    }
+    for (var id : prepared.getPostCommandIds()) {
+      warnIfUnreferenceable("post-command", id);
+    }
+  }
+
+  /**
+   * Warns about dialog prompt settings that load but have no effect. They are not rejected, so the
+   * preset still loads and behaves as it would without them.
+   */
+  private void warnIgnoredDialogSettings(PresetSnapshot prepared) {
+    for (var id : prepared.getPromptIds()) {
+      if (!(prepared.getPrompt(id).orElse(null) instanceof DialogPrompt dialog)) continue;
+      if (dialog.dialogType().type() == DialogType.MULTI_ACTION
+          && dialog.base() != null
+          && !dialog.base().inputs().isEmpty()) {
+        warn(
+            "Dialog prompt preset '"
+                + id
+                + "' is a multi_action dialog with base.inputs; the inputs are ignored because a"
+                + " multi_action dialog submits only the clicked button's value. Use a"
+                + " confirmation dialog to collect inputs.");
+      }
+      var dialogType = dialog.dialogType();
+      warnIgnoredReturn(id, "confirm_action", dialogType.confirmAction());
+      warnIgnoredReturn(id, "cancel_action", dialogType.cancelAction());
+      warnIgnoredReturn(id, "exit_action", dialogType.exitAction());
+    }
+  }
+
+  private void warnIgnoredReturn(String id, String button, ActionButtonConfig config) {
+    if (config == null || config.returnValue() == null) return;
+    warn(
+        "Dialog prompt preset '"
+            + id
+            + "' sets 'return' on its "
+            + button
+            + "; it is ignored because 'return' only applies to the buttons in 'actions'.");
+  }
+
+  private void warnIfUnreferenceable(String kind, String id) {
+    if (id.codePoints().anyMatch(Character::isWhitespace)) {
+      warn(
+          "The "
+              + kind
+              + " preset id '"
+              + id
+              + "' contains whitespace, so no preset reference can resolve to it. Rename it.");
+    }
+  }
+
+  private void warn(String msg) {
+    (plugin != null ? plugin.getLogger() : LOGGER).warning(msg);
   }
 
   private JsonArray readArray(JsonObject root, String name) {

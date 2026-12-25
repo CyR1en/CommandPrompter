@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.item.catalog;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-class CatalogSnapshotTest extends MockBukkitTest {
+class CatalogSnapshotTest {
 
   private CatalogSnapshot snapshot;
   private CatalogEntry stone;

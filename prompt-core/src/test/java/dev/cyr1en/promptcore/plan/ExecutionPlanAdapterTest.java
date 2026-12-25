@@ -37,6 +37,62 @@ class ExecutionPlanAdapterTest {
   }
 
   @Test
+  void primaryCommandWithVanillaDataIsKeptAsLiteralText() {
+    var direct =
+        new ParsedCommand(
+            "data merge entity Steve {Glowing:1b}",
+            List.of(),
+            List.of(),
+            ParserConfig.ANGLE_BRACKETS);
+    var prompted =
+        new CommandLineParser()
+            .parse("/tellraw @a {\"text\":\"<a:Msg>\"} {Glowing:1b} <! say {0}> <!gate:@approval>");
+
+    var directPlan = ExecutionPlanAdapter.fromParsedCommand(direct);
+    var promptedPlan = ExecutionPlanAdapter.fromParsedCommand(prompted);
+
+    assertEquals(
+        "data merge entity Steve {Glowing:1b}",
+        directPlan.primaryCommandTemplate().render(List.of()).getOrThrow());
+    assertEquals(
+        "/tellraw @a {\"text\":\"\"} {Glowing:1b}  ",
+        promptedPlan.primaryCommandTemplate().render(List.of()).getOrThrow());
+    assertTrue(promptedPlan.primaryCommandTemplate().referencedKeys().isEmpty());
+    assertEquals(1, promptedPlan.postActionCount());
+    assertEquals(1, promptedPlan.gateCount());
+  }
+
+  @Test
+  void primaryCommandEscapedBackslashIsNotDecodedTwice() {
+    var parsed = new CommandLineParser().parse("/say C:\\\\logs <a:Msg>");
+
+    var template = ExecutionPlanAdapter.fromParsedCommand(parsed).primaryCommandTemplate();
+
+    assertEquals("/say C:\\logs ", template.render(List.of()).getOrThrow());
+  }
+
+  @Test
+  void namespacedPresetPostCommandBuildsAPlan() {
+    var parsed = new CommandLineParser().parse("/say <a:Message> <!@audit:trade>");
+
+    var action =
+        assertInstanceOf(
+            PostActionSpec.PresetReference.class,
+            ExecutionPlanAdapter.fromParsedCommand(parsed).postActions().getFirst());
+
+    assertEquals("audit:trade", action.presetId());
+  }
+
+  @Test
+  void postActionTemplateErrorsStillRejectThePlan() {
+    var parsed = new CommandLineParser().parse("/say <a:Msg> <! say {0:nope}>");
+
+    assertThrows(
+        dev.cyr1en.promptcore.logic.transform.TransformException.class,
+        () -> ExecutionPlanAdapter.fromParsedCommand(parsed));
+  }
+
+  @Test
   void postActionNormalizesLegacyInputsAndPreservesPercentTokens() {
     var parsed =
         new CommandLineParser()
@@ -182,6 +238,38 @@ class ExecutionPlanAdapterTest {
 
     assertThrows(
         IllegalArgumentException.class, () -> ExecutionPlanAdapter.toPostActionSpec(legacyPcm));
+  }
+
+  @Test
+  void literalBraceNumbersDoNotCountTowardTheAnswerIndexLimit() {
+    var references = new StringBuilder("{0:default=\"{99}\"}");
+    for (int i = 1; i < PostActionSpec.MAX_ANSWER_INDICES; i++)
+      references.append(" {").append(i).append('}');
+    var parsed =
+        new CommandLineParser()
+            .parse("say " + "<a:Field> ".repeat(16) + "<!say " + references + ">");
+    var custom =
+        new CommandLineParser()
+            .parse(
+                "say "
+                    + "<a:Field> ".repeat(16)
+                    + "<!say ticket {99}"
+                    + " [[0]] [[1]] [[2]] [[3]] [[4]] [[5]] [[6]] [[7]] [[8]] [[9]] [[10]]"
+                    + " [[11]] [[12]] [[13]] [[14]] [[15]]>");
+    var syntax = new TemplateSyntax("[[", "]]", "|", "\\");
+    int[] expected = java.util.stream.IntStream.range(0, 16).toArray();
+
+    var action =
+        assertInstanceOf(
+            PostActionSpec.ImmediateCommand.class,
+            ExecutionPlanAdapter.fromParsedCommand(parsed).postActions().getFirst());
+    var customAction =
+        assertInstanceOf(
+            PostActionSpec.ImmediateCommand.class,
+            ExecutionPlanAdapter.fromParsedCommand(custom, syntax).postActions().getFirst());
+
+    assertArrayEquals(expected, action.answerIndices());
+    assertArrayEquals(expected, customAction.answerIndices());
   }
 
   @Test

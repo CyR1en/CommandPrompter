@@ -91,6 +91,36 @@ class ConditionCompilerTest {
       NotNode notNode = (NotNode) condition.root();
       assertInstanceOf(OrNode.class, notNode.child());
     }
+
+    @Test
+    @DisplayName("Verify mixed precedence, left-associativity, and chained NOTs")
+    void testMixedPrecedenceAndAssociativity() {
+      // ({0} == 1 && {1} == 2) || ({2} == 3 && !{3} == 4)
+      Condition mixed = Condition.compile("{0} == 1 && {1} == 2 || {2} == 3 && !{3} == 4");
+      OrNode orNode = assertInstanceOf(OrNode.class, mixed.root());
+      assertInstanceOf(AndNode.class, orNode.left());
+      AndNode rightAnd = assertInstanceOf(AndNode.class, orNode.right());
+      assertInstanceOf(NotNode.class, rightAnd.right());
+
+      // Left-associative &&: (({0} == 1) && ({1} == 2)) && ({2} == 3)
+      Condition andChain = Condition.compile("{0} == 1 && {1} == 2 && {2} == 3");
+      AndNode outerAnd = assertInstanceOf(AndNode.class, andChain.root());
+      assertInstanceOf(AndNode.class, outerAnd.left());
+      assertInstanceOf(NumericComparisonNode.class, outerAnd.right());
+
+      // Left-associative ||: (({0} == 1) || ({1} == 2)) || ({2} == 3)
+      Condition orChain = Condition.compile("{0} == 1 || {1} == 2 || {2} == 3");
+      OrNode outerOr = assertInstanceOf(OrNode.class, orChain.root());
+      assertInstanceOf(OrNode.class, outerOr.left());
+      assertInstanceOf(NumericComparisonNode.class, outerOr.right());
+
+      // Nested leading parentheses with inner binary op: (({0} == 1) && {1} == 2)
+      Condition nested = Condition.compile("(!!({0} == 1) && {1} == 2)");
+      AndNode nestedAnd = assertInstanceOf(AndNode.class, nested.root());
+      NotNode outerNot = assertInstanceOf(NotNode.class, nestedAnd.left());
+      NotNode innerNot = assertInstanceOf(NotNode.class, outerNot.child());
+      assertInstanceOf(NumericComparisonNode.class, innerNot.child());
+    }
   }
 
   @Nested
@@ -232,6 +262,35 @@ class ConditionCompilerTest {
   }
 
   @Nested
+  @DisplayName("Configured answer reference delimiters")
+  class AnswerRefDelimiterTests {
+
+    private final ConditionCompileOptions brackets =
+        ConditionCompileOptions.forPreset().withAnswerRefDelimiters("[[", "]]");
+
+    @Test
+    void customDelimitersCompileAndEvaluate() {
+      var condition = ConditionCompiler.compile("[[0]] >= 500 && {1} == 2", brackets);
+      assertTrue(condition.evaluate(ConditionBindings.ofAnswers(List.of("600", "2"))));
+      assertFalse(condition.evaluate(ConditionBindings.ofAnswers(List.of("400", "2"))));
+    }
+
+    @Test
+    void customDelimitersAreRejectedWithoutTheOption() {
+      assertThrows(
+          ConditionParseException.class,
+          () -> ConditionCompiler.compile("[[0]] >= 500", ConditionCompileOptions.forPreset()));
+    }
+
+    @Test
+    void nonNumericCustomBodyFallsBackToOrdinaryTokens() {
+      var parens = ConditionCompileOptions.forInline().withAnswerRefDelimiters("(", ")");
+      var condition = ConditionCompiler.compile("((0) == 1) || ({1} < 0)", parens);
+      assertTrue(condition.evaluate(ConditionBindings.ofAnswers(List.of("1", "5"))));
+    }
+  }
+
+  @Nested
   @DisplayName("FLOW-03 & Depth / Node Bounds")
   class BoundsTests {
 
@@ -260,6 +319,51 @@ class ConditionCompilerTest {
         sb.append("{").append(i).append("} == ").append(i);
       }
       assertThrows(ConditionDepthException.class, () -> Condition.compile(sb.toString()));
+    }
+
+    @Test
+    @DisplayName("Redundant grouping up to the parse nesting limit compiles")
+    void testRedundantGroupingWithinNestingLimit() {
+      int n = ConditionCompiler.MAX_PARSE_NESTING;
+      String source = "(".repeat(n) + "{0} == 0" + ")".repeat(n);
+      assertEquals(1, Condition.compile(source).depth());
+    }
+
+    @Test
+    @DisplayName("Deep grouping fails with a typed error before exhausting a small stack")
+    void testDeepGroupingRejectedWithoutStackOverflow() throws Exception {
+      String source = "(".repeat(1020) + "1==1";
+      assertEquals(ConditionCompiler.MAX_SOURCE_LENGTH, source.length());
+      String closed =
+          "(".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1)
+              + "{0} == 0"
+              + ")".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1);
+      String binaryGrouped = "1==1||(".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1) + "1==1";
+      String negations = "!".repeat(ConditionCompiler.MAX_PARSE_NESTING + 1) + "1==1";
+      List<String> inputs = List.of(source, closed, binaryGrouped, negations);
+
+      var failures = new java.util.ArrayList<Throwable>();
+      Runnable compileAll =
+          () -> {
+            for (String s : inputs) {
+              try {
+                Condition.compile(s);
+                failures.add(new AssertionError("compiled: " + s));
+              } catch (Throwable t) {
+                failures.add(t);
+              }
+            }
+          };
+      // 256 KiB is well below the 1-2 MiB JVM default while staying above HotSpot's platform
+      // minimum thread stack floor (guard/shadow pages alone consume ~96 KiB on 4 KiB-page Linux).
+      Thread thread = new Thread(null, compileAll, "small-stack", 256 * 1024);
+      thread.start();
+      thread.join();
+
+      assertEquals(inputs.size(), failures.size());
+      for (Throwable t : failures) {
+        assertInstanceOf(ConditionDepthException.class, t);
+      }
     }
 
     @Test

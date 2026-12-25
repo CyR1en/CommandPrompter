@@ -5,11 +5,11 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptui.ComponentUtil;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.List;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 /**
  * {@code /commandprompter} — composite root command. Owns the administrative and session
@@ -20,17 +20,22 @@ import org.bukkit.command.CommandSender;
 public class PromptRootCommand extends PromptCommand implements Command<CommandSourceStack> {
 
   private final List<PromptCommand> children;
+  private final DoctorCommand doctor;
 
   public PromptRootCommand(CommandPrompter plugin) {
     super(plugin, "commandprompter", null, null, "Main CommandPrompter command", List.of("cmdp"));
+    doctor = new DoctorCommand(plugin);
     this.children =
         List.of(
             new ReloadCommand(plugin),
             new CancelCommand(plugin),
+            ApprovalAnswerCommand.approve(plugin),
+            ApprovalAnswerCommand.deny(plugin),
             new VersionCommand(plugin),
             new MigrateCommand(plugin),
-            new PatchCommand(plugin),
-            new PresetCommand(plugin));
+            new PresetCommand(plugin),
+            new StudioCommand(plugin),
+            doctor);
   }
 
   @Override
@@ -53,31 +58,44 @@ public class PromptRootCommand extends PromptCommand implements Command<CommandS
    * {@link CommandSender}.
    */
   public void sendHelp(CommandSender sender) {
-    var msg =
-        """
-                <gold>CommandPrompterPaper</gold> <gray>-</gray> \
-                <white>Making Commands More Interactive!</white>
-                <gold>/commandprompter cancel</gold> <gray>- Cancel your active prompt</gray>
-                <gold>/commandprompter reload</gold> <gray>- Reload configuration</gray>
-                <gold>/commandprompter version</gold> <gray>- Show plugin version</gray>""";
-    var message = ComponentUtil.mini(msg);
-    if (sender.hasPermission("promptpaper.patch") || sender.hasPermission("promptpaper.admin")) {
-      message =
-          message
-              .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.patch.help"));
+    Player context = sender instanceof Player p ? p : null;
+    var available =
+        children.stream().filter(child -> child.allowed(sender)).map(PromptCommand::name).toList();
+    var i18n = plugin.getConfigLoader().getI18n();
+    var message = i18n.get("command.help.header", context);
+    // These commands accept console calls to explain why only players can use them.
+    if (context != null && available.contains("cancel")) {
+      message = message.appendNewline().append(i18n.get("command.cancel.help", context));
     }
-    if (sender.hasPermission("promptpaper.migrate") || sender.hasPermission("promptpaper.admin")) {
-      message =
-          message
-              .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.migrate.help"));
+    if (context != null && available.contains("approve") && available.contains("deny")) {
+      message = message.appendNewline().append(i18n.get("command.approval.help", context));
     }
-    if (sender.hasPermission("promptpaper.preset") || sender.hasPermission("promptpaper.admin")) {
+    if (available.contains("reload")) {
+      message = message.appendNewline().append(i18n.get("command.reload.help", context));
+    }
+    if (available.contains("version")) {
+      message = message.appendNewline().append(i18n.get("command.version.help", context));
+    }
+    if (available.contains("migrate")) {
       message =
           message
               .appendNewline()
-              .append(plugin.getConfigLoader().getI18n().get("command.preset.help"));
+              .append(plugin.getConfigLoader().getI18n().get("command.migrate.help", context));
+    }
+    if (available.contains("preset")) {
+      message =
+          message
+              .appendNewline()
+              .append(plugin.getConfigLoader().getI18n().get("command.preset.help", context));
+    }
+    if (doctor.allowed(sender)) {
+      message =
+          message
+              .appendNewline()
+              .append(plugin.getConfigLoader().getI18n().get("command.doctor.help", context));
+    }
+    if (available.contains("studio")) {
+      message = message.appendNewline().append(i18n.get("command.studio.help", context));
     }
     sender.sendMessage(message);
   }

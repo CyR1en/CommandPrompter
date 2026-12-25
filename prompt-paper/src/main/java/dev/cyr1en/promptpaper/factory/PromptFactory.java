@@ -4,6 +4,7 @@ import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -23,14 +24,17 @@ import dev.cyr1en.promptpaper.screen.TitleWrapperScreen;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationScreenFactory;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
+import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
+import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import org.bukkit.Bukkit;
@@ -46,10 +50,9 @@ import org.bukkit.entity.Player;
  */
 public class PromptFactory {
 
-  private static final List<String> SUPPORTED_TARGETS = List.of("26.1", "26.2", "26.3");
-
   private final CommandPrompter plugin;
   private final List<ScreenProvider> providers;
+  private String selectedTarget;
   private final MaterialMapper materialMapper;
   private final PromptPresentationExpander presentationExpander;
 
@@ -82,77 +85,50 @@ public class PromptFactory {
     }
 
     String serverVersion = Bukkit.getMinecraftVersion();
-    if (loaded.isEmpty()) {
+    // ServiceLoader keeps the order of the service file, so the same provider wins on every start.
+    for (var provider : loaded) {
+      var target = supportedTarget(provider, serverVersion);
+      if (target.isPresent()) {
+        providers.add(provider);
+        selectedTarget = target.get();
+        break;
+      }
+    }
+
+    if (!providers.isEmpty()) {
       plugin
           .getPluginLogger()
-          .info("No GUI screen providers found — GUI prompts will fall back to chat.");
+          .info(
+              "Loaded screen provider for Minecraft "
+                  + serverVersion
+                  + ": "
+                  + providers.getFirst().getClass().getName());
+    } else if (loaded.isEmpty()) {
+      plugin
+          .getPluginLogger()
+          .warn("No GUI screen providers found — anvil prompts will fall back to chat.");
+    } else {
+      plugin.getPluginLogger().warn("No screen provider matches Minecraft " + serverVersion + ".");
       plugin
           .getPluginLogger()
           .warn(
               "Supported screen targets: "
-                  + SUPPORTED_TARGETS
+                  + loaded.stream().flatMap(p -> p.getSupportedVersions().stream()).toList()
                   + "; current server version: "
                   + serverVersion
-                  + ".");
-    } else {
-      // Prefer the highest matching target when more than one module is on the
-      // class path. An unmatched server deliberately leaves this list empty.
-      loaded.sort(
-          (p1, p2) -> {
-            String t1 = p1.getTargetVersion();
-            String t2 = p2.getTargetVersion();
-            if (t1.equals("unknown")) return 1;
-            if (t2.equals("unknown")) return -1;
-
-            String[] v1 = t1.split("\\.");
-            String[] v2 = t2.split("\\.");
-            for (int i = 0; i < Math.max(v1.length, v2.length); i++) {
-              try {
-                int part1 = i < v1.length ? Integer.parseInt(v1[i]) : 0;
-                int part2 = i < v2.length ? Integer.parseInt(v2[i]) : 0;
-                if (part1 != part2) return Integer.compare(part2, part1); // Descending
-              } catch (NumberFormatException e) {
-                return t2.compareTo(t1); // Fallback to string comparison
-              }
-            }
-            return 0;
-          });
-
-      ScreenProvider bestMatch = null;
-
-      for (var provider : loaded) {
-        String target = provider.getTargetVersion();
-        if (serverVersion.equals(target) || serverVersion.startsWith(target + ".")) {
-          bestMatch = provider;
-          break;
-        }
-      }
-
-      if (bestMatch != null) {
-        providers.add(bestMatch);
-        plugin
-            .getPluginLogger()
-            .info(
-                "Loaded screen provider for Minecraft "
-                    + serverVersion
-                    + ": "
-                    + bestMatch.getClass().getName());
-      } else {
-        plugin
-            .getPluginLogger()
-            .warn("No screen provider matches Minecraft " + serverVersion + ".");
-        plugin
-            .getPluginLogger()
-            .warn(
-                "Supported screen targets: "
-                    + SUPPORTED_TARGETS
-                    + "; current server version: "
-                    + serverVersion
-                    + ". GUI prompts will fall back to chat.");
-      }
+                  + ". Anvil prompts will fall back to chat.");
     }
 
     this.materialMapper = new MaterialMapper(plugin.getPluginLogger());
+  }
+
+  /**
+   * The provider's version that covers the server's, empty when the provider does not support it.
+   */
+  static Optional<String> supportedTarget(ScreenProvider provider, String serverVersion) {
+    return provider.getSupportedVersions().stream()
+        .filter(target -> serverVersion.equals(target) || serverVersion.startsWith(target + "."))
+        .findFirst();
   }
 
   /** The material mapper owned by this factory. Exposed for screens and tests. */
@@ -163,6 +139,11 @@ public class PromptFactory {
   /** Number of loaded providers (exposed for tests and diagnostics). */
   public int providerCount() {
     return providers.size();
+  }
+
+  /** Version the provider selected at startup covers this server with, empty without a provider. */
+  public Optional<String> selectedProviderTarget() {
+    return Optional.ofNullable(selectedTarget);
   }
 
   /** Convenience overload that defaults the completion context to {@code null}. */
@@ -309,7 +290,7 @@ public class PromptFactory {
       // the expanded fields are materialized exactly once.
       var expandedTag = presentationExpander.expandInlineDialog(player, tag, trustedOrigin);
       var dialogScreen = new DialogPromptScreen(plugin, player, expandedTag, promptConfig, context);
-      return wrapWithTagTitle(player, expandedTag, dialogScreen);
+      return wrapWithTagTitle(player, expandedTag, dialogScreen, promptConfig);
     }
     var def = InlineTagMapper.toPromptDefinition(tag, mappings);
     return createInline(player, def, context, trustedOrigin);
@@ -319,17 +300,25 @@ public class PromptFactory {
     return new ChatPromptScreen(plugin, player, chat);
   }
 
+  /** Materializes the display text and title of an inline custom-screen tag. */
+  public static PromptTag expandInlineTag(
+      CommandPrompter plugin, Player player, PromptTag tag, boolean trustedOrigin) {
+    return PromptPresentationExpander.forPlugin(plugin).expandInlineTag(player, tag, trustedOrigin);
+  }
+
   private AnvilPromptScreen createAnvil(Player player, AnvilPrompt anvil) {
     // Resolve icons through material mapper to warn about invalid names.
-    materialMapper.resolveOrDefault(
-        anvil.leftButton().buttonIcon(), "anvil prompt '" + anvil.id() + "' left_button");
-    materialMapper.resolveOrDefault(
-        anvil.rightButton().buttonIcon(), "anvil prompt '" + anvil.id() + "' right_button");
+    var leftCtx = "anvil prompt '" + anvil.id() + "' left_button";
+    var rightCtx = "anvil prompt '" + anvil.id() + "' right_button";
+    materialMapper.resolveOrDefault(anvil.leftButton().buttonIcon(), leftCtx);
+    materialMapper.resolveOrDefault(anvil.rightButton().buttonIcon(), rightCtx);
+    ItemModelUtil.resolve(anvil.leftButton().itemModel(), leftCtx, this::warn);
+    ItemModelUtil.resolve(anvil.rightButton().itemModel(), rightCtx, this::warn);
     return new AnvilPromptScreen(plugin, player, anvil, providers);
   }
 
   private SignPromptScreen createSign(Player player, SignPrompt sign) {
-    return new SignPromptScreen(plugin, player, sign, providers);
+    return new SignPromptScreen(plugin, player, sign);
   }
 
   private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui) {
@@ -362,8 +351,15 @@ public class PromptFactory {
 
   private void resolveUiButton(UIButton button, String promptId, String which) {
     if (button == null) return;
-    materialMapper.resolveOrDefault(
-        button.buttonIcon(), "player_ui prompt '" + promptId + "' " + which);
+    var ctx = "player_ui prompt '" + promptId + "' " + which;
+    materialMapper.resolveOrDefault(button.buttonIcon(), ctx);
+    ItemModelUtil.resolve(button.itemModel(), ctx, this::warn);
+  }
+
+  private void warn(String message) {
+    if (plugin != null && plugin.getPluginLogger() != null) {
+      plugin.getPluginLogger().warn(message);
+    }
   }
 
   /**
@@ -388,11 +384,25 @@ public class PromptFactory {
    * a non-null {@code title} config. Used for the dialog path in {@link #createFromTag} which
    * bypasses {@link #create}.
    */
-  private InputScreen wrapWithTagTitle(Player player, PromptTag tag, InputScreen screen) {
+  private InputScreen wrapWithTagTitle(
+      Player player, PromptTag tag, InputScreen screen, PromptConfig promptConfig) {
     var raw = tag.title();
     if (raw == null) return screen;
-    var resolved = resolveTitleMain(raw, tag.displayText());
+    var resolved = resolveTitleMain(raw, dialogTitleFor(tag, promptConfig));
     return new TitleWrapperScreen(screen, resolved, player, plugin.getScheduler(), plugin);
+  }
+
+  /**
+   * The title-wrapper fallback for an inline dialog. A compound tag has no display text of its own,
+   * so it falls back to the title the dialog shows: its {@code d:title} row, or the configured
+   * default title.
+   */
+  static String dialogTitleFor(PromptTag tag, PromptConfig promptConfig) {
+    if (!tag.isCompound()) return tag.displayText();
+    for (var row : tag.subTags()) {
+      if (DialogInputKind.parse(row.filter()) == DialogInputKind.TITLE) return row.displayText();
+    }
+    return promptConfig != null ? promptConfig.dialogConfig().title() : "";
   }
 
   /**

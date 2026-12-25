@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * dev.cyr1en.promptui.InputScreen}.
  *
  * <p>Contains the canonical lowercase prompt key, the display text (with flags stripped), any
- * parsed arbitrary custom flags, and the answer sanitization toggle.
+ * parsed arbitrary custom flags, the answer sanitization toggle, and the tag's filter.
  *
  * <h2>Custom Flags</h2>
  *
@@ -23,16 +23,25 @@ import java.util.regex.Pattern;
  * methods like {@link #flag(String)}, {@link #booleanFlag(String)}, or {@link
  * #flagOrDefault(String, String)}.
  *
+ * <h2>Filter</h2>
+ *
+ * <p>CommandPrompter splits a custom tag the same way as a built-in one: a leading {@code Word:}
+ * (no space before the colon) is read as the tag's filter, not as display text. {@code
+ * <ecoitem:Note:pick one>} gives {@link #filter()} {@code "Note"} and {@link #displayText()} {@code
+ * "pick one"}. Write {@code \:} for a literal colon, as in {@code <ecoitem:Note\:pick one>}.
+ *
  * @param key the canonical lowercase prompt key (e.g., {@code "ecoitem"}); must match {@code
  *     ^[a-z][a-z0-9_]{0,31}$}
  * @param displayText the prompt display text shown to the user (non-null, may be empty)
  * @param flags immutable map of custom flag names to string values (non-null)
  * @param sanitize whether input answers should be sanitized (stripping color codes and special
  *     characters)
+ * @param filter the filter parsed from the tag (the {@code Word} of a leading {@code Word:}), or an
+ *     empty string when the tag has none (never null)
  * @since 3.3.0
  */
 public record ScreenContext(
-    String key, String displayText, Map<String, String> flags, boolean sanitize) {
+    String key, String displayText, Map<String, String> flags, boolean sanitize, String filter) {
 
   private static final Pattern KEY_PATTERN = Pattern.compile("^[a-z][a-z0-9_]{0,31}$");
 
@@ -52,6 +61,20 @@ public record ScreenContext(
           "Invalid screen key '" + key + "': must match ^[a-z][a-z0-9_]{0,31}$");
     }
     flags = flags == null ? Map.of() : Map.copyOf(flags);
+    filter = filter == null ? "" : filter;
+  }
+
+  /**
+   * Constructor for a context without a filter.
+   *
+   * @param key the canonical screen key
+   * @param displayText the prompt display text
+   * @param flags custom prompt flags
+   * @param sanitize whether input answers should be sanitized
+   */
+  public ScreenContext(
+      String key, String displayText, Map<String, String> flags, boolean sanitize) {
+    this(key, displayText, flags, sanitize, "");
   }
 
   /**

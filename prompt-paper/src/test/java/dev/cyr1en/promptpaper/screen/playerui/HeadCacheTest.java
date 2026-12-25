@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -8,15 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.hook.HookContainer;
-import dev.cyr1en.promptpaper.hook.hooks.FilterHook;
-import dev.cyr1en.promptpaper.hook.hooks.VanishHook;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import java.lang.reflect.Field;
 import java.net.MalformedURLException;
 import java.net.URI;
@@ -30,6 +30,9 @@ import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.Style;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -68,6 +71,53 @@ class HeadCacheTest extends MockBukkitTest {
     when(configLoader.getPromptConfig()).thenReturn(promptCfg);
 
     headCache = new HeadCache(plugin, scheduler);
+  }
+
+  @Test
+  void formatNameKeepsPapiTokensAndInterpolatesTheOwner() {
+    assertEquals("%server_name% - Bob", HeadCache.formatName("%server_name% - %s", "Bob"));
+    assertEquals(
+        "%vault_prefix%Bob%vault_suffix%",
+        HeadCache.formatName("%vault_prefix%%s%vault_suffix%", "Bob"));
+    assertEquals(
+        "%statistic_time_played% Bob", HeadCache.formatName("%statistic_time_played% %s", "Bob"));
+    assertEquals("%s_rank% Bob", HeadCache.formatName("%s_rank% %s", "Bob"));
+    assertEquals("Bob-%player_health%", HeadCache.formatName("%s-%player_health%", "Bob"));
+    assertEquals("Bob-%", HeadCache.formatName("%s-%%", "Bob"));
+    assertEquals("Bob_%player_health%", HeadCache.formatName("%s_%player_health%", "Bob"));
+    assertEquals("Bob:%player_health%", HeadCache.formatName("%s:%player_health%", "Bob"));
+    assertEquals("Bob%", HeadCache.formatName("%s%%", "Bob"));
+  }
+
+  @Test
+  void headNamesExpandForTheOwnerAndDoNotResubstitutePapiOutput() {
+    var owner = createPlayer("Bob");
+    var papi = mockPlaceholders();
+    when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
+    when(papi.expand(owner, "%server_name% Bob")).thenReturn("100% %s Bob");
+
+    var head = headCache.getHeadFor(owner).orElseThrow();
+    assertEquals(
+        "100% %s Bob",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+  }
+
+  @Test
+  void throwingExpansionKeepsHeadNameAndDoesNotLogItsPayload() {
+    var owner = createPlayer("Bob");
+    var papi = mockPlaceholders();
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptCfg.skullNameFormat()).thenReturn("%server_name% %s");
+    when(papi.expand(owner, "%server_name% Bob"))
+        .thenThrow(new LinkageError("private expansion payload"));
+
+    var head = headCache.getHeadFor(owner).orElseThrow();
+    assertEquals(
+        "%server_name% Bob",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+    verify(logger)
+        .warn("PlaceholderAPI display expansion failed for player %s (%s)", "Bob", "LinkageError");
   }
 
   @Test
@@ -143,6 +193,40 @@ class HeadCacheTest extends MockBukkitTest {
         3, headCache.size(), "a non-positive Cache-Size must disable eviction (unbounded cache)");
   }
 
+  /** A reload publishes a new PromptConfig; heads built with the old one must not be reused. */
+  @Test
+  void reloadedConfigRebuildsHeadsAndAppliesNewCacheSize() {
+    var bob = createPlayer("Bob");
+    var plain = PlainTextComponentSerializer.plainText();
+    var before = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("Bob", plain.serialize(before.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Online" + i));
+    assertEquals(5, headCache.size());
+
+    var reloaded = mock(PromptConfig.class);
+    when(reloaded.skullNameFormat()).thenReturn("&a[Pick] %s");
+    when(reloaded.cacheSize()).thenReturn(2);
+    when(configLoader.getPromptConfig()).thenReturn(reloaded);
+
+    var after = headCache.getHeadFor(bob).orElseThrow();
+    assertEquals("[Pick] Bob", plain.serialize(after.getItemMeta().displayName()));
+    for (int i = 0; i < 4; i++) headCache.getHeadFor(createPlayer("Later" + i));
+    assertEquals(2, headCache.size(), "the reloaded Cache-Size must bound the cache");
+  }
+
+  @Test
+  void invalidNameFormatDoesNotBreakHeadCreation() {
+    when(promptCfg.skullNameFormat()).thenReturn("&6%s &7[100%]");
+    var bob = createPlayer("Bob");
+    var head = assertDoesNotThrow(() -> headCache.getHeadFor(bob)).orElseThrow();
+
+    assertEquals(
+        "Bob [100%]",
+        PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
+    assertEquals("[Bob] 50% off", HeadCache.formatName("[%s] 50% off", "Bob"));
+    assertEquals("x 100%", HeadCache.formatName("%s 100%%", "x"), "valid formats are unchanged");
+  }
+
   @Test
   void invalidateRemovesEntry() {
     var player = createPlayer("Target");
@@ -213,6 +297,40 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
+  void getHeadForAppliesSkullItemModelAndRebuildsWhenConfigSwaps() {
+    installItemModelCapture();
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(promptCfg.skullItemModel()).thenReturn("mypack:pui/head");
+    var validPlayer = createPlayer("ValidModelPlayer");
+
+    var firstHead = headCache.getHeadFor(validPlayer).orElseThrow();
+    assertEquals("mypack:pui/head", capturedItemModel(firstHead));
+    org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
+        .warn(org.mockito.ArgumentMatchers.anyString());
+
+    // Simulate reload publishing a new PromptConfig instance: dropHeadsFromOldConfig() must rebuild
+    // with the updated Skull-Item-Model.
+    var reloadedCfg = mock(PromptConfig.class);
+    when(reloadedCfg.cacheSize()).thenReturn(256);
+    when(reloadedCfg.cacheDelay()).thenReturn(1);
+    when(reloadedCfg.skullNameFormat()).thenReturn("&6%s");
+    when(reloadedCfg.skullCustomModelData()).thenReturn(0);
+    when(reloadedCfg.skullItemModel()).thenReturn("mypack:pui/head_v2");
+    when(configLoader.getPromptConfig()).thenReturn(reloadedCfg);
+
+    var reloadedHead = headCache.getHeadFor(validPlayer).orElseThrow();
+    assertEquals("mypack:pui/head_v2", capturedItemModel(reloadedHead));
+
+    // Invalid model on a mocked config still warns and leaves the item model unset.
+    when(reloadedCfg.skullItemModel()).thenReturn("Bad:HeadModel");
+    var badPlayer = createPlayer("BadModelPlayer");
+    var badHead = headCache.getHeadFor(badPlayer).orElseThrow();
+    assertNull(capturedItemModel(badHead));
+    org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:HeadModel"));
+  }
+
+  @Test
   void buildCacheWaitsForAllBatchedPlayerTasksBeforeCompletion() {
     for (int i = 0; i < 26; i++) createPlayer("Batch" + i);
     var callbackCount = new AtomicInteger();
@@ -239,11 +357,11 @@ class HeadCacheTest extends MockBukkitTest {
   @Test
   void getHeadForAfterUnvanishCreatesHead() {
     var player = createPlayer("Phasing");
-    var vanishHook = mockVanishHook(player);
+    var vanish = mockVanishHook(player);
 
     assertTrue(headCache.getHeadFor(player).isEmpty());
 
-    when(vanishHook.isInvisible(player)).thenReturn(false);
+    when(vanish.isVanished(player)).thenReturn(false);
 
     assertTrue(
         headCache.getHeadFor(player).isPresent(),
@@ -285,14 +403,12 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   /**
-   * Returns a fresh {@link HeadCache} with the built-in filters registered and no integration-hook
-   * filters (mocked {@link HookContainer}).
+   * Returns a fresh {@link HeadCache} with the built-in filters registered and no active hook
+   * filters.
    */
   private HeadCache registeredHeadCache() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
     return cache;
   }
 
@@ -326,8 +442,6 @@ class HeadCacheTest extends MockBukkitTest {
 
   @Test
   void extractFiltersPrefersLongestMatch() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
     // Registered BEFORE the built-ins to prove longest-match beats registration order.
     var plainWgr =
@@ -343,7 +457,7 @@ class HeadCacheTest extends MockBukkitTest {
           }
         };
     cache.registerFilter(plainWgr);
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
     var parameterizedWgrm =
         new CacheFilter(Pattern.compile("wgrm(\\S+);"), "CustomWgrm") {
           @Override
@@ -384,12 +498,66 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   @Test
+  void absentHookKeyIsNotReadAsBuiltInFiltersAndMatchesNobody() {
+    var cache = registeredHeadCache();
+    var other = server.addPlayer("Other");
+
+    for (var key : List.of("wgrmshop;", "wgroshop;", "lpgstaff;", "wgrmarena5;", "wgr", "tt")) {
+      var filters = cache.extractFilters(key);
+      assertEquals(1, filters.size(), key + " must be one token, not built-in w/s/r filters");
+      assertFalse(
+          filters.get(0) instanceof CacheFilter.WorldFilter
+              || filters.get(0) instanceof CacheFilter.SelfFilter
+              || filters.get(0) instanceof CacheFilter.RadialFilter,
+          key + " must not be reinterpreted as a built-in filter");
+      assertTrue(
+          filters.get(0).filter(other).isEmpty(),
+          key + " cannot be evaluated without its plugin, so it must match nobody");
+    }
+
+    var combined = cache.extractFilters("r10wgrmshop;s");
+    assertEquals(
+        List.of("Radial", "UnavailableHook", "Self"),
+        combined.stream().map(CacheFilter::getConfigKey).toList());
+  }
+
+  @Test
+  void outOfRangeRadiusMeansNoLimitInsteadOfThrowing() {
+    var cache = registeredHeadCache();
+    var viewer = createPlayer("Viewer");
+    var far = createPlayer("Far");
+    far.teleport(viewer.getLocation().add(1_000_000, 0, 0));
+
+    var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
+
+    assertFilterClasses(filters, CacheFilter.RadialFilter.class);
+    assertTrue(filters.get(0).filter(viewer).contains(far));
+  }
+
+  /** On Folia a player listed in the viewer's world may already be in another one. */
+  @Test
+  void radialFilterSkipsPlayerWhoChangedWorldInsteadOfThrowing() {
+    var world = mock(World.class);
+    var nether = mock(World.class);
+    var viewer = mock(Player.class);
+    var near = mock(Player.class);
+    var moved = mock(Player.class);
+    when(viewer.getWorld()).thenReturn(world);
+    when(world.getPlayers()).thenReturn(List.of(viewer, near, moved));
+    when(viewer.getLocation()).thenReturn(new Location(world, 0, 64, 0));
+    when(near.getLocation()).thenReturn(new Location(world, 3, 64, 0));
+    when(moved.getLocation()).thenReturn(new Location(nether, 1, 64, 0));
+
+    var filter = new CacheFilter.RadialFilter(10);
+
+    assertEquals(List.of(viewer, near), assertDoesNotThrow(() -> filter.filter(viewer)));
+  }
+
+  @Test
   void extractFiltersReconstructsParameters() {
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getHooksImplementing(FilterHook.class)).thenReturn(List.of());
     var cache = new HeadCache(plugin, scheduler);
     cache.registerFilter(new ParamCaptureFilter());
-    cache.registerFilters(hookContainer);
+    cache.registerBuiltInFilters();
 
     var filters = cache.extractFilters("r10zzspawn;");
 
@@ -494,23 +662,33 @@ class HeadCacheTest extends MockBukkitTest {
     giveTextures(player, "c2tpbg==");
 
     var first = headCache.getHeadFor(player).orElseThrow();
+    var entry = readCacheMap().get(player.getUniqueId());
     var second = headCache.getHeadFor(player).orElseThrow();
 
-    assertSame(first, second, "an already cached head must not be rebuilt");
+    assertSame(
+        entry,
+        readCacheMap().get(player.getUniqueId()),
+        "an already cached head must not be rebuilt");
+    assertEquals(first, second);
   }
 
   @Test
   void getHeadForRebuildsUntexturedHeadOnceTexturesArrive() {
     var player = offlinePlayer("LateSkin");
     var plain = headCache.getHeadFor(player).orElseThrow();
-    assertSame(plain, headCache.getHeadFor(player).orElseThrow());
+    var plainEntry = readCacheMap().get(player.getUniqueId());
+    assertEquals(plain, headCache.getHeadFor(player).orElseThrow());
+    assertSame(plainEntry, readCacheMap().get(player.getUniqueId()));
 
     giveTextures(player, "bGF0ZQ==");
     var skinned = headCache.getHeadFor(player).orElseThrow();
+    var skinnedEntry = readCacheMap().get(player.getUniqueId());
 
-    assertNotSame(plain, skinned, "the plain head must be replaced once the skin is applied");
+    assertNotSame(
+        plainEntry, skinnedEntry, "the plain head must be replaced once the skin is applied");
     assertEquals("bGF0ZQ==", texturesOf(((SkullMeta) skinned.getItemMeta()).getPlayerProfile()));
-    assertSame(skinned, headCache.getHeadFor(player).orElseThrow());
+    assertEquals(skinned, headCache.getHeadFor(player).orElseThrow());
+    assertSame(skinnedEntry, readCacheMap().get(player.getUniqueId()));
   }
 
   @Test
@@ -555,12 +733,16 @@ class HeadCacheTest extends MockBukkitTest {
   void getHeadForRebuildsHeadWhenSkinChanges() {
     var player = offlinePlayer("NewSkin");
     giveTextures(player, "b2xk");
-    var oldHead = headCache.getHeadFor(player).orElseThrow();
+    headCache.getHeadFor(player);
+    var oldEntry = readCacheMap().get(player.getUniqueId());
 
     giveTextures(player, "bmV3");
     var newHead = headCache.getHeadFor(player).orElseThrow();
 
-    assertNotSame(oldHead, newHead, "a skin change mid-session must rebuild the head");
+    assertNotSame(
+        oldEntry,
+        readCacheMap().get(player.getUniqueId()),
+        "a skin change mid-session must rebuild the head");
     assertEquals("bmV3", texturesOf(((SkullMeta) newHead.getItemMeta()).getPlayerProfile()));
     assertEquals(1, headCache.size());
   }
@@ -609,18 +791,16 @@ class HeadCacheTest extends MockBukkitTest {
   }
 
   /**
-   * Installs a mocked vanish hook on the plugin's hook container that reports the given players as
-   * vanished.
+   * Installs a mocked vanish provider on the plugin's hook manager that reports the given players
+   * as vanished.
    */
-  private VanishHook mockVanishHook(Player... vanishedPlayers) {
-    var vanishHook = mock(VanishHook.class);
+  private VanishProvider mockVanishHook(Player... vanishedPlayers) {
+    var vanish = mock(VanishProvider.class);
     for (Player vanished : vanishedPlayers) {
-      when(vanishHook.isInvisible(vanished)).thenReturn(true);
+      when(vanish.isVanished(vanished)).thenReturn(true);
     }
-    var hookContainer = mock(HookContainer.class);
-    when(hookContainer.getFirstHooked(VanishHook.class)).thenReturn(Optional.of(vanishHook));
-    when(plugin.getHookContainer()).thenReturn(hookContainer);
-    return vanishHook;
+    hooks.replace(VanishProvider.class, vanish);
+    return vanish;
   }
 
   private static Style findStyleWithColor(Component root) {

@@ -2,6 +2,8 @@ package dev.cyr1en.promptpaper.preset;
 
 import com.google.gson.annotations.SerializedName;
 import dev.cyr1en.promptcore.TitleConfig;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -31,8 +33,22 @@ public record DialogPrompt(
     @SerializedName("dialog_type") DialogTypeConfig dialogType,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public DialogPrompt(
+      String type,
+      String id,
+      String title,
+      DialogBaseConfig base,
+      DialogTypeConfig dialogType,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(type, id, title, base, dialogType, sanitize, titleDisplay, behavior, false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public DialogPrompt(
       String type,
@@ -54,6 +70,33 @@ public record DialogPrompt(
     if (!"dialog".equals(type)) {
       throw new IllegalArgumentException("DialogPrompt.type must be \"dialog\", got: " + type);
     }
+    // Paper's multi-action builder throws on an empty button list, so reject it at load.
+    if (dialogType.type() == DialogType.MULTI_ACTION
+        && dialogType.actionsSource() == null
+        && dialogType.actions().isEmpty()) {
+      throw new IllegalArgumentException(
+          "DialogPrompt '" + id + "' with dialog_type 'multi_action' needs at least one action");
+    }
+  }
+
+  /**
+   * The input rows the dialog renders and reads: the {@code base.inputs} of a {@code confirmation}
+   * dialog, one answer per row. A {@code multi_action} dialog submits exactly one answer, the
+   * clicked button's value or the text typed into its tab-completion fallback, so it renders no
+   * input rows and any {@code base.inputs} it declares are ignored.
+   */
+  public List<DialogRow> renderedInputs() {
+    if (dialogType.type() == DialogType.MULTI_ACTION || base == null) return List.of();
+    return base.inputs();
+  }
+
+  @Override
+  public List<String> validatorAliases() {
+    var aliases = new ArrayList<>(PromptDefinition.super.validatorAliases());
+    for (var row : renderedInputs()) {
+      if (row.validatorAlias() != null) aliases.add(row.validatorAlias());
+    }
+    return List.copyOf(aliases);
   }
 
   /**

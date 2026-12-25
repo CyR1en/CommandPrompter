@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -26,7 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Direct unit coverage for {@link PresetRegistry} and atomic snapshot lifecycle. */
-class PresetRegistryTest extends MockBukkitTest {
+class PresetRegistryTest {
 
   private static final String SAMPLE_JSON =
       """
@@ -156,6 +155,94 @@ class PresetRegistryTest extends MockBukkitTest {
       assertTrue(error.getMessage().contains("post_commands[0]"));
       assertSame(original, registry.getSnapshot());
     }
+  }
+
+  @Test
+  void postCommandAllowArgsMustBeABoolean() throws IOException {
+    Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    var original = registry.getSnapshot();
+
+    for (String value : List.of("\"true\"", "1", "null", "\"yes\"", "[true]")) {
+      Files.writeString(
+          promptsFile.toPath(),
+          """
+          {"post_commands":[{"id":"post","command":"say {0}",
+          "execution_policy":"on_complete","execute_as":"console","allow_args":%s}]}
+          """
+              .formatted(value),
+          StandardCharsets.UTF_8);
+      var error = assertThrows(PresetRegistry.PresetLoadException.class, registry::reload, value);
+      assertTrue(error.getMessage().contains("post_commands[0]"), error.getMessage());
+      assertSame(original, registry.getSnapshot());
+    }
+  }
+
+  @Test
+  void postCommandAllowArgsDefaultsToFalse() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {"post_commands":[
+          {"id":"plain","command":"say {0}","execution_policy":"on_complete","execute_as":"console"},
+          {"id":"free","command":"say {0}","execution_policy":"on_complete","execute_as":"console",
+           "allow_args":true}]}
+        """,
+        StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+
+    assertFalse(registry.getPostCommand("plain").orElseThrow().allowArgs());
+    assertTrue(registry.getPostCommand("free").orElseThrow().allowArgs());
+  }
+
+  @Test
+  void bundledLogReasonPresetAllowsArguments() throws IOException {
+    try (var in = PresetRegistry.class.getResourceAsStream("/" + PresetRegistry.FILE_NAME)) {
+      Files.write(promptsFile.toPath(), in.readAllBytes());
+    }
+    var registry = newRegistry(null);
+    registry.reload();
+
+    assertTrue(registry.getPostCommand("log_reason").orElseThrow().allowArgs());
+    assertFalse(registry.getPostCommand("refund_fee").orElseThrow().allowArgs());
+  }
+
+  @Test
+  void invalidPostCommandTemplateIsRejectedAtLoad() throws IOException {
+    Files.writeString(promptsFile.toPath(), SAMPLE_JSON, StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    var original = registry.getSnapshot();
+
+    for (String command : List.of("eco give {player} {0:mth(*2)}", "", "   ", "say {0")) {
+      Files.writeString(
+          promptsFile.toPath(),
+          """
+          {"post_commands":[{"id":"refund_fee","command":"%s",
+          "execution_policy":"on_cancel","execute_as":"console"}]}
+          """
+              .formatted(command),
+          StandardCharsets.UTF_8);
+      var error = assertThrows(PresetRegistry.PresetLoadException.class, registry::reload);
+      assertTrue(error.getMessage().contains("post_commands[0]"), error.getMessage());
+      assertSame(original, registry.getSnapshot());
+    }
+  }
+
+  @Test
+  void postCommandInputPlaceholderStillLoads() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {"post_commands":[{"id":"log","command":"say {input:1} %vault_eco_balance% {input:2:upper}",
+        "execution_policy":"on_complete","execute_as":"console"}]}
+        """,
+        StandardCharsets.UTF_8);
+    var registry = newRegistry(null);
+    registry.reload();
+    assertTrue(registry.getPostCommand("log").isPresent());
   }
 
   @Test
@@ -507,6 +594,157 @@ class PresetRegistryTest extends MockBukkitTest {
   }
 
   @Test
+  void unusableIdsLoadWithAWarning() throws IOException {
+    Files.writeString(
+        promptsFile.toPath(),
+        """
+        {
+          "prompts": [
+            {"type": "chat", "id": "staff reason", "prompt_text": "a",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": " lead", "prompt_text": "b",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": "inline-reason", "prompt_text": "c",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }},
+            {"type": "chat", "id": "fine", "prompt_text": "d",
+             "cancel": { "send": false, "message": "m", "clickable": false, "hover_message": "h" }}
+          ],
+          "post_commands": [
+            {"id": "post\tid", "command": "say hi", "execution_policy": "on_complete",
+             "execute_as": "console"}
+          ]
+        }
+        """,
+        StandardCharsets.UTF_8);
+    var logger = java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
+    List<String> warnings = new ArrayList<>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      var registry = newRegistry(null);
+      registry.reload();
+      assertEquals(4, registry.promptCount());
+      assertEquals(1, registry.postCommandCount());
+    } finally {
+      logger.removeHandler(handler);
+    }
+    assertEquals(3, warnings.size(), warnings.toString());
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("'staff reason'")));
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("' lead'")));
+    assertTrue(warnings.stream().anyMatch(w -> w.contains("'post\tid'")));
+    // An id that starts with inline- is an ordinary preset id.
+    assertTrue(warnings.stream().noneMatch(w -> w.contains("'inline-reason'")));
+  }
+
+  @Test
+  void multiActionDialogWithInputsLoadsWithAWarning() throws IOException {
+    var warnings =
+        reloadCapturingWarnings(
+            """
+            {
+              "prompts": [
+                {"type": "dialog", "id": "give-item", "title": "Give", "sanitize": true,
+                 "base": {"inputs": [{"label": "Amount", "input_type": "number",
+                                      "constraints": [1, 64]}]},
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions_source": "tab_completion"}},
+                {"type": "dialog", "id": "collect", "title": "Collect", "sanitize": true,
+                 "base": {"inputs": [{"label": "Reason", "input_type": "text"}]},
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "OK"}}},
+                {"type": "dialog", "id": "pick", "title": "Pick", "sanitize": true,
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions": [{"label": "A", "return": "a"}]}}
+              ]
+            }
+            """,
+            3);
+
+    assertEquals(1, warnings.size(), warnings.toString());
+    assertTrue(warnings.get(0).contains("'give-item'"), warnings.toString());
+    assertTrue(warnings.get(0).contains("confirmation dialog"), warnings.toString());
+  }
+
+  @Test
+  void returnOnConfirmCancelOrExitButtonLoadsWithAWarning() throws IOException {
+    var warnings =
+        reloadCapturingWarnings(
+            """
+            {
+              "prompts": [
+                {"type": "dialog", "id": "plot-delete", "title": "Delete", "sanitize": true,
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "Delete", "return": "confirm"},
+                                 "cancel_action": {"label": "Keep", "return": "no"}}},
+                {"type": "dialog", "id": "mode", "title": "Mode", "sanitize": true,
+                 "dialog_type": {"type": "multi_action", "columns": 2,
+                                 "actions": [{"label": "Survival", "return": "survival"}],
+                                 "exit_action": {"label": "Back", "return": "back"}}},
+                {"type": "dialog", "id": "plain", "title": "Plain", "sanitize": true,
+                 "dialog_type": {"type": "confirmation",
+                                 "confirm_action": {"label": "OK"}}}
+              ]
+            }
+            """,
+            3);
+
+    assertEquals(3, warnings.size(), warnings.toString());
+    assertTrue(
+        warnings.stream()
+            .anyMatch(w -> w.contains("'plot-delete'") && w.contains("confirm_action")),
+        warnings.toString());
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains("'plot-delete'") && w.contains("cancel_action")),
+        warnings.toString());
+    assertTrue(
+        warnings.stream().anyMatch(w -> w.contains("'mode'") && w.contains("exit_action")),
+        warnings.toString());
+    assertTrue(warnings.stream().allMatch(w -> w.contains("'actions'")), warnings.toString());
+  }
+
+  /** Reloads the given presets file and returns the warnings it logged. */
+  private List<String> reloadCapturingWarnings(String json, int expectedPrompts)
+      throws IOException {
+    Files.writeString(promptsFile.toPath(), json, StandardCharsets.UTF_8);
+    var logger = java.util.logging.Logger.getLogger(PresetRegistry.class.getName());
+    List<String> warnings = new ArrayList<>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            warnings.add(record.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      var registry = newRegistry(null);
+      registry.reload();
+      assertEquals(expectedPrompts, registry.promptCount());
+    } finally {
+      logger.removeHandler(handler);
+    }
+    return warnings;
+  }
+
+  @Test
   void missingIdIsRejected() throws IOException {
     Files.writeString(
         promptsFile.toPath(),
@@ -835,17 +1073,21 @@ class PresetRegistryTest extends MockBukkitTest {
     var registry = newRegistry(null);
     registry.reload();
 
-    var executor = Executors.newFixedThreadPool(4);
+    var executor = Executors.newFixedThreadPool(3);
     var stopSignal = new AtomicBoolean(false);
-    var latch = new CountDownLatch(1);
+    var startLatch = new CountDownLatch(1);
+    var observedGen1 = new CountDownLatch(3);
+    var observedGen2 = new CountDownLatch(3);
     List<Future<?>> readerFutures = new ArrayList<>();
 
     for (int i = 0; i < 3; i++) {
       readerFutures.add(
           executor.submit(
               () -> {
+                boolean sawGen1 = false;
+                boolean sawGen2 = false;
                 try {
-                  latch.await();
+                  startLatch.await();
                   while (!stopSignal.get()) {
                     var snap = registry.getSnapshot();
                     long gen = snap.generation();
@@ -854,26 +1096,37 @@ class PresetRegistryTest extends MockBukkitTest {
                       assertTrue(snap.getPostCommand("c_gen1").isPresent());
                       assertFalse(snap.getPrompt("p_gen2").isPresent());
                       assertFalse(snap.getPostCommand("c_gen2").isPresent());
+                      if (!sawGen1) {
+                        sawGen1 = true;
+                        observedGen1.countDown();
+                      }
                     } else if (gen == 2L) {
                       assertTrue(snap.getPrompt("p_gen2").isPresent());
                       assertTrue(snap.getPostCommand("c_gen2").isPresent());
                       assertFalse(snap.getPrompt("p_gen1").isPresent());
                       assertFalse(snap.getPostCommand("c_gen1").isPresent());
+                      if (!sawGen2) {
+                        sawGen2 = true;
+                        observedGen2.countDown();
+                      }
                     }
                   }
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
                 }
               }));
     }
 
-    latch.countDown();
-    Thread.sleep(20);
-    Files.writeString(promptsFile.toPath(), jsonGen2, StandardCharsets.UTF_8);
-    registry.reload();
-    Thread.sleep(20);
-
-    stopSignal.set(true);
-    executor.shutdown();
+    try {
+      startLatch.countDown();
+      assertTrue(observedGen1.await(5, TimeUnit.SECONDS), "readers must observe generation 1");
+      Files.writeString(promptsFile.toPath(), jsonGen2, StandardCharsets.UTF_8);
+      registry.reload();
+      assertTrue(observedGen2.await(5, TimeUnit.SECONDS), "readers must observe generation 2");
+    } finally {
+      stopSignal.set(true);
+      executor.shutdown();
+    }
     assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
 
     for (var f : readerFutures) {

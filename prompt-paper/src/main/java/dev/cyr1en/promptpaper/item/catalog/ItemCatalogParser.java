@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.item.catalog;
 
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,9 +18,14 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.representer.Representer;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 /**
  * Parser and validator for {@code item-catalogs.yml}.
@@ -139,11 +145,22 @@ public final class ItemCatalogParser {
 
     LoaderOptions loaderOptions = new LoaderOptions();
     loaderOptions.setCodePointLimit((int) MAX_FILE_SIZE_BYTES);
-    Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
+    // A repeated category would otherwise silently replace the earlier one.
+    loaderOptions.setAllowDuplicateKeys(false);
+    Yaml yaml =
+        new Yaml(
+            new SafeConstructor(loaderOptions),
+            new Representer(new DumperOptions()),
+            new DumperOptions(),
+            loaderOptions,
+            new TextScalarResolver());
 
     Object loaded;
     try {
       loaded = yaml.load(yamlContent);
+    } catch (DuplicateKeyException e) {
+      throw new ItemCatalogException(
+          "Duplicate key in catalog (" + sourceHint + "): " + e.getMessage(), e);
     } catch (Exception e) {
       throw new ItemCatalogException(
           "Failed to parse YAML syntax in catalog (" + sourceHint + "): " + e.getMessage(), e);
@@ -271,9 +288,43 @@ public final class ItemCatalogParser {
           "Null entry at index " + index + " in category '" + categoryName + "' in " + sourceHint);
     }
     String rawKey;
+    NamespacedKey itemModel = null;
     if (itemObj instanceof String str) {
       rawKey = str.trim();
     } else if (itemObj instanceof Map<?, ?> map) {
+      // Preserve backwards compatibility with unrelated metadata keys (e.g. "note"), while failing
+      // closed on misspelled item_model keys (e.g. "Item-Model" or "itemModel") and conflicting
+      // aliases.
+      for (Object k : map.keySet()) {
+        if (k instanceof String keyStr
+            && !keyStr.equals("item_model")
+            && !keyStr.equals("item-model")
+            && keyStr
+                .toLowerCase(Locale.ROOT)
+                .replace("_", "")
+                .replace("-", "")
+                .equals("itemmodel")) {
+          throw new ItemCatalogException(
+              "Unsupported item_model key '"
+                  + keyStr
+                  + "' at index "
+                  + index
+                  + " in category '"
+                  + categoryName
+                  + "'; use 'item_model' in "
+                  + sourceHint);
+        }
+      }
+      if (map.containsKey("item_model") && map.containsKey("item-model")) {
+        throw new ItemCatalogException(
+            "Conflicting 'item_model' and 'item-model' keys at index "
+                + index
+                + " in category '"
+                + categoryName
+                + "' in "
+                + sourceHint);
+      }
+
       Object idVal = map.get("item");
       if (idVal == null) idVal = map.get("material");
       if (idVal == null) idVal = map.get("key");
@@ -288,6 +339,36 @@ public final class ItemCatalogParser {
                 + sourceHint);
       }
       rawKey = idVal.toString().trim();
+
+      Object rawModel =
+          map.containsKey("item_model") ? map.get("item_model") : map.get("item-model");
+      if (rawModel != null) {
+        if (!(rawModel instanceof String modelStr)) {
+          throw new ItemCatalogException(
+              "Invalid item_model type at index "
+                  + index
+                  + " in category '"
+                  + categoryName
+                  + "': expected string in "
+                  + sourceHint);
+        }
+        String trimmed = modelStr.trim();
+        if (!trimmed.isEmpty()) {
+          itemModel =
+              ItemModelUtil.parse(trimmed)
+                  .orElseThrow(
+                      () ->
+                          new ItemCatalogException(
+                              "Invalid item_model '"
+                                  + ItemModelUtil.summarize(trimmed)
+                                  + "' at index "
+                                  + index
+                                  + " in category '"
+                                  + categoryName
+                                  + "' in "
+                                  + sourceHint));
+        }
+      }
     } else {
       throw new ItemCatalogException(
           "Unsupported entry type at index "
@@ -310,11 +391,17 @@ public final class ItemCatalogParser {
               + sourceHint);
     }
 
-    return resolveMaterial(rawKey, categoryName, index, sourceHint);
+    return resolveMaterial(rawKey, itemModel, categoryName, index, sourceHint);
   }
 
   public static CatalogEntry resolveMaterial(
       String rawKey, String categoryName, int index, String sourceHint) {
+    return resolveMaterial(rawKey, (NamespacedKey) null, categoryName, index, sourceHint);
+  }
+
+  @SuppressWarnings("deprecation") // isLegacy() is the only way to spot a LEGACY_* constant.
+  public static CatalogEntry resolveMaterial(
+      String rawKey, NamespacedKey itemModel, String categoryName, int index, String sourceHint) {
     String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
     Material mat = Material.matchMaterial(normalized);
     if (mat == null && !normalized.contains(":")) {
@@ -334,6 +421,18 @@ public final class ItemCatalogParser {
               + "' in "
               + sourceHint);
     }
+    // A LEGACY_* constant has no key; getKey() would throw a bare IllegalArgumentException.
+    if (mat.isLegacy()) {
+      throw new ItemCatalogException(
+          "Legacy material '"
+              + rawKey
+              + "' at index "
+              + index
+              + " in category '"
+              + categoryName
+              + "' is not supported; use its modern name in "
+              + sourceHint);
+    }
     if (!mat.isItem() || mat.isAir()) {
       throw new ItemCatalogException(
           "Material '"
@@ -348,6 +447,21 @@ public final class ItemCatalogParser {
               + sourceHint);
     }
     NamespacedKey key = mat.getKey();
-    return new CatalogEntry(mat, key, key.toString());
+    return new CatalogEntry(mat, key, key.toString(), itemModel);
+  }
+
+  /**
+   * Resolves plain scalars as the text written. The default YAML 1.1 resolver turns category names
+   * such as {@code on}, {@code no} or {@code 010} into {@code true}, {@code false} or {@code 8}
+   * before they are validated. Nulls and merge keys keep their meaning.
+   */
+  private static final class TextScalarResolver extends Resolver {
+    @Override
+    protected void addImplicitResolvers() {
+      addImplicitResolver(Tag.MERGE, MERGE, "<");
+      addImplicitResolver(Tag.NULL, NULL, "~nN\0");
+      addImplicitResolver(Tag.NULL, EMPTY, null);
+      addImplicitResolver(Tag.YAML, YAML, "!&*");
+    }
   }
 }

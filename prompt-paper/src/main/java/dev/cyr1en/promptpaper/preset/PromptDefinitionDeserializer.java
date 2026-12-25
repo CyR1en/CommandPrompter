@@ -59,9 +59,15 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
       if (dt.has("max_buttons")) PresetGson.readInteger(dt.get("max_buttons"), "max_buttons");
     }
 
-    // Inject the schema default of true for sanitize if absent.
+    // Inject the schema default of true for sanitize if absent. A present value must be a JSON
+    // boolean: Gson would read any other string (e.g. "yes") as false and turn sanitising off.
     if (!obj.has("sanitize")) {
       obj.addProperty("sanitize", true);
+    } else {
+      var sanitize = obj.get("sanitize");
+      if (!sanitize.isJsonPrimitive() || !sanitize.getAsJsonPrimitive().isBoolean()) {
+        throw new IllegalArgumentException("sanitize must be true or false, got: " + sanitize);
+      }
     }
 
     return switch (type) {
@@ -91,6 +97,9 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
     }
     if (behavior.has("answer_type")) {
       dev.cyr1en.promptcore.PromptTag.AnswerType.valueOf(behavior.get("answer_type").getAsString());
+    }
+    if (behavior.has("sensitive")) {
+      PresetGson.readBoolean(behavior.get("sensitive"), "behavior.sensitive");
     }
     if (behavior.has("timeout"))
       PresetGson.readInteger(behavior.get("timeout"), "behavior.timeout");
@@ -248,7 +257,24 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
         }
       }
     }
+    validateInputAliases(obj.get("base"));
     return context.deserialize(obj, DialogPrompt.class);
+  }
+
+  /** Gson would otherwise silently coerce a numeric or boolean validator alias to a string. */
+  private static void validateInputAliases(JsonElement base) {
+    if (base == null || !base.isJsonObject()) return;
+    var inputs = base.getAsJsonObject().get("inputs");
+    if (inputs == null || !inputs.isJsonArray()) return;
+    for (var input : inputs.getAsJsonArray()) {
+      if (!input.isJsonObject() || !input.getAsJsonObject().has("validator")) continue;
+      var validator = input.getAsJsonObject().get("validator");
+      if (!validator.isJsonPrimitive()
+          || !validator.getAsJsonPrimitive().isString()
+          || validator.getAsString().isBlank()) {
+        throw new IllegalArgumentException("Dialog input validator must be a non-blank string");
+      }
+    }
   }
 
   /** {@code true} when {@code obj} has a member named {@code name} that is not JSON null. */

@@ -116,7 +116,9 @@ class ChatApprovalPresenterTest {
     assertTrue(plain.contains("<click:run_command:/op attacker>"));
     assertTrue(plain.contains("<newline>"));
     assertTrue(plain.contains("<green>Green Text</green>"));
-    assertTrue(plain.contains("§cRed"));
+    // The client would apply a legacy section-sign code even inside literal text.
+    assertFalse(plain.contains("§"));
+    assertTrue(plain.contains("cRed"));
     assertTrue(plain.contains("&aGreen"));
     assertTrue(plain.contains("[Approve]"));
     assertTrue(plain.contains("[Deny]"));
@@ -159,6 +161,31 @@ class ChatApprovalPresenterTest {
     assertTrue(plain.contains("Authorize action?"));
     assertTrue(plain.contains("[Approve]"));
     assertTrue(plain.contains("[Deny]"));
+  }
+
+  @Test
+  @DisplayName("present with a typed hint puts the hint on its own line under the buttons")
+  void testPresentWithTypedHint() {
+    AtomicReference<Component> sent = new AtomicReference<>();
+    Audience audience =
+        new Audience() {
+          @Override
+          public void sendMessage(Component message) {
+            sent.set(message);
+          }
+        };
+
+    presenter.present(audience, capability, "Authorize action?", Component.text("Or type it."));
+    String plain = PlainTextComponentSerializer.plainText().serialize(sent.get());
+    assertTrue(plain.endsWith("[Approve] [Deny]\nOr type it."), plain);
+    var clicks = new java.util.ArrayList<ClickEvent>();
+    collectClickEvents(sent.get(), clicks);
+    assertEquals(2, clicks.size(), "the hint adds no click action");
+
+    presenter.present(audience, capability, "Authorize action?", null);
+    assertTrue(
+        PlainTextComponentSerializer.plainText().serialize(sent.get()).endsWith("[Deny]"),
+        "no hint, no extra line");
   }
 
   @Test

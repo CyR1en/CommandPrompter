@@ -102,6 +102,31 @@ class TrustedPresetActionTest {
   }
 
   @Test
+  void jsonDeserializeReadsAllowArgs() {
+    var free =
+        gson.fromJson(
+            "{\"command\": \"say {0}\", \"execute_as\": \"console\", \"allow_args\": true}",
+            TrustedPresetAction.class);
+    var plain =
+        gson.fromJson(
+            "{\"command\": \"say {0}\", \"execute_as\": \"console\"}", TrustedPresetAction.class);
+
+    assertTrue(free.allowArgs());
+    assertFalse(plain.allowArgs());
+    assertFalse(gson.fromJson("\"console:say {0}\"", TrustedPresetAction.class).allowArgs());
+    assertTrue(gson.toJsonTree(free).getAsJsonObject().get("allow_args").getAsBoolean());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"\"true\"", "1", "null", "{}"})
+  void jsonDeserializeRejectsANonBooleanAllowArgs(String value) {
+    var json =
+        "{\"command\": \"say {0}\", \"execute_as\": \"console\", \"allow_args\": " + value + "}";
+
+    assertThrows(RuntimeException.class, () -> gson.fromJson(json, TrustedPresetAction.class));
+  }
+
+  @Test
   void jsonDeserializeDefaultsDelayToZero() {
     String json =
         """
@@ -135,6 +160,51 @@ class TrustedPresetActionTest {
     assertEquals("spawn", action.command().source());
     assertEquals(ExecuteAs.PLAYER, action.executeAs());
     assertEquals(0, action.delayTicks());
+  }
+
+  @Test
+  void jsonDeserializeStringWithoutPrefixIsRejected() {
+    for (String raw : new String[] {"\"spawn\"", "\"player : spawn\"", "\"player spawn\""}) {
+      var error =
+          assertThrows(
+              IllegalArgumentException.class, () -> gson.fromJson(raw, TrustedPresetAction.class));
+      assertTrue(error.getMessage().contains("console:"), error.getMessage());
+    }
+  }
+
+  @Test
+  void inputPlaceholdersAcceptedAndRenderedOneBased() {
+    TrustedPresetAction action =
+        TrustedPresetAction.of(
+            "broadcast {player} paid {input:1} {input:2:upper}", ExecuteAs.CONSOLE);
+
+    var rendered =
+        action.command().render(java.util.Map.of("player", "Steve", "0", "750", "1", "bob"));
+
+    assertTrue(rendered.isSuccess(), String.valueOf(rendered.error()));
+    assertEquals("broadcast Steve paid 750 BOB", rendered.renderedText());
+    assertEquals("broadcast {player} paid {input:1} {input:2:upper}", action.command().source());
+  }
+
+  @Test
+  void conditionalBranchAcceptsInputPlaceholder() {
+    String json =
+        """
+        {
+          "id": "paid",
+          "condition": "%vault_eco_balance% > 0",
+          "execution_policy": "on_complete",
+          "if_true": {"command": "broadcast {player} paid {input:1}", "execute_as": "console"}
+        }
+        """;
+    var definition = gson.fromJson(json, ConditionalPostCommandDefinition.class);
+    assertEquals("broadcast {player} paid {input:1}", definition.ifTrueAction().command().source());
+  }
+
+  @Test
+  void invalidTransformerStillRejectedAtLoad() {
+    assertThrows(
+        RuntimeException.class, () -> TrustedPresetAction.of("say {0:mth(*2)}", ExecuteAs.CONSOLE));
   }
 
   @Test

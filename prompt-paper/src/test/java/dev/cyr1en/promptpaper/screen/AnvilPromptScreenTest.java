@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -71,7 +72,7 @@ class AnvilPromptScreenTest extends MockBukkitTest {
         for (String text :
             List.of("", "BLANK", "blank", "Blank", " BLANK", "BLANK ", " ", "&aText")) {
           when(promptConfig.promptMessage()).thenReturn(text);
-          var inline = testScreen("inline-test", "Ignored", sanitize);
+          var inline = testScreen("inline-test", "Ignored", sanitize, true);
           var inlineConfig = inline.buildConfig(promptConfig);
           assertEquals(
               "BLANK".equals(text) ? "" : text.isEmpty() ? "Ignored" : text,
@@ -103,13 +104,17 @@ class AnvilPromptScreenTest extends MockBukkitTest {
   }
 
   private AnvilPromptScreen testScreen(String id, String text, boolean sanitize) {
+    return testScreen(id, text, sanitize, false);
+  }
+
+  private AnvilPromptScreen testScreen(String id, String text, boolean sanitize, boolean inline) {
     var button =
         new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Not initial text", "PAPER", "", 0);
     return new AnvilPromptScreen(
         plugin,
         createPlayer(),
         new dev.cyr1en.promptpaper.preset.AnvilPrompt(
-            "anvil", id, "&aPreset Title", text, button, button, sanitize),
+            "anvil", id, "&aPreset Title", text, button, button, sanitize, null, null, inline),
         emptyProviders);
   }
 
@@ -131,6 +136,28 @@ class AnvilPromptScreenTest extends MockBukkitTest {
             emptyProviders);
     screen.open();
     assertTrue(screen.isOpen());
+  }
+
+  /** The chat fallback has no presentation of its own, so it shows the configured cancel text. */
+  @Test
+  void chatFallbackShowsTheConfiguredCancelText() {
+    when(promptConfig.sendCancelText()).thenReturn(true);
+    when(promptConfig.textCancelMessage()).thenReturn(" (Cancel)");
+    when(promptConfig.textCancelHoverMessage()).thenReturn("Click to cancel");
+    var player = createPlayer();
+    var button = new AnvilButton(true, "", "PAPER", "", 0);
+
+    new AnvilPromptScreen(
+            plugin,
+            player,
+            new AnvilPrompt("anvil", "json-preset", "Anvil", "Enter:", button, button, true),
+            emptyProviders)
+        .open();
+
+    var message = player.nextMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("Enter:"), message);
+    assertTrue(message.contains("(Cancel)"), message);
   }
 
   @Test
@@ -249,7 +276,12 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     for (String configuredText : List.of("", "Configured name")) {
       java.nio.file.Files.writeString(
           configDir.resolve("prompt-config.yml"), yaml.formatted(configuredText));
-      var cfg = loader.getConfig(dev.cyr1en.promptpaper.config.PromptConfig.class);
+      var cfg =
+          loader.getConfig(
+              dev.cyr1en.promptpaper.config.PromptConfig.class,
+              document ->
+                  dev.cyr1en.promptpaper.config.PromptConfig.Sections.read(
+                      document, new dev.cyr1en.promptpaper.validation.JsRuntime(), warning -> {}));
       when(configLoader.getPromptConfig()).thenReturn(cfg);
       var provider = mock(ScreenProvider.class);
       var anvil = mock(AnvilInputScreen.class);
@@ -476,9 +508,86 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     var screen = new AnvilPromptScreen(plugin, player, preset, emptyProviders);
     var configMap = screen.buildConfig(promptConfig);
 
-    assertEquals("false", configMap.get("enableFirstItem"));
+    assertEquals("true", configMap.get("enableFirstItem"), "the input item is always shown");
     assertEquals("", configMap.get("promptMessage"));
     assertEquals("false", configMap.get("enableCancelItem"));
+  }
+
+  @Test
+  void buildConfigPresetHidingLeftButtonShowsItAnywayAndWarns() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    var leftBtn = new dev.cyr1en.promptpaper.preset.AnvilButton(false, "Left Name", "PAPER", "", 0);
+    var rightBtn =
+        new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Cancel Name", "BARRIER", "", 0);
+    var preset =
+        new dev.cyr1en.promptpaper.preset.AnvilPrompt(
+            "anvil", "hidden-input", "Custom Title", "Type", leftBtn, rightBtn, true);
+
+    var configMap =
+        new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+
+    assertEquals("true", configMap.get("enableFirstItem"));
+    assertEquals("PAPER", configMap.get("anvilItem"));
+    verify(logger).warn(org.mockito.ArgumentMatchers.contains("'hidden-input' hides left_button"));
+  }
+
+  @Test
+  void buildConfigPresetShowingLeftButtonDoesNotWarn() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var player = createPlayer();
+    var leftBtn = new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Left Name", "PAPER", "", 0);
+    var rightBtn =
+        new dev.cyr1en.promptpaper.preset.AnvilButton(true, "Cancel Name", "BARRIER", "", 0);
+    var preset =
+        new dev.cyr1en.promptpaper.preset.AnvilPrompt(
+            "anvil", "shown-input", "Custom Title", "Type", leftBtn, rightBtn, true);
+
+    new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+
+    verify(logger, never()).warn(anyString());
+  }
+
+  @Test
+  void aPresetWhoseIdStartsWithInlineKeepsItsPresentation() {
+    when(promptConfig.enableTitle()).thenReturn(false);
+    when(promptConfig.customTitle()).thenReturn("&cConfig Title");
+    when(promptConfig.promptMessage()).thenReturn("Config Prompt");
+
+    var config = testScreen("inline-looking", "Preset text", true).buildConfig(promptConfig);
+
+    assertEquals("Preset text", config.get("promptMessage"));
+    assertEquals("true", config.get("enableTitle"));
+    assertEquals("&aPreset Title", config.get("customTitle"));
+  }
+
+  /** The whole path from an inline tag to the screen, not a hand-built inline definition. */
+  @Test
+  void inlineTagBuiltByTheFactoryUsesPromptConfigDefaults() {
+    when(promptConfig.enableTitle()).thenReturn(false);
+    when(promptConfig.customTitle()).thenReturn("Config Title");
+    when(promptConfig.promptMessage()).thenReturn("Config Prompt");
+    when(promptConfig.enableCancelItem()).thenReturn(true);
+    when(promptConfig.anvilItem()).thenReturn("GOLD_INGOT");
+    when(promptConfig.anvilCancelItem()).thenReturn("REDSTONE");
+    when(promptConfig.cancelItemHoverText()).thenReturn("Config Cancel Hover");
+
+    var screen =
+        new dev.cyr1en.promptpaper.factory.PromptFactory(plugin)
+            .createFromTag(
+                createPlayer(),
+                new dev.cyr1en.promptcore.PromptTag("<a:Enter>", "a", null, "Enter"));
+    var configMap = assertInstanceOf(AnvilPromptScreen.class, screen).buildConfig(promptConfig);
+
+    assertEquals("false", configMap.get("enableTitle"));
+    assertEquals("Config Title", configMap.get("customTitle"));
+    assertEquals("Config Prompt", configMap.get("promptMessage"));
+    assertEquals("GOLD_INGOT", configMap.get("anvilItem"));
+    assertEquals("true", configMap.get("enableCancelItem"));
+    assertEquals("REDSTONE", configMap.get("anvilCancelItem"));
+    assertEquals("Config Cancel Hover", configMap.get("cancelItemHoverText"));
   }
 
   @Test
@@ -502,6 +611,9 @@ class AnvilPromptScreenTest extends MockBukkitTest {
             "Enter:",
             new dev.cyr1en.promptpaper.preset.AnvilButton(true, "", "PAPER", "", 0),
             new dev.cyr1en.promptpaper.preset.AnvilButton(true, "", "PAPER", "", 0),
+            true,
+            null,
+            null,
             true);
 
     var screen = new AnvilPromptScreen(plugin, player, inlinePreset, emptyProviders);
@@ -519,5 +631,115 @@ class AnvilPromptScreenTest extends MockBukkitTest {
     assertEquals("20", configMap.get("cancelItemCustomModelData"));
     assertEquals("", configMap.get("cancelItemMessage"));
     assertEquals("Config Cancel Hover", configMap.get("cancelItemHoverText"));
+  }
+
+  @Test
+  void buildConfigExpandsInlineDefaultsAndPreservesAlreadyExpandedFields() {
+    var player = createPlayer();
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString())).thenAnswer(call -> "expanded " + call.getArgument(1));
+    when(promptConfig.customTitle()).thenReturn("%title%");
+    when(promptConfig.promptMessage()).thenReturn("%prompt%");
+    when(promptConfig.itemHoverText()).thenReturn("%input_lore%");
+    when(promptConfig.cancelItemName()).thenReturn("%cancel_name%");
+    when(promptConfig.cancelItemHoverText()).thenReturn("%cancel_lore%");
+    var button = new AnvilButton(true, "%preset_button%", "PAPER", "%preset_lore%", 0);
+    var inline =
+        new AnvilPrompt(
+            "anvil", "inline-papi", "", "%inline%", button, button, true, null, null, true);
+    var inlineScreen = new AnvilPromptScreen(plugin, player, inline, emptyProviders);
+
+    var cfg = inlineScreen.buildConfig(promptConfig);
+    assertEquals("expanded %title%", cfg.get("customTitle"));
+    assertEquals("expanded %prompt%", cfg.get("promptMessage"));
+    assertEquals("expanded %input_lore%", cfg.get("itemHoverText"));
+    assertEquals("expanded %cancel_name%", cfg.get("cancelItemMessage"));
+    assertEquals("expanded %cancel_lore%", cfg.get("cancelItemHoverText"));
+
+    when(promptConfig.promptMessage()).thenReturn("", "BLANK");
+    assertEquals("%inline%", inlineScreen.buildConfig(promptConfig).get("promptMessage"));
+    assertEquals("", inlineScreen.buildConfig(promptConfig).get("promptMessage"));
+
+    var preset =
+        new AnvilPrompt(
+            "anvil", "preset", "%preset_title%", "%preset_prompt%", button, button, true);
+    var presetCfg =
+        new AnvilPromptScreen(plugin, player, preset, emptyProviders).buildConfig(promptConfig);
+    assertEquals("%preset_title%", presetCfg.get("customTitle"));
+    assertEquals("%preset_prompt%", presetCfg.get("promptMessage"));
+    assertEquals("%preset_button%", presetCfg.get("cancelItemMessage"));
+    assertEquals("%preset_lore%", presetCfg.get("cancelItemHoverText"));
+    verify(papi, never()).expand(player, "%inline%");
+  }
+
+  @Test
+  void buildConfigPropagatesItemModelsForPresetInlineAndNativeBedrock() {
+    var player = createPlayer();
+    when(promptConfig.itemItemModel()).thenReturn("mypack:anvil/yaml_input");
+    when(promptConfig.resultItemItemModel()).thenReturn("mypack:anvil/yaml_result");
+    when(promptConfig.cancelItemItemModel()).thenReturn("mypack:anvil/yaml_cancel");
+    when(promptConfig.anvilResultItem()).thenReturn("PAPER");
+
+    var inlinePreset =
+        new AnvilPrompt(
+            "anvil",
+            "inline-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "", "PAPER", "", 0),
+            new AnvilButton(true, "", "BARRIER", "", 0),
+            true,
+            null,
+            null,
+            true);
+    var inlineMap =
+        new AnvilPromptScreen(plugin, player, inlinePreset, emptyProviders)
+            .buildConfig(promptConfig);
+    assertEquals("mypack:anvil/yaml_input", inlineMap.get("itemItemModel"));
+    assertEquals("mypack:anvil/yaml_result", inlineMap.get("resultItemItemModel"));
+    assertEquals("mypack:anvil/yaml_cancel", inlineMap.get("cancelItemItemModel"));
+
+    var jsonPreset =
+        new AnvilPrompt(
+            "anvil",
+            "preset-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "In", "PAPER", "H", 0, 0, "mypack:anvil/preset_left"),
+            new AnvilButton(true, "Out", "BARRIER", "H", 0, 0, "mypack:anvil/preset_right"),
+            true);
+    var presetMap =
+        new AnvilPromptScreen(plugin, player, jsonPreset, emptyProviders).buildConfig(promptConfig);
+    assertEquals("mypack:anvil/preset_left", presetMap.get("itemItemModel"));
+    assertEquals("mypack:anvil/yaml_result", presetMap.get("resultItemItemModel"));
+    assertEquals("mypack:anvil/preset_right", presetMap.get("cancelItemItemModel"));
+
+    // Invalid preset item_model is stripped before reaching FrameworkAnvilScreen (already warned in
+    // PromptFactory).
+    var invalidPreset =
+        new AnvilPrompt(
+            "anvil",
+            "preset-bad-model",
+            "Title",
+            "Enter:",
+            new AnvilButton(true, "In", "PAPER", "H", 0, 0, "Bad:Left"),
+            new AnvilButton(true, "Out", "BARRIER", "H", 0, 0, "Bad:Right"),
+            true);
+    var invalidMap =
+        new AnvilPromptScreen(plugin, player, invalidPreset, emptyProviders)
+            .buildConfig(promptConfig);
+    assertEquals("", invalidMap.get("itemItemModel"));
+    assertEquals("", invalidMap.get("cancelItemItemModel"));
+
+    dev.cyr1en.promptui.util.BedrockUtil.setBedrockChecker(player.getUniqueId()::equals);
+    try {
+      var bedrockMap =
+          new AnvilPromptScreen(plugin, player, jsonPreset, emptyProviders)
+              .buildConfig(promptConfig);
+      assertEquals("mypack:anvil/yaml_result", bedrockMap.get("itemItemModel"));
+      assertEquals("mypack:anvil/yaml_result", bedrockMap.get("resultItemItemModel"));
+    } finally {
+      dev.cyr1en.promptui.util.BedrockUtil.reset();
+    }
   }
 }

@@ -3,9 +3,11 @@ package dev.cyr1en.promptpaper.execution.runtime;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
+import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +31,8 @@ import java.util.UUID;
  * @param capturedPresetSnapshot immutable snapshot of presets captured at session inception
  * @param dispatchContext immutable dispatch context snapshot
  * @param postCommands immutable full PCM source list
+ * @param itemSelections the verified snapshots of slot-format item answers picked from the player's
+ *     own inventory, by answer index; re-checked right before the primary command runs
  */
 public record InputCompletion(
     UUID initiatorUuid,
@@ -39,7 +43,8 @@ public record InputCompletion(
     ExecutionPlanDefinition compiledPlan,
     PresetSnapshot capturedPresetSnapshot,
     DispatchContextSnapshot dispatchContext,
-    List<PostCommandMeta> postCommands) {
+    List<PostCommandMeta> postCommands,
+    Map<Integer, ItemSnapshot> itemSelections) {
 
   public InputCompletion {
     Objects.requireNonNull(initiatorUuid, "initiatorUuid must not be null");
@@ -48,10 +53,49 @@ public record InputCompletion(
     Objects.requireNonNull(dispatchContext, "dispatchContext must not be null");
     answers = List.copyOf(answers);
     postCommands = postCommands != null ? List.copyOf(postCommands) : List.of();
+    itemSelections = itemSelections != null ? Map.copyOf(itemSelections) : Map.of();
 
     if (assembledCommand == null && compiledPlan == null) {
       throw new IllegalArgumentException("assembledCommand and compiledPlan cannot both be null");
     }
+  }
+
+  public InputCompletion(
+      UUID initiatorUuid,
+      long incarnation,
+      long finalGeneration,
+      List<String> answers,
+      String assembledCommand,
+      ExecutionPlanDefinition compiledPlan,
+      PresetSnapshot capturedPresetSnapshot,
+      DispatchContextSnapshot dispatchContext,
+      List<PostCommandMeta> postCommands) {
+    this(
+        initiatorUuid,
+        incarnation,
+        finalGeneration,
+        answers,
+        assembledCommand,
+        compiledPlan,
+        capturedPresetSnapshot,
+        dispatchContext,
+        postCommands,
+        Map.of());
+  }
+
+  /** This completion with the given item selections. */
+  public InputCompletion withItemSelections(Map<Integer, ItemSnapshot> itemSelections) {
+    return new InputCompletion(
+        initiatorUuid,
+        incarnation,
+        finalGeneration,
+        answers,
+        assembledCommand,
+        compiledPlan,
+        capturedPresetSnapshot,
+        dispatchContext,
+        postCommands,
+        itemSelections);
   }
 
   public InputCompletion(

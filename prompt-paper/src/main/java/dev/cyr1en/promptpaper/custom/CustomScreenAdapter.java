@@ -40,7 +40,8 @@ public class CustomScreenAdapter implements InputScreen {
    * @param playerExecutor executor for scheduling work on the target player's region/thread
    * @param snapshot immutable session contract expected for this attempt
    * @param verifier post-hop callback reading authoritative live session state
-   * @param retirementCallback optional callback invoked when the scheduler is retired
+   * @param retirementCallback optional callback invoked when the scheduler is retired while this
+   *     attempt is still live
    */
   public CustomScreenAdapter(
       CustomScreenHandle handle,
@@ -98,7 +99,8 @@ public class CustomScreenAdapter implements InputScreen {
    * @param playerExecutor executor for scheduling work on the target player's region/thread
    * @param snapshot immutable session contract expected for this attempt
    * @param verifier post-hop callback reading authoritative live session state
-   * @param retirementCallback optional callback invoked when the scheduler is retired
+   * @param retirementCallback optional callback invoked when the scheduler is retired while this
+   *     attempt is still live
    * @return a new lazy CustomScreenAdapter instance
    */
   public static CustomScreenAdapter lazy(
@@ -139,7 +141,8 @@ public class CustomScreenAdapter implements InputScreen {
               if (resultCb != null) {
                 try {
                   resultCb.accept(ScreenResult.cancel(CancelReason.MANUAL));
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                  rethrowIfFatal(t);
                 }
               }
             }
@@ -169,6 +172,7 @@ public class CustomScreenAdapter implements InputScreen {
                 bindDelegateCallbacks();
                 if (terminalDelivered.get() || !verifier.verify(snapshot)) return;
               } catch (Throwable t) {
+                rethrowIfFatal(t);
                 if (terminalDelivered.compareAndSet(false, true)) {
                   deliverError(t);
                 }
@@ -193,6 +197,7 @@ public class CustomScreenAdapter implements InputScreen {
                       if (!detached.get() && !terminalDelivered.get()) finalDelegate.open();
                     });
           } catch (Throwable t) {
+            rethrowIfFatal(t);
             if (terminalDelivered.compareAndSet(false, true)) deliverError(t);
             return;
           }
@@ -203,7 +208,8 @@ public class CustomScreenAdapter implements InputScreen {
               if (resultCb != null) {
                 try {
                   resultCb.accept(ScreenResult.cancel(CancelReason.MANUAL));
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                  rethrowIfFatal(t);
                 }
               }
             }
@@ -225,7 +231,8 @@ public class CustomScreenAdapter implements InputScreen {
                 () -> {
                   try {
                     delegate.close();
-                  } catch (Throwable ignored) {
+                  } catch (Throwable t) {
+                    rethrowIfFatal(t);
                     // Contained; provider close exception must not escape the region task
                   }
                 });
@@ -249,6 +256,7 @@ public class CustomScreenAdapter implements InputScreen {
               try {
                 return delegate.isOpen();
               } catch (Throwable t) {
+                rethrowIfFatal(t);
                 return false;
               }
             })
@@ -326,6 +334,7 @@ public class CustomScreenAdapter implements InputScreen {
             delegate.onResult(this::handleDelegateResult);
             delegate.onOpenFailure(this::handleDelegateOpenFailure);
           } catch (Throwable t) {
+            rethrowIfFatal(t);
             handleRegistrationError(t);
           }
         });
@@ -368,7 +377,8 @@ public class CustomScreenAdapter implements InputScreen {
           if (callback != null) {
             try {
               callback.accept(result != null ? result : ScreenResult.error());
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+              rethrowIfFatal(t);
               // Contained
             }
           }
@@ -400,14 +410,16 @@ public class CustomScreenAdapter implements InputScreen {
     if (openFailureCb != null) {
       try {
         openFailureCb.accept(error);
-      } catch (Throwable ignored) {
+      } catch (Throwable t) {
+        rethrowIfFatal(t);
       }
     } else {
       Consumer<ScreenResult> resultCb = resultCallbackRef.get();
       if (resultCb != null) {
         try {
           resultCb.accept(ScreenResult.error());
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+          rethrowIfFatal(t);
         }
       }
     }
@@ -421,11 +433,33 @@ public class CustomScreenAdapter implements InputScreen {
     openFailureCallbackRef.set(null);
 
     Runnable callback = retirementCallbackRef.getAndSet(null);
-    if (callback != null) {
+    // A stale adapter (e.g. from before a quit and rejoin) must not tear down the player's new
+    // attempt, so the callback only runs while this attempt is still the live one.
+    if (callback != null && isStillLiveAttempt()) {
       try {
         callback.run();
-      } catch (Throwable ignored) {
+      } catch (Throwable t) {
+        rethrowIfFatal(t);
       }
+    }
+  }
+
+  /**
+   * Rethrows a {@link VirtualMachineError} (such as a {@link StackOverflowError} or {@link
+   * OutOfMemoryError}); every other throwable from a provider or callback stays contained.
+   */
+  private static void rethrowIfFatal(Throwable t) {
+    if (t instanceof VirtualMachineError fatal) {
+      throw fatal;
+    }
+  }
+
+  private boolean isStillLiveAttempt() {
+    try {
+      return verifier.verify(snapshot);
+    } catch (Throwable t) {
+      rethrowIfFatal(t);
+      return false;
     }
   }
 }

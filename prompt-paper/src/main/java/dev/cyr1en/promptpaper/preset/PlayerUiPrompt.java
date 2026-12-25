@@ -15,9 +15,12 @@ import java.util.Objects;
  * @param id the unique identifier
  * @param promptText the inventory title
  * @param filter optional filter expression; {@code null} if not provided
- * @param cancelButton optional cancel-button layout; {@code null} hides the button
- * @param previousButton optional previous-page button layout; {@code null} hides the button
- * @param nextButton optional next-page button layout; {@code null} hides the button
+ * @param cancelButton optional cancel-button layout; {@code null} uses the {@code PlayerUI} default
+ *     from {@code prompt-config.yml}, and {@code "show": false} hides the button
+ * @param previousButton optional previous-page button layout; {@code null} uses the {@code
+ *     PlayerUI} default from {@code prompt-config.yml}, and {@code "show": false} hides the button
+ * @param nextButton optional next-page button layout; {@code null} uses the {@code PlayerUI}
+ *     default from {@code prompt-config.yml}, and {@code "show": false} hides the button
  * @param sanitize whether to strip color codes from the player's input
  * @param titleDisplay optional title-wrapper config; {@code null} when not requested
  */
@@ -31,8 +34,35 @@ public record PlayerUiPrompt(
     @SerializedName("next_button") UIButton nextButton,
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
-    PromptBehavior behavior)
+    PromptBehavior behavior,
+    boolean inline)
     implements PromptDefinition {
+  /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
+  public PlayerUiPrompt(
+      String type,
+      String id,
+      String promptText,
+      String filter,
+      UIButton cancelButton,
+      UIButton previousButton,
+      UIButton nextButton,
+      boolean sanitize,
+      TitleConfig titleDisplay,
+      PromptBehavior behavior) {
+    this(
+        type,
+        id,
+        promptText,
+        filter,
+        cancelButton,
+        previousButton,
+        nextButton,
+        sanitize,
+        titleDisplay,
+        behavior,
+        false);
+  }
+
   /** Constructor for definitions without additional execution options. */
   public PlayerUiPrompt(
       String type,

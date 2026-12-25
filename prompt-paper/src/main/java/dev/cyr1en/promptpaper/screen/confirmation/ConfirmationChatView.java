@@ -1,6 +1,5 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
-import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.time.Duration;
 import java.util.Objects;
@@ -10,11 +9,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
 
 /**
@@ -24,7 +18,7 @@ import org.bukkit.plugin.Plugin;
  * single-use cryptographic nonces. All player messages are dispatched via the player entity
  * scheduler.
  */
-public class ConfirmationChatView implements ConfirmationView, Listener {
+public class ConfirmationChatView implements ConfirmationView {
 
   public static final String COMMAND_PREFIX = "/commandprompter:response";
   public static final Component DEFAULT_CONFIRM_LABEL =
@@ -47,7 +41,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
 
   private String activeNonce;
   private boolean open;
-  private boolean listenerRegistered;
 
   public ConfirmationChatView(
       Plugin plugin,
@@ -157,7 +150,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
               ttl,
               this::handleDecision);
       this.activeNonce = binding.nonce();
-      registerListener();
       this.open = true;
 
       var message = renderMessage(activeNonce);
@@ -179,7 +171,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
     } catch (Throwable t) {
       this.open = false;
       cleanupNonce();
-      unregisterListener();
       this.callback = null;
       if (failureCallback != null) {
         failureCallback.accept(t);
@@ -198,7 +189,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
     }
     this.open = false;
     cleanupNonce();
-    unregisterListener();
     this.callback = null;
   }
 
@@ -229,7 +219,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
       }
       this.open = false;
       cleanupNonce();
-      unregisterListener();
       cb = this.callback;
       this.callback = null;
     }
@@ -241,30 +230,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
             case DECLINE -> ConfirmationOutcome.declined();
           };
       cb.accept(outcome);
-    }
-  }
-
-  @EventHandler(priority = EventPriority.MONITOR)
-  public void onPlayerQuit(PlayerQuitEvent event) {
-    if (!event.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-      return;
-    }
-
-    Consumer<ConfirmationOutcome> cb = null;
-    synchronized (this) {
-      if (!open) {
-        unregisterListener();
-        return;
-      }
-      this.open = false;
-      cleanupNonce();
-      unregisterListener();
-      cb = this.callback;
-      this.callback = null;
-    }
-
-    if (cb != null) {
-      cb.accept(ConfirmationOutcome.cancelled(CancelReason.MANUAL));
     }
   }
 
@@ -312,20 +277,6 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
     }
   }
 
-  private synchronized void registerListener() {
-    if (!listenerRegistered) {
-      plugin.getServer().getPluginManager().registerEvents(this, plugin);
-      listenerRegistered = true;
-    }
-  }
-
-  private synchronized void unregisterListener() {
-    if (listenerRegistered) {
-      HandlerList.unregisterAll(this);
-      listenerRegistered = false;
-    }
-  }
-
   public Plugin getPlugin() {
     return plugin;
   }
@@ -368,9 +319,5 @@ public class ConfirmationChatView implements ConfirmationView, Listener {
 
   public synchronized Optional<String> getActiveNonce() {
     return Optional.ofNullable(activeNonce);
-  }
-
-  public synchronized boolean isListenerRegistered() {
-    return listenerRegistered;
   }
 }

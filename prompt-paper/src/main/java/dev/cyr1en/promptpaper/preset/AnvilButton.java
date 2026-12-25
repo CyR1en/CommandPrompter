@@ -16,6 +16,7 @@ import java.util.Objects;
  * @param buttonHoverText the lore line(s) shown on hover
  * @param customModelData the integer custom-model-data tag applied to the item stack
  * @param damage durability damage, zero by default; used for native anvil repair pairs
+ * @param itemModel optional {@code minecraft:item_model} resource location; {@code null} when unset
  */
 public record AnvilButton(
     boolean show,
@@ -23,7 +24,8 @@ public record AnvilButton(
     @SerializedName("button_icon") String buttonIcon,
     @SerializedName("button_hover_text") String buttonHoverText,
     @SerializedName("custom_model_data") int customModelData,
-    int damage) {
+    int damage,
+    @SerializedName("item_model") String itemModel) {
 
   public AnvilButton(
       boolean show,
@@ -31,7 +33,17 @@ public record AnvilButton(
       String buttonIcon,
       String buttonHoverText,
       int customModelData) {
-    this(show, buttonText, buttonIcon, buttonHoverText, customModelData, 0);
+    this(show, buttonText, buttonIcon, buttonHoverText, customModelData, 0, null);
+  }
+
+  public AnvilButton(
+      boolean show,
+      String buttonText,
+      String buttonIcon,
+      String buttonHoverText,
+      int customModelData,
+      int damage) {
+    this(show, buttonText, buttonIcon, buttonHoverText, customModelData, damage, null);
   }
 
   /** Canonical constructor with null-checks; Gson supplies defaults for absent fields. */

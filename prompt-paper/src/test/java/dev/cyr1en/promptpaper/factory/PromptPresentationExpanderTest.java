@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.factory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.google.gson.JsonPrimitive;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
+import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
@@ -30,6 +32,7 @@ import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -119,8 +122,9 @@ class PromptPresentationExpanderTest {
             "anvil_id",
             "anvil %a%",
             "prompt %b%",
-            new AnvilButton(true, "left %c%", "STONE", "left hover %d%", 7, 1),
-            new AnvilButton(true, "right %e%", "minecraft:DIAMOND", "right hover %f%", 9),
+            new AnvilButton(true, "left %c%", "STONE", "left hover %d%", 7, 1, "mypack:%keep_l%"),
+            new AnvilButton(
+                true, "right %e%", "minecraft:DIAMOND", "right hover %f%", 9, 0, "mypack:%keep_r%"),
             false,
             new TitleConfig("main %g%", null, 50));
 
@@ -145,6 +149,8 @@ class PromptPresentationExpanderTest {
     assertEquals(1, out.leftButton().damage());
     assertEquals(0, out.rightButton().damage());
     assertEquals(9, out.rightButton().customModelData());
+    assertEquals("mypack:%keep_l%", out.leftButton().itemModel());
+    assertEquals("mypack:%keep_r%", out.rightButton().itemModel());
     assertEquals(50, out.titleDisplay().ticks());
   }
 
@@ -197,8 +203,9 @@ class PromptPresentationExpanderTest {
             "pui_id",
             "prompt %a%",
             "world %filter%",
-            new UIButton(true, 3, "cancel %b%", "BARRIER", "cancel hover %c%", 5),
-            new UIButton(true, 4, "prev %d%", "ARROW", "prev hover %e%", 6),
+            new UIButton(
+                true, 3, "cancel %b%", "BARRIER", "cancel hover %c%", 5, "mypack:%keep_c%"),
+            new UIButton(true, 4, "prev %d%", "ARROW", "prev hover %e%", 6, "mypack:%keep_p%"),
             null,
             false,
             new TitleConfig("main %f%", null, 20));
@@ -220,6 +227,8 @@ class PromptPresentationExpanderTest {
     assertEquals("ARROW", out.previousButton().buttonIcon());
     assertEquals(4, out.previousButton().slot());
     assertEquals(6, out.previousButton().customModelData());
+    assertEquals("mypack:%keep_c%", out.cancelButton().itemModel());
+    assertEquals("mypack:%keep_p%", out.previousButton().itemModel());
     // Null buttons stay null.
     assertNull(out.nextButton());
     assertTrue(!out.sanitize());
@@ -233,8 +242,8 @@ class PromptPresentationExpanderTest {
   @Test
   void dialogExpandsPresentationFieldsButNeverConstraintsOrReturnValues() {
     var body = new DialogBodyConfig(DialogBodyType.PLAIN_MESSAGE, "body %a%", null, 1);
-    var item = new DialogBodyConfig(DialogBodyType.ITEM, null, "STONE", 3, 64);
-    var textRow = new DialogRow("label %b%", InputType.TEXT, null);
+    var item = new DialogBodyConfig(DialogBodyType.ITEM, null, "STONE", 3, 64, "mypack:%keep_b%");
+    var textRow = new DialogRow("label %b%", InputType.TEXT, null, "validator_%keep%");
     var numRow =
         new DialogRow(
             "num %c%",
@@ -258,10 +267,12 @@ class PromptPresentationExpanderTest {
     assertEquals("[title %z%]", out.title());
     assertEquals("[body %a%]", out.base().body().get(0).content());
     assertNull(out.base().body().get(1).content());
+    assertEquals("mypack:%keep_b%", out.base().body().get(1).itemModel());
     assertEquals("STONE", out.base().body().get(1).material());
     assertEquals(3, out.base().body().get(1).amount());
     assertEquals(64, out.base().body().get(1).width());
     assertEquals("[label %b%]", out.base().inputs().get(0).label());
+    assertEquals("validator_%keep%", out.base().inputs().get(0).validatorAlias());
     assertEquals("[num %c%]", out.base().inputs().get(1).label());
     assertEquals("[act %d%]", out.dialogType().actions().get(0).label());
     assertEquals("[act tip %e%]", out.dialogType().actions().get(0).tooltip());
@@ -315,6 +326,82 @@ class PromptPresentationExpanderTest {
     assertTrue(out.dialogType().actions().isEmpty());
     assertEquals("[confirm %a%]", out.dialogType().confirmAction().label());
     assertNull(out.dialogType().cancelAction());
+  }
+
+  // ------------------------------------------------------------------
+  // Components that are not text
+  // ------------------------------------------------------------------
+
+  /**
+   * One inline tag per screen type. Each has a title, a timeout, an answer type and a custom flag,
+   * so the definition mapped from it has every optional component set.
+   */
+  private static List<PromptTag> oneTagPerScreenType() {
+    var tags = new ArrayList<PromptTag>();
+    for (var source :
+        List.of(
+            new String[] {"", null, "Name?"},
+            new String[] {"a", null, "Name?"},
+            new String[] {"s", null, "Name?"},
+            new String[] {"p", null, "Who?"},
+            new String[] {"d", "text", "Name?"},
+            new String[] {"c", null, "Sure?"},
+            new String[] {"i", null, "Which?"})) {
+      tags.add(
+          new PromptTag(
+              "<" + source[0] + ":" + source[2] + ">",
+              source[0],
+              source[1],
+              source[2],
+              false,
+              null,
+              PromptTag.AnswerType.STRING,
+              List.of(),
+              false,
+              new TitleConfig("Main", "Sub", 40),
+              30,
+              Map.of("rarity", "rare"),
+              null));
+    }
+    return tags;
+  }
+
+  /**
+   * Screens show the configured defaults for an inline prompt and the definition's own presentation
+   * for a preset, so the marker has to come out of the expander as it went in.
+   */
+  @Test
+  void inlineMarkerSurvivesExpansionForEveryScreenType() {
+    var dialogDefaults = DialogConfig.legacy("Dialog", "Confirm", "", "Cancel", "");
+    var types = new ArrayList<String>();
+    for (var tag : oneTagPerScreenType()) {
+      var inline = InlineTagMapper.toPromptDefinition(tag);
+      types.add(inline.type());
+      assertTrue(inline.inline(), inline.type());
+      assertTrue(expander.expandInline(player, inline).inline(), inline.type());
+      assertTrue(expander.expandInline(player, inline, true).inline(), inline.type());
+
+      var saved = InlineTagMapper.toPromptDefinition(tag, Map.of(), "saved", dialogDefaults);
+      assertFalse(saved.inline(), saved.type());
+      assertFalse(expander.expand(player, saved).inline(), saved.type());
+    }
+    assertEquals(
+        List.of("chat", "anvil", "sign", "player_ui", "dialog", "confirmation", "item"), types);
+  }
+
+  /**
+   * The expander copies every record by hand, and a component it leaves out silently takes its
+   * default. An expansion that changes no text must therefore return an equal definition.
+   */
+  @Test
+  void expansionThatChangesNoTextKeepsEveryComponent() {
+    var unchanged = new PromptPresentationExpander((p, value) -> value);
+    for (var tag : oneTagPerScreenType()) {
+      var inline = InlineTagMapper.toPromptDefinition(tag);
+      assertNotNull(inline.behavior(), inline.type());
+      assertNotNull(inline.titleDisplay(), inline.type());
+      assertEquals(inline, unchanged.expand(player, inline), inline.type());
+    }
   }
 
   // ------------------------------------------------------------------
@@ -643,17 +730,15 @@ class PromptPresentationExpanderTest {
     var pluginMock = mock(dev.cyr1en.promptpaper.CommandPrompter.class);
     var loggerMock = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
     org.mockito.Mockito.when(pluginMock.getPluginLogger()).thenReturn(loggerMock);
-    var hookContainerMock = mock(dev.cyr1en.promptpaper.hook.HookContainer.class);
-    org.mockito.Mockito.when(pluginMock.getHookContainer()).thenReturn(hookContainerMock);
-    var papiHookMock = mock(dev.cyr1en.promptpaper.hook.hooks.PapiHook.class);
-    org.mockito.Mockito.when(
-            hookContainerMock.getHook(dev.cyr1en.promptpaper.hook.hooks.PapiHook.class))
-        .thenReturn(java.util.Optional.of(papiHookMock));
 
     String secretContent = "SUPER_SECRET_PAYLOAD_CONTENT_THAT_SHOULD_NOT_LEAK";
     String hugeExpansion = secretContent + "Z".repeat(1500);
-    org.mockito.Mockito.when(papiHookMock.setPlaceholder(player, "%secret%"))
-        .thenReturn(hugeExpansion);
+    var testHooks =
+        dev.cyr1en.promptpaper.hook.HookManager.forTesting(pluginMock)
+            .with(
+                dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider.class,
+                (p, text) -> "%secret%".equals(text) ? hugeExpansion : text);
+    org.mockito.Mockito.when(pluginMock.hooks()).thenReturn(testHooks);
 
     org.mockito.Mockito.doAnswer(
             invocation -> {

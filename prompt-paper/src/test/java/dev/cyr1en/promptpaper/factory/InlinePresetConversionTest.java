@@ -2,6 +2,8 @@ package dev.cyr1en.promptpaper.factory;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
+import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -11,18 +13,24 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class InlinePresetConversionTest {
+  private static final Map<String, ScreenType> MAPPINGS =
+      Map.of("ask", ScreenType.CHAT, "approve", ScreenType.CONFIRMATION, "pick", ScreenType.ITEM);
+
+  /** Parses as the engine does, with the screen-mapping aliases resolved to their built-in type. */
+  private static final CommandLineParser PARSER =
+      new CommandLineParser(
+          ParserConfig.ANGLE_BRACKETS,
+          null,
+          key ->
+              java.util.Optional.ofNullable(MAPPINGS.get(key))
+                  .map(type -> BuiltInPromptType.valueOf(type.name())));
+
   private PromptDefinition convert(String source) {
-    var tag = new CommandLineParser().parse(source).promptTags().getFirst();
+    var tag = PARSER.parse(source).promptTags().getFirst();
     var definition =
         InlineTagMapper.toPromptDefinition(
             tag,
-            Map.of(
-                "ask",
-                ScreenType.CHAT,
-                "approve",
-                ScreenType.CONFIRMATION,
-                "pick",
-                ScreenType.ITEM),
+            MAPPINGS,
             "saved",
             DialogConfig.legacy("Configured title", "Confirm", "Yes", "Cancel", "No"));
     var gson = PresetGson.presetGson();
@@ -32,6 +40,36 @@ class InlinePresetConversionTest {
     var loaded = gson.fromJson(json, PromptDefinition.class);
     assertEquals(definition, loaded);
     return loaded;
+  }
+
+  @Test
+  void onlyTheRuntimeConversionIsMarkedInlineAndJsonNeverCarriesTheMark() {
+    var tag = PARSER.parse("<a:Name>").promptTags().getFirst();
+    var runtime = InlineTagMapper.toPromptDefinition(tag, MAPPINGS);
+    var saved =
+        InlineTagMapper.toPromptDefinition(
+            tag, MAPPINGS, "saved", DialogConfig.legacy("T", "C", "Y", "X", "N"));
+
+    assertTrue(runtime.inline());
+    assertFalse(saved.inline());
+    var gson = PresetGson.presetGson();
+    var json = gson.toJsonTree(runtime).getAsJsonObject();
+    assertFalse(json.has("inline"), json.toString());
+    json.addProperty("inline", true);
+    assertFalse(gson.fromJson(json, PromptDefinition.class).inline());
+  }
+
+  @Test
+  void savedSensitivePromptKeepsItsBehaviorAndOtherFlags() {
+    var saved = convert("<ask:PIN -sensitive -allowargs -timeout:10>");
+    var options = saved.behavior();
+    assertTrue(options.sensitive());
+    assertEquals(Map.of("allowargs", "true"), options.flags());
+    var tag = options.apply(PARSER.parse("<@saved>").promptTags().getFirst(), true, null);
+    assertTrue(tag.sensitive());
+    assertTrue(tag.allowsArgs());
+    assertEquals(10, tag.timeout());
+    assertFalse(convert("<ask:Public -allowargs>").behavior().sensitive());
   }
 
   @Test
@@ -68,6 +106,70 @@ class InlinePresetConversionTest {
           assertInstanceOf(ConfirmationPrompt.class, convert("<" + key + ":\"Path C:\\\\\">"));
       assertEquals("Path C:\\", confirmation.promptText());
     }
+  }
+
+  @Test
+  void confirmationAliasKeepsTrailingGrammarFlags() {
+    for (var key : java.util.List.of("c", "approve")) {
+      var confirmation =
+          assertInstanceOf(
+              ConfirmationPrompt.class,
+              convert("<" + key + ":Proceed? | Yes | No -value -mode:gui -sound:ui.button.click>"));
+      assertEquals("Proceed?", confirmation.promptText());
+      assertEquals("Yes", confirmation.confirmText());
+      assertEquals("No", confirmation.cancelText());
+      assertTrue(confirmation.valueMode(), key);
+      assertEquals(dev.cyr1en.promptcore.ConfirmationMode.GUI, confirmation.mode(), key);
+      assertEquals("ui.button.click", confirmation.sound(), key);
+      assertNull(confirmation.behavior(), "grammar flags must not leak into custom flags");
+    }
+  }
+
+  @Test
+  void itemAliasKeepsTrailingGrammarFlags() {
+    for (var key : java.util.List.of("i", "pick")) {
+      var item =
+          assertInstanceOf(
+              ItemPrompt.class,
+              convert("<" + key + ":Choose a block -source:catalog -cat:blocks -sound:ui.toast>"));
+      assertEquals("Choose a block", item.promptText());
+      assertEquals(dev.cyr1en.promptcore.ItemSource.CATALOG, item.source(), key);
+      assertEquals("blocks", item.category(), key);
+      assertEquals("ui.toast", item.sound(), key);
+      assertNull(item.behavior(), "grammar flags must not leak into custom flags");
+    }
+  }
+
+  @Test
+  void aliasReadsUnrelatedFlagsLikeTheBuiltInKeyAndRejectsMalformedGrammarFlags() {
+    var confirmation =
+        assertInstanceOf(ConfirmationPrompt.class, convert("<approve:Proceed? -glow -value>"));
+    assertTrue(confirmation.valueMode());
+    assertEquals(convert("<c:Proceed? -glow -value>"), confirmation);
+    assertThrows(
+        IllegalArgumentException.class, () -> convert("<approve:Proceed? -mode:sideways>"));
+    assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -source:\"a b\">"));
+    assertThrows(IllegalArgumentException.class, () -> convert("<pick:Pick -cat:Not_Valid>"));
+  }
+
+  @Test
+  void bareTitleFlagUsesPromptTextNotGrammarSource() {
+    for (var key : java.util.List.of("c", "approve")) {
+      var confirmation =
+          assertInstanceOf(
+              ConfirmationPrompt.class,
+              convert("<" + key + ":Disband town? | Yes | No -mode:gui -t>"));
+      assertEquals("Disband town?", confirmation.titleDisplay().main(), key);
+    }
+    for (var key : java.util.List.of("i", "pick")) {
+      var item =
+          assertInstanceOf(ItemPrompt.class, convert("<" + key + ":Pick an item -source:hand -t>"));
+      assertEquals("Pick an item", item.titleDisplay().main(), key);
+    }
+    var dialog = assertInstanceOf(DialogPrompt.class, convert("<d:title:Form && d:text:Name -t>"));
+    assertEquals("Form", dialog.titleDisplay().main());
+    var chat = assertInstanceOf(ChatPrompt.class, convert("<Your age? -t>"));
+    assertEquals("Your age?", chat.titleDisplay().main());
   }
 
   @Test
@@ -125,8 +227,38 @@ class InlinePresetConversionTest {
     assertEquals("whole", behavior.validatorAlias());
     assertEquals(PromptTag.AnswerType.INTEGER, behavior.answerType());
     assertEquals(30, behavior.timeout());
-    var mapped = convert("<ask:Hello -theme:dark>");
-    assertEquals("dark", mapped.behavior().flags().get("theme"));
+    // A screen-mappings alias reads its flags exactly as the built-in key does.
+    assertEquals(convert("<Hello -theme:dark>"), convert("<ask:Hello -theme:dark>"));
     assertEquals("{0} == 5", behavior.breakIf());
+  }
+
+  @Test
+  void inlineDialogBodyItemModelSurvivesConversionAndJsonSerialization() {
+    var dialog =
+        assertInstanceOf(
+            DialogPrompt.class,
+            convert("<d:body[item,item_model=mypack:ui/badge]:PAPER && d:text:Name>"));
+    assertEquals(1, dialog.base().body().size());
+    var itemBody = dialog.base().body().getFirst();
+    assertEquals(DialogBodyType.ITEM, itemBody.type());
+    assertEquals("PAPER", itemBody.material());
+    assertEquals("mypack:ui/badge", itemBody.itemModel());
+    var json =
+        PresetGson.presetGson()
+            .toJsonTree(dialog)
+            .getAsJsonObject()
+            .getAsJsonObject("base")
+            .getAsJsonArray("body")
+            .get(0)
+            .getAsJsonObject();
+    assertEquals("mypack:ui/badge", json.get("item_model").getAsString());
+
+    // Order-independent: item_model before width still infers ITEM body type.
+    var reordered =
+        assertInstanceOf(
+            DialogPrompt.class,
+            convert("<d:body[item_model=mypack:ui/badge,width=200]:PAPER && d:text:Name>"));
+    assertEquals(DialogBodyType.ITEM, reordered.base().body().getFirst().type());
+    assertEquals("mypack:ui/badge", reordered.base().body().getFirst().itemModel());
   }
 }

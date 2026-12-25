@@ -600,6 +600,17 @@ class ItemGrammarTest {
   }
 
   @Test
+  @DisplayName("Keeps standalone dashes in prompt display text")
+  void keepsStandaloneDashesInDisplayText() {
+    var syntax = ItemGrammar.parse("Pick an item - it will be traded -source:hand");
+    assertEquals("Pick an item - it will be traded", syntax.promptText());
+    assertEquals(ItemSource.HAND, syntax.source());
+    assertEquals("Pick --> one", ItemGrammar.parse("Pick --> one").promptText());
+    var tag = parser.parse("/trade <i:Pick one - quickly>").promptTags().getFirst();
+    assertEquals("Pick one - quickly", ItemGrammar.parse(tag).promptText());
+  }
+
+  @Test
   @DisplayName("Preserves authoritatively extracted timeout and title")
   void preservesTimeoutAndTitle() {
     var result =

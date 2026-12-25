@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.item.catalog;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.util.List;
 import org.bukkit.Material;
 import org.junit.jupiter.api.DisplayName;
@@ -10,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class ItemCatalogParserTest extends MockBukkitTest {
+class ItemCatalogParserTest {
 
   private static final String VALID_YAML =
       """
@@ -123,9 +122,31 @@ class ItemCatalogParserTest extends MockBukkitTest {
       strings = {"all", "building_blocks", "food.drinks", "combat-gear", "group_123.test-abc"})
   @DisplayName("Valid category names matching ^[a-z0-9_.-]{1,64}$ are accepted")
   void testValidCategoryNames(String category) {
-    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - stone\n";
+    // Category keys must be unique, so "all" is only written once.
+    String extra = category.equals("all") ? "" : "  " + category + ":\n    - stone\n";
+    String yaml = "categories:\n  all:\n    - stone\n" + extra;
     CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "valid_names.yml");
     assertTrue(snapshot.hasCategory(category));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"on", "off", "yes", "no", "true", "010", "123", "1.5", "2024-01-01"})
+  @DisplayName("Category names YAML 1.1 would read as booleans, numbers or dates keep their text")
+  void testScalarLookingCategoryNamesKeepTheirText(String category) {
+    String yaml = "categories:\n  all:\n    - stone\n  " + category + ":\n    - bow\n";
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(yaml, "scalar_names.yml");
+    assertTrue(snapshot.hasCategory(category), () -> "categories: " + snapshot.categories());
+    assertEquals(2, snapshot.categoryCount());
+  }
+
+  @Test
+  @DisplayName("An empty category value is still reported as null")
+  void testEmptyCategoryValueStillNull() {
+    ItemCatalogException ex =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse("categories:\n  all:\n", "null_cat.yml"));
+    assertTrue(ex.getMessage().contains("must not be null"), ex.getMessage());
   }
 
   @ParameterizedTest
@@ -209,6 +230,28 @@ class ItemCatalogParserTest extends MockBukkitTest {
     assertTrue(ex.getMessage().contains("Duplicate entry"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"combat", "all"})
+  @DisplayName("Duplicate category key is rejected instead of keeping the last one")
+  void testDuplicateCategoryRejection(String category) {
+    String yaml =
+        """
+                categories:
+                  all:
+                    - stone
+                  combat:
+                    - bow
+                  %1$s:
+                    - shield
+                """
+            .formatted(category);
+    ItemCatalogException ex =
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "dupcat.yml"));
+    assertTrue(ex.getMessage().contains("Duplicate key"), ex.getMessage());
+    assertTrue(ex.getMessage().contains(category), ex.getMessage());
+    assertTrue(ex.getMessage().contains("dupcat.yml"), ex.getMessage());
+  }
+
   @Test
   @DisplayName("Same item in different categories is permitted")
   void testSameItemAcrossCategories() {
@@ -253,6 +296,20 @@ class ItemCatalogParserTest extends MockBukkitTest {
     assertTrue(ex.getMessage().contains("not a valid item"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"legacy_stone", "minecraft:legacy_stone", "LEGACY_DIAMOND"})
+  @DisplayName("A legacy material names the entry, category and file")
+  void testLegacyMaterialRejectedWithContext(String material) {
+    String yaml = "categories:\n  all:\n    - stone\n  blocks:\n    - " + material + "\n";
+    ItemCatalogException ex =
+        assertThrows(ItemCatalogException.class, () -> ItemCatalogParser.parse(yaml, "legacy.yml"));
+    assertTrue(ex.getMessage().contains(material), ex.getMessage());
+    assertTrue(ex.getMessage().contains("index 0"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("'blocks'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("legacy.yml"), ex.getMessage());
+    assertThrows(ItemCatalogException.class, () -> CatalogEntry.resolve(material));
+  }
+
   @Test
   @DisplayName("Preserves category and entry order exactly as in YAML")
   void testOrderPreservation() {
@@ -278,5 +335,114 @@ class ItemCatalogParserTest extends MockBukkitTest {
     assertEquals(
         List.of(Material.COMPASS, Material.CLOCK),
         snapshot.getEntries("tools").stream().map(CatalogEntry::material).toList());
+  }
+
+  @Test
+  @DisplayName(
+      "Mapping entries accept optional item_model, trim whitespace, and fail closed on bad keys")
+  void testCatalogMappingItemModel() {
+    String validYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:diamond_sword
+              item_model: mypack:weapons/epic_blade
+            - material: paper
+              item-model: "  mypack:icons/ticket  "
+            - item: oak_log
+              item_model: "   "
+            - stone
+        """;
+    CatalogSnapshot snapshot = ItemCatalogParser.parse(validYaml, "models.yml");
+    var entries = snapshot.all();
+    assertEquals(4, entries.size());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/epic_blade"), entries.get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "icons/ticket"), entries.get(1).itemModel());
+    assertNull(entries.get(2).itemModel());
+    assertNull(entries.get(3).itemModel());
+
+    String invalidModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model: Bad:UpperCase
+        """;
+    ItemCatalogException badEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(invalidModelYaml, "bad_model.yml"));
+    assertTrue(badEx.getMessage().contains("Invalid item_model"));
+
+    String nonStringModelYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              item_model:
+                - mypack:icons/a
+        """;
+    ItemCatalogException typeEx =
+        assertThrows(
+            ItemCatalogException.class,
+            () -> ItemCatalogParser.parse(nonStringModelYaml, "bad_type.yml"));
+    assertTrue(typeEx.getMessage().contains("Invalid item_model type"));
+
+    // Conflicting aliases fail closed (even when one is null).
+    for (String conflictingYaml :
+        List.of(
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: mypack:a
+                  item-model: mypack:b
+            """,
+            """
+            categories:
+              all:
+                - item: minecraft:paper
+                  item_model: ~
+                  item-model: mypack:b
+            """)) {
+      ItemCatalogException conflictEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(conflictingYaml, "conflict.yml"));
+      assertTrue(conflictEx.getMessage().contains("Conflicting"));
+    }
+
+    // Unrelated metadata keys in existing catalog entries remain backwards compatible.
+    String metadataYaml =
+        """
+        categories:
+          all:
+            - item: minecraft:paper
+              note: Trade ticket
+            - material: diamond_sword
+              label: Starter blade
+              item_model: mypack:weapons/starter
+        """;
+    CatalogSnapshot metadataSnapshot = ItemCatalogParser.parse(metadataYaml, "metadata.yml");
+    assertEquals(2, metadataSnapshot.all().size());
+    assertNull(metadataSnapshot.all().get(0).itemModel());
+    assertEquals(
+        new org.bukkit.NamespacedKey("mypack", "weapons/starter"),
+        metadataSnapshot.all().get(1).itemModel());
+
+    // Misspelled item_model keys (like prompt-config spelling Item-Model:) fail closed.
+    for (String misspelledKey : List.of("Item-Model", "itemModel", "ITEM_MODEL")) {
+      String misspelledYaml =
+          "categories:\n  all:\n    - item: minecraft:paper\n      "
+              + misspelledKey
+              + ": mypack:icons/x\n";
+      ItemCatalogException misspelledEx =
+          assertThrows(
+              ItemCatalogException.class,
+              () -> ItemCatalogParser.parse(misspelledYaml, "misspelled.yml"));
+      assertTrue(misspelledEx.getMessage().contains("Unsupported item_model key"));
+    }
   }
 }

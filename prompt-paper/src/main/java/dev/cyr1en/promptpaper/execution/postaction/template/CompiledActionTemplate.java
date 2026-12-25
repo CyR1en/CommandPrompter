@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.execution.postaction.template;
 import dev.cyr1en.promptcore.logic.transform.DefaultTransformer;
 import dev.cyr1en.promptcore.logic.transform.MathMode;
 import dev.cyr1en.promptcore.logic.transform.SingleTransformResult;
+import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.logic.transform.TransformNotice;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import java.util.ArrayList;
@@ -94,6 +95,28 @@ public record CompiledActionTemplate(
   public ActionTemplateResult render(
       ActionTemplateBindings bindings, MathMode mathMode, int maxOutputLength) {
     Objects.requireNonNull(bindings, "bindings must not be null");
+    return render(bindings, bindings.papiResolver(), mathMode, maxOutputLength);
+  }
+
+  /**
+   * Renders this compiled template using arbitrary core {@link TemplateBindings} (for example,
+   * case-insensitive approval bindings) and an explicit {@link PapiReferenceResolver}.
+   */
+  public ActionTemplateResult render(
+      TemplateBindings bindings, PapiReferenceResolver papiResolver, MathMode mathMode) {
+    return render(bindings, papiResolver, mathMode, ActionTemplateLimits.MAX_OUTPUT_LENGTH);
+  }
+
+  /**
+   * Renders this compiled template using arbitrary core {@link TemplateBindings}, an explicit
+   * {@link PapiReferenceResolver}, math mode, and custom output length cap.
+   */
+  public ActionTemplateResult render(
+      TemplateBindings bindings,
+      PapiReferenceResolver papiResolver,
+      MathMode mathMode,
+      int maxOutputLength) {
+    Objects.requireNonNull(bindings, "bindings must not be null");
     if (mathMode == null) {
       mathMode = MathMode.LEGACY;
     }
@@ -161,7 +184,7 @@ public record CompiledActionTemplate(
         }
       } else if (segment instanceof ActionTemplateSegment.Papi papi) {
         String token = papi.token();
-        PapiReferenceResolver resolver = bindings.papiResolver();
+        PapiReferenceResolver resolver = papiResolver;
         if (resolver == null) {
           return ActionTemplateResult.failure(
               ActionTemplateErrorCode.PAPI_RESOLVER_MISSING,

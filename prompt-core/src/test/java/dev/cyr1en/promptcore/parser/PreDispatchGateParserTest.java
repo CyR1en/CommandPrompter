@@ -158,6 +158,26 @@ class PreDispatchGateParserTest {
     assertThrows(IllegalArgumentException.class, () -> parser.parse(input));
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/pay <Who?> 100 <!  gate:@trade>",
+        "/pay <Who?> 100 <!\tgate:@trade>",
+        "/pay <Who?> 100 <!GATE:@trade>",
+        "/pay <Who?> 100 <!Gate:@trade>",
+        "/pay <Who?> 100 <!gate  :@trade>",
+        "/pay <Who?> 100 <!GATE@trade>",
+        "/pay <Who?> 100 <!!:20 gate:@trade>",
+        "/pay <Who?> 100 <!!  GATE:@trade>",
+        "/pay <Who?> 100 <!:\uFF12\uFF10 gate:@trade>",
+        "/pay <Who?> 100 <!:20 @console gate:@trade>",
+        "/pay <Who?> 100 <!! @player gate:@trade>",
+        "/pay <Who?> 100 <!@CONSOLE gate:@trade>"
+      })
+  void nearMissGateSpellingsAreRejectedInsteadOfBecomingPostCommands(String input) {
+    assertThrows(IllegalArgumentException.class, () -> parser.parse(input));
+  }
+
   @Test
   void testOversizedGateIdRejected() {
     String oversizedId = "a".repeat(65);
@@ -216,6 +236,17 @@ class PreDispatchGateParserTest {
     var preset = parser.parse("/cmd <!:20 @gate_preset>").postCmds().getFirst();
     assertTrue(preset.isPreset());
     assertEquals("gate_preset", preset.command());
+  }
+
+  @Test
+  void onCancelCommandsNamedGateAreNotApprovalGates() {
+    for (var command : List.of("gate close {0}", "gate", "gatekeeper open")) {
+      var parsed = parser.parse("/warp <Where?> <!!" + command + ">");
+      assertEquals(0, parsed.gateCount());
+      var pcm = parsed.postCmds().getFirst();
+      assertEquals(command, pcm.command());
+      assertTrue(pcm.onCancel());
+    }
   }
 
   @Test

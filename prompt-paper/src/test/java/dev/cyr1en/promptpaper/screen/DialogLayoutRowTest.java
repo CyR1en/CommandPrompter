@@ -58,4 +58,24 @@ class DialogLayoutRowTest extends MockBukkitTest {
     var singleTag = single.promptTags().get(0);
     assertEquals(List.of(singleTag), ScreenManager.answerBearingTags(singleTag));
   }
+
+  @Test
+  void dialogBodyItemsApplyValidItemModelAndWarnOnInvalid() {
+    installItemModelCapture();
+    var warnings = new java.util.ArrayList<String>();
+
+    var valid =
+        dev.cyr1en.promptpaper.screen.dialog.DialogBodyItems.build(
+            org.bukkit.Material.PAPER, 2, "mypack:ui/badge", "test", warnings::add);
+    assertEquals(2, valid.getAmount());
+    assertEquals("mypack:ui/badge", capturedItemModel(valid));
+    assertTrue(warnings.isEmpty());
+
+    var invalid =
+        dev.cyr1en.promptpaper.screen.dialog.DialogBodyItems.build(
+            org.bukkit.Material.PAPER, 1, "Bad:Model", "test ctx", warnings::add);
+    org.junit.jupiter.api.Assertions.assertNull(capturedItemModel(invalid));
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.getFirst().contains("Bad:Model"));
+  }
 }

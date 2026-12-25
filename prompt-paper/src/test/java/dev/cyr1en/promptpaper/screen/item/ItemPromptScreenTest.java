@@ -6,9 +6,12 @@ import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.ItemOutputFormat;
 import dev.cyr1en.promptcore.ItemSource;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.item.catalog.CatalogEntry;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,12 +42,42 @@ class ItemPromptScreenTest extends MockBukkitTest {
   private PlayerMock player;
   private AtomicReference<ScreenResult> resultRef;
   private AtomicInteger resultCount;
+  private PromptEngine engine;
+  private ScreenManager screenManager;
+  private ItemPromptScreen managedScreen;
+  private int handlers;
 
   @BeforeEach
   void setUpItemPromptScreen() {
     player = createPlayer("ItemUser");
     resultRef = new AtomicReference<>();
     resultCount = new AtomicInteger();
+    org.mockito.Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "i", ScreenType.ITEM));
+    engine = new PromptEngine(plugin, scheduler);
+    screenManager =
+        new ScreenManager(plugin, engine, null, scheduler, (p, tag, context) -> managedScreen);
+    registerPromptHandlers(screenManager);
+    handlers = registeredHandlers();
+  }
+
+  /** Opens the screen as the player's active prompt, as a command with an item tag does. */
+  private void openAsPrompt(ItemPromptScreen screen) {
+    managedScreen = screen;
+    screenManager.startSession(player, "give <i:Pick>");
+    assertTrue(screen.isOpen());
+  }
+
+  /** Fires the event at the plugin manager, as the server does. */
+  private void fire(Event event) {
+    server.getPluginManager().callEvent(event);
+  }
+
+  private PlayerQuitEvent quitEvent() {
+    return new PlayerQuitEvent(
+        player,
+        net.kyori.adventure.text.Component.text("quit"),
+        PlayerQuitEvent.QuitReason.DISCONNECTED);
   }
 
   private void attachCallback(ItemPromptScreen screen) {
@@ -57,7 +90,11 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
   private InventoryClickEvent createTopClickEvent(
       ItemPromptScreen screen, int slot, ClickType clickType) {
-    InventoryView view = player.getOpenInventory();
+    return createTopClickEvent(player.getOpenInventory(), slot, clickType);
+  }
+
+  private InventoryClickEvent createTopClickEvent(
+      InventoryView view, int slot, ClickType clickType) {
     return new InventoryClickEvent(
         view, InventoryType.SlotType.CONTAINER, slot, clickType, InventoryAction.PICKUP_ALL);
   }
@@ -109,7 +146,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
     screen.open();
     assertTrue(screen.isOpen());
-    assertTrue(screen.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
 
     var inv = screen.getInventory();
     assertNotNull(inv);
@@ -163,7 +200,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screenKey.onResult(resultRef::set);
     screenKey.open();
     var eventKey = createTopClickEvent(screenKey, 27, ClickType.LEFT);
-    screenKey.onInventoryClick(eventKey);
+    fire(eventKey);
     assertEquals("minecraft:diamond", resultRef.get().answer());
 
     // MATERIAL
@@ -181,7 +218,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screenMat.onResult(resultRef::set);
     screenMat.open();
     var eventMat = createTopClickEvent(screenMat, 27, ClickType.LEFT);
-    screenMat.onInventoryClick(eventMat);
+    fire(eventMat);
     assertEquals("DIAMOND", resultRef.get().answer());
 
     // SLOT (returns physical player slot index "0")
@@ -192,7 +229,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screenSlot.onResult(resultRef::set);
     screenSlot.open();
     var eventSlot = createTopClickEvent(screenSlot, 27, ClickType.LEFT);
-    screenSlot.onInventoryClick(eventSlot);
+    fire(eventSlot);
     assertEquals("0", resultRef.get().answer());
 
     // AMOUNT (returns string representation of amount "12")
@@ -210,7 +247,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screenAmt.onResult(resultRef::set);
     screenAmt.open();
     var eventAmt = createTopClickEvent(screenAmt, 27, ClickType.LEFT);
-    screenAmt.onInventoryClick(eventAmt);
+    fire(eventAmt);
     assertEquals("12", resultRef.get().answer());
   }
 
@@ -242,19 +279,19 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
     // Clicking storage slot 0 (Bread) should do nothing in ARMOR mode
     var clickStorage = createTopClickEvent(screen, 0, ClickType.LEFT);
-    screen.onInventoryClick(clickStorage);
+    fire(clickStorage);
     assertNull(resultRef.get());
     assertTrue(screen.isOpen());
 
     // Clicking hotbar slot 27 (Golden Sword) should do nothing in ARMOR mode
     var clickHotbar = createTopClickEvent(screen, 27, ClickType.LEFT);
-    screen.onInventoryClick(clickHotbar);
+    fire(clickHotbar);
     assertNull(resultRef.get());
     assertTrue(screen.isOpen());
 
     // Clicking equipment slot 46 (Iron Boots) should succeed
     var clickBoots = createTopClickEvent(screen, 46, ClickType.LEFT);
-    screen.onInventoryClick(clickBoots);
+    fire(clickBoots);
     assertNotNull(resultRef.get());
     assertEquals("minecraft:iron_boots", resultRef.get().answer());
     assertFalse(screen.isOpen());
@@ -293,13 +330,13 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
     // Clicking filler slot 0 does nothing
     var clickFiller = createTopClickEvent(screen, 0, ClickType.LEFT);
-    screen.onInventoryClick(clickFiller);
+    fire(clickFiller);
     assertNull(resultRef.get());
     assertTrue(screen.isOpen());
 
     // Clicking slot 4 delivers answer
     var clickHand = createTopClickEvent(screen, 4, ClickType.LEFT);
-    screen.onInventoryClick(clickHand);
+    fire(clickHand);
     assertNotNull(resultRef.get());
     assertEquals("minecraft:bow", resultRef.get().answer());
     assertFalse(screen.isOpen());
@@ -337,17 +374,17 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
     // Clicking empty slot 22 does nothing
     var clickEmpty = createTopClickEvent(screen, 22, ClickType.LEFT);
-    screen.onInventoryClick(clickEmpty);
+    fire(clickEmpty);
     assertNull(resultRef.get());
 
     // Clicking prev/next does nothing
-    screen.onInventoryClick(createTopClickEvent(screen, 45, ClickType.LEFT));
-    screen.onInventoryClick(createTopClickEvent(screen, 52, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 45, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 52, ClickType.LEFT));
     assertNull(resultRef.get());
     assertTrue(screen.isOpen());
 
     // Cancel works
-    screen.onInventoryClick(createTopClickEvent(screen, 53, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 53, ClickType.LEFT));
     assertNotNull(resultRef.get());
     assertTrue(resultRef.get().cancelled());
     assertEquals(CancelReason.MANUAL, resultRef.get().cancelReason());
@@ -378,7 +415,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
 
     // Click slot 0
     var click = createTopClickEvent(screen, 0, ClickType.LEFT);
-    screen.onInventoryClick(click);
+    fire(click);
     assertNotNull(resultRef.get());
     assertEquals("minecraft:emerald", resultRef.get().answer());
     assertFalse(screen.isOpen());
@@ -421,11 +458,11 @@ class ItemPromptScreenTest extends MockBukkitTest {
     }
 
     // Next page does nothing since pageCount is 1
-    screen.onInventoryClick(createTopClickEvent(screen, 52, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 52, ClickType.LEFT));
     assertEquals(0, screen.getCatalogPage());
 
     // Selecting slot 44 emits the 45th entry's key
-    screen.onInventoryClick(createTopClickEvent(screen, 44, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 44, ClickType.LEFT));
     assertNotNull(resultRef.get());
     assertEquals(entries.get(44).canonicalKey(), resultRef.get().answer());
   }
@@ -465,28 +502,28 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertEquals(entries.get(0).material(), screen.getInventory().getItem(0).getType());
 
     // Click NEXT page (slot 52)
-    screen.onInventoryClick(createTopClickEvent(screen, 52, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 52, ClickType.LEFT));
     assertEquals(1, screen.getCatalogPage());
     // Page 1 should contain entry 45 at slot 0
     assertEquals(entries.get(45).material(), screen.getInventory().getItem(0).getType());
     assertNull(screen.getInventory().getItem(1));
 
     // Click NEXT page again; should remain on page 1
-    screen.onInventoryClick(createTopClickEvent(screen, 52, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 52, ClickType.LEFT));
     assertEquals(1, screen.getCatalogPage());
 
     // Click PREV page (slot 45); should return to page 0
-    screen.onInventoryClick(createTopClickEvent(screen, 45, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 45, ClickType.LEFT));
     assertEquals(0, screen.getCatalogPage());
     assertEquals(entries.get(0).material(), screen.getInventory().getItem(0).getType());
 
     // Click PREV page again; should stay on page 0
-    screen.onInventoryClick(createTopClickEvent(screen, 45, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 45, ClickType.LEFT));
     assertEquals(0, screen.getCatalogPage());
 
     // Advance to page 1 and select the 46th item
-    screen.onInventoryClick(createTopClickEvent(screen, 52, ClickType.LEFT));
-    screen.onInventoryClick(createTopClickEvent(screen, 0, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 52, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 0, ClickType.LEFT));
     assertNotNull(resultRef.get());
     assertEquals(entries.get(45).canonicalKey(), resultRef.get().answer());
   }
@@ -504,7 +541,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var sKey = new ItemPromptScreen(plugin, player, pKey, catalog);
     sKey.onResult(resultRef::set);
     sKey.open();
-    sKey.onInventoryClick(createTopClickEvent(sKey, 0, ClickType.LEFT));
+    fire(createTopClickEvent(sKey, 0, ClickType.LEFT));
     assertEquals("minecraft:golden_apple", resultRef.get().answer());
 
     // MATERIAL
@@ -514,7 +551,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var sMat = new ItemPromptScreen(plugin, player, pMat, catalog);
     sMat.onResult(resultRef::set);
     sMat.open();
-    sMat.onInventoryClick(createTopClickEvent(sMat, 0, ClickType.LEFT));
+    fire(createTopClickEvent(sMat, 0, ClickType.LEFT));
     assertEquals("GOLDEN_APPLE", resultRef.get().answer());
 
     // AMOUNT (always 1 for catalog)
@@ -524,7 +561,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var sAmt = new ItemPromptScreen(plugin, player, pAmt, catalog);
     sAmt.onResult(resultRef::set);
     sAmt.open();
-    sAmt.onInventoryClick(createTopClickEvent(sAmt, 0, ClickType.LEFT));
+    fire(createTopClickEvent(sAmt, 0, ClickType.LEFT));
     assertEquals("1", resultRef.get().answer());
   }
 
@@ -551,7 +588,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     var event = createTopClickEvent(screen, 27, clickType);
-    screen.onInventoryClick(event);
+    fire(event);
 
     assertTrue(event.isCancelled(), "ClickType " + clickType + " must be cancelled");
     assertEquals(
@@ -578,7 +615,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     var bottomClick = createBottomClickEvent(screen, 0, ClickType.LEFT);
-    screen.onInventoryClick(bottomClick);
+    fire(bottomClick);
 
     assertTrue(bottomClick.isCancelled());
     assertEquals(Event.Result.DENY, bottomClick.getResult());
@@ -611,7 +648,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
             false,
             Map.of(0, new ItemStack(Material.DIRT)));
 
-    screen.onInventoryDrag(dragEvent);
+    fire(dragEvent);
     assertTrue(dragEvent.isCancelled());
     assertEquals(Event.Result.DENY, dragEvent.getResult());
   }
@@ -643,15 +680,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     // Perform various click actions
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.SHIFT_LEFT));
-    screen.onInventoryClick(createTopClickEvent(screen, 0, ClickType.NUMBER_KEY));
-    screen.onInventoryClick(createTopClickEvent(screen, 48, ClickType.DOUBLE_CLICK));
-    screen.onInventoryClick(createBottomClickEvent(screen, 0, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 27, ClickType.SHIFT_LEFT));
+    fire(createTopClickEvent(screen, 0, ClickType.NUMBER_KEY));
+    fire(createTopClickEvent(screen, 48, ClickType.DOUBLE_CLICK));
+    fire(createBottomClickEvent(screen, 0, ClickType.LEFT));
 
     // Drag action
     InventoryView view = player.getOpenInventory();
-    screen.onInventoryDrag(
-        new InventoryDragEvent(view, hotbarItem, ItemStack.empty(), false, Map.of(0, hotbarItem)));
+    fire(new InventoryDragEvent(view, hotbarItem, ItemStack.empty(), false, Map.of(0, hotbarItem)));
 
     // Verify player inventory remains completely identical
     assertEquals(hotbarItem, player.getInventory().getItem(0));
@@ -690,19 +726,19 @@ class ItemPromptScreenTest extends MockBukkitTest {
     player.getInventory().setItem(0, new ItemStack(Material.IRON_INGOT, 10));
 
     // Strike 1
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 27, ClickType.LEFT));
     assertEquals(1, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 2
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 27, ClickType.LEFT));
     assertEquals(2, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 3: should close and deliver MANUAL cancel
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 27, ClickType.LEFT));
     assertEquals(3, screen.getMismatchStrikes());
     assertFalse(screen.isOpen());
     assertNotNull(resultRef.get());
@@ -734,14 +770,14 @@ class ItemPromptScreenTest extends MockBukkitTest {
     player.getInventory().setItem(0, ItemStack.empty());
 
     // Strike 1 & 2
-    screen.onInventoryClick(createTopClickEvent(screen, 4, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 4, ClickType.LEFT));
     assertEquals(1, screen.getMismatchStrikes());
-    screen.onInventoryClick(createTopClickEvent(screen, 4, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 4, ClickType.LEFT));
     assertEquals(2, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
 
     // Strike 3
-    screen.onInventoryClick(createTopClickEvent(screen, 4, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 4, ClickType.LEFT));
     assertEquals(3, screen.getMismatchStrikes());
     assertFalse(screen.isOpen());
     assertEquals(CancelReason.MANUAL, resultRef.get().cancelReason());
@@ -768,7 +804,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     attachCallback(screen);
     screen.open();
 
-    screen.onInventoryClick(createTopClickEvent(screen, 53, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 53, ClickType.LEFT));
 
     assertFalse(screen.isOpen());
     assertNotNull(resultRef.get());
@@ -794,7 +830,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     var closeEvent = new InventoryCloseEvent(player.getOpenInventory());
-    screen.onInventoryClose(closeEvent);
+    fire(closeEvent);
 
     assertFalse(screen.isOpen());
     assertNotNull(resultRef.get());
@@ -819,6 +855,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
     attachCallback(screen);
     screen.open();
 
+    InventoryView screenView = player.getOpenInventory();
     screen.close();
 
     assertFalse(screen.isOpen());
@@ -826,13 +863,12 @@ class ItemPromptScreenTest extends MockBukkitTest {
     assertNull(resultRef.get());
 
     // Subsequent close event fired by Bukkit should do nothing
-    screen.onInventoryClose(new InventoryCloseEvent(player.getOpenInventory()));
+    fire(new InventoryCloseEvent(screenView));
     assertEquals(0, resultCount.get());
   }
 
   @Test
-  @DisplayName("PlayerQuitEvent delivers ScreenResult.cancel(MANUAL) and unregisters listeners")
-  @SuppressWarnings("deprecation")
+  @DisplayName("Leaving the server delivers ScreenResult.cancel(MANUAL) once and ends the session")
   void testPlayerQuitDeliversManualCancel() {
     var prompt =
         new ItemPrompt(
@@ -845,21 +881,47 @@ class ItemPromptScreenTest extends MockBukkitTest {
             null,
             false);
     var screen = new ItemPromptScreen(plugin, player, prompt);
+    openAsPrompt(screen);
     attachCallback(screen);
-    screen.open();
 
-    var quitEvent = new PlayerQuitEvent(player, net.kyori.adventure.text.Component.text("quit"));
-    screen.onPlayerQuit(quitEvent);
+    // Paper closes the container with DISCONNECT before it fires PlayerQuitEvent.
+    fire(new InventoryCloseEvent(player.getOpenInventory(), InventoryCloseEvent.Reason.DISCONNECT));
+    fire(quitEvent());
 
     assertFalse(screen.isOpen());
-    assertNotNull(resultRef.get());
+    assertEquals(1, resultCount.get());
     assertEquals(CancelReason.MANUAL, resultRef.get().cancelReason());
-    assertFalse(screen.isListenerRegistered());
+    assertFalse(engine.hasActiveSession(player));
+    assertEquals(handlers, registeredHandlers());
+  }
+
+  @Test
+  @DisplayName("A quit that no close event came before still closes the prompt, without a result")
+  void testPlayerQuitWithoutACloseEventEndsThePromptSilently() {
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "quit",
+            "Quit test",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    openAsPrompt(screen);
+    attachCallback(screen);
+
+    fire(quitEvent());
+
+    assertFalse(screen.isOpen());
+    assertEquals(0, resultCount.get());
+    assertFalse(engine.hasActiveSession(player));
+    assertNotEquals(screen.getInventory(), player.getOpenInventory().getTopInventory());
   }
 
   @Test
   @DisplayName("Callback is delivered exactly once across duplicate or trailing events")
-  @SuppressWarnings("deprecation")
   void testCallbackDeliveredExactlyOnce() {
     player.getInventory().setItem(0, new ItemStack(Material.APPLE));
     var prompt =
@@ -873,31 +935,30 @@ class ItemPromptScreenTest extends MockBukkitTest {
             null,
             false);
     var screen = new ItemPromptScreen(plugin, player, prompt);
+    openAsPrompt(screen);
     attachCallback(screen);
-    screen.open();
+    InventoryView screenView = player.getOpenInventory();
 
     // 1st click delivers answer
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
+    fire(createTopClickEvent(screenView, 27, ClickType.LEFT));
     assertEquals(1, resultCount.get());
 
-    // Trailing events do not deliver additional results
-    screen.onInventoryClick(createTopClickEvent(screen, 27, ClickType.LEFT));
-    screen.onInventoryClose(new InventoryCloseEvent(player.getOpenInventory()));
-    screen.onPlayerQuit(
-        new PlayerQuitEvent(player, net.kyori.adventure.text.Component.text("quit")));
+    // Trailing events arriving with the screen's closed view do not deliver additional results
+    fire(createTopClickEvent(screenView, 27, ClickType.LEFT));
+    fire(new InventoryCloseEvent(screenView));
+    fire(quitEvent());
 
     assertEquals(1, resultCount.get());
   }
 
   // =========================================================================
-  // ITEM-09: Listener Cleanup on Terminal Paths
+  // ITEM-09: No Listener per Prompt
   // =========================================================================
 
   @Test
   @DisplayName(
-      "Listener is cleaned up on success, cancel button, manual close, programmatic close, and quit")
-  @SuppressWarnings("deprecation")
-  void testListenerCleanupOnAllTerminalPaths() {
+      "No listener is registered on open, nor left on success, cancel button, manual close, programmatic close, or quit")
+  void testNoListenerOnAnyTerminalPath() {
     player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
     var prompt =
         new ItemPrompt(
@@ -913,41 +974,46 @@ class ItemPromptScreenTest extends MockBukkitTest {
     // Success
     var s1 = new ItemPromptScreen(plugin, player, prompt);
     s1.open();
-    assertTrue(s1.isListenerRegistered());
-    s1.onInventoryClick(createTopClickEvent(s1, 27, ClickType.LEFT));
-    assertFalse(s1.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
+    fire(createTopClickEvent(s1, 27, ClickType.LEFT));
+    assertFalse(s1.isOpen());
+    assertEquals(handlers, registeredHandlers());
 
     // Cancel button
     var s2 = new ItemPromptScreen(plugin, player, prompt);
     s2.open();
-    assertTrue(s2.isListenerRegistered());
-    s2.onInventoryClick(createTopClickEvent(s2, 53, ClickType.LEFT));
-    assertFalse(s2.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
+    fire(createTopClickEvent(s2, 53, ClickType.LEFT));
+    assertFalse(s2.isOpen());
+    assertEquals(handlers, registeredHandlers());
 
     // Manual close
     var s3 = new ItemPromptScreen(plugin, player, prompt);
     s3.open();
-    assertTrue(s3.isListenerRegistered());
-    s3.onInventoryClose(new InventoryCloseEvent(player.getOpenInventory()));
-    assertFalse(s3.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
+    fire(new InventoryCloseEvent(player.getOpenInventory()));
+    assertFalse(s3.isOpen());
+    assertEquals(handlers, registeredHandlers());
 
     // Programmatic close
     var s4 = new ItemPromptScreen(plugin, player, prompt);
     s4.open();
-    assertTrue(s4.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
     s4.close();
-    assertFalse(s4.isListenerRegistered());
+    assertFalse(s4.isOpen());
+    assertEquals(handlers, registeredHandlers());
 
     // Player quit
     var s5 = new ItemPromptScreen(plugin, player, prompt);
-    s5.open();
-    assertTrue(s5.isListenerRegistered());
-    s5.onPlayerQuit(new PlayerQuitEvent(player, net.kyori.adventure.text.Component.text("quit")));
-    assertFalse(s5.isListenerRegistered());
+    openAsPrompt(s5);
+    assertEquals(handlers, registeredHandlers());
+    fire(quitEvent());
+    assertFalse(s5.isOpen());
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test
-  @DisplayName("Open failure triggers onOpenFailure callback and unregisters listener")
+  @DisplayName("Open failure triggers onOpenFailure callback")
   void testOpenFailureCallbackAndCleanup() {
     AtomicReference<Throwable> failureRef = new AtomicReference<>();
     var prompt =
@@ -986,11 +1052,11 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     // Divider (36)
-    screen.onInventoryClick(createTopClickEvent(screen, 36, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 36, ClickType.LEFT));
     // Info (50)
-    screen.onInventoryClick(createTopClickEvent(screen, 50, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 50, ClickType.LEFT));
     // Filler (51)
-    screen.onInventoryClick(createTopClickEvent(screen, 51, ClickType.LEFT));
+    fire(createTopClickEvent(screen, 51, ClickType.LEFT));
 
     assertNull(resultRef.get());
     assertTrue(screen.isOpen());
@@ -1042,19 +1108,19 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var clickEmpty = createTopClickEvent(screen, 0, ClickType.LEFT);
 
     // Strike 1
-    screen.onInventoryClick(clickEmpty);
+    fire(clickEmpty);
     assertEquals(1, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 2
-    screen.onInventoryClick(clickEmpty);
+    fire(clickEmpty);
     assertEquals(2, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 3: cancels with MANUAL
-    screen.onInventoryClick(clickEmpty);
+    fire(clickEmpty);
     assertEquals(3, screen.getMismatchStrikes());
     assertFalse(screen.isOpen());
     assertNotNull(resultRef.get());
@@ -1086,19 +1152,19 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var clickHelmet = createTopClickEvent(screen, 49, ClickType.LEFT);
 
     // Strike 1
-    screen.onInventoryClick(clickHelmet);
+    fire(clickHelmet);
     assertEquals(1, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 2
-    screen.onInventoryClick(clickHelmet);
+    fire(clickHelmet);
     assertEquals(2, screen.getMismatchStrikes());
     assertTrue(screen.isOpen());
     assertNull(resultRef.get());
 
     // Strike 3
-    screen.onInventoryClick(clickHelmet);
+    fire(clickHelmet);
     assertEquals(3, screen.getMismatchStrikes());
     assertFalse(screen.isOpen());
     assertNotNull(resultRef.get());
@@ -1128,11 +1194,110 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     assertFalse(screen.isOpen());
-    assertFalse(screen.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
     assertNotNull(resultRef.get());
     assertTrue(resultRef.get().cancelled());
     assertEquals(CancelReason.MANUAL, resultRef.get().cancelReason());
     assertEquals(1, resultCount.get());
+  }
+
+  /** An item whose serialized form exceeds the 64 KiB fingerprint limit. */
+  private static ItemStack oversizedItem() {
+    var item = new ItemStack(Material.PAPER);
+    var meta = item.getItemMeta();
+    var lore = new ArrayList<net.kyori.adventure.text.Component>();
+    for (int i = 0; i < 100; i++)
+      lore.add(net.kyori.adventure.text.Component.text("x".repeat(1024)));
+    meta.lore(lore);
+    item.setItemMeta(meta);
+    return item;
+  }
+
+  @Test
+  @DisplayName("An oversized held item in HAND mode reports an open failure and cleans up")
+  void testOversizedHandItemReportsOpenFailure() {
+    player.getInventory().setItemInMainHand(oversizedItem());
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "hand-big",
+            "Pick hand",
+            ItemSource.HAND,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.onOpenFailure(failureRef::set);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    assertInstanceOf(
+        dev.cyr1en.promptpaper.item.snapshot.OversizedItemException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName("An oversized item elsewhere does not stop the ARMOR picker and cannot be selected")
+  void testOversizedStorageItemDoesNotBlockPicker() {
+    // Player slot 20 is GUI slot 11.
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "armor-big",
+            "Pick armor",
+            ItemSource.ARMOR,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertNull(failureRef.get());
+    assertTrue(screen.isOpen());
+    assertNull(
+        player.getOpenInventory().getTopInventory().getItem(11),
+        "an unverifiable item is not shown");
+    fire(createTopClickEvent(screen, 49, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertFalse(resultRef.get().cancelled());
+    assertEquals("minecraft:diamond_helmet", resultRef.get().answer());
+  }
+
+  @Test
+  @DisplayName("An oversized slot in INVENTORY mode is rejected like an empty slot")
+  void testOversizedSlotRejectedInInventoryMode() {
+    player.getInventory().setItem(20, oversizedItem());
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "inv-big",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    attachCallback(screen);
+    screen.open();
+
+    assertTrue(screen.isOpen());
+    fire(createTopClickEvent(screen, 11, ClickType.LEFT));
+    assertEquals(1, screen.getMismatchStrikes());
+    assertNull(resultRef.get());
   }
 
   // =========================================================================
@@ -1188,7 +1353,7 @@ class ItemPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
-  @DisplayName("Synchronous open failure cleans up listener and reports once via onOpenFailure")
+  @DisplayName("Synchronous open failure cleans up and reports once via onOpenFailure")
   void testOpenFailureSyncReportsOnceAndCleansUp() {
     AtomicReference<Throwable> failureRef = new AtomicReference<>();
     AtomicInteger failCount = new AtomicInteger();
@@ -1223,10 +1388,220 @@ class ItemPromptScreenTest extends MockBukkitTest {
     screen.open();
 
     assertFalse(screen.isOpen());
-    assertFalse(screen.isListenerRegistered());
+    assertEquals(handlers, registeredHandlers());
     assertEquals(1, failCount.get());
     assertNotNull(failureRef.get());
     assertEquals("Simulated open failure", failureRef.get().getMessage());
+  }
+
+  @Test
+  @DisplayName("A cancelled InventoryOpenEvent reports an open failure and cleans up")
+  void testCancelledInventoryOpenReportsFailureAndCleansUp() {
+    // Paper returns null from openInventory when InventoryOpenEvent is cancelled; MockBukkit
+    // returns a view regardless, so model Paper's return value directly.
+    var blockedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "BlockedUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return null;
+          }
+        };
+    server.addPlayer(blockedPlayer);
+    var player = blockedPlayer;
+    player.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "blocked",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName("A cancelled open over a showing menu reports an open failure and cleans up")
+  void testCancelledInventoryOpenOverAShowingMenuReportsFailureAndCleansUp() {
+    // Paper closes a showing menu before it fires InventoryOpenEvent. When the open is then
+    // cancelled it returns the player's own inventory view, not null.
+    var blockedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "MenuUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return getOpenInventory();
+          }
+        };
+    server.addPlayer(blockedPlayer);
+    blockedPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "blocked-menu",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, blockedPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName("An open that another plugin replaces with its own menu reports an open failure")
+  void testInventoryOpenReplacedByAnotherMenuReportsFailureAndLeavesThatMenuOpen() {
+    // Another plugin cancels InventoryOpenEvent and opens its own menu. Paper then returns the
+    // view of that menu.
+    var replacement = server.createInventory(null, 9);
+    var redirectedPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "RedirectedUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            return super.openInventory(replacement);
+          }
+        };
+    server.addPlayer(redirectedPlayer);
+    redirectedPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "redirected",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, redirectedPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    assertInstanceOf(IllegalStateException.class, failureRef.get());
+    assertEquals(0, resultCount.get());
+    assertEquals(replacement, redirectedPlayer.getOpenInventory().getTopInventory());
+  }
+
+  @Test
+  @DisplayName("A prompt closed from the former menu's close event does not stay on screen")
+  void testPromptClosedDuringItsOwnOpenIsNotLeftOnScreen() {
+    // Paper fires the close event of a showing menu from inside openInventory, before it shows
+    // the new inventory. A plugin that cancels the player's prompt in that event, as
+    // /commandprompter cancel does, closes this screen while its inventory is not showing yet.
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var cancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            opening.get().close();
+            return super.openInventory(inventory);
+          }
+        };
+    server.addPlayer(cancellingPlayer);
+    cancellingPlayer.getInventory().setItem(0, new ItemStack(Material.DIAMOND_BLOCK, 64));
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-while-opening",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, cancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    screen.open();
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    // Nothing of the prompt may stay on screen: its session is over, so nothing would close it.
+    assertNotEquals(screen.getInventory(), cancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
+  }
+
+  @Test
+  @DisplayName(
+      "A prompt closed during openInventory does not throw when the open also redirects or cancels")
+  void testPromptClosedDuringOpenWithViewMismatchDoesNotThrow() {
+    var replacement = server.createInventory(null, 9);
+    AtomicReference<ItemPromptScreen> opening = new AtomicReference<>();
+    var redirectedCancellingPlayer =
+        new dev.cyr1en.promptpaper.testutil.TestPlayerMock(server, "CancelledRedirectUser") {
+          @Override
+          public org.bukkit.inventory.InventoryView openInventory(
+              org.bukkit.inventory.Inventory inventory) {
+            if (inventory.equals(replacement)) {
+              return super.openInventory(inventory);
+            }
+            opening.get().close();
+            return super.openInventory(replacement);
+          }
+        };
+    server.addPlayer(redirectedCancellingPlayer);
+    AtomicReference<Throwable> failureRef = new AtomicReference<>();
+    AtomicInteger resultCount = new AtomicInteger();
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cancelled-and-redirected",
+            "Pick",
+            ItemSource.INVENTORY,
+            ItemOutputFormat.KEY,
+            null,
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, redirectedCancellingPlayer, prompt);
+    screen.onResult(r -> resultCount.incrementAndGet());
+    screen.onOpenFailure(failureRef::set);
+    opening.set(screen);
+
+    assertDoesNotThrow(screen::open);
+
+    assertFalse(screen.isOpen());
+    assertEquals(handlers, registeredHandlers());
+    assertEquals(replacement, redirectedCancellingPlayer.getOpenInventory().getTopInventory());
+    assertNull(failureRef.get());
+    assertEquals(0, resultCount.get());
   }
 
   @Test
@@ -1246,16 +1621,71 @@ class ItemPromptScreenTest extends MockBukkitTest {
     var screen = new ItemPromptScreen(plugin, player, prompt);
     screen.open();
     assertTrue(screen.isOpen());
+    InventoryView screenView = player.getOpenInventory();
 
     // Close screen
     screen.close();
     assertFalse(screen.isOpen());
 
     // A click event arriving with the screen's inventory view must still be cancelled and denied
-    var event = createTopClickEvent(screen, 27, ClickType.LEFT);
-    screen.onInventoryClick(event);
+    var event = createTopClickEvent(screenView, 27, ClickType.LEFT);
+    fire(event);
 
     assertTrue(event.isCancelled());
     assertEquals(Event.Result.DENY, event.getResult());
+  }
+
+  @Test
+  @DisplayName(
+      "Catalog and chrome item_models write exact keys onto slots while emitting base material key")
+  void testCatalogEntryAndChromeItemModels() {
+    installItemModelCapture();
+    var logger = org.mockito.Mockito.mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    org.mockito.Mockito.when(plugin.getPluginLogger()).thenReturn(logger);
+    org.mockito.Mockito.when(promptConfig.itemUi())
+        .thenReturn(
+            new dev.cyr1en.promptpaper.config.sub.ItemUiConfig(
+                "mypack:item/cancel",
+                "mypack:item/prev",
+                "mypack:item/next",
+                "mypack:item/info",
+                "mypack:item/page_info",
+                "mypack:item/filler",
+                "mypack:item/empty"));
+    var entry = CatalogEntry.of(Material.PAPER, Material.PAPER.getKey(), "mypack:catalog/ticket");
+    var catalog = new CatalogSnapshot(Map.of("all", List.of(entry)));
+    var prompt =
+        new ItemPrompt(
+            "item",
+            "cat_model",
+            "Catalog",
+            ItemSource.CATALOG,
+            ItemOutputFormat.KEY,
+            "all",
+            null,
+            false);
+    var screen = new ItemPromptScreen(plugin, player, prompt, catalog);
+    attachCallback(screen);
+    screen.open();
+
+    var inv = screen.getInventory();
+    assertEquals(Material.PAPER, inv.getItem(0).getType());
+    assertEquals("mypack:catalog/ticket", capturedItemModel(inv.getItem(0)));
+    assertEquals(
+        "mypack:item/prev", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PREV_SLOT)));
+    assertEquals("mypack:item/filler", capturedItemModel(inv.getItem(46)));
+    assertEquals(
+        "mypack:item/page_info",
+        capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_PAGE_INFO_SLOT)));
+    assertEquals(
+        "mypack:item/next", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_NEXT_SLOT)));
+    assertEquals(
+        "mypack:item/cancel", capturedItemModel(inv.getItem(ItemScreenLayout.CATALOG_CANCEL_SLOT)));
+    org.mockito.Mockito.verify(logger, org.mockito.Mockito.never())
+        .warn(org.mockito.ArgumentMatchers.anyString());
+
+    fire(createTopClickEvent(screen, 0, ClickType.LEFT));
+    assertNotNull(resultRef.get());
+    assertEquals("minecraft:paper", resultRef.get().answer());
   }
 }

@@ -48,8 +48,11 @@ public class TrustedPresetActionDeserializer
         executeAs = ExecuteAs.PLAYER;
         commandStr = raw.substring("player:".length()).trim();
       } else {
-        executeAs = ExecuteAs.CONSOLE;
-        commandStr = raw;
+        // No silent default: who the action runs as must be stated, as the object form requires.
+        throw new IllegalArgumentException(
+            "Action string must start with 'console:' or 'player:' (or use the object form"
+                + " with 'execute_as'): "
+                + raw);
       }
       if (commandStr.isEmpty()) {
         throw new IllegalArgumentException("Action command cannot be empty after prefix");
@@ -84,7 +87,13 @@ public class TrustedPresetActionDeserializer
       delayTicks = PresetGson.readInteger(obj.get("delay_ticks"), "Action delay_ticks");
     }
 
-    return TrustedPresetAction.of(commandSource, executeAs, delayTicks, syntax);
+    boolean allowArgs = false;
+    if (obj.has("allow_args")) {
+      allowArgs = PresetGson.readBoolean(obj.get("allow_args"), "Action allow_args");
+    }
+
+    return TrustedPresetAction.of(commandSource, executeAs, delayTicks, syntax)
+        .withAllowArgs(allowArgs);
   }
 
   @Override
@@ -95,6 +104,7 @@ public class TrustedPresetActionDeserializer
     obj.addProperty("command", src.command().source());
     obj.addProperty("execute_as", src.executeAs().name().toLowerCase(Locale.ROOT));
     obj.addProperty("delay_ticks", src.delayTicks());
+    if (src.allowArgs()) obj.addProperty("allow_args", true);
     return obj;
   }
 }

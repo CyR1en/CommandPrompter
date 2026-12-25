@@ -1,6 +1,5 @@
 package dev.cyr1en.promptpaper.execution.postaction;
 
-import dev.cyr1en.promptcore.DispatchTarget;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
@@ -94,22 +93,31 @@ public final class PostActionResolver {
     if (pcm.isPreset()) {
       return resolvePreset(pcm, lifecyclePolicy, completion, papiResolver, syntax);
     } else {
-      return resolveLegacyInline(pcm, lifecyclePolicy, syntax);
+      return resolveLegacyInline(pcm, lifecyclePolicy, completion, syntax);
     }
   }
 
   private static ResolvedPostAction resolveLegacyInline(
-      PostCommandMeta pcm, ExecutionPolicy lifecyclePolicy, TemplateSyntax syntax) {
+      PostCommandMeta pcm,
+      ExecutionPolicy lifecyclePolicy,
+      InputCompletion completion,
+      TemplateSyntax syntax) {
     boolean onCancelPolicy = (lifecyclePolicy == ExecutionPolicy.ON_CANCEL);
     if (pcm.onCancel() != onCancelPolicy) {
       return null;
     }
 
+    boolean consoleDelegated = completion.dispatchContext().isConsoleDelegated();
     String rawCommand = pcm.command();
     CompiledActionTemplate template;
     try {
       template =
-          ActionTemplateCompiler.compile(rawCommand, syntax, ActionTrustLevel.UNTRUSTED_INLINE);
+          ActionTemplateCompiler.compile(
+              rawCommand,
+              syntax,
+              consoleDelegated
+                  ? ActionTrustLevel.CONSOLE_DELEGATED
+                  : ActionTrustLevel.UNTRUSTED_INLINE);
     } catch (ActionTemplateException e) {
       throw new PostActionResolutionException(
           DispatchErrorKind.INVALID_REQUEST,
@@ -117,11 +125,21 @@ public final class PostActionResolver {
           e);
     }
 
+    // A console-delegated session was written by the console, so PASSTHROUGH follows the primary
+    // command's executor and @console is authorised, as for preset actions (presetProvenance).
     ExecuteAs executeAs =
-        (pcm.dispatchTarget() == DispatchTarget.CONSOLE) ? ExecuteAs.CONSOLE : ExecuteAs.PLAYER;
+        switch (pcm.dispatchTarget()) {
+          case CONSOLE -> ExecuteAs.CONSOLE;
+          case PASSTHROUGH -> consoleDelegated ? ExecuteAs.CONSOLE : ExecuteAs.PLAYER;
+          default -> ExecuteAs.PLAYER;
+        };
 
     return ResolvedPostAction.of(
-        template, executeAs, pcm.delayTicks(), ActionProvenance.untrustedInline(), null);
+        template,
+        executeAs,
+        pcm.delayTicks(),
+        ActionProvenance.untrustedInline(consoleDelegated),
+        null);
   }
 
   private static ResolvedPostAction resolvePreset(
@@ -165,10 +183,11 @@ public final class PostActionResolver {
             e);
       }
 
-      return ResolvedPostAction.of(
+      return ResolvedPostAction.ofPreset(
           template,
           def.executeAs(),
           def.delayTicks(),
+          def.allowArgs(),
           presetProvenance(def.id(), completion),
           def.id());
     }
@@ -259,10 +278,11 @@ public final class PostActionResolver {
           e);
     }
 
-    return ResolvedPostAction.of(
+    return ResolvedPostAction.ofPreset(
         template,
         branch.executeAs(),
         branch.delayTicks(),
+        branch.allowArgs(),
         presetProvenance(def.id(), completion),
         def.id());
   }

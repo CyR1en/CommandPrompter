@@ -2,10 +2,10 @@ package dev.cyr1en.promptpaper.config;
 
 import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptcore.ConfirmationMode;
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptcore.config.annotations.field.ConfigNode;
 import dev.cyr1en.promptcore.config.annotations.field.IntegerConstraint;
-import dev.cyr1en.promptcore.config.annotations.field.Match;
 import dev.cyr1en.promptcore.config.annotations.field.NodeComment;
 import dev.cyr1en.promptcore.config.annotations.field.NodeDefault;
 import dev.cyr1en.promptcore.config.annotations.field.NodeName;
@@ -14,29 +14,28 @@ import dev.cyr1en.promptcore.config.annotations.type.ConfigPath;
 import dev.cyr1en.promptcore.config.annotations.type.Configuration;
 import dev.cyr1en.promptcore.config.annotations.type.SectionComment;
 import dev.cyr1en.promptcore.config.annotations.type.SectionComments;
-import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.sub.AnvilGuiConfig;
 import dev.cyr1en.promptpaper.config.sub.ConfirmationScreenConfig;
 import dev.cyr1en.promptpaper.config.sub.ControlItem;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
-import dev.cyr1en.promptpaper.validation.CompoundedValidator;
-import dev.cyr1en.promptpaper.validation.InputValidator;
-import dev.cyr1en.promptpaper.validation.JSExprValidator;
-import dev.cyr1en.promptpaper.validation.NoopValidator;
-import dev.cyr1en.promptpaper.validation.OnlinePlayerValidator;
-import dev.cyr1en.promptpaper.validation.RegexValidator;
+import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptpaper.validation.ValidatorSet;
+import dev.cyr1en.promptui.ItemModelUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
-import org.bukkit.entity.Player;
+import org.bukkit.Material;
 
 /**
  * Prompt syntax, screen mappings, and UI defaults loaded from {@code prompt-config.yml}.
@@ -69,13 +68,36 @@ import org.bukkit.entity.Player;
       comments = {"The Cancel item to place on the Anvil GUI"}),
   @SectionComment(
       path = "TextPrompt",
-      comments = {"Text Prompt Config"}),
+      comments = {
+        "Text Prompt Config",
+        "Chat prompts are not meant for secrets such as passwords."
+      }),
   @SectionComment(
       path = "SignUI",
       comments = {"Sign UI Settings"}),
   @SectionComment(
       path = "Input-Validation",
-      comments = {"Input Validation"}),
+      comments = {
+        "Input Validation",
+        "",
+        "A validator can also use JS-Expression, a JavaScript expression that must return true.",
+        "The first server start with one downloads the JavaScript engine from Maven Central.",
+        "The engine is loaded when the server starts with one in this file. On a server that",
+        "started without one, a reload refuses a new one until a restart.",
+        "Without the engine, JS validators reject every answer. Everything else works."
+      }),
+  @SectionComment(
+      path = "Input-Validation.Integer-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Integer-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Alias",
+      comments = {"The alias of the input validation"}),
+  @SectionComment(
+      path = "Input-Validation.Alpha-Sample.Regex",
+      comments = {"Regex to use for the input validation"}),
   @SectionComment(
       path = "DialogUI",
       comments = {
@@ -89,7 +111,7 @@ import org.bukkit.entity.Player;
         "Compound form split sub-tags with ' && ' inside a single <d:...> block",
         "  <d:choice[set,add]:Sub && d:num[0,24]:Value>",
         "  renders ONE dialog with TWO input rows; block-level flags (-ds, -iv:alias, ...)",
-        "  apply to the whole block."
+        "  apply to the whole block. Add -field-iv:alias on a row for an additional check."
       }),
   @SectionComment(
       path = "DialogUI.Confirm-Button",
@@ -99,12 +121,22 @@ import org.bukkit.entity.Player;
       comments = {"submit / dismiss button label+tooltip."}),
   @SectionComment(
       path = "ConfirmationUI",
-      comments = {"Confirmation UI Settings"})
+      comments = {"Confirmation UI Settings"}),
+  @SectionComment(
+      path = "ItemUI",
+      comments = {"Item Selector UI Settings"})
 })
 public record PromptConfig(
-    YamlDocument rawConfig,
+    Sections sections,
 
     // ============================== Player UI ==============================
+    @ConfigNode
+        @NodeName("PlayerUI.Custom-Title")
+        @NodeDefault("")
+        @NodeComment({
+          "If not empty, overrides the inline PlayerUI inventory title (supports PlaceholderAPI)."
+        })
+        String playerUICustomTitle,
     @ConfigNode
         @NodeName("PlayerUI.Skull-Name-Format")
         @NodeDefault("&6%s")
@@ -112,6 +144,14 @@ public record PromptConfig(
         String skullNameFormat,
     @ConfigNode @NodeName("PlayerUI.Skull-Custom-Model-Data") @NodeDefault("0")
         int skullCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Skull-Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/head); leave empty to disable (do not use '0').",
+          "Overrides player skin rendering unless the custom model delegates to minecraft:head."
+        })
+        String skullItemModel,
     @ConfigNode
         @NodeName("PlayerUI.Size")
         @NodeDefault("54")
@@ -131,22 +171,52 @@ public record PromptConfig(
     @ConfigNode @NodeName("PlayerUI.Previous.Item") @NodeDefault("Feather") String previousItem,
     @ConfigNode @NodeName("PlayerUI.Previous.Custom-Model-Data") @NodeDefault("0")
         int previousCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Previous.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/prev); leave empty to disable (do not use '0')."
+        })
+        String previousItemModel,
     @ConfigNode @NodeName("PlayerUI.Previous.Column") @NodeDefault("3") int previousColumn,
     @ConfigNode @NodeName("PlayerUI.Previous.Text") @NodeDefault("&7◀◀ Previous")
         String previousText,
     @ConfigNode @NodeName("PlayerUI.Next.Item") @NodeDefault("Feather") String nextItem,
     @ConfigNode @NodeName("PlayerUI.Next.Custom-Model-Data") @NodeDefault("0")
         int nextCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Next.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/next); leave empty to disable (do not use '0')."
+        })
+        String nextItemModel,
     @ConfigNode @NodeName("PlayerUI.Next.Column") @NodeDefault("7") int nextColumn,
     @ConfigNode @NodeName("PlayerUI.Next.Text") @NodeDefault("Next ▶▶") String nextText,
     @ConfigNode @NodeName("PlayerUI.Cancel.Item") @NodeDefault("Barrier") String cancelItem,
     @ConfigNode @NodeName("PlayerUI.Cancel.Custom-Model-Data") @NodeDefault("0")
         int cancelCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Cancel.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/cancel); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String cancelItemModel,
     @ConfigNode @NodeName("PlayerUI.Cancel.Column") @NodeDefault("5") int cancelColumn,
     @ConfigNode @NodeName("PlayerUI.Cancel.Text") @NodeDefault("&7Cancel ✘") String cancelText,
     @ConfigNode @NodeName("PlayerUI.Search.Item") @NodeDefault("Name_Tag") String searchItem,
     @ConfigNode @NodeName("PlayerUI.Search.Custom-Model-Data") @NodeDefault("0")
         int searchCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String searchItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.Column") @NodeDefault("9") int searchColumn,
     @ConfigNode @NodeName("PlayerUI.Search.Text") @NodeDefault("&6Search ⌕") String searchText,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Title") @NodeDefault("&6&lPlayer Search")
@@ -155,8 +225,64 @@ public record PromptConfig(
         String searchAnvilItem,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.CustomModelData") @NodeDefault("0")
         int searchAnvilItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.AnvilItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_input); leave empty to disable (do not"
+              + " use '0').",
+        })
+        String searchAnvilItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Text") @NodeDefault("&6Enter Player Name")
         String searchAnvilItemText,
+    @ConfigNode @NodeName("PlayerUI.Search.ResultItem.Material") @NodeDefault("PAPER")
+        String searchResultItem,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.HideTooltips")
+        @NodeDefault("false")
+        @NodeComment({"Hide tooltips of item (1.21.2 OR ABOVE)"})
+        boolean searchResultItemHideTooltips,
+    @ConfigNode @NodeName("PlayerUI.Search.ResultItem.CustomModelData") @NodeDefault("0")
+        int searchResultItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_result); leave empty to disable (do not"
+              + " use '0').",
+        })
+        String searchResultItemModel,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.ResultItem.Enchanted")
+        @NodeDefault("false")
+        @NodeComment({"Do you want the item enchanted?"})
+        boolean searchResultItemEnchanted,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.Material") @NodeDefault("BARRIER")
+        String searchCancelItem,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.Text") @NodeDefault("&cCancel")
+        String searchCancelItemText,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.HideTooltips")
+        @NodeDefault("false")
+        @NodeComment({"Hide tooltips of item (1.21.2 OR ABOVE)"})
+        boolean searchCancelItemHideTooltips,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.CustomModelData") @NodeDefault("0")
+        int searchCancelItemCustomModelData,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.ItemModel")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:ui/search_cancel); leave empty to disable (do not"
+              + " use '0').",
+        })
+        String searchCancelItemModel,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.CancelItem.Enchanted")
+        @NodeDefault("false")
+        @NodeComment({"Do you want the item enchanted?"})
+        boolean searchCancelItemEnchanted,
+    @ConfigNode @NodeName("PlayerUI.Search.CancelItem.HoverText") @NodeDefault("&cClick to Cancel")
+        String searchCancelItemHoverText,
     @ConfigNode
         @NodeName("PlayerUI.Sorted")
         @NodeDefault("false")
@@ -167,6 +293,14 @@ public record PromptConfig(
         @NodeDefault("&cNo players found!")
         @NodeComment({"Message to be displayed when the head cache is empty"})
         String emptyMessage,
+    @ConfigNode
+        @NodeName("PlayerUI.Empty-Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the empty-state item; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String emptyItemModel,
     @ConfigNode @NodeName("PlayerUI.Filter-Format.World") @NodeDefault("&6\uD804\uDC4D %s")
         String worldFilterFormat,
     @ConfigNode @NodeName("PlayerUI.Filter-Format.Radial") @NodeDefault("&cᯤ %s")
@@ -215,6 +349,14 @@ public record PromptConfig(
     @ConfigNode @NodeName("AnvilGUI.Item.Custom-Model-Data") @NodeDefault("0")
         int itemCustomModelData,
     @ConfigNode
+        @NodeName("AnvilGUI.Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/input); leave empty to disable (do not use"
+              + " '0').",
+        })
+        String itemItemModel,
+    @ConfigNode
         @NodeName("AnvilGUI.Item.Enchanted")
         @NodeDefault("false")
         @NodeComment({"Do you want the item enchanted?"})
@@ -228,6 +370,14 @@ public record PromptConfig(
         boolean resultItemHideTooltips,
     @ConfigNode @NodeName("AnvilGUI.ResultItem.Custom-Model-Data") @NodeDefault("0")
         int resultItemCustomModelData,
+    @ConfigNode
+        @NodeName("AnvilGUI.ResultItem.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/result); leave empty to disable (do not use"
+              + " '0').",
+        })
+        String resultItemItemModel,
     @ConfigNode
         @NodeName("AnvilGUI.ResultItem.Enchanted")
         @NodeDefault("false")
@@ -244,6 +394,14 @@ public record PromptConfig(
         boolean cancelItemHideTooltips,
     @ConfigNode @NodeName("AnvilGUI.CancelItem.Custom-Model-Data") @NodeDefault("0")
         int cancelItemCustomModelData,
+    @ConfigNode
+        @NodeName("AnvilGUI.CancelItem.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:anvil/cancel); leave empty to disable (do not use"
+              + " '0').",
+        })
+        String cancelItemItemModel,
     @ConfigNode
         @NodeName("AnvilGUI.CancelItem.Enchanted")
         @NodeDefault("false")
@@ -272,8 +430,10 @@ public record PromptConfig(
         @NodeName("TextPrompt.Response-Listener-Priority")
         @NodeDefault("LOWEST")
         @NodeComment({
-          "Change the priority of the response listener",
-          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR"
+          "Priority of the built-in chat listener that reads prompt answers.",
+          "Available Priority - LOWEST, LOW, NORMAL, HIGH, HIGHEST, MONITOR",
+          "Not used when CarbonChat is hooked: the answer is then always taken at",
+          "CarbonChat's earliest priority, which keeps it away from other subscribers."
         })
         String responseListenerPriority,
 
@@ -286,38 +446,7 @@ public record PromptConfig(
           "Valid locations - top, top-aggregate, bottom, bottom-aggregate"
         })
         String inputFieldLocation,
-    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") @Match(regex = "(.*SIGN.*)")
-        String signMaterial,
-
-    // ============================== Input Validation ==============================
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Alias")
-        @NodeDefault("is")
-        @NodeComment({"The alias of the input validation"})
-        String intSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Regex")
-        @NodeDefault("^\\d+")
-        @NodeComment({"Regex to use for the input validation"})
-        String intSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Integer-Sample.Err-Message")
-        @NodeDefault("&cPlease enter a valid integer!")
-        String intSampleErrMessage,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Alias")
-        @NodeDefault("ss")
-        @NodeComment({"The alias of the input validation"})
-        String strSampleAlias,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Regex")
-        @NodeDefault("[A-Za-z ]+")
-        @NodeComment({"Regex to use for the input validation"})
-        String strSampleRegex,
-    @ConfigNode
-        @NodeName("Input-Validation.Alpha-Sample.Err-Message")
-        @NodeDefault("&cInput must only consist letters of the alphabet!")
-        String strSampleErrMessage,
+    @ConfigNode @NodeName("SignUI.Material") @NodeDefault("OAK_SIGN") String signMaterial,
 
     // ============================== Dialog UI ==============================
     @ConfigNode
@@ -353,8 +482,8 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("DialogUI.Defaults.Text.Width")
         @NodeDefault("200")
-        @IntegerConstraint(min = 1, max = 8192)
-        @NodeComment({"Default width of text inputs in pixels."})
+        @IntegerConstraint(min = 1, max = 1024)
+        @NodeComment({"Default width of text inputs in pixels (1-1024)."})
         int dialogTextWidth,
     @ConfigNode
         @NodeName("DialogUI.Defaults.Choice.Default-Options")
@@ -369,7 +498,8 @@ public record PromptConfig(
         @NodeDefault("0")
         @NodeComment({
           "defaults for the <d:num...> variant.",
-          "Initial is optional; if omitted, uses (min + max) / 2."
+          "A slider starts at (min + max) / 2 unless the tag sets an initial",
+          "value: <d:num[a,b,s,i]:Display>."
         })
         float dialogNumberMin,
     @ConfigNode @NodeName("DialogUI.Defaults.Number.Max") @NodeDefault("100") float dialogNumberMax,
@@ -381,7 +511,7 @@ public record PromptConfig(
         @NodeComment({
           "threshold for the <d:tab:Display> form. When the",
           "completion count is at or below this number, the dialog shows a button",
-          "grid (one per completion). Above this, it falls back to a text input."
+          "grid. Larger lists use this many suggestions per searchable page."
         })
         int dialogTabMaxButtons,
 
@@ -389,7 +519,11 @@ public record PromptConfig(
     @ConfigNode
         @NodeName("ConfirmationUI.Default-Mode")
         @NodeDefault("gui")
-        @NodeComment({"Default confirmation presentation mode: gui, dialog, chat"})
+        @NodeComment({
+          "Default confirmation presentation mode: gui, dialog, chat",
+          "Bedrock players get the GUI before chat even in chat mode, because they",
+          "cannot click chat buttons."
+        })
         String confirmationDefaultMode,
     @ConfigNode
         @NodeName("ConfirmationUI.GUI.Title")
@@ -405,6 +539,14 @@ public record PromptConfig(
         @NodeDefault("11")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationConfirmItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Confirm-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/yes); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationConfirmItemModel,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Cancel-Item.Material") @NodeDefault("RED_CONCRETE")
         String confirmationCancelItemMaterial,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Cancel-Item.Name") @NodeDefault("&cCancel")
@@ -414,6 +556,14 @@ public record PromptConfig(
         @NodeDefault("15")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationCancelItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Cancel-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/no); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationCancelItemModel,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Info-Item.Material") @NodeDefault("PAPER")
         String confirmationInfoItemMaterial,
     @ConfigNode @NodeName("ConfirmationUI.GUI.Info-Item.Name") @NodeDefault("&eInformation")
@@ -423,16 +573,186 @@ public record PromptConfig(
         @NodeDefault("13")
         @IntegerConstraint(min = 0, max = 26)
         int confirmationInfoItemSlot,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Info-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key (e.g. mypack:confirm/info); leave empty to disable (do not use"
+              + " '0')."
+        })
+        String confirmationInfoItemModel,
+    @ConfigNode
+        @NodeName("ConfirmationUI.GUI.Filler-Item.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for filler panes; leave empty to disable (do not use '0')."
+        })
+        String confirmationFillerItemModel,
     @ConfigNode @NodeName("ConfirmationUI.Default-Confirm-Label") @NodeDefault("&aConfirm")
         String confirmationDefaultConfirmLabel,
     @ConfigNode @NodeName("ConfirmationUI.Default-Cancel-Label") @NodeDefault("&cCancel")
         String confirmationDefaultCancelLabel,
-    @ConfigNode @NodeName("ConfirmationUI.Sound") @NodeDefault("") String confirmationSound)
-    implements AliasedSection {
+    @ConfigNode @NodeName("ConfirmationUI.Sound") @NodeDefault("") String confirmationSound,
+
+    // ============================== Item Selector UI ==============================
+    @ConfigNode
+        @NodeName("ItemUI.Cancel.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the cancel button; leave empty to disable (do not use '0')."
+        })
+        String itemUiCancelItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Previous.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the previous-page button; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiPreviousItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Next.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the next-page button; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiNextItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Info.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the info item; leave empty to disable (do not use '0')."
+        })
+        String itemUiInfoItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Page-Info.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the page-info item; leave empty to disable (do not use '0')."
+        })
+        String itemUiPageInfoItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Filler.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for filler and divider panes; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiFillerItemModel,
+    @ConfigNode
+        @NodeName("ItemUI.Empty.Item-Model")
+        @NodeDefault("")
+        @NodeComment({
+          "Optional item_model key for the empty-catalog item; leave empty to disable (do not use"
+              + " '0')."
+        })
+        String itemUiEmptyItemModel) {
+
+  /**
+   * What {@code prompt-config.yml} holds besides the nodes of the record, read once while the file
+   * loads.
+   *
+   * @param screenMappings the type of every screen key, built-in keys included
+   * @param filterFormats the formats under {@code PlayerUI.Filter-Format}
+   * @param validators the validators of {@code Input-Validation}
+   * @param itemModelWarnings one warning for each unusable {@code Item-Model} value
+   * @param clampedValues how many integers in the file are outside their allowed range
+   * @param mistake why the file cannot be used, or null. The record throws it after its own checks,
+   *     so a file with several mistakes names a wrong value before a wrong section.
+   */
+  public record Sections(
+      Map<String, ScreenType> screenMappings,
+      SectionEntries<String> filterFormats,
+      ValidatorSet validators,
+      List<String> itemModelWarnings,
+      int clampedValues,
+      RuntimeException mistake) {
+
+    /**
+     * Reads the sections of a document that has its defaults. No script is compiled here.
+     *
+     * @param js the runtime of the {@code JS-Expression} validators
+     * @param warn receives one message for each validator that cannot be used as written
+     */
+    public static Sections read(YamlDocument document, JsRuntime js, Consumer<String> warn) {
+      Map<String, ScreenType> screenMappings = Map.of();
+      ValidatorSet validators = null;
+      RuntimeException mistake = null;
+      try {
+        validateConfiguredRegexes(document);
+        validateUniqueValidatorAliases(document);
+        screenMappings = readScreenMappings(document);
+        validators = ValidatorSet.read(document, js, warn);
+      } catch (RuntimeException e) {
+        mistake = e;
+      }
+      return new Sections(
+          screenMappings,
+          SectionEntries.read(document, "PlayerUI.Filter-Format", document::getString),
+          validators,
+          readItemModelWarnings(document),
+          RecordConfigLoader.clampedValues(document, PromptConfig.class),
+          mistake);
+    }
+  }
+
+  private static final List<String> ITEM_MODEL_NODES =
+      List.of(
+          "PlayerUI.Skull-Item-Model",
+          "PlayerUI.Previous.Item-Model",
+          "PlayerUI.Next.Item-Model",
+          "PlayerUI.Cancel.Item-Model",
+          "PlayerUI.Search.Item-Model",
+          "PlayerUI.Search.AnvilItem.ItemModel",
+          "PlayerUI.Search.ResultItem.ItemModel",
+          "PlayerUI.Search.CancelItem.ItemModel",
+          "PlayerUI.Empty-Item-Model",
+          "AnvilGUI.Item.Item-Model",
+          "AnvilGUI.ResultItem.Item-Model",
+          "AnvilGUI.CancelItem.Item-Model",
+          "ConfirmationUI.GUI.Confirm-Item.Item-Model",
+          "ConfirmationUI.GUI.Cancel-Item.Item-Model",
+          "ConfirmationUI.GUI.Info-Item.Item-Model",
+          "ConfirmationUI.GUI.Filler-Item.Item-Model",
+          "ItemUI.Cancel.Item-Model",
+          "ItemUI.Previous.Item-Model",
+          "ItemUI.Next.Item-Model",
+          "ItemUI.Info.Item-Model",
+          "ItemUI.Page-Info.Item-Model",
+          "ItemUI.Filler.Item-Model",
+          "ItemUI.Empty.Item-Model");
+
+  private static String sanitizeItemModel(String raw) {
+    return ItemModelUtil.isValid(raw) ? raw : "";
+  }
 
   /** Validate values that are consumed by UI builders before a new config can be published. */
   public PromptConfig {
-    Objects.requireNonNull(rawConfig, "rawConfig");
+    Objects.requireNonNull(sections, "sections");
+    skullItemModel = sanitizeItemModel(skullItemModel);
+    previousItemModel = sanitizeItemModel(previousItemModel);
+    nextItemModel = sanitizeItemModel(nextItemModel);
+    cancelItemModel = sanitizeItemModel(cancelItemModel);
+    searchItemModel = sanitizeItemModel(searchItemModel);
+    searchAnvilItemModel = sanitizeItemModel(searchAnvilItemModel);
+    searchResultItemModel = sanitizeItemModel(searchResultItemModel);
+    searchCancelItemModel = sanitizeItemModel(searchCancelItemModel);
+    emptyItemModel = sanitizeItemModel(emptyItemModel);
+    itemItemModel = sanitizeItemModel(itemItemModel);
+    resultItemItemModel = sanitizeItemModel(resultItemItemModel);
+    cancelItemItemModel = sanitizeItemModel(cancelItemItemModel);
+    confirmationConfirmItemModel = sanitizeItemModel(confirmationConfirmItemModel);
+    confirmationCancelItemModel = sanitizeItemModel(confirmationCancelItemModel);
+    confirmationInfoItemModel = sanitizeItemModel(confirmationInfoItemModel);
+    confirmationFillerItemModel = sanitizeItemModel(confirmationFillerItemModel);
+    itemUiCancelItemModel = sanitizeItemModel(itemUiCancelItemModel);
+    itemUiPreviousItemModel = sanitizeItemModel(itemUiPreviousItemModel);
+    itemUiNextItemModel = sanitizeItemModel(itemUiNextItemModel);
+    itemUiInfoItemModel = sanitizeItemModel(itemUiInfoItemModel);
+    itemUiPageInfoItemModel = sanitizeItemModel(itemUiPageInfoItemModel);
+    itemUiFillerItemModel = sanitizeItemModel(itemUiFillerItemModel);
+    itemUiEmptyItemModel = sanitizeItemModel(itemUiEmptyItemModel);
     if (playerUISize != 18
         && playerUISize != 27
         && playerUISize != 36
@@ -490,19 +810,33 @@ public record PromptConfig(
               + confirmationCancelItemSlot
               + ", info="
               + confirmationInfoItemSlot
-              + ")");
+              + "; a slot outside 0-26 is clamped to 0 or 26, with a warning)");
     }
-    validateRegex("Input-Validation.Integer-Sample.Regex", intSampleRegex);
-    validateRegex("Input-Validation.Alpha-Sample.Regex", strSampleRegex);
-    validateConfiguredRegexes(rawConfig);
-    validateScreenMappings(rawConfig);
+    validateSignMaterial(signMaterial);
+    if (sections.mistake() != null) throw sections.mistake();
   }
 
   public static final Set<String> RESERVED_SCREEN_KEYS = BuiltInPromptType.allAliases();
 
-  private static void validateScreenMappings(YamlDocument rawConfig) {
+  private static Map<String, ScreenType> readScreenMappings(YamlDocument rawConfig) {
+    var map = new HashMap<String, ScreenType>();
+    map.put("", ScreenType.CHAT);
+    map.put("a", ScreenType.ANVIL);
+    map.put("anvil", ScreenType.ANVIL);
+    map.put("s", ScreenType.SIGN);
+    map.put("sign", ScreenType.SIGN);
+    map.put("d", ScreenType.DIALOG);
+    map.put("dialog", ScreenType.DIALOG);
+    map.put("p", ScreenType.PLAYER);
+    map.put("player", ScreenType.PLAYER);
+    map.put("c", ScreenType.CONFIRMATION);
+    map.put("confirm", ScreenType.CONFIRMATION);
+    map.put("confirmation", ScreenType.CONFIRMATION);
+    map.put("i", ScreenType.ITEM);
+    map.put("item", ScreenType.ITEM);
+
     Set<String> keys = rawConfig.getKeys("screen-mappings");
-    if (keys == null || keys.isEmpty()) return;
+    if (keys == null || keys.isEmpty()) return Map.copyOf(map);
     for (String key : keys) {
       if (key == null) continue;
       String normalized = key.trim().toLowerCase(Locale.ROOT);
@@ -510,17 +844,31 @@ public record PromptConfig(
         throw new IllegalArgumentException(
             "Cannot override reserved screen mapping key: '" + key + "'");
       }
-      String val = rawConfig.getString("screen-mappings." + key);
+      String val = rawConfig.getString(YamlDocument.path("screen-mappings", key));
       if (val == null || val.isBlank()) {
         throw new IllegalArgumentException(
             "Screen mapping for key '" + key + "' must specify a valid ScreenType");
       }
       try {
-        ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
+        map.put(normalized, ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT)));
       } catch (IllegalArgumentException e) {
         throw new IllegalArgumentException(
             "Invalid ScreenType '" + val + "' for screen mapping key '" + key + "'", e);
       }
+    }
+    return Map.copyOf(map);
+  }
+
+  /**
+   * Resolves {@code SignUI.Material} with the same {@link Material#matchMaterial} lookup the sign
+   * screen uses, so any spelling it accepts ({@code oak_sign}, {@code minecraft:oak_sign}) loads,
+   * and a name it cannot resolve to a sign fails the load instead of silently becoming oak.
+   */
+  private static void validateSignMaterial(String signMaterial) {
+    var material = signMaterial == null ? null : Material.matchMaterial(signMaterial);
+    if (material == null || material.isLegacy() || !material.name().endsWith("_SIGN")) {
+      throw new IllegalArgumentException(
+          "SignUI.Material must name a sign material such as OAK_SIGN; got: " + signMaterial);
     }
   }
 
@@ -542,7 +890,7 @@ public record PromptConfig(
     if (aliases == null) return;
     for (String alias : aliases) {
       if (alias == null || alias.isBlank()) continue;
-      String basePath = "Input-Validation." + alias;
+      String basePath = YamlDocument.path("Input-Validation", alias);
       Set<String> fields = rawConfig.getKeys(basePath);
       if (fields == null || !fields.contains("Regex")) continue;
       String regex = rawConfig.getString(basePath + ".Regex");
@@ -552,48 +900,43 @@ public record PromptConfig(
     }
   }
 
+  /**
+   * Rejects two {@code Input-Validation} sections that share an {@code Alias}, so an alias always
+   * resolves to exactly one section instead of combining checks from several.
+   */
+  private static void validateUniqueValidatorAliases(YamlDocument rawConfig) {
+    Set<String> sections = rawConfig.getKeys("Input-Validation");
+    if (sections == null) return;
+    var owners = new HashMap<String, String>();
+    for (String section : sections) {
+      if (section == null) continue;
+      String alias = rawConfig.getString(YamlDocument.path("Input-Validation", section, "Alias"));
+      if (alias == null || alias.isEmpty()) continue;
+      String previous = owners.putIfAbsent(alias, section);
+      if (previous != null) {
+        throw new IllegalArgumentException(
+            "Input-Validation sections '"
+                + previous
+                + "' and '"
+                + section
+                + "' both use the alias '"
+                + alias
+                + "'; each alias must be defined once");
+      }
+    }
+  }
+
   // ============================== Screen Mappings ==============================
 
   /**
-   * Reads the {@code screen-mappings} YAML section and returns an immutable prefix-to-type map.
+   * Returns the immutable prefix-to-type map of the {@code screen-mappings} section.
    *
    * <p>Preserves all built-in mappings (empty→CHAT, a/anvil→ANVIL, s/sign→SIGN, d/dialog→DIALOG,
    * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION) while allowing partial custom mappings.
    * Reserved built-in keys cannot be overridden in any case variant.
    */
   public Map<String, ScreenType> getScreenMappings() {
-    var map = new HashMap<String, ScreenType>();
-    map.put("", ScreenType.CHAT);
-    map.put("a", ScreenType.ANVIL);
-    map.put("anvil", ScreenType.ANVIL);
-    map.put("s", ScreenType.SIGN);
-    map.put("sign", ScreenType.SIGN);
-    map.put("d", ScreenType.DIALOG);
-    map.put("dialog", ScreenType.DIALOG);
-    map.put("p", ScreenType.PLAYER);
-    map.put("player", ScreenType.PLAYER);
-    map.put("c", ScreenType.CONFIRMATION);
-    map.put("confirm", ScreenType.CONFIRMATION);
-    map.put("confirmation", ScreenType.CONFIRMATION);
-    map.put("i", ScreenType.ITEM);
-    map.put("item", ScreenType.ITEM);
-
-    var keys = rawConfig.getKeys("screen-mappings");
-    if (keys != null && !keys.isEmpty()) {
-      for (var key : keys) {
-        if (key == null) continue;
-        var normalized = key.trim().toLowerCase(Locale.ROOT);
-        if (RESERVED_SCREEN_KEYS.contains(normalized)) continue;
-        var val = rawConfig.getString("screen-mappings." + key);
-        if (val == null || val.isBlank()) continue;
-        try {
-          var screenType = ScreenType.valueOf(val.trim().toUpperCase(Locale.ROOT));
-          map.put(normalized, screenType);
-        } catch (IllegalArgumentException ignored) {
-        }
-      }
-    }
-    return Map.copyOf(map);
+    return sections.screenMappings();
   }
 
   // ============================== Sub-records ==============================
@@ -606,19 +949,40 @@ public record PromptConfig(
         playerUISize,
         cacheSize,
         cacheDelay,
-        new ControlItem(previousItem, previousCustomModelData, previousColumn, previousText),
-        new ControlItem(nextItem, nextCustomModelData, nextColumn, nextText),
-        new ControlItem(cancelItem, cancelCustomModelData, cancelColumn, cancelText),
-        new ControlItem(searchItem, searchCustomModelData, searchColumn, searchText),
+        new ControlItem(
+            previousItem, previousCustomModelData, previousColumn, previousText, previousItemModel),
+        new ControlItem(nextItem, nextCustomModelData, nextColumn, nextText, nextItemModel),
+        new ControlItem(
+            cancelItem, cancelCustomModelData, cancelColumn, cancelText, cancelItemModel),
+        new ControlItem(
+            searchItem, searchCustomModelData, searchColumn, searchText, searchItemModel),
         new SearchAnvilItem(
             searchAnvilItemTitle,
             searchAnvilItem,
             searchAnvilItemCustomModelData,
-            searchAnvilItemText),
+            searchAnvilItemText,
+            searchAnvilItemModel),
         sorted,
         emptyMessage,
         worldFilterFormat,
-        radialFilterFormat);
+        radialFilterFormat,
+        skullItemModel,
+        emptyItemModel,
+        new PlayerUiConfig.SearchResultItem(
+            searchResultItem,
+            searchResultItemHideTooltips,
+            searchResultItemCustomModelData,
+            searchResultItemModel,
+            searchResultItemEnchanted),
+        new PlayerUiConfig.SearchCancelItem(
+            searchCancelItem,
+            searchCancelItemText,
+            searchCancelItemHideTooltips,
+            searchCancelItemCustomModelData,
+            searchCancelItemModel,
+            searchCancelItemEnchanted,
+            searchCancelItemHoverText),
+        playerUICustomTitle);
   }
 
   /** Grouped Anvil GUI configuration. */
@@ -644,7 +1008,10 @@ public record PromptConfig(
         cancelItemCustomModelData,
         cancelItemAnvilEnchanted,
         cancelItemHoverText,
-        null);
+        null,
+        itemItemModel,
+        resultItemItemModel,
+        cancelItemItemModel);
   }
 
   /** Grouped Sign UI configuration. */
@@ -686,19 +1053,67 @@ public record PromptConfig(
         new ConfirmationScreenConfig.ConfirmationItem(
             confirmationConfirmItemMaterial,
             confirmationConfirmItemName,
-            confirmationConfirmItemSlot),
+            confirmationConfirmItemSlot,
+            confirmationConfirmItemModel),
         new ConfirmationScreenConfig.ConfirmationItem(
-            confirmationCancelItemMaterial, confirmationCancelItemName, confirmationCancelItemSlot),
+            confirmationCancelItemMaterial,
+            confirmationCancelItemName,
+            confirmationCancelItemSlot,
+            confirmationCancelItemModel),
         new ConfirmationScreenConfig.ConfirmationItem(
-            confirmationInfoItemMaterial, confirmationInfoItemName, confirmationInfoItemSlot),
+            confirmationInfoItemMaterial,
+            confirmationInfoItemName,
+            confirmationInfoItemSlot,
+            confirmationInfoItemModel),
         confirmationDefaultConfirmLabel,
         confirmationDefaultCancelLabel,
-        confirmationSound);
+        confirmationSound,
+        confirmationFillerItemModel);
   }
 
   /** Alias for {@link #confirmationConfig()}. */
   public ConfirmationScreenConfig confirmationScreenConfig() {
     return confirmationConfig();
+  }
+
+  /** Grouped item selector UI chrome configuration. Reads from the {@code ItemUI:} section. */
+  public ItemUiConfig itemUi() {
+    return new ItemUiConfig(
+        itemUiCancelItemModel,
+        itemUiPreviousItemModel,
+        itemUiNextItemModel,
+        itemUiInfoItemModel,
+        itemUiPageInfoItemModel,
+        itemUiFillerItemModel,
+        itemUiEmptyItemModel);
+  }
+
+  /**
+   * Returns one warning per configured {@code Item-Model} node in {@code prompt-config.yml} whose
+   * raw value is non-blank and syntactically invalid. Invalid values are normalized to {@code ""}
+   * in memory without rewriting the file, so the warning repeats on every load and never spams
+   * during GUI rendering.
+   */
+  public List<String> itemModelWarnings() {
+    return sections.itemModelWarnings();
+  }
+
+  private static List<String> readItemModelWarnings(YamlDocument rawConfig) {
+    var warnings = new ArrayList<String>();
+    for (var node : ITEM_MODEL_NODES) {
+      var rawObj = rawConfig.get(node);
+      if (rawObj == null) continue;
+      String raw = rawObj instanceof String s ? s : String.valueOf(rawObj);
+      if (!raw.isBlank() && !ItemModelUtil.isValid(raw)) {
+        warnings.add(
+            "prompt-config.yml: '"
+                + node
+                + "' has invalid item_model '"
+                + ItemModelUtil.summarize(raw)
+                + "'; ignoring.");
+      }
+    }
+    return List.copyOf(warnings);
   }
 
   // ============================== Dialog Settings (legacy) ==============================
@@ -751,88 +1166,7 @@ public record PromptConfig(
    * @return a {@code %s} placeholder format string
    */
   public String getFilterFormat(String key) {
-    var keys = rawConfig.getKeys("PlayerUI.Filter-Format");
-    if (keys.isEmpty()) return "%s";
-    String val = rawConfig.getString("PlayerUI.Filter-Format." + key);
+    String val = sections.filterFormats().get(key);
     return val != null ? val : "%s";
-  }
-
-  @Override
-  public YamlDocument rawConfig() {
-    return rawConfig;
-  }
-
-  // ============================== Input Validation Factory ==============================
-
-  /**
-   * Checks whether an {@link InputValidator} is configured for the given alias.
-   *
-   * @param alias the validator alias (e.g. {@code "is"}, {@code "ss"})
-   * @return {@code true} if at least one check is configured for the alias, {@code false} otherwise
-   */
-  public boolean hasValidator(String alias) {
-    if (alias == null || alias.isBlank()) return false;
-    var jsExpr = getIVValue("Alias", alias, "JS-Expression");
-    if (jsExpr != null && !jsExpr.isBlank()) return true;
-    var regex = findIVRegexCheckInConfig(alias);
-    if (regex != null && !regex.isBlank()) return true;
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
-    return isPlayer;
-  }
-
-  /**
-   * Resolves an {@link InputValidator} for the given alias, combining regex, JS-expression, and
-   * online-player checks as configured in {@code Input-Validation} YAML entries.
-   *
-   * @param alias the validator alias (e.g. {@code "is"}, {@code "ss"})
-   * @param player the player being validated (used by JS-expression and player validators)
-   * @param plugin the plugin instance (needed for JS-expression evaluation)
-   * @return a compound or single validator, or a no-op if alias is null/blank
-   * @throws IllegalArgumentException if alias is non-blank but no validator is configured
-   */
-  public InputValidator getInputValidator(String alias, Player player, CommandPrompter plugin) {
-    if (alias == null || alias.isBlank()) return new NoopValidator();
-
-    var validators = findValidators(alias, player, plugin);
-    if (validators.length == 1) return validators[0];
-    else if (validators.length > 1) {
-      return new CompoundedValidator(alias, getIVErrMessage(alias), player, validators);
-    }
-
-    throw new IllegalArgumentException("Unknown validator alias: " + alias);
-  }
-
-  /** Builds validators from the YAML entries matching the given alias. */
-  private InputValidator[] findValidators(String alias, Player player, CommandPrompter plugin) {
-    var list = new ArrayList<InputValidator>();
-
-    var jsExpr = getIVValue("Alias", alias, "JS-Expression");
-    if (jsExpr != null && !jsExpr.isBlank())
-      list.add(new JSExprValidator(alias, jsExpr, getIVErrMessage(alias), player, plugin));
-
-    var regex = findIVRegexCheckInConfig(alias);
-    if (regex != null && !regex.isBlank())
-      list.add(new RegexValidator(alias, Pattern.compile(regex), getIVErrMessage(alias), player));
-
-    var isPlayer = Boolean.parseBoolean(getIVValue("Alias", alias, "Online-Player"));
-    if (isPlayer) list.add(new OnlinePlayerValidator(alias, getIVErrMessage(alias), player));
-
-    return list.toArray(new InputValidator[0]);
-  }
-
-  /**
-   * Shorthand for {@link #getInputValidationValue} targeting the {@code "Input-Validation"}
-   * section.
-   */
-  private String getIVValue(String key, String keyVal, String query) {
-    return getInputValidationValue("Input-Validation", key, keyVal, query);
-  }
-
-  private String getIVErrMessage(String alias) {
-    return getIVValue("Alias", alias, "Err-Message");
-  }
-
-  private String findIVRegexCheckInConfig(String alias) {
-    return getIVValue("Alias", alias, "Regex");
   }
 }

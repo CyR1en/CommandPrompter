@@ -25,30 +25,25 @@ configurations.all {
     }
 }
 
+/** Asks [url] for [groups] and their subgroups only, and asks no other repository for them. */
+fun RepositoryHandler.mavenFor(url: String, vararg groups: String) {
+    exclusiveContent {
+        forRepository { maven(url) }
+        filter { groups.forEach { includeGroupAndSubgroups(it) } }
+    }
+}
+
 repositories {
-    // Reproducible compile/test baseline; the opt-in runtime patch has no version restriction.
-    ivy {
-        url = uri("https://download.geysermc.org/v2/projects/geyser/versions")
-        patternLayout { artifact("[revision]/builds/1245/downloads/spigot") }
-        metadataSources { artifact() }
-        content { includeModule("org.geysermc", "geyser-spigot-compat") }
-    }
-    ivy {
-        url = uri("https://download.geysermc.org/v2/projects/geyser/versions")
-        patternLayout { artifact("[revision]/builds/1245/downloads/standalone") }
-        metadataSources { artifact() }
-        content { includeModule("org.geysermc", "geyser-standalone-compat") }
-    }
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.cyr1en.dev/snapshots")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
-    maven("https://jitpack.io")
-    maven("https://repo.glaremasters.me/repository/towny/")
-    maven("https://repo.william278.net/releases")
-    maven("https://maven.enginehub.org/repo/")
-    maven("https://repo.codemc.io/repository/maven-public/")
-    maven("https://repo.opencollab.dev/main/")
+    // Each hook API comes from one host. Scoped, a host that is down fails only its own artifacts,
+    // and Gradle does not ask every host for the metadata of a snapshot.
+    mavenFor("https://repo.extendedclip.com/content/repositories/placeholderapi/", "me.clip")
+    mavenFor("https://jitpack.io", "com.github.LeonMangler", "com.github.mbax")
+    mavenFor("https://repo.glaremasters.me/repository/towny/", "com.palmergames")
+    mavenFor("https://repo.william278.net/releases", "net.william278")
+    mavenFor("https://maven.enginehub.org/repo/", "com.sk89q", "org.enginehub")
+    mavenFor("https://repo.opencollab.dev/main/", "org.geysermc", "org.cloudburstmc")
 }
 
 dependencies {
@@ -58,7 +53,10 @@ dependencies {
     compileOnly("net.kyori:adventure-text-minimessage:4.26.1")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.26.1")
     implementation("org.bstats:bstats-bukkit:3.0.2")
-    implementation("org.openjdk.nashorn:nashorn-core:15.4")
+    // Not in the plugin jar. CommandPrompterLoader names the version the server fetches, and
+    // CommandPrompterLoaderTest fails when it is not the one the tests run on.
+    compileOnly("org.openjdk.nashorn:nashorn-core:15.4")
+    testImplementation("org.openjdk.nashorn:nashorn-core:15.4")
 
     // Hook dependencies (all compileOnly — user must have them on the server)
     compileOnly("com.github.LeonMangler:PremiumVanishAPI:2.9.0-4")
@@ -70,70 +68,21 @@ dependencies {
     compileOnly("net.william278.husktowns:husktowns-common:3.0.5")
     compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.1.0-SNAPSHOT")
     compileOnly("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
-    compileOnly("org.geysermc:geyser-spigot-compat:2.11.3")
-    compileOnly("io.netty:netty-buffer:4.2.15.Final") // Supplied by Paper.
-    testImplementation("org.geysermc:geyser-spigot-compat:2.11.3")
-    testImplementation("io.netty:netty-handler:4.2.15.Final")
+    compileOnly("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
+    compileOnly("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
+    testImplementation("net.luckperms:api:5.4")
+    testImplementation("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
+    testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
+    testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
 
-    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.0.0")
+    testImplementation("io.papermc.paper:paper-api:26.1.2.build.74-stable")
+    testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v26.1.2:4.115.0")
     testImplementation("org.mockito:mockito-core:5.14.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // The provider that ships in the plugin jar, without the server classes its screens need.
+    testRuntimeOnly(project(":prompt-ui-26.1"))
 }
-
-// Compile the same translator against standalone's unshaded dependencies. The payload is a
-// nested resource, so its classes never enter Paper's plugin classpath.
-val geyserCompatVersion = "2.11.3" // Baseline for payload compilation and the patcher's version gate.
-val standalone = sourceSets.create("standalone")
-val standaloneFixture = configurations.create("standaloneFixture") {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
-val standaloneSources = tasks.register<Sync>("generateStandaloneSources") {
-    from("src/main/java") {
-        include("dev/cyr1en/promptpaper/hook/geyser/AnvilPatchProtocol.java")
-        include("dev/cyr1en/promptpaper/hook/geyser/GeyserAnvilDefinitions.java")
-        include("dev/cyr1en/promptpaper/hook/geyser/GeyserAnvilPatch.java")
-        include("dev/cyr1en/promptpaper/hook/geyser/PatchedAnvil*.java")
-        filter { line: String -> line.replace("org.geysermc.geyser.platform.spigot.shaded.", "") }
-    }
-    into(layout.buildDirectory.dir("generated/sources/standalone"))
-}
-standalone.java.srcDir(standaloneSources)
-dependencies {
-    add(standalone.compileOnlyConfigurationName, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
-    add(standaloneFixture.name, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
-}
-tasks.named<JavaCompile>(standalone.compileJavaTaskName) {
-    options.release.set(21)
-}
-val standalonePayload = tasks.register<Jar>("standalonePayload") {
-    from(standalone.output)
-    archiveFileName.set("geyser-standalone-patch.jar")
-    destinationDirectory.set(layout.buildDirectory.dir("compat"))
-    // StandaloneJarPatcher reads this stamp to refuse patching untested Geyser versions.
-    manifest { attributes("Geyser-Version" to geyserCompatVersion) }
-}
-tasks.processResources {
-    from(standalonePayload) { into("compat") }
-}
-
-// Standalone tests run without Spigot/Paper, whose shaded dependencies differ from the proxy's.
-val standaloneTest = sourceSets.create("standaloneTest")
-dependencies {
-    add(standaloneTest.implementationConfigurationName, standalone.output)
-    add(standaloneTest.implementationConfigurationName, "org.geysermc:geyser-standalone-compat:$geyserCompatVersion")
-    add(standaloneTest.implementationConfigurationName, "org.mockito:mockito-core:5.14.0")
-    add(standaloneTest.implementationConfigurationName, "org.junit.jupiter:junit-jupiter:5.11.4")
-    add(standaloneTest.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
-}
-val standaloneTests = tasks.register<Test>("standaloneTest") {
-    testClassesDirs = standaloneTest.output.classesDirs
-    classpath = standaloneTest.runtimeClasspath
-    useJUnitPlatform()
-    jvmArgs("-Dnet.bytebuddy.experimental=true")
-}
-tasks.check { dependsOn(standaloneTests) }
 
 tasks.withType<JavaCompile> {
     options.compilerArgs.add("-Xlint:deprecation")
@@ -148,8 +97,6 @@ tasks.processResources {
 
 tasks.named<Test>("test") {
     jvmArgs("-Dnet.bytebuddy.experimental=true")
-    inputs.files(standaloneFixture)
-    doFirst { systemProperty("geyserStandaloneJar", standaloneFixture.singleFile.absolutePath) }
 }
 
 tasks.shadowJar {
@@ -158,21 +105,11 @@ tasks.shadowJar {
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-    dependsOn(":prompt-ui-26.1:jar", ":prompt-ui-26.2:jar", ":prompt-ui-26.3:jar")
+    dependsOn(":prompt-ui-26.1:jar")
     val screenProviderService = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
     // Include version-specific bytecode without adding NMS implementations to the compile classpath.
     val nms26_1 = project(":prompt-ui-26.1").tasks.named("jar", Jar::class)
     from(nms26_1.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_2 = project(":prompt-ui-26.2").tasks.named("jar", Jar::class)
-    from(nms26_2.map { zipTree(it.archiveFile) }) {
-        exclude(screenProviderService)
-    }
-
-    val nms26_3 = project(":prompt-ui-26.3").tasks.named("jar", Jar::class)
-    from(nms26_3.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
     }
 
@@ -197,6 +134,7 @@ tasks.build {
 // =============================================================================
 //
 // Tasks:
+//   - paperSmoke    : verify the packaged plugin on pinned, disposable servers (docs/paper-smoke.md).
 //   - prepareServer : ensure <rootDir>/testserver/<version>/ exists with a
 //                     current Paper jar and accepted EULA.
 //   - stopServer    : stop only the process recorded in the selected server root.
@@ -211,6 +149,7 @@ tasks.build {
 //   (v2 /download endpoint is being sunset 2026-07-01 — already returns 404)
 
 val paperApiBase = "https://fill.papermc.io/v3/projects/paper"
+val paperUserAgent = "CommandPrompter-test-server/3.1 (https://github.com/CyR1en/CommandPrompter)"
 val paperJarPattern = Regex("""paper-(.+)-(\d+)\.jar""")
 val serverPidFileName = ".commandprompter-server.properties"
 
@@ -242,7 +181,7 @@ fun httpGet(url: String): String {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 60_000
-            setRequestProperty("User-Agent", "CommandPrompter-test-server/3.1")
+            setRequestProperty("User-Agent", paperUserAgent)
         }
     return conn.inputStream.bufferedReader().use { it.readText() }
 }
@@ -422,7 +361,7 @@ fun downloadFile(
         (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 120_000
-            setRequestProperty("User-Agent", "CommandPrompter-test-server/3.1")
+            setRequestProperty("User-Agent", paperUserAgent)
         }
     try {
         if (conn.responseCode !in 200..299) {
@@ -454,6 +393,89 @@ fun downloadFile(
     } finally {
         conn.disconnect()
         Files.deleteIfExists(temporary)
+    }
+}
+
+// One build for each version V26_1ScreenProvider lists. The first is also the prompt-ui-26.1 dev
+// bundle. Pin the server:default hashes from Paper's v3 build metadata so cached runs need no API
+// lookup and a newer build cannot silently replace a pin.
+data class SmokeBuild(val version: String, val build: Int, val checksum: String)
+
+val smokeBuilds =
+    listOf(
+        SmokeBuild("26.1.2", 74, "1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7"),
+        SmokeBuild("26.2", 92, "059d00bbce0fa1707739618b3276f5c80b9655dc0f964306fa799a9c7cb01cc2"),
+        SmokeBuild("26.3", 134, "16c5494aed1015de4e7c6e5aefece74e0b398f733bd3fcd8975c820598c19bca"),
+        SmokeBuild("26.4.1", 81, "4fb4350f1b0f19aab3b0f0467b7f0c2607b2d14f4b2920b8605eef35b2c28e20"),
+    )
+
+tasks.register<Exec>("paperSmoke") {
+    group = "verification"
+    description = "Run the packaged plugin on loopback Paper servers. Requires PAPER_SMOKE_EULA=true."
+    val pluginOverride = providers.gradleProperty("paperSmokePlugin").orNull?.let { rootProject.file(it) }
+    val packagedPlugin = tasks.shadowJar.flatMap { it.archiveFile }
+    if (pluginOverride == null) dependsOn(tasks.shadowJar)
+
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val harness = rootProject.file("scripts/paper_smoke.py")
+    val logs = layout.buildDirectory.dir("reports/paper-smoke")
+    val cache = gradle.gradleUserHomeDir.resolve("caches/commandprompter/paper-smoke")
+    val offline = gradle.startParameter.isOffline
+    val version = providers.gradleProperty("paperVersion").orNull
+    val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    val anvilModule = project(":prompt-ui-26.1")
+    val anvilSources = anvilModule.fileTree("src/main/java")
+    val anvilClasses = anvilModule.tasks.named<JavaCompile>("compileJava").flatMap { it.destinationDirectory }
+    val anvilLibraries = anvilModule.configurations.named("compileClasspath").map { classpath ->
+        // The other modules are class directories here, and the server has no JetBrains annotations.
+        classpath.filter { it.isDirectory || it.name.startsWith("annotations-") }
+    }
+    val compiler = javaToolchains.compilerFor(java.toolchain)
+    dependsOn(anvilModule.tasks.named("compileJava"))
+    doFirst {
+        check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/paper-smoke.md." }
+        val selected = smokeBuilds.filter { version == null || it.version == version }
+        require(selected.isNotEmpty()) { "No pinned smoke build for $version. Choose ${smokeBuilds.map { it.version }}." }
+        val servers = selected.map { pin ->
+            val file = cache.resolve("paper-${pin.version}-${pin.build}.jar")
+            if (!isReadableJar(file) || sha256(file) != pin.checksum) {
+                check(!offline) { "Missing or invalid Paper jar $file. Retry without --offline." }
+                downloadFile("https://fill-data.papermc.io/v1/objects/${pin.checksum}/${file.name}", file, pin.checksum)
+            }
+            file
+        }
+        commandLine(
+            "python3", harness,
+            "--java", launcher.get().executablePath.asFile,
+            "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--logs", logs.get().asFile,
+        )
+        args(servers)
+    }
+    // An anvil prompt whose server code does not fit only logs a debug line and opens in chat, so a
+    // boot does not show it. The code fits if a compile against that server gives the same classes.
+    doLast {
+        for (pin in smokeBuilds.filter { version == null || it.version == version }) {
+            val server = fileTree(cache.resolve("paper-${pin.version}-${pin.build}")) {
+                include("versions/**/*.jar", "libraries/**/*.jar")
+            }
+            val output = temporaryDir.resolve(pin.version).apply { deleteRecursively(); mkdirs() }
+            val classpath = (anvilLibraries.get() + server).joinToString(File.pathSeparator)
+            val command = listOf(compiler.get().executablePath.asFile.path, "-proc:none", "-g", "-nowarn") +
+                listOf("-d", output.path, "-cp", classpath) + anvilSources.map { it.path }
+            val javac = ProcessBuilder(command).redirectErrorStream(true).start()
+            val messages = javac.inputStream.bufferedReader().readText()
+            check(javac.waitFor() == 0) {
+                "prompt-ui-26.1 does not compile against Paper ${pin.version}. It needs a module of its own.\n$messages"
+            }
+            for (built in anvilClasses.get().asFileTree) {
+                val same = output.resolve(built.relativeTo(anvilClasses.get().asFile))
+                check(same.isFile && same.readBytes().contentEquals(built.readBytes())) {
+                    "${built.name} would differ if built against Paper ${pin.version}. It needs a module of its own."
+                }
+            }
+            println("Anvil code fits Paper ${pin.version}")
+        }
     }
 }
 

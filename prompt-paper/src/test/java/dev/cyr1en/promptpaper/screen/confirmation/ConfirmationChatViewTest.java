@@ -2,11 +2,14 @@ package dev.cyr1en.promptpaper.screen.confirmation;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
@@ -269,12 +272,18 @@ class ConfirmationChatViewTest extends MockBukkitTest {
   }
 
   @Test
-  void playerQuitCancelsPromptWithManualReason() {
-    view.open(
-        outcome -> {
-          outcomeRef.set(outcome);
-          outcomeCount.incrementAndGet();
-        });
+  void playerQuitClosesTheViewAndEndsTheSessionWithoutAnOutcome() {
+    org.mockito.Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "c", ScreenType.CONFIRMATION));
+    var engine = new PromptEngine(plugin, scheduler);
+    var screen = new ConfirmationPromptScreen(view);
+    var screenManager =
+        new ScreenManager(plugin, engine, null, scheduler, (p, tag, context) -> screen);
+    registerPromptHandlers(screenManager);
+    int handlers = registeredHandlers();
+    screenManager.startSession(player, "say <c:Proceed?>");
+    assertTrue(view.isOpen());
+    assertEquals(handlers, registeredHandlers(), "an open prompt registers no listener");
     var nonce = view.getActiveNonce().orElseThrow();
     assertTrue(registry.contains(nonce));
 
@@ -285,10 +294,9 @@ class ConfirmationChatViewTest extends MockBukkitTest {
 
     assertFalse(view.isOpen());
     assertFalse(registry.contains(nonce));
-    assertEquals(1, outcomeCount.get());
-    assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcomeRef.get());
-    var cancelled = (ConfirmationOutcome.Cancelled) outcomeRef.get();
-    assertEquals(CancelReason.MANUAL, cancelled.reason());
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(screen.lastOutcome().isEmpty(), "a quit is no answer");
+    assertEquals(handlers, registeredHandlers());
   }
 
   @Test

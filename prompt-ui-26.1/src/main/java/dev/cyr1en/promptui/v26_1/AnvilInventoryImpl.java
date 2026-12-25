@@ -21,7 +21,7 @@ import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * MC 26.1 NMS implementation of {@link AnvilInventory}.
+ * NMS implementation of {@link AnvilInventory} for the versions {@link V26_1ScreenProvider} lists.
  *
  * <p>Manages the lifecycle of an NMS {@link AnvilMenu}, including packet-based opening and closing,
  * rename text interception, and inventory creation.
@@ -37,14 +37,8 @@ public final class AnvilInventoryImpl extends AnvilInventory {
   private Consumer<String> nameChangeCallback;
   private boolean opened;
   private boolean experienceFaked;
-  private final boolean geyserAnvilPatch;
 
   public AnvilInventoryImpl(@NotNull org.bukkit.entity.Player player) {
-    this(player, false);
-  }
-
-  public AnvilInventoryImpl(@NotNull org.bukkit.entity.Player player, boolean geyserAnvilPatch) {
-    this.geyserAnvilPatch = geyserAnvilPatch;
     this.player = Objects.requireNonNull(player, "player");
     this.craftPlayer = (CraftPlayer) player;
   }
@@ -56,7 +50,7 @@ public final class AnvilInventoryImpl extends AnvilInventory {
     Component nmsTitle =
         io.papermc.paper.adventure.PaperAdventure.asVanillaNullToEmpty(
             title == null ? null : title.getComponent());
-    container = new NMSAnvilContainer(player, nmsTitle, geyserAnvilPatch);
+    container = new NMSAnvilContainer(player, nmsTitle);
     container.setParent(this);
     return container.getBukkitView().getTopInventory();
   }
@@ -204,7 +198,8 @@ public final class AnvilInventoryImpl extends AnvilInventory {
   @Override
   @NotNull
   public String getRenameText() {
-    if (container != null) {
+    // AnvilMenu leaves itemName null until the client sends its first rename packet.
+    if (container != null && container.itemName != null) {
       return container.itemName;
     }
     return "";
@@ -225,11 +220,6 @@ public final class AnvilInventoryImpl extends AnvilInventory {
     private final boolean bedrock;
 
     NMSAnvilContainer(org.bukkit.entity.Player bukkitPlayer, Component title) {
-      this(bukkitPlayer, title, false);
-    }
-
-    NMSAnvilContainer(
-        org.bukkit.entity.Player bukkitPlayer, Component title, boolean geyserAnvilPatch) {
       super(
           ((CraftPlayer) bukkitPlayer).getHandle().nextContainerCounter(),
           ((CraftPlayer) bukkitPlayer).getHandle().getInventory(),
@@ -237,7 +227,7 @@ public final class AnvilInventoryImpl extends AnvilInventory {
               ((CraftPlayer) bukkitPlayer).getHandle().level(), BlockPos.ZERO));
       Objects.requireNonNull(title);
       this.checkReachable = false;
-      this.bedrock = !geyserAnvilPatch && BedrockUtil.isBedrockPlayer(bukkitPlayer);
+      this.bedrock = BedrockUtil.isBedrockPlayer(bukkitPlayer);
       setTitle(title);
     }
 

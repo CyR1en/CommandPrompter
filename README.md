@@ -1,23 +1,21 @@
-![](https://cyr1en.gitbook.io/commandprompter/~gitbook/image?url=https%3A%2F%2F2106637744-files.gitbook.io%2F%7E%2Ffiles%2Fv0%2Fb%2Fgitbook-x-prod.appspot.com%2Fo%2Fspaces%252FDaCb7lTXGFkT8XKPSg62%252Fuploads%252Fwk7HgDvFXOlkedwSBG01%252Fimage.png%3Falt%3Dmedia%26token%3De2e0cdeb-8096-4f8c-b71f-8f24d2e97c79&width=768&dpr=2&quality=100&sign=19482eee&sv=2)  
+<!--
+  Do not edit this README unless the maintainer explicitly asks for a README change.
+  This includes AI agents and automated tools.
+-->
+
+![](https://github.com/CyR1en/CommandPrompter/blob/dfe8453b969d210be42250a3ac7200b6f181513e/assets/logo-social.png)  
 
 <p align="center">
   <a href="https://github.com/CyR1en/CommandPrompter/actions/workflows/gradle.yml"><img src="https://img.shields.io/github/actions/workflow/status/cyr1en/commandprompter/gradle.yml?style=for-the-badge&logo=githubactions&logoColor=a6da95"></a>
   <a href="https://cyr1en.gitbook.io/commandprompter/"><img src="https://img.shields.io/badge/GitBook-docs-brightgreen?logo=gitbook&style=for-the-badge&color=7dc4e4"></a>
+  <a href="https://cmdp.cyr1en.dev"><img src="https://img.shields.io/badge/Studio-Edit_Presets-c6a0f6?style=for-the-badge&labelColor=363a4f&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI%2BPHBhdGggZD0iTTIwIDEgMzggMTEgMjAgMjEgMiAxMVoiIGZpbGw9IiM4OEY0QkUiLz48cGF0aCBkPSJNMiAxMSAyMCAyMVYzOUwyIDI5WiIgZmlsbD0iIzQ3RDk5NSIvPjxwYXRoIGQ9Ik0zOCAxMSAyMCAyMVYzOUwzOCAyOVoiIGZpbGw9IiMyM0I4N0IiLz48cGF0aCBkPSJtOCAxOCA1IDctNSAyTTI1IDI5bDgtNC41IiBzdHJva2U9IiMwOTJBMjEiIHN0cm9rZS13aWR0aD0iMi44IiBzdHJva2UtbGluZWpvaW49Im1pdGVyIiBzdHJva2UtbGluZWNhcD0ic3F1YXJlIi8%2BPC9zdmc%2B" alt="CommandPrompter Studio"></a>
   <a href="https://modrinth.com/plugin/commandprompter"><img src="https://img.shields.io/modrinth/v/1Ne5mutD?style=for-the-badge&logo=modrinth&logoColor=cad3f5&labelColor=363a4f&color=%23a6da95"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/cyr1en/CommandPrompter?colorA=363a4f&colorB=91d7e3&style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij4KPHBhdGggZD0iTTIxNiwzMlYxOTJhOCw4LDAsMCwxLTgsOEg3MmExNiwxNiwwLDAsMC0xNiwxNkgxOTJhOCw4LDAsMCwxLDAsMTZINDhhOCw4LDAsMCwxLTgtOFY1NkEzMiwzMiwwLDAsMSw3MiwyNEgyMDhBOCw4LDAsMCwxLDIxNiwzMloiIHN0eWxlPSJmaWxsOiAjQ0FEM0Y1OyIvPgo8L3N2Zz4=&logoColor=cad3f5"></a>
   <a href="https://discord.com/invite/qHM8kE4XHj"><img src="https://img.shields.io/discord/936346802402238514?style=for-the-badge&color=b7bdf8&labelColor=363a4f&logo=discord&logoColor=cad3f5"></a>
   <a href="https://ko-fi.com/cyr1en"><img src="https://img.shields.io/badge/Kofi-Support_Development-f5a97f?style=for-the-badge&logo=Kofi&logoColor=cad3f5&labelColor=363a4f"></a>
 </p>
 
-CommandPrompter is a powerful tool that enhances the command prompting experience and menu creation in your Minecraft server. With its customizable configuration options, CommandPrompter allows you to tailor the command prompting process to suit your server's specific requirements.
-
-Features:
-* **Easy to use** - designed to be used within minutes after installation.
-* **Multiple prompts** - allows you to choose different [prompts](https://cyr1en.gitbook.io/commandprompter/prompts/) for your menus.
-* **Multi language support** - supports utf-8 characters to support a wide range of languages.
-* **Input validations** - never worry about miss inputs anymore.
-* **Console delegate** - a robust way to prompt a player via console.
-* **Post command** - expands your command by incorporation post commands.
+CommandPrompter turns missing command arguments into prompts on Paper. Players can type an answer, pick a suggestion or fill out a dialog. A menu can start the same flow for whoever clicked its button.
 
 ## Building
 

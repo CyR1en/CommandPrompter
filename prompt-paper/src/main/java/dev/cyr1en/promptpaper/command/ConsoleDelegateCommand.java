@@ -24,8 +24,8 @@ import org.bukkit.entity.Player;
  * resolved on the target's region thread before the session is started.
  *
  * <p>Restricted to console senders with {@code promptpaper.consoledelegate}. The target is parsed
- * via {@link ArgumentTypes#player()} which gives us a {@link PlayerSelectorArgumentResolver} that
- * supports {@code @a} / {@code @p} selectors in addition to plain names.
+ * via {@link ArgumentTypes#players()} which gives us a {@link PlayerSelectorArgumentResolver} that
+ * supports multi-player selectors such as {@code @a} in addition to plain names.
  *
  * <p>Answers in the delegated session must be a single argument (no whitespace, no leading
  * {@code @}) unless the prompt carries the {@code -allowargs} flag; prompts in delegated commands
@@ -48,7 +48,7 @@ public class ConsoleDelegateCommand extends PromptCommand implements Command<Com
     return Commands.literal(name())
         .requires(src -> allowed(src.getSender()))
         .then(
-            argument("target", ArgumentTypes.player())
+            argument("target", ArgumentTypes.players())
                 .then(argument("command", StringArgumentType.greedyString()).executes(this)))
         .build();
   }

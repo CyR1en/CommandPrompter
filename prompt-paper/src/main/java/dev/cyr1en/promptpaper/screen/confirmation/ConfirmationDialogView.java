@@ -373,7 +373,9 @@ public class ConfirmationDialogView implements ConfirmationView {
   private void closeClientDialog() {
     try {
       player.getScheduler().run(plugin, task -> closeClientDialogDirect(), null);
-    } catch (Throwable ignored) {
+    } catch (Throwable refused) {
+      // A disabled plugin cannot schedule (plugin disable tears screens down this way).
+      closeClientDialogDirect();
     }
   }
 

@@ -2,11 +2,17 @@ package dev.cyr1en.promptpaper.screen;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.preset.CancelBehavior;
+import dev.cyr1en.promptpaper.preset.ChatPrompt;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.concurrent.atomic.AtomicReference;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +40,54 @@ class ChatPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void chatExpandsConfigPrefixAndCancelFallbacksWithoutReexpandingPresetText() {
+    var player = createPlayer("ConfiguredChat");
+    var papi = mockPlaceholders();
+    when(config.promptPrefix()).thenReturn("%prefix% ");
+    when(promptConfig.textCancelMessage()).thenReturn("%cancel%");
+    when(promptConfig.textCancelHoverMessage()).thenReturn("%hover%");
+    when(papi.expand(player, "%prefix% ")).thenReturn("[Prefix] ");
+    when(papi.expand(player, "%cancel%")).thenReturn(" Cancel");
+    when(papi.expand(player, "%hover%")).thenReturn("Click to cancel");
+
+    var fallback =
+        new ChatPrompt(
+            "chat", "fallback", "%expanded_prompt%", new CancelBehavior(true, "", true, ""), true);
+    new ChatPromptScreen(plugin, player, fallback).open();
+
+    var message = player.nextComponentMessage();
+    assertEquals(
+        "[Prefix] %expanded_prompt% Cancel",
+        PlainTextComponentSerializer.plainText().serialize(message));
+    assertEquals(
+        Component.text("Click to cancel"),
+        message.children().stream()
+            .filter(child -> child.hoverEvent() != null)
+            .findFirst()
+            .orElseThrow()
+            .hoverEvent()
+            .value());
+
+    var preset =
+        new ChatPrompt(
+            "chat",
+            "override",
+            "%expanded_prompt%",
+            new CancelBehavior(true, "%expanded_cancel%", true, "%expanded_hover%"),
+            true);
+    new ChatPromptScreen(plugin, player, preset).open();
+    var override = player.nextComponentMessage();
+    assertEquals(
+        "[Prefix] %expanded_prompt%%expanded_cancel%",
+        PlainTextComponentSerializer.plainText().serialize(override));
+    verify(papi, never()).expand(player, "%expanded_prompt%");
+    verify(papi, never()).expand(player, "%expanded_cancel%");
+    verify(papi, never()).expand(player, "%expanded_hover%");
+    verify(papi).expand(player, "%cancel%");
+    verify(papi).expand(player, "%hover%");
+  }
+
+  @Test
   void isOpenReturnsFalseInitially() {
     assertFalse(screen.isOpen());
   }
@@ -42,6 +96,12 @@ class ChatPromptScreenTest extends MockBukkitTest {
   void openSetsOpenToTrue() {
     screen.open();
     assertTrue(screen.isOpen());
+  }
+
+  @Test
+  void openRechecksTheLegacyChatHandler() {
+    screen.open();
+    org.mockito.Mockito.verify(plugin).refreshLegacyChatHandler();
   }
 
   @Test
