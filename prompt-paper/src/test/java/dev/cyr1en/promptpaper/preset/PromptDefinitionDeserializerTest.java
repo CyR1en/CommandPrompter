@@ -1619,7 +1619,6 @@ class PromptDefinitionDeserializerTest {
                   "type": "server_ui",
                   "id": "travel",
                   "prompt_text": "Where to?",
-                  "sanitize": false,
                   "next_button": {
                     "show": true,
                     "slot": 8,
@@ -1633,6 +1632,7 @@ class PromptDefinitionDeserializerTest {
                 PromptDefinition.class));
     assertEquals("Where to?", full.promptText());
     assertEquals(8, full.nextButton().slot());
+    // The answer is a name that was offered, so it is never changed.
     assertFalse(full.sanitize());
 
     var small =
@@ -1641,7 +1641,6 @@ class PromptDefinitionDeserializerTest {
             gson.fromJson(
                 "{\"type\": \"server_ui\", \"id\": \"travel\", \"prompt_text\": \"Where?\"}",
                 PromptDefinition.class));
-    assertTrue(small.sanitize());
     assertNull(small.cancelButton());
     assertNull(small.previousButton());
     assertNull(small.nextButton());

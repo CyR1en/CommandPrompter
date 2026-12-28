@@ -348,7 +348,6 @@ final class PromptPresentationExpander {
         expandUiButton(player, server.cancelButton()),
         expandUiButton(player, server.previousButton()),
         expandUiButton(player, server.nextButton()),
-        server.sanitize(),
         expandTitle(player, server.titleDisplay()),
         server.behavior(),
         server.inline());

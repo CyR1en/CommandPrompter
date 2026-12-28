@@ -21,7 +21,6 @@ public record ServerUiPrompt(
     @SerializedName("cancel_button") UIButton cancelButton,
     @SerializedName("previous_button") UIButton previousButton,
     @SerializedName("next_button") UIButton nextButton,
-    boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
     PromptBehavior behavior,
     boolean inline)
@@ -34,5 +33,11 @@ public record ServerUiPrompt(
     if (!"server_ui".equals(type)) {
       throw new IllegalArgumentException("ServerUiPrompt.type must be \"server_ui\", got: " + type);
     }
+  }
+
+  /** False: the answer is always a name that was offered, and must arrive unchanged. */
+  @Override
+  public boolean sanitize() {
+    return false;
   }
 }

@@ -787,7 +787,6 @@ class PromptPresentationExpanderTest {
             new UIButton(true, 3, "cancel %b%", "BARRIER", "hover %c%", 5, "mypack:%keep%"),
             null,
             new UIButton(true, 4, "next %d%", "ARROW", "", 6),
-            false,
             null,
             null,
             false);
@@ -801,6 +800,5 @@ class PromptPresentationExpanderTest {
     assertEquals("mypack:%keep%", out.cancelButton().itemModel());
     assertNull(out.previousButton());
     assertEquals("[next %d%]", out.nextButton().buttonText());
-    assertFalse(out.sanitize());
   }
 }

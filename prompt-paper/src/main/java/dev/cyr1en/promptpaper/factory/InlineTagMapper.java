@@ -159,8 +159,7 @@ public final class InlineTagMapper {
       case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, inline);
       case ITEM -> toItemPrompt(tag, id, sanitize, inline);
       case SERVER ->
-          new ServerUiPrompt(
-              "server_ui", id, text, null, null, null, sanitize, title, behavior, inline);
+          new ServerUiPrompt("server_ui", id, text, null, null, null, title, behavior, inline);
     };
   }
 

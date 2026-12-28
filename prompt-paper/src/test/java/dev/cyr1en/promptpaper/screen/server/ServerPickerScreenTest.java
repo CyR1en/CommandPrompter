@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptnetwork.Message.ListServers;
 import dev.cyr1en.promptnetwork.Message.ServersResult.Row;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.screen.ScreenManager.DispatchMode;
@@ -23,6 +24,7 @@ import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.gui.Gui;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import net.kyori.adventure.text.ComponentIteratorType;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -44,7 +46,7 @@ class ServerPickerScreenTest extends ServerPromptTest {
 
   private static final String PRESET =
       """
-      {"type": "server_ui", "id": "where", "prompt_text": "Pick one", "sanitize": true}
+      {"type": "server_ui", "id": "where", "prompt_text": "Pick one"}
       """;
 
   private void ask() {
@@ -265,6 +267,19 @@ class ServerPickerScreenTest extends ServerPromptTest {
     assertEnded(NO_ANSWER);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"go <srv:Where to?>", "go <hop:Where to?>", "go <@where>"})
+  void theNameArrivesUnchanged(String line) {
+    when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("srv", ScreenType.SERVER, "hop", ScreenType.SERVER));
+    preset(PRESET);
+    proxyHas(new Row("R&Dev", "", "", true, 0));
+    screens.startSession(player, line);
+    click(0);
+
+    assertEquals(List.of("go R&Dev"), ran);
+  }
+
   @Test
   void theCancelButtonCancels() {
     proxyHas(LOBBY);
@@ -470,7 +485,7 @@ class ServerPickerScreenTest extends ServerPromptTest {
   void aPresetOpensTheSameMenuWithItsOwnButtons() {
     preset(
         """
-        {"type": "server_ui", "id": "where", "prompt_text": "Pick one", "sanitize": true,
+        {"type": "server_ui", "id": "where", "prompt_text": "Pick one",
          "cancel_button": {"show": false, "slot": 4, "button_text": "", "button_icon": "STONE",
                            "button_hover_text": "", "custom_model_data": 0},
          "next_button": {"show": true, "slot": 8, "button_text": "&aOnward",
@@ -499,7 +514,7 @@ class ServerPickerScreenTest extends ServerPromptTest {
     when(plugin.getPluginLogger()).thenReturn(log);
     preset(
         """
-        {"type": "server_ui", "id": "where", "prompt_text": "Pick one", "sanitize": true,
+        {"type": "server_ui", "id": "where", "prompt_text": "Pick one",
          "previous_button": {"show": true, "slot": 6, "button_text": "Back",
                              "button_icon": "ARROW", "button_hover_text": "",
                              "custom_model_data": 0}}

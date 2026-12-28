@@ -265,7 +265,7 @@ class InlinePresetConversionTest {
 
   @Test
   void aServerTagBecomesAServerPrompt() {
-    var saved = assertInstanceOf(ServerUiPrompt.class, convert("<srv:Where to? -ds -timeout:10>"));
+    var saved = assertInstanceOf(ServerUiPrompt.class, convert("<srv:Where to? -timeout:10>"));
     assertEquals("server_ui", saved.type());
     assertEquals("Where to?", saved.promptText());
     assertFalse(saved.sanitize());

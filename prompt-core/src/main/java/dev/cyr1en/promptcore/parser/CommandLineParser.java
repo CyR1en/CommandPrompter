@@ -804,7 +804,9 @@ public class CommandLineParser {
 
     var flagSet = promptType == BuiltInPromptType.CONFIRMATION ? confirmationFlags : standardFlags;
     var newRemainder = stripFlags(flagSet.ds(), remainder, false);
-    var sanitize = remainder.length() == newRemainder.length();
+    // A picked server is always one that was offered, and its name must arrive unchanged.
+    var sanitize =
+        remainder.length() == newRemainder.length() && promptType != BuiltInPromptType.SERVER;
     remainder = newRemainder;
     Map<String, String> flags = Map.of();
     if (builtIn) {

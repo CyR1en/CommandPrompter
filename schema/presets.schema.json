@@ -195,7 +195,6 @@
         "type": { "const": "server_ui" },
         "id": { "type": "string", "minLength": 1 },
         "prompt_text": { "type": "string", "minLength": 1 },
-        "sanitize": { "type": "boolean", "default": true },
         "title_display": { "$ref": "#/$defs/titleDisplay" },
         "cancel_button": { "$ref": "#/$defs/uiButton" },
         "previous_button": { "$ref": "#/$defs/uiButton" },
