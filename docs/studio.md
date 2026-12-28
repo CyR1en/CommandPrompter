@@ -12,7 +12,7 @@ Use [Studio](https://cmdp.cyr1en.dev) to edit configuration files in your browse
 
 ## Pair and publish
 
-Use a CommandPrompterPaper build that includes `cmdp studio`. Replace the plugin JAR with the server stopped, then start it normally. Pairing requires console access and an outbound secure WebSocket connection to [cmdp.cyr1en.dev](https://cmdp.cyr1en.dev) on port 443. You can leave RCON disabled without opening any new inbound ports.
+Use a CommandPrompter build that includes `cmdp studio`. Replace the plugin JAR with the server stopped, then start it normally. Pairing requires console access and an outbound secure WebSocket connection to [cmdp.cyr1en.dev](https://cmdp.cyr1en.dev) on port 443. You can leave RCON disabled without opening any new inbound ports.
 
 1. In the server console, run `cmdp studio`. Open the link within two minutes, or paste it into **Connect server** in an existing Studio tab.
 2. Confirm the hostname. Run the `cmdp studio approve` command shown in **your own tab** in the same console. One wrong code invalidates the invitation. Anyone you approve can read the entire preset file and edit prompts.

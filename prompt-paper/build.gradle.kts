@@ -109,7 +109,7 @@ tasks.named<Test>("test") {
 }
 
 tasks.shadowJar {
-    archiveBaseName.set("CommandPrompterPaper")
+    archiveBaseName.set("CommandPrompter")
     archiveClassifier.set("")
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
@@ -786,10 +786,12 @@ tasks.register("copyPlugin") {
                 .archiveFile
                 .get()
                 .asFile
+        // The server could run an old jar that stays there. Up to 3.4.0 the file was named
+        // CommandPrompterPaper-<version>.jar. Version 2 is another plugin, which can run next to this one.
+        val pluginJar = Regex("""CommandPrompter(Paper)?-([3-9]|[1-9]\d+)\..*\.jar""")
         pluginsDir
-            .listFiles { f ->
-                f.isFile && f.name.startsWith("CommandPrompterPaper-") && f.name != shadowJarFile.name
-            }?.forEach { it.delete() }
+            .listFiles { f -> f.isFile && pluginJar.matches(f.name) && f.name != shadowJarFile.name }
+            ?.forEach { if (it.delete()) println("Deleted $it") else error("Could not delete $it") }
         val dest = File(pluginsDir, shadowJarFile.name)
         if (dest.exists()) dest.delete()
         shadowJarFile.copyTo(dest, overwrite = true)

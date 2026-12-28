@@ -1,6 +1,6 @@
 # Live Paper smoke tests
 
-The smoke test installs the packaged CommandPrompterPaper JAR in a fresh server directory. It checks the Paper build, loopback binding, plugin enable message and server readiness. It then runs `commandprompter version`, `commandprompter reload`, and `commandprompter version` again from the console. Both version replies must match the version in the JAR's `paper-plugin.yml`. A pass also requires plugin disable and a clean process exit after `stop`.
+The smoke test installs the packaged CommandPrompter JAR in a fresh server directory. It checks the Paper build, loopback binding, plugin enable message and server readiness. It then runs `commandprompter version`, `commandprompter reload`, and `commandprompter version` again from the console. Both version replies must match the version in the JAR's `paper-plugin.yml`. A pass also requires plugin disable and a clean process exit after `stop`.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ To run a single line, add `-PpaperVersion=26.2`. The default task builds the sha
 
 ```sh
 PAPER_SMOKE_EULA=true ./gradlew :prompt-paper:paperSmoke \
-  -PpaperVersion=26.3 -PpaperSmokePlugin=/path/to/CommandPrompterPaper.jar
+  -PpaperVersion=26.3 -PpaperSmokePlugin=/path/to/CommandPrompter.jar
 ```
 
 The task verifies cached Paper JARs by SHA-256 and downloads missing or damaged ones. They live under `$GRADLE_USER_HOME/caches/commandprompter/paper-smoke` (normally `~/.gradle/caches/commandprompter/paper-smoke`), alongside a separate Paperclip cache for each build. Paperclip fetches the vanilla server on first boot. Run one invocation at a time per cache.
