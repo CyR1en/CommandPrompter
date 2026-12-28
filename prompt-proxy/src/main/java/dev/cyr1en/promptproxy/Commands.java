@@ -5,6 +5,7 @@ import dev.cyr1en.promptnetwork.Message.Order;
 import dev.cyr1en.promptnetwork.Message.Orders;
 import dev.cyr1en.promptnetwork.Message.Outcome;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /** Typed lines that go to a server's prompts, and finished commands and orders that come back. */
@@ -14,6 +15,20 @@ final class Commands<P> {
    * No player gets near it, and without it one server could keep the consoles of all others busy.
    */
   private static final int STARTS = 50;
+
+  /**
+   * An accepted command runs within this time or never. The server says go at once, and waits
+   * longer than this for the answer to that.
+   */
+  private static final long GO_MILLIS = 3_000;
+
+  /** How long a player stays on a server that does not say that they may leave. */
+  private static final long STAY_MILLIS = 5_000;
+
+  /** Why nothing starts while a move of the player waits. */
+  static final String IS_LEAVING = "the player is about to go to another server";
+
+  private static final CompletionStage<Boolean> NOT_RUN = CompletableFuture.completedFuture(false);
 
   private final Seats<P> seats;
 
@@ -34,6 +49,11 @@ final class Commands<P> {
     return seats.proxy.owns(player, Typed.label(line));
   }
 
+  /**
+   * Checks a finished command. One that is accepted waits here until the server says {@link
+   * Message.Go}. A client can hold back what its server says for as long as it likes, and the
+   * server gives up meanwhile. The command must not run then, so it does not wait for long.
+   */
   CompletionStage<?> run(P player, Seat seat, Message.Run asked) {
     var line = asked.line();
     if (!seats.proxy.owns(player, Typed.label(line))) {
@@ -42,13 +62,64 @@ final class Commands<P> {
     }
     var presets = seats.settings().presets();
     var problem = problem(seat, line, presets, asked.orders());
-    // Reply before running: the command may move the player off this server.
+    var go = new CompletableFuture<Message.Go>();
+    if (problem == null) seat.accepted.put(asked.request(), go);
     seats.send(seat, new Message.RunResult(asked.request(), outcome(problem), text(problem)));
     if (problem != null) return Seats.DONE;
-    return seats
-        .proxy
-        .run(player, line)
+    var tooLate = seats.after(GO_MILLIS, () -> seat.accepted.remove(asked.request(), go));
+    tooLate.thenRun(() -> go.complete(null));
+    return go.thenCompose(said -> said == null ? NOT_RUN : start(player, seat, said, line, tooLate))
         .thenCompose(ran -> ran ? perform(seat, presets, asked.orders().list()) : Seats.DONE);
+  }
+
+  /** The server still waits for this command. */
+  void go(Seat seat, Message.Go said) {
+    var waiting = seat.accepted.remove(said.run());
+    if (waiting == null || !waiting.complete(said)) {
+      answer(seat, said, Outcome.REFUSED, "it does not wait for this command any more");
+    }
+  }
+
+  /**
+   * Runs a command unless another plugin on the proxy cancels it, and completes with whether it
+   * ran. First comes the answer to the server, because the command may take the player away from
+   * it.
+   */
+  private CompletionStage<Boolean> start(
+      P player, Seat seat, Message.Go said, String line, CompletableFuture<?> tooLate) {
+    var vetted = new CompletableFuture<String>();
+    seats.proxy.vet(player, line).thenAccept(vetted::complete);
+    tooLate.thenRun(() -> vetted.complete(null));
+    return vetted.thenCompose(
+        allowed -> {
+          if (tooLate.isDone()) {
+            answer(seat, said, Outcome.REFUSED, "another plugin on the proxy took too long");
+            return NOT_RUN;
+          }
+          if (allowed == null) {
+            answer(seat, said, Outcome.CANCELLED, "");
+            return NOT_RUN;
+          }
+          if (!seats.proxy.owns(player, Typed.label(allowed))) {
+            answer(seat, said, Outcome.NOT_MINE, "");
+            return NOT_RUN;
+          }
+          if (seat.leaving.waits()) {
+            answer(seat, said, Outcome.REFUSED, IS_LEAVING);
+            return NOT_RUN;
+          }
+          var over = seat.leaving.keep(said.run());
+          if (!answer(seat, said, Outcome.ACCEPTED, "")) {
+            over.run();
+            return NOT_RUN;
+          }
+          seats.after(STAY_MILLIS, over);
+          return seats.proxy.run(player, allowed);
+        });
+  }
+
+  private boolean answer(Seat seat, Message.Go said, Outcome outcome, String reason) {
+    return seats.send(seat, new Message.RunResult(said.request(), outcome, reason));
   }
 
   CompletionStage<?> actions(Seat seat, Message.Actions asked) {
@@ -138,7 +209,11 @@ final class Commands<P> {
     var line = action.line(order.values());
     if (action.console()) return seats.proxy.runAsConsole(line);
     var player = seats.proxy.byId(by.player);
-    return player == null ? Seats.DONE : seats.proxy.run(player, line);
+    if (player == null) return Seats.DONE;
+    return seats
+        .proxy
+        .vet(player, line)
+        .thenCompose(allowed -> allowed == null ? NOT_RUN : seats.proxy.run(player, allowed));
   }
 
   /** Hands a command to the server where the picked player is now. */

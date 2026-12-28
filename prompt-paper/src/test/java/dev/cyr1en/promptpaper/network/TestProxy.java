@@ -171,6 +171,9 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   /** Servers that no player can join and no ping reaches. */
   public final Set<String> down = new HashSet<>();
 
+  /** What the other plugins say to a line before a player runs it. A null cancels it. */
+  Function<String, CompletionStage<String>> others = CompletableFuture::completedFuture;
+
   /** What the proxy suggests for a line. */
   public Function<String, List<String>> completions = line -> List.of();
 
@@ -314,6 +317,17 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
             arrive(person, server);
           }
         });
+  }
+
+  /** The same for a move that the proxy may hold back, as it does with all of them. */
+  void send(Person person, String server) {
+    act(
+        () ->
+            core.mayLeave(person)
+                .thenAccept(
+                    goes -> {
+                      if (goes && !server.equals(person.server)) move(person, server);
+                    }));
   }
 
   public void quit(Person person) {
@@ -466,6 +480,11 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   }
 
   @Override
+  public CompletionStage<String> vet(Person person, String line) {
+    return others.apply(line);
+  }
+
+  @Override
   public CompletionStage<Boolean> run(Person person, String line) {
     var command = commands.get(label(line));
     if (command == null) return CompletableFuture.completedFuture(false);
@@ -482,7 +501,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   @Override
   public CompletionStage<Boolean> connect(Person person, String server) {
     if (down.contains(server)) return CompletableFuture.completedFuture(false);
-    return done(() -> move(person, server));
+    return done(() -> send(person, server));
   }
 
   @Override

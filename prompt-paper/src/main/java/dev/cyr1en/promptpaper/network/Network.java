@@ -23,6 +23,13 @@ public interface Network {
   /** How long a finished command waits for the proxy to accept it. */
   Duration COMMAND = Duration.ofSeconds(3);
 
+  /**
+   * How long a command that was told to go waits for the proxy to say that it runs. This is longer
+   * than the three seconds within which the proxy takes that word. So a command that was given up
+   * here never runs later.
+   */
+  Duration GO = Duration.ofSeconds(5);
+
   /** How the connection of one player stands. */
   enum Standing {
     /** No proxy part, or it is switched off here. Work as a server on its own. */

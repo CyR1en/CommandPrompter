@@ -183,7 +183,7 @@ final class Seats<P> {
     return true;
   }
 
-  CompletionStage<Void> after(long millis, Runnable task) {
+  CompletableFuture<Void> after(long millis, Runnable task) {
     var done = new CompletableFuture<Void>();
     proxy.later(
         () -> {

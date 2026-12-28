@@ -44,6 +44,7 @@ final class Following<P> {
     if (target == null || !target.linked() || !seats.visible(seats.known(player, seat), target)) {
       return stayed(seat, asked, Stayed.GONE, "");
     }
+    if (seat.leaving.waits()) return stayed(seat, asked, Stayed.REFUSED, Commands.IS_LEAVING);
     var label = Typed.label(asked.line());
     if (seats.proxy.owns(player, label)) {
       return stayed(seat, asked, Stayed.REFUSED, "the proxy runs " + label + ", not a server");

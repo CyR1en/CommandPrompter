@@ -32,9 +32,11 @@ public sealed interface Message {
   byte RUN = 32;
   byte RUN_RESULT = 33;
   byte PROMPT = 34;
+  byte GO = 35;
   byte ACTIONS = 36;
   byte ACTIONS_RESULT = 37;
   byte ACTIONS_HERE = 38;
+  byte MAY_LEAVE = 39;
   byte FOLLOW = 48;
   byte RUN_HERE = 49;
   byte FOLLOW_RESULT = 50;
@@ -431,7 +433,10 @@ public sealed interface Message {
     }
   }
 
-  /** From the server: run this as the player, without a slash. */
+  /**
+   * From the server: would the proxy run this as the player? It is without a slash. The proxy keeps
+   * a command it accepts until the server says {@link Go}.
+   */
   record Run(long request, String line, Orders orders) implements Message {
     @Override
     public byte type() {
@@ -448,15 +453,24 @@ public sealed interface Message {
 
   /** What the proxy does with a command or with orders. Numbered from 0. */
   enum Outcome {
-    /** The proxy has no such command. The server may run it itself. */
+    /**
+     * The proxy has no such command. The server may run it itself, unless it has said {@link Go}.
+     * Then another plugin on the proxy has made the command into one that is not there.
+     */
     NOT_MINE,
-    /** It runs now. Sent before it does, because the command may move the player. */
+    /**
+     * A command waits for the server to say {@link Go}. After that it runs, as orders do at once.
+     */
     ACCEPTED,
-    REFUSED
+    REFUSED,
+    /** The proxy would have run the command, but another plugin there does not let it. */
+    CANCELLED
   }
 
   /**
-   * @param reason why it was refused, for the console, or empty
+   * From the proxy: its answer to a {@link Run}, and then to the {@link Go}.
+   *
+   * @param reason why it is refused, for the console, or empty
    */
   record RunResult(long request, Outcome outcome, String reason) implements Reply {
     @Override
@@ -469,6 +483,45 @@ public sealed interface Message {
       out.writeLong(request);
       out.writeByte(outcome.ordinal());
       out.writeUTF(reason);
+    }
+  }
+
+  /**
+   * From the server: it still waits for a command the proxy has accepted, so the proxy may run it.
+   * Without this it never runs. The proxy asks its other plugins about the command. Then it answers
+   * just before it runs it, or refuses if this comes too late.
+   *
+   * @param run the number of the {@link Run}
+   */
+  record Go(long request, long run) implements Message {
+    @Override
+    public byte type() {
+      return GO;
+    }
+
+    @Override
+    public void write(DataOutputStream out) throws IOException {
+      out.writeLong(request);
+      out.writeLong(run);
+    }
+  }
+
+  /**
+   * From the server: it knows that the command runs, and what belongs to it has run here as well.
+   * The proxy keeps the player on this server until then. A server never reads what still waited
+   * for it when a connection closed, and drops the commands of a player who has left.
+   *
+   * @param run the number of the {@link Run}
+   */
+  record MayLeave(long run) implements Message {
+    @Override
+    public byte type() {
+      return MAY_LEAVE;
+    }
+
+    @Override
+    public void write(DataOutputStream out) throws IOException {
+      out.writeLong(run);
     }
   }
 
@@ -909,6 +962,8 @@ public sealed interface Message {
           case RUN_RESULT ->
               new RunResult(in.readLong(), one(Outcome.values(), in.readByte()), in.readUTF());
           case PROMPT -> new Prompt(in.readUTF());
+          case GO -> new Go(in.readLong(), in.readLong());
+          case MAY_LEAVE -> new MayLeave(in.readLong());
           case ACTIONS -> new Actions(in.readLong(), Orders.read(in));
           case ACTIONS_RESULT ->
               new ActionsResult(in.readLong(), one(Outcome.values(), in.readByte()), in.readUTF());

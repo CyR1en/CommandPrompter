@@ -2,12 +2,20 @@ package dev.cyr1en.promptproxy.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
+import com.velocitypowered.api.event.command.CommandExecuteEvent.InvocationInfo;
+import com.velocitypowered.api.event.command.CommandExecuteEvent.SignedState;
+import com.velocitypowered.api.event.command.CommandExecuteEvent.Source;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.player.KickedFromServerEvent;
+import com.velocitypowered.api.event.player.KickedFromServerEvent.RedirectPlayer;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
+import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ConsoleCommandSource;
@@ -15,6 +23,7 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptproxy.NetworkCore;
 import dev.cyr1en.promptproxy.ProxyPlatform;
@@ -22,8 +31,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
@@ -47,6 +59,10 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   private final Logger logger;
   private final NetworkCore<Player> core;
 
+  /** Where players go now because another server has turned them away. */
+  private final Map<Player, RegisteredServer> redirected =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
   @Inject
   public VelocityEntry(ProxyServer server, Logger logger, @DataDirectory Path data)
       throws IOException {
@@ -64,8 +80,42 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     logger.info("CommandPrompter network enabled on Velocity");
   }
 
+  /** Runs last, so a move that another plugin cancels does not take the place of one that waits. */
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MIN_VALUE, async = false)
+  public EventTask onLeaving(ServerPreConnectEvent event) {
+    if (!event.getResult().isAllowed()) return null;
+    var player = event.getPlayer();
+    boolean redirect = redirected.remove(player, event.getOriginalServer());
+    // Velocity has already forgotten a server that kicked them or is down.
+    if (redirect || player.getCurrentServer().isEmpty()) {
+      core.leaves(player);
+      return null;
+    }
+    var mayLeave = core.mayLeave(player);
+    if (mayLeave.getNow(false)) return null;
+    return EventTask.resumeWhenComplete(
+        mayLeave.thenAccept(
+            goes -> {
+              // Velocity does not ask this again, and would connect someone who has quit.
+              if (!goes || !player.isActive()) event.setResult(ServerResult.denied());
+            }));
+  }
+
+  /**
+   * Velocity disconnects a player whose redirect is denied, so it must neither wait nor make way.
+   * Runs last, to see what the other plugins decided.
+   */
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MIN_VALUE, async = false)
+  public void onRefused(KickedFromServerEvent event) {
+    if (event.getResult() instanceof RedirectPlayer redirect) {
+      redirected.put(event.getPlayer(), redirect.getServer());
+    }
+  }
+
   @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
   public void onServer(ServerPostConnectEvent event) {
+    // Velocity asks nobody about a redirect to where they already are, so that one is still there.
+    redirected.remove(event.getPlayer());
     event
         .getPlayer()
         .getCurrentServer()
@@ -86,7 +136,7 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   @Subscribe(order = PostOrder.CUSTOM, priority = Short.MIN_VALUE, async = false)
   public void onCommand(CommandExecuteEvent event) {
     var result = event.getResult();
-    if (event.getInvocationInfo().source() != CommandExecuteEvent.Source.PLAYER) return;
+    if (event.getInvocationInfo().source() != Source.PLAYER) return;
     if (!result.isAllowed() && !result.isForwardToServer()) return;
     if (!(event.getCommandSource() instanceof Player player)) return;
     var line = result.getCommand().orElse(event.getCommand());
@@ -95,8 +145,7 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
       return;
     }
     // Velocity disconnects a player whose signed command is denied, so pass that one on as is.
-    if (event.getInvocationInfo().signedState()
-        == CommandExecuteEvent.SignedState.SIGNED_WITH_ARGS) {
+    if (event.getInvocationInfo().signedState() == SignedState.SIGNED_WITH_ARGS) {
       if (core.typed(player, line)) {
         event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
       }
@@ -177,9 +226,24 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     return server.getCommandManager().hasCommand(label, player);
   }
 
+  /** What {@code executeAsync} does before it runs a command, with the same event. */
+  @Override
+  public CompletionStage<String> vet(Player player, String line) {
+    var how = new InvocationInfo(SignedState.UNSUPPORTED, Source.API);
+    return server
+        .getEventManager()
+        .fire(new CommandExecuteEvent(player, line, how))
+        .thenApply(
+            event -> {
+              var result = event.getResult();
+              if (!result.isAllowed() || result.isForwardToServer()) return null;
+              return result.getCommand().orElse(line);
+            });
+  }
+
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
-    return server.getCommandManager().executeAsync(player, line);
+    return server.getCommandManager().executeImmediatelyAsync(player, line);
   }
 
   @Override

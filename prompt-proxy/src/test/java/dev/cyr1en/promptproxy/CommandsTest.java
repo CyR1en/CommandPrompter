@@ -67,6 +67,138 @@ class CommandsTest {
   }
 
   @Test
+  void anAcceptedCommandRunsOnlyWhenTheServerSaysGo() {
+    assertEquals(Outcome.ACCEPTED, ann.propose(7, "send Bob", order("tell", "x")).outcome());
+    assertEquals(Outcome.ACCEPTED, ann.propose(8, "send Cleo").outcome());
+    assertEquals(Outcome.REFUSED, ann.go(9).outcome());
+    assertEquals(List.of(), proxy.ran);
+    assertEquals(Outcome.ACCEPTED, ann.go(7).outcome());
+    assertEquals(Outcome.REFUSED, ann.go(7).outcome(), "it runs once");
+    assertEquals(List.of("Ann: send Bob", "console: alert x"), proxy.ran);
+  }
+
+  /** Only after that may the server run what is for a finished prompt. */
+  @Test
+  void theServerHearsThatACommandRunsBeforeItTakesThePlayerAway() {
+    ann.propose(7, "send Ann");
+    proxy.onRun = line -> assertTrue(ann.heard(Message.RunResult.class), line);
+    ann.say(new Message.Go(10, 7));
+    assertEquals(List.of("Ann: send Ann"), proxy.ran);
+  }
+
+  @Test
+  void aCommandThatIsRefusedDoesNotRunWhateverTheServerSays() {
+    assertEquals(Outcome.REFUSED, ann.propose(7, "server pvp").outcome());
+    assertEquals(Outcome.REFUSED, ann.go(7).outcome());
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  /** The server waits for five seconds before it gives up. The command may not run after that. */
+  @Test
+  void anAcceptedCommandIsForgottenAfterThreeSeconds() {
+    ann.propose(7, "send Bob");
+    proxy.advance(2_999);
+    ann.propose(8, "send Cleo");
+    proxy.advance(1);
+    assertEquals(Outcome.REFUSED, ann.go(7).outcome());
+    assertEquals(List.of(), proxy.ran);
+    assertEquals(Outcome.ACCEPTED, ann.go(8).outcome());
+    assertEquals(List.of("Ann: send Cleo"), proxy.ran);
+    proxy.advance(5_000);
+    assertEquals(0, proxy.waiting());
+  }
+
+  @Test
+  void anAcceptedCommandIsForgottenWithTheConnection() {
+    var bob = proxy.join("Bob", "lobby");
+    ann.propose(7, "send Ann");
+    assertEquals(Outcome.REFUSED, bob.go(7).outcome());
+    ann.propose(8, "send Bob");
+    var there = ann.player.moveTo("pvp");
+    assertEquals(Outcome.REFUSED, there.go(7).outcome());
+    assertEquals(Outcome.REFUSED, there.go(8).outcome());
+    there.propose(9, "send Bob");
+    proxy.reload();
+    assertEquals(Outcome.REFUSED, there.go(9).outcome());
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  /** Every plugin has its say before the server runs what is for a finished prompt. */
+  @Test
+  void anotherPluginOnTheProxyMayCancelACommand() {
+    proxy.others = line -> CompletableFuture.completedFuture(null);
+    assertEquals(Outcome.ACCEPTED, ann.propose(7, "send Bob", order("tell", "x")).outcome());
+    assertEquals(Outcome.CANCELLED, ann.go(7).outcome());
+    assertEquals(Outcome.REFUSED, ann.go(7).outcome());
+    assertEquals(List.of(), proxy.ran);
+    assertTrue(proxy.core.mayLeave(ann.player).isDone(), "nobody stays for it");
+  }
+
+  @Test
+  void anotherPluginOnTheProxyMayChangeACommand() {
+    proxy.others = line -> CompletableFuture.completedFuture(line + " pvp");
+    ann.run("send Bob", order("tell", "x"));
+    assertEquals(List.of("Ann: send Bob pvp", "console: alert x"), proxy.ran);
+  }
+
+  @Test
+  void aCommandDoesNotRunIfAnotherPluginMakesItOneThatIsNotThereForThePlayer() {
+    proxy.forbidden.add("alert");
+    for (var changed : List.of("warp spawn", "alert hi")) {
+      proxy.others = line -> CompletableFuture.completedFuture(changed);
+      assertEquals(Outcome.NOT_MINE, ann.run("send Bob", order("tell", "x")).outcome());
+      assertTrue(proxy.core.mayLeave(ann.player).isDone(), "nobody stays for it");
+    }
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  @Test
+  void aCommandDoesNotRunOnceThreeSecondsHavePassedWhateverTookSoLong() {
+    var said = new CompletableFuture<String>();
+    proxy.others = line -> said;
+    ann.propose(7, "send Bob");
+    proxy.advance(2_000);
+    ann.say(new Message.Go(8, 7));
+    proxy.advance(999);
+    assertFalse(ann.heard(Message.RunResult.class), "nobody knows yet");
+    proxy.advance(1);
+    assertEquals(Outcome.REFUSED, ann.next(Message.RunResult.class).outcome());
+    said.complete("send Bob");
+    assertEquals(List.of(), proxy.ran);
+    assertFalse(ann.heard(Message.RunResult.class));
+    assertEquals(0, proxy.waiting());
+  }
+
+  /** The server has given up on it then, or is not the player's any more. */
+  @Test
+  void aCommandDoesNotRunWhenTheConnectionEndsWhileThePluginsAreAsked() {
+    for (var ends : List.<Runnable>of(() -> ann.player.moveTo("pvp"), proxy::reload)) {
+      var said = new CompletableFuture<String>();
+      proxy.others = line -> said;
+      ann.propose(7, "send Bob");
+      ann.say(new Message.Go(8, 7));
+      ends.run();
+      said.complete("send Bob");
+      assertTrue(proxy.core.mayLeave(ann.player).isDone(), "nobody stays for it");
+      ann = ann.player.at;
+    }
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  @Test
+  void theWordToGoCountsHoweverMuchTheServerHasOpen() {
+    var pending = new CompletableFuture<Boolean>();
+    proxy.slow.put("send", pending);
+    for (int i = 0; i < 199; i++) {
+      if (i % 50 == 0) proxy.advance(1_000);
+      ann.run("send " + i);
+    }
+    assertEquals(Outcome.ACCEPTED, ann.propose(7, "send Bob").outcome());
+    assertEquals(Outcome.ACCEPTED, ann.go(7).outcome());
+    assertEquals("Ann: send Bob", proxy.ran.get(199));
+  }
+
+  @Test
   void aLineThatIsHandedBackRunsAsItWasTyped() {
     ann.player.types("alert <red>Hi");
     assertEquals(Outcome.ACCEPTED, ann.run("alert <red>Hi").outcome());
@@ -333,6 +465,13 @@ class CommandsTest {
     assertEquals(List.of("Ann: server pvp"), proxy.ran);
     pending.completeExceptionally(new IllegalStateException());
     assertEquals(List.of("Ann: server pvp", "console: alert after"), proxy.ran);
+  }
+
+  @Test
+  void anotherPluginOnTheProxyMayCancelAnOrderAsThePlayer() {
+    proxy.others = line -> CompletableFuture.completedFuture(null);
+    ann.act(order("tell", "1"), order("self", "pvp"), order("tell", "2"));
+    assertEquals(List.of("console: alert 1", "console: alert 2"), proxy.ran);
   }
 
   @Test

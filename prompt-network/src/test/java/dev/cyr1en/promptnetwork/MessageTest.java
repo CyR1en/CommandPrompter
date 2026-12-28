@@ -54,6 +54,9 @@ class MessageTest {
           new Message.Run(11, "server survival", ORDERS),
           new Message.Run(12, "server survival", Message.Orders.NONE),
           new Message.RunResult(13, Message.Outcome.REFUSED, "why"),
+          new Message.RunResult(14, Message.Outcome.CANCELLED, ""),
+          new Message.Go(14, 13),
+          new Message.MayLeave(13),
           new Message.Prompt("server <srv:Where?>"),
           new Message.Actions(14, ORDERS),
           new Message.ActionsResult(15, Message.Outcome.ACCEPTED, ""),
@@ -138,7 +141,7 @@ class MessageTest {
     assertThrows(IOException.class, () -> read((byte) 99, new byte[0]));
     assertThrows(IOException.class, () -> read(Message.ANSWER, longAnd(3)));
     assertThrows(IOException.class, () -> read(Message.ANSWER, longAnd(-1)));
-    assertThrows(IOException.class, () -> read(Message.RUN_RESULT, longAnd(3, 0, 0)));
+    assertThrows(IOException.class, () -> read(Message.RUN_RESULT, longAnd(4, 0, 0)));
     assertThrows(IOException.class, () -> read(Message.FOLLOW_RESULT, longAnd(0, 0, 0)));
     assertThrows(IOException.class, () -> read(Message.QUERY_RESULT, longAnd(-1, -1, -1, -1)));
   }

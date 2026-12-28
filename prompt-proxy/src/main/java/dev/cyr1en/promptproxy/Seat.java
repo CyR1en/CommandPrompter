@@ -3,7 +3,10 @@ package dev.cyr1en.promptproxy;
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
 import java.io.IOException;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -61,6 +64,12 @@ final class Seat {
 
   final TypedLines typed = new TypedLines();
 
+  /** Goes on after a reload too, because the server goes on with what it has to do. */
+  final Leaving leaving;
+
+  /** The accepted commands that wait for the server to say go, by the number of the request. */
+  final Map<Long, CompletableFuture<Message.Go>> accepted = new ConcurrentHashMap<>();
+
   /** If a client stops reading, the proxy stops reading what its server says to it. */
   volatile Answer lastAnswer = Answer.NOT_ASKED;
 
@@ -83,6 +92,9 @@ final class Seat {
 
   final AtomicInteger complaints = new AtomicInteger();
 
+  /**
+   * @param earlier the seat that this one replaces after a reload, or null
+   */
   Seat(
       Object owner,
       UUID player,
@@ -91,7 +103,8 @@ final class Seat {
       String from,
       Consumer<byte[]> connection,
       Link link,
-      long since) {
+      long since,
+      Seat earlier) {
     this.owner = owner;
     this.player = player;
     this.name = name;
@@ -100,6 +113,7 @@ final class Seat {
     this.connection = connection;
     this.link = link;
     this.since = since;
+    this.leaving = earlier == null ? new Leaving() : earlier.leaving;
   }
 
   boolean linked() {

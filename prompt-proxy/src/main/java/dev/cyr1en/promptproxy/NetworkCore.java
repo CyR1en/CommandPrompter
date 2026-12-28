@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -174,7 +175,10 @@ public final class NetworkCore<P> {
    * there: Paper has no player to attach an earlier message to.
    */
   public void joined(P player, String server, Consumer<byte[]> connection) {
+    var before = seats.of(player);
     var seat = arrive(player, server, connection);
+    // A move that waited to get them away from there is over.
+    if (before != null) before.leaving.drop();
     if (seat != null) approvals.changed(seat);
   }
 
@@ -183,7 +187,8 @@ public final class NetworkCore<P> {
     // same account may even be back already, and its seat must stay.
     if (!proxy.online(player)) return null;
     var before = seats.of(player);
-    var seat = seat(player, server, before == null ? null : before.server, connection);
+    var from = before == null ? null : before.server;
+    var seat = seat(player, server, from, connection, null);
     var old = seats.put(seat);
     if (old != null) approvals.left(old);
     following.moved(seat);
@@ -191,20 +196,48 @@ public final class NetworkCore<P> {
     return seat;
   }
 
+  /**
+   * Asks whether a move to another server may start. Nearly always the answer is there already. For
+   * a moment after a command it is not, see {@link Message.MayLeave}, and the adapter has to hold
+   * the move back. Then it completes with true when the move may go on, or with false if it is over
+   * because the player has chosen another server, got to one, or quit.
+   */
+  public CompletableFuture<Boolean> mayLeave(P player) {
+    var seat = own(player);
+    return seat == null ? CompletableFuture.completedFuture(true) : seat.leaving.ask();
+  }
+
+  /** A move starts that cannot be held back. It takes the place of one that waits. */
+  public void leaves(P player) {
+    var seat = own(player);
+    if (seat != null) seat.leaving.drop();
+  }
+
   /** The server turned the player away while they were on their way to it. */
   public void refused(P player, String server) {
     following.refused(proxy.id(player), server);
   }
 
-  public synchronized void quit(P player) {
-    var seat = seats.of(player);
-    // The same account may already be back on a new connection.
-    if (seat == null || seat.owner != player || !seats.remove(seat)) return;
-    following.quit(seat);
-    approvals.quit(seat);
+  public void quit(P player) {
+    var seat = own(player);
+    if (seat != null && remove(seat)) seat.leaving.drop();
   }
 
-  private Seat seat(P player, String server, String from, Consumer<byte[]> connection) {
+  /** The seat of this very connection, or null. The same account may be back on a new one. */
+  private Seat own(P player) {
+    var seat = seats.of(player);
+    return seat != null && seat.owner == player ? seat : null;
+  }
+
+  private synchronized boolean remove(Seat seat) {
+    if (!seats.remove(seat)) return false;
+    following.quit(seat);
+    approvals.quit(seat);
+    return true;
+  }
+
+  private Seat seat(
+      P player, String server, String from, Consumer<byte[]> connection, Seat earlier) {
     return new Seat(
         player,
         proxy.id(player),
@@ -213,7 +246,8 @@ public final class NetworkCore<P> {
         from,
         connection,
         Link.fromProxy(key),
-        proxy.nanoTime());
+        proxy.nanoTime(),
+        earlier);
   }
 
   private void greet(Seat seat) {
@@ -292,7 +326,14 @@ public final class NetworkCore<P> {
           };
       // That server waits for no more answers.
       approvals.left(seat);
-    } else if (seat.linked()) {
+    } else if (!seat.linked()) {
+      return;
+    } else if (message instanceof Message.Go go) {
+      // Not new work, so there is always room for it. The server counts on this command to run.
+      commands.go(seat, go);
+    } else if (message instanceof Message.MayLeave done) {
+      seat.leaving.done(done.run());
+    } else {
       seats.work(seat, () -> work(carrier, seat, message));
     }
   }
@@ -426,7 +467,7 @@ public final class NetworkCore<P> {
     for (var old : seats.all().toList()) {
       var player = proxy.byId(old.player);
       if (player == null || player != old.owner) continue;
-      var seat = seat(player, old.server, old.from, old.connection);
+      var seat = seat(player, old.server, old.from, old.connection, old);
       // A prompt that is open there can still finish.
       seat.typed.takeFrom(old.typed);
       seats.put(seat);

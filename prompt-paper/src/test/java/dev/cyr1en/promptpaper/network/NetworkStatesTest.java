@@ -140,14 +140,18 @@ class NetworkStatesTest extends MockBukkitTest {
     var frames = new ArrayList<byte[]>();
     ann.onPluginMessage(frames::add);
     proxy.type(ann, "msg <red>Hi");
-    var run = frames.getLast();
-    var forged = run.clone();
+    proxy.received(person, frames.getLast());
+    assertEquals(2, frames.size(), "accepted");
+    var go = frames.getLast();
+    var forged = go.clone();
     forged[12] ^= 1;
     proxy.received(person, forged);
     assertEquals(1, proxy.ran.size());
-    proxy.received(person, run);
-    proxy.received(person, run);
+    int logged = proxy.log.size();
+    proxy.received(person, go);
+    proxy.received(person, go);
     assertEquals(2, proxy.ran.size());
+    assertEquals(logged + 1, proxy.log.size(), "the second one is dropped");
 
     proxy.toHere =
         frame -> {

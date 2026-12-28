@@ -1,5 +1,6 @@
 package dev.cyr1en.promptproxy;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -26,6 +27,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * A proxy without a network: its clock moves only in {@link #advance}, its servers are linked
@@ -214,9 +216,26 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
       return found == null ? null : found.server();
     }
 
+    /** Has the proxy run a command if it accepts it, and says all that a server says to that. */
     Message.RunResult run(String line, Message.Order... orders) {
-      say(new Message.Run(3, line, orders(orders)));
+      var result = propose(3, line, orders);
+      if (result.outcome() == Message.Outcome.ACCEPTED) result = go(3);
+      if (result.outcome() == Message.Outcome.ACCEPTED) say(new Message.MayLeave(3));
+      return result;
+    }
+
+    /** Has the proxy check a command, and leaves it at that. */
+    Message.RunResult propose(long request, String line, Message.Order... orders) {
+      say(new Message.Run(request, line, orders(orders)));
       return next(Message.RunResult.class);
+    }
+
+    /** Has the proxy run a command that it accepted under this number. */
+    Message.RunResult go(long run) {
+      say(new Message.Go(1_000 + run, run));
+      var result = next(Message.RunResult.class);
+      assertEquals(1_000 + run, result.request());
+      return result;
     }
 
     Message.ActionsResult act(Message.Order... orders) {
@@ -255,8 +274,17 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   /** Labels the proxy has. */
   final Set<String> commands = new HashSet<>(Set.of("server", "send", "msg", "alert"));
 
+  /** The ones of them that no player may use. */
+  final Set<String> forbidden = new HashSet<>();
+
   /** What ran on the proxy, as {@code Ann: server pvp} or {@code console: alert hi}. */
   final List<String> ran = new ArrayList<>();
+
+  /** Called with every command that runs. */
+  Consumer<String> onRun = line -> {};
+
+  /** What the other plugins say to a line before a player runs it. A null cancels it. */
+  Function<String, CompletionStage<String>> others = CompletableFuture::completedFuture;
 
   /** Labels whose commands do not finish until a test completes them. */
   final Map<String, CompletableFuture<Boolean>> slow = new HashMap<>();
@@ -409,7 +437,12 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   @Override
   public boolean owns(Player player, String label) {
     if (broken.contains(label)) throw new IllegalStateException("broken plugin");
-    return commands.contains(label);
+    return commands.contains(label) && !forbidden.contains(label);
+  }
+
+  @Override
+  public CompletionStage<String> vet(Player player, String line) {
+    return others.apply(line);
   }
 
   @Override
@@ -424,6 +457,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
 
   private CompletionStage<Boolean> ran(String who, String line) {
     ran.add(who + ": " + line);
+    onRun.accept(line);
     var pending = slow.get(line.split(" ")[0]);
     return pending != null ? pending : CompletableFuture.completedFuture(true);
   }

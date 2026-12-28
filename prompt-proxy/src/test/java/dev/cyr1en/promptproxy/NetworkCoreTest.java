@@ -137,10 +137,11 @@ class NetworkCoreTest {
     proxy.core.received(ann.player, new byte[0]);
     proxy.core.received(ann.player, ann.frames.get(0));
     proxy.core.received(bob.player, frame);
-    assertEquals(List.of(), proxy.ran);
+    assertFalse(ann.heard(Message.RunResult.class));
     proxy.core.received(ann.player, frame);
     proxy.core.received(ann.player, frame);
-    assertEquals(List.of("Ann: send Bob pvp"), proxy.ran);
+    assertEquals(Message.Outcome.ACCEPTED, ann.next(Message.RunResult.class).outcome());
+    assertFalse(ann.heard(Message.RunResult.class));
   }
 
   @Test

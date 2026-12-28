@@ -7,19 +7,24 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import net.md_5.bungee.api.CommandSender;
+import net.md_5.bungee.api.ServerConnectRequest;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
+import net.md_5.bungee.api.event.ServerConnectEvent;
+import net.md_5.bungee.api.event.ServerConnectEvent.Reason;
 import net.md_5.bungee.api.event.ServerConnectedEvent;
 import net.md_5.bungee.api.event.ServerKickEvent;
 import net.md_5.bungee.api.plugin.Command;
@@ -31,6 +36,13 @@ import net.md_5.bungee.event.EventPriority;
 
 /** The plugin on BungeeCord. */
 public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform<ProxiedPlayer> {
+  /** Moves away from a server that kicked the player or is down. */
+  private static final Set<Reason> SERVER_IS_GONE =
+      Set.of(Reason.KICK_REDIRECT, Reason.SERVER_DOWN_REDIRECT);
+
+  /** Moves that start again after they have waited. None of them waits twice. */
+  private final Set<ServerConnectRequest> waited = ConcurrentHashMap.newKeySet();
+
   /** BungeeCord's own scheduler puts a thread to sleep for every task that waits. */
   private final ScheduledExecutorService timer =
       Executors.newSingleThreadScheduledExecutor(
@@ -59,6 +71,33 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   @Override
   public void onDisable() {
     timer.shutdownNow();
+  }
+
+  /**
+   * BungeeCord cannot wait here, so the move starts again when it may. Whoever asked how it went
+   * would hear that it was cancelled, so theirs is not held back. {@code /server} does not ask.
+   */
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onLeaving(ServerConnectEvent event) {
+    var player = event.getPlayer();
+    var request = event.getRequest();
+    boolean again = request != null && waited.remove(request);
+    if (again || event.isCancelled()) return;
+    if (request == null
+        || request.getCallback() != null
+        || SERVER_IS_GONE.contains(event.getReason())) {
+      core.leaves(player);
+      return;
+    }
+    var mayLeave = core.mayLeave(player);
+    if (mayLeave.getNow(false)) return;
+    event.setCancelled(true);
+    mayLeave.thenAccept(
+        goes -> {
+          if (!goes || !player.isConnected()) return;
+          waited.add(request);
+          player.connect(request);
+        });
   }
 
   @EventHandler
@@ -166,6 +205,12 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   @Override
   public boolean owns(ProxiedPlayer player, String label) {
     return getProxy().getPluginManager().isExecutableCommand(label, player);
+  }
+
+  /** BungeeCord asks its plugins only about what a player types. */
+  @Override
+  public CompletionStage<String> vet(ProxiedPlayer player, String line) {
+    return CompletableFuture.completedFuture(line);
   }
 
   @Override

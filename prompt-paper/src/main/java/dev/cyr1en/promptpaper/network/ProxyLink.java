@@ -138,6 +138,11 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     offerNothing();
   }
 
+  private void go(Player player, long run) {
+    ask(player, GO, Message.RunResult.class, id -> new Message.Go(id, run))
+        .thenRun(() -> tell(player, new Message.MayLeave(run)));
+  }
+
   /** Answers as a server that has nothing to offer, until {@link #on} says who does. */
   private void offerNothing() {
     // Back to the proxy as it came, so that the command does what it does without prompts.
@@ -145,10 +150,15 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
         Message.Prompt.class,
         (player, prompt) ->
             ask(
-                player,
-                COMMAND,
-                Message.RunResult.class,
-                id -> new Message.Run(id, prompt.line(), Message.Orders.NONE)));
+                    player,
+                    COMMAND,
+                    Message.RunResult.class,
+                    id -> new Message.Run(id, prompt.line(), Message.Orders.NONE))
+                .thenAccept(
+                    result ->
+                        result
+                            .filter(r -> r.outcome() == Message.Outcome.ACCEPTED)
+                            .ifPresent(r -> go(player, r.request()))));
     on(
         Message.Check.class,
         (player, check) -> {

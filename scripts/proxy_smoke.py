@@ -119,15 +119,15 @@ SERVER_LIMIT = 32767  # Paper disconnects the player if one message from the pro
 
 HELLO, STATE, NO_KEY, REFUSE = 1, 2, 3, 4
 LIST, LIST_RESULT, CONFIRM, CHECK, CHECK_RESULT, CONFIRM_RESULT, QUERY, QUERY_RESULT = range(16, 24)
-RUN, RUN_RESULT, PROMPT = 32, 33, 34
-ACTIONS, ACTIONS_RESULT, ACTIONS_HERE = 36, 37, 38
+RUN, RUN_RESULT, PROMPT, GO = 32, 33, 34, 35
+ACTIONS, ACTIONS_RESULT, ACTIONS_HERE, MAY_LEAVE = 36, 37, 38, 39
 FOLLOW, RUN_HERE, FOLLOW_RESULT, RAN_HERE = 48, 49, 50, 51
 ASK, ASK_TARGET, ANSWER, ASK_RESULT, ASK_CANCEL = range(64, 69)
 LIST_SERVERS, SERVERS_RESULT, COMPLETE, COMPLETE_RESULT = 72, 73, 74, 75
 PRESETS, PRESETS_PART, PRESETS_RESULT = 80, 81, 82
 
 OTHER_VERSION, OTHER_ID, SWITCHED_OFF = 1, 2, 3  # REFUSE
-NOT_MINE, ACCEPTED, REFUSED = 0, 1, 2  # RUN_RESULT and ACTIONS_RESULT
+NOT_MINE, ACCEPTED, REFUSED = range(3)  # RUN_RESULT and ACTIONS_RESULT
 GONE, MOVE_REFUSED, CANNOT_JOIN = 1, 2, 3  # FOLLOW_RESULT
 NO, YES, BUSY, NOT_THERE, TIMED_OUT = range(5)  # ANSWER and ASK_RESULT
 
@@ -482,8 +482,34 @@ class Seat:
         return name, server
 
     async def run(self, line, *orders, presets=None):
+        """Finishes a command and has the proxy run it, if the proxy accepts it."""
+        run, outcome = await self.finish(line, *orders, presets=presets)
+        if outcome[0] != ACCEPTED:
+            return outcome
+        outcome = await self.go(run)
+        if outcome[0] == ACCEPTED:
+            await self.may_leave(run)
+        return outcome
+
+    async def finish(self, line, *orders, presets=None):
+        """The number of a finished command, and what the proxy will do with it if told to go."""
         orders = pack_orders(presets or self.proxy.presets, orders)
-        return await self.outcome(RUN_RESULT, await self.request(RUN, "SR", line, orders))
+        run = await self.request(RUN, "SR", line, orders)
+        return run, await self.outcome(RUN_RESULT, run)
+
+    async def go(self, run):
+        """Whether the proxy runs a command that it accepted."""
+        return await self.outcome(RUN_RESULT, await self.request(GO, "q", run))
+
+    async def may_leave(self, run):
+        """This server has done everything that belongs to the command."""
+        await self.send(MAY_LEAVE, pack("q", run))
+
+    async def connect(self, server):
+        """Sends the player there through BungeeCord's own channel. Velocity knows it too."""
+        words = (struct.pack(">H", len(word)) + word.encode() for word in ("Connect", server))
+        await self.wire.send(
+            self.proxy.packets.plugin, string("bungeecord:main") + b"".join(words))
 
     async def act(self, *orders, presets=None):
         orders = pack_orders(presets or self.proxy.presets, orders)
@@ -543,6 +569,7 @@ class Server:
         self.hidden, self.labels, self.tags = set(), {}, ("<", ">")
         self.who = {}  # the names that pass a filter here, by filter
         self.asked = []  # the proxy's questions: (type, viewer, filter)
+        self.logins = 0  # how many have begun here
         self.largest = 0  # size of the largest message from the proxy
 
     async def start(self):
@@ -601,10 +628,11 @@ class Server:
         protocol = self.proxy.packets.protocol
         start = io.BytesIO((await wire.receive())[1])
         player, ident = read_string(start), start.read(16)
+        self.logins += 1
+        self.proxy.changed.set()
         if kicks:
             await wire.send(0, string(json.dumps({"text": "not on the whitelist"})))
-            await wire.reader.read()  # until the proxy has closed the connection
-            raise ConnectionError
+            raise ConnectionError  # the server ends the connection, as BungeeCord expects
         if self.proxy.modern:
             await wire.send(4, varint(1) + string("velocity:player_info") + bytes([1]))
             await wire.receive()
@@ -697,7 +725,8 @@ def skin_of(name):
 
 def velocity_files(port, ports, setup):
     servers = "".join(f'{name} = "{HOST}:{number}"\n' for name, number in ports.items())
-    hosts = "".join(f'"{name}.example.com" = ["{name}"]\n' for name in ports)
+    # Who joins a server by its name still goes to the lobby when that server dies.
+    hosts = "".join(f'"{name}.example.com" = ["{name}", "lobby"]\n' for name in ports)
     # Without a command-rate-limit of 0, Velocity passes a command that follows another one within
     # 50 ms straight on to the server. The simulated sides send no keep-alive, so neither proxy may
     # drop a connection because it is silent.
@@ -1059,7 +1088,7 @@ async def clicks(proxy):
         await minigames.report_again(cleo)
 
 
-@checks(9)
+@checks(10)
 async def commands(proxy):
     """Prompts in proxy commands, and what a server may finish for a player."""
     alice, factions = proxy.clients["Alice"], proxy.servers["factions"]
@@ -1082,6 +1111,17 @@ async def commands(proxy):
         await prompted("server <Where to?>")
         expect(await here.run("server nowhere"), (ACCEPTED, ""))
         await alice.reply()
+    with proxy.check("a finished command runs only once the server says go"):
+        alice.chat.clear()
+        await prompted("server <Where to?>")
+        run, outcome = await here.finish("server nowhere")
+        expect(outcome, (ACCEPTED, ""))
+        expect_refused(await here.go(run + 1), "does not wait")
+        await here.quiet()
+        expect(alice.chat, [], "chat messages before the command may run")
+        expect(await here.go(run), (ACCEPTED, ""))
+        await alice.reply()
+        expect_refused(await here.go(run), "does not wait")
     with proxy.check("a line that is handed back runs once, without a loop"):
         alice.chat.clear()
         await prompted("server <red>Hi")
@@ -1160,6 +1200,107 @@ async def messages(proxy):
         await here.answer(SERVERS_RESULT, 1000)
         await here.raw(frame)
         await here.quiet()
+
+
+@checks(10)
+async def leaving(proxy):
+    """A player stays on a server while it still has to do something for their command."""
+    zoe, here = await proxy.join("Zoe", "lobby")
+    _, there = await proxy.join("Yara", "minigames")
+    lobby, factions, minigames = proxy.servers.values()
+
+    async def chooses(seat, server):
+        """The player finishes a command that takes them there."""
+        await proxy.clients[seat.player].command("server <Where to?>")
+        await seat.expect_prompt("server <Where to?>")
+        run, outcome = await seat.finish(f"server {server}")
+        expect(outcome, (ACCEPTED, ""))
+        expect(await seat.go(run), (ACCEPTED, ""))
+        return run
+
+    async def goes(seat, server):
+        """The same, but their server does not say that they may leave."""
+        run = await chooses(seat, server)
+        await seat.quiet()  # the command runs only now
+        return run
+
+    with proxy.check("a player stays until their server says that they may leave"):
+        run = await goes(here, "factions")
+        await proxy.reload()
+        await here.quiet()
+        await here.may_leave(run)
+        with at_most(3):
+            here = await proxy.at("Zoe", "factions")
+    with proxy.check("a server keeps a player for five seconds at most, whatever it starts"):
+        # It sends them where nobody gets in and to where they are, so they would stay. But every
+        # second, they choose another server.
+        lobby.kicks, choices, began = True, 0, time.monotonic()
+        with at_most(9), contextlib.suppress(ConnectionError):
+            while proxy.seats.get("Zoe") is here and time.monotonic() - began <= 9:
+                nothing = pack_orders(proxy.presets, ())
+                run = await here.request(RUN, "SR", "server lobby", nothing)
+                await here.request(GO, "q", run)
+                await here.connect("factions")
+                await asyncio.sleep(0.03)
+                if time.monotonic() - began > choices + 0.5:
+                    choices += 1
+                    await zoe.command("server minigames")
+        here = await proxy.at("Zoe", "minigames")
+        if (took := time.monotonic() - began) < 4.5:
+            raise SmokeFailure(f"left after {took:.1f} s instead of 5 s")
+        await here.quiet()
+        lobby.kicks = False
+    with proxy.check("a player who chooses another server meanwhile goes only there"):
+        logins, zoe.chat = factions.logins, []
+        run = await goes(here, "factions")
+        await zoe.command("server lobby")
+        await asyncio.sleep(1)  # nothing says when it has run
+        await here.may_leave(run)
+        with at_most(3):
+            here = await proxy.at("Zoe", "lobby")
+        expect((factions.logins, zoe.chat), (logins, []), "logins on factions, chat messages")
+    # In the next four, players do not go to factions after all.
+    with proxy.check("nobody stays on a server that is gone"):
+        await goes(there, "factions")
+        there.wire.writer.close()
+        with at_most(3):
+            there = await proxy.at("Yara", "lobby")
+    with proxy.check("whoever quits meanwhile does not arrive"):
+        xena, seat = await proxy.join("Xena", "lobby")
+        await goes(seat, "factions")
+        xena.leave()
+        await proxy.until(lambda: "Xena" not in proxy.seats, "end of the connection of Xena")
+    with proxy.check("a player who is sent to another server meanwhile goes there"):
+        await goes(here, "factions")
+        began = time.monotonic()
+        await here.act(("post_commands/named", ["Zoe"]))
+        # BungeeCord does not hold back a move whose sender wants to know how it went.
+        with at_most(3 if proxy.kind == "bungee" else 8):
+            here = await proxy.at("Zoe", "minigames")
+    with proxy.check("nobody is taken away later by a move that is over"):
+        await asyncio.sleep(max(0, began + 5 - time.monotonic()) + QUIET)
+        expect(factions.logins, logins, "logins on factions")
+        expect([proxy.seats[name] for name in ("Zoe", "Yara")], [here, there], "places")
+    with proxy.check("whoever goes back and forth arrives every time"):
+        for server in ("factions", "minigames", "lobby"):
+            await here.may_leave(await goes(here, server))
+            with at_most(3):
+                here = await proxy.at("Zoe", server)
+    with proxy.check("a player whom the other server turns away stays"):
+        logins, begun, minigames.kicks = factions.logins, minigames.logins, True
+        run = await goes(here, "factions")
+        # The note arrives once /send has run.
+        await here.act(("post_commands/named", ["Zoe"]), ("post_commands/note", ["Sent"], "Zoe"))
+        await here.next(ACTIONS_HERE)
+        await here.may_leave(run)
+        await proxy.until(lambda: minigames.logins > begun, "login of Zoe on minigames")
+        await here.quiet()
+        expect((proxy.seats["Zoe"], factions.logins), (here, logins), "place, logins on factions")
+        minigames.kicks = False
+    with proxy.check("their server keeps them no more, because one choice took another's place"):
+        await chooses(here, "factions")
+        with at_most(3):
+            await proxy.at("Zoe", "factions")
 
 
 @checks(7)
@@ -1698,7 +1839,7 @@ CASES = {
         restricted=("minigames",),
         access="groups:\n  Alice: [games]\npermissions:\n  default: [bungeecord.command.server]\n"
                "  games: [net.games, bungeecord.server.minigames]\n")),
-    "actions": ([actions], Setup()),
+    "actions": ([leaving, actions], Setup()),
     "approvals": ([approvals], Setup(forwarding="legacy")),
     "owner": ([broken_start, owner], Setup(config="servers: [", key="chosen by the owner")),
 }

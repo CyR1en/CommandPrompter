@@ -37,10 +37,17 @@ public interface ProxyPlatform<P> {
   /** Whether the proxy would run this label itself if the player typed it. */
   boolean owns(P player, String label);
 
+  /**
+   * Asks the other plugins on the proxy whether the player may run this line. Completes with the
+   * line to run, which they may have changed, or with null if one of them cancelled it. Never
+   * fails.
+   */
+  CompletionStage<String> vet(P player, String line);
+
   /** Completes once the command has run, with false if there was none to run. */
   CompletionStage<Boolean> run(P player, String line);
 
-  /** As {@link #run}, with the console's permissions. */
+  /** As {@link #vet} and {@link #run}, with the console's permissions. */
   CompletionStage<Boolean> runAsConsole(String line);
 
   /**

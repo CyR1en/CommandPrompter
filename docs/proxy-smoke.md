@@ -27,7 +27,7 @@ python3 scripts/proxy_smoke.py --plugin prompt-paper/build/libs/CommandPrompterP
 | --- | --- |
 | `commands` | Pickers, clicks, vanished players, prompts in proxy commands, forged messages and `-follow` |
 | `filters` | Filters by server and by player, full pages, restricted and hidden servers, permissions |
-| `actions` | Post-commands with `run_on`, and a new or broken `presets.json` |
+| `actions` | Post-commands with `run_on`, a new or broken `presets.json`, and how long a server may keep a player who is about to leave it |
 | `approvals` | Questions to a player on another server, while people move, leave or do not answer |
 | `owner` | Every state in `/cmdpproxy status`, the settings, a broken `config.yml`, and servers that are not linked |
 
