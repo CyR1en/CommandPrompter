@@ -54,6 +54,7 @@ MINECRAFT = {
 }
 # The ids of the packets a client sends are the same in all of them.
 CLIENT_COMMAND = 0x07
+CLIENT_SIGNED_COMMAND = 0x08
 CLIENT_PLUGIN = 0x16
 CLIENT_CONFIG_ACK = 0x10
 
@@ -350,6 +351,14 @@ class Client:
     async def command(self, line):
         await self.wire.send(CLIENT_COMMAND, string(line))
 
+    async def signed_command(self, line):
+        """A command with a message in it, as /msg has. Only the server checks the signature."""
+        now, salt = int(time.time() * 1000).to_bytes(8, "big"), bytes(8)
+        signature_of_message = string("message") + bytes(256)
+        nothing_seen = varint(0) + bytes(3) + bytes(1)
+        await self.wire.send(CLIENT_SIGNED_COMMAND, string(line) + now + salt + varint(1)
+                             + signature_of_message + nothing_seen)
+
     async def reply(self):
         """Waits for the next chat message this player is shown."""
         await self.proxy.until(lambda: self.chat, f"chat message for {self.name}")
@@ -528,6 +537,7 @@ class Server:
         self.reports = True  # answers a greeting at once
         self.answers = True  # answers the proxy's questions about its players at once
         self.pings = True  # replies to a ping
+        self.kicks = False  # turns away everyone who connects now, as a whitelist does
         self.hidden, self.labels, self.tags = set(), {}, ("<", ">")
         self.who = {}  # the names that pass a filter here, by filter
         self.asked = []  # the proxy's questions: (type, viewer, filter)
@@ -548,16 +558,17 @@ class Server:
         writer.close()
 
     async def serve(self, wire):
+        kicks = self.kicks
         handshake = io.BytesIO((await wire.receive())[1])
         read_varint(handshake), read_string(handshake), handshake.read(2)
         if read_varint(handshake) == 1:
             await self.ping(wire)
             return
-        seat = await self.login(wire)
+        seat = await self.login(wire, kicks)
         try:
             while True:
                 packet, body = await wire.receive()
-                if packet == CLIENT_COMMAND:
+                if packet in (CLIENT_COMMAND, CLIENT_SIGNED_COMMAND):
                     seat.typed.append(read_string(io.BytesIO(body)))
                 elif packet == CLIENT_PLUGIN:
                     stream = io.BytesIO(body)
@@ -584,10 +595,14 @@ class Server:
         })))
         await wire.send(1, (await wire.receive())[1])
 
-    async def login(self, wire):
+    async def login(self, wire, kicks):
         protocol = self.proxy.packets.protocol
         start = io.BytesIO((await wire.receive())[1])
         player, ident = read_string(start), start.read(16)
+        if kicks:
+            await wire.send(0, string(json.dumps({"text": "not on the whitelist"})))
+            await wire.reader.read()  # until the proxy has closed the connection
+            raise ConnectionError
         if self.proxy.modern:
             await wire.send(4, varint(1) + string("velocity:player_info") + bytes([1]))
             await wire.receive()
@@ -1038,7 +1053,7 @@ async def clicks(proxy):
         await minigames.report_again(cleo)
 
 
-@checks(8)
+@checks(9)
 async def commands(proxy):
     """Prompts in proxy commands, and what a server may finish for a player."""
     alice, factions = proxy.clients["Alice"], proxy.servers["factions"]
@@ -1068,6 +1083,13 @@ async def commands(proxy):
         await alice.reply()
         await here.quiet()
         expect(alice.chat, [], "more chat messages")
+    with proxy.check("a prompt in a signed command does not disconnect the player"):
+        line = "server nowhere <When?>"
+        await alice.signed_command(line)
+        # Velocity has to pass a signed command on, so it reaches the server as it was typed.
+        await (here.expect_typed if proxy.kind == "velocity" else here.expect_prompt)(line)
+        expect(await here.run("server nowhere now"), (ACCEPTED, ""))
+        await alice.reply()
     with proxy.check("leaves server commands alone"):
         await alice.command("warp <Where to?>")
         await here.expect_typed("warp <Where to?>")
@@ -1087,6 +1109,8 @@ async def commands(proxy):
         await alice.reply()
         for tags, line in ((("", ""), "server nowhere"), (("no", "e"), "server nowhere"),
                            (("n", "#"), "server nowhere #"), (("#", "e"), "server # nowhere"),
+                           (("_", "_"), "server some_where to_go"),
+                           ((":", "="), "server a:b lobby=no"),
                            (("#", " "), "server # nowhere")):
             factions.tags = tags
             await factions.report_again(here)
@@ -1094,8 +1118,10 @@ async def commands(proxy):
             await alice.reply()
             expect_refused(await here.run("server minigames"))
             expect(here.inbox, [], f"messages with the tags {tags}")
+        await proxy.expect_status(factions="linked, no prompts in proxy commands.*")
         factions.tags = "<", ">"
         await factions.report_again(here)
+        await proxy.expect_status(factions="linked")
     with proxy.check("completes proxy commands"):
         expect_in("minigames", await here.complete("server min"))
 
@@ -1130,7 +1156,7 @@ async def messages(proxy):
         await here.quiet()
 
 
-@checks(6)
+@checks(7)
 async def following(proxy):
     """-follow: Alice types a server command, goes to Cleo's server, and it runs there."""
     alice, minigames = proxy.clients["Alice"], proxy.servers["minigames"]
@@ -1158,6 +1184,13 @@ async def following(proxy):
         await proxy.reload()
         expect(await there.run("server factions"), (ACCEPTED, ""))
         here = await proxy.at("Alice", "factions")
+    with proxy.check("a server that turns the player away at the login is reported at once"):
+        minigames.kicks = True
+        request = await follow_cleo(here)
+        with at_most(5):  # after 10 seconds it would be told anyway
+            expect((await here.outcome(FOLLOW_RESULT, request))[0], CANNOT_JOIN)
+        expect(proxy.seats["Alice"], here, "place of Alice")
+        minigames.kicks = False
     with proxy.check("a player who cannot join stays, and the server is told"):
         minigames.stop_listening()
         request = await follow_cleo(here)
@@ -1256,7 +1289,7 @@ async def secrecy(proxy):
 
     with proxy.check("a hidden server stays hidden, also when it is named"):
         expect(await alice.names(), ["Cleo", "Eve"] if member else [])
-        expect(await alice.names(where=["factions"]), [])
+        expect(await alice.page(where=["factions"]), "factions", "unknown server")
         expect(await alice.confirm("Bob"), None)
     with proxy.check("a player on a hidden server cannot be asked"):
         request = await alice.ask("Bob")
@@ -1358,7 +1391,7 @@ async def actions(proxy):
         expect(await there.shared_presets(), new)
 
 
-@checks(15)
+@checks(16)
 async def approvals(proxy):
     """Asking a player on another server, while people move and leave."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1467,11 +1500,24 @@ async def approvals(proxy):
             await expect_decision(here, await here.ask(name), NOT_THERE)
         await there.quiet()
         minigames.hidden.clear()
+    with proxy.check("a question ends when the player who is asked vanishes"):
+        await minigames.report_again(there)
+        request = await here.ask("Bob")
+        question = await there.asked()
+        minigames.hidden.add("Bob")
+        await minigames.report_again(there)
+        await expect_decision(here, request, NOT_THERE)
+        await there.expect_withdrawn(question)
+        minigames.hidden.clear()
     with proxy.check("a question follows a player who has just left"):
+        await bob.command("server factions")
+        await proxy.at("Bob", "factions")
         proxy.servers["lobby"].reports = False
         await bob.command("server lobby")
         there = await proxy.at("Bob", "lobby")
         await expect_decision(here, await here.ask("Bob"), NOT_THERE)
+        # Only the server they left may ask like this.
+        await expect_decision(cleo, await cleo.ask("Bob", just_left=True), NOT_THERE)
         request = await here.ask("Bob", just_left=True)
         await here.quiet()
         await there.quiet()
