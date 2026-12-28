@@ -2,7 +2,6 @@ package dev.cyr1en.promptproxy;
 
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
-import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -62,7 +61,14 @@ final class Seat {
   /** How the server describes its player. Checked before it gets here. */
   volatile Message.State look = UNKNOWN;
 
-  final TypedLines typed = new TypedLines();
+  /**
+   * True while {@link #contact} and {@link #look} are from before a reload. The server's answer to
+   * the new greeting is the first word on both.
+   */
+  volatile boolean carriedOver;
+
+  /** Goes on after a reload, so that a prompt that is open there can still finish. */
+  final TypedLines typed;
 
   /** Goes on after a reload too, because the server goes on with what it has to do. */
   final Leaving leaving;
@@ -113,15 +119,20 @@ final class Seat {
     this.connection = connection;
     this.link = link;
     this.since = since;
+    this.typed = earlier == null ? new TypedLines() : earlier.typed;
     this.leaving = earlier == null ? new Leaving() : earlier.leaving;
+  }
+
+  /** Takes a linked server for linked until it answers, as it can read what follows a greeting. */
+  void goOnFrom(Seat earlier) {
+    if (!earlier.linked()) return;
+    look = earlier.look;
+    carriedOver = true;
+    contact = Contact.LINKED;
   }
 
   boolean linked() {
     return contact == Contact.LINKED;
-  }
-
-  void greet(Message.Hello hello) throws IOException {
-    write(link.hello(hello));
   }
 
   /** Returns false if the message is too large for the server. Then nothing was sent. */
@@ -129,7 +140,8 @@ final class Seat {
     return link.send(message, this::write);
   }
 
-  private void write(byte[] frame) {
+  /** For a greeting. Everything else goes through {@link #send}. */
+  void write(byte[] frame) {
     try {
       connection.accept(frame);
     } catch (RuntimeException e) {

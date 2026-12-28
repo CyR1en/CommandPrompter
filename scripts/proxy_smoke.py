@@ -1303,7 +1303,7 @@ async def leaving(proxy):
             await proxy.at("Zoe", "factions")
 
 
-@checks(7)
+@checks(8)
 async def following(proxy):
     """-follow: Alice types a server command, goes to Cleo's server, and it runs there."""
     alice, minigames = proxy.clients["Alice"], proxy.servers["minigames"]
@@ -1331,6 +1331,13 @@ async def following(proxy):
         await proxy.reload()
         expect(await there.run("server factions"), (ACCEPTED, ""))
         here = await proxy.at("Alice", "factions")
+    with proxy.check("a tag typed before the server has answered a reload is prompted"):
+        proxy.servers["factions"].reports = False
+        await proxy.reload()
+        await alice.command("server <Where to?>")
+        await here.expect_prompt("server <Where to?>")
+        proxy.servers["factions"].reports = True
+        await proxy.servers["factions"].report_again(here)
     with proxy.check("a server that turns the player away at the login is reported at once"):
         minigames.kicks = True
         request = await follow_cleo(here)

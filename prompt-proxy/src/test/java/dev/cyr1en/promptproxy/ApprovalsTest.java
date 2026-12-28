@@ -320,6 +320,53 @@ class ApprovalsTest {
   }
 
   @Test
+  void aQuestionToSomeoneWhoIsNotGreetedAgainYetIsShownOnceTheyAre() {
+    var target = new FakeProxy.Connection[1];
+    proxy.onGreeted =
+        connection -> {
+          if (target[0] != null) return;
+          target[0] = connection == ann ? bob : ann;
+          connection.ask(7, target[0].player.name, 30);
+        };
+    proxy.reload();
+    long first = target[0].next(AskTarget.class).question();
+    assertEquals(first, target[0].next(AskTarget.class).question(), "on the new link too");
+    target[0].say(new Answer(first, Decision.YES));
+    var asker = target[0] == ann ? bob : ann;
+    assertEquals(new AskResult(7, Decision.YES), asker.next(AskResult.class));
+  }
+
+  @Test
+  void aQuestionRightAfterAReloadIsShownOnce() {
+    var pvp = proxy.servers.get("pvp");
+    pvp.reports = false;
+    proxy.reload();
+    ann.ask(1, "Bob", 30);
+    var question = bob.next(AskTarget.class);
+    bob.report();
+    assertFalse(bob.heard(AskTarget.class));
+    bob.say(new Answer(question.question(), Decision.YES));
+    result(1, Decision.YES);
+  }
+
+  @Test
+  void aQuestionThatAServerCouldNotReadIsShownOnceItHasTheKey() {
+    var pvp = proxy.servers.get("pvp");
+    pvp.plugin = false; // it reads the greeting a little later
+    proxy.reload();
+    ann.ask(1, "Bob", 30);
+    pvp.plugin = true;
+    pvp.secret = "other";
+    var greeting = bob.frames.get(bob.frames.size() - 2);
+    bob.greeted(greeting);
+    assertFalse(bob.heard(AskTarget.class));
+    pvp.secret = FakeProxy.SECRET;
+    bob.greeted(greeting);
+    bob.say(new Answer(bob.next(AskTarget.class).question(), Decision.NO));
+    result(1, Decision.NO);
+  }
+
+  @Test
   void aTextThatIsTooLargeCountsAgainstTheOneWhoAsks() {
     proxy.log.clear();
     for (int i = 0; i < 10; i++) ann.say(new Ask(i, "Bob", "x".repeat(40_000), 30, false));

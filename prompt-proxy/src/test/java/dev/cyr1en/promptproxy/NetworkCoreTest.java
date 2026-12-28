@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Outcome;
 import dev.cyr1en.promptnetwork.Message.Refuse.Reason;
@@ -523,5 +524,87 @@ class NetworkCoreTest {
     assertEquals(greeted, old.frames.size());
     proxy.core.quit(old.player);
     assertEquals("nobody there, cannot check", status("lobby"));
+  }
+
+  // ---- Between a reload and the servers' answers --------------------------------------------
+
+  @Test
+  void aTagTypedRightAfterAReloadIsPrompted() {
+    proxy.start(null, null);
+    var lobby = proxy.servers.get("lobby");
+    lobby.open = "[";
+    lobby.close = "]";
+    var ann = proxy.join("Ann", "lobby");
+    lobby.reports = false;
+    proxy.reload();
+    assertFalse(ann.player.types("server <Where?>"), "not the tags of that server");
+    assertTrue(ann.player.types("server [Where?]"));
+    assertEquals("server [Where?]", ann.next(Message.Prompt.class).line());
+    ann.report();
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp").outcome());
+  }
+
+  @Test
+  void statusFollowsWhatAServerSaysToTheNewGreeting() {
+    proxy.start(null, null);
+    var lobby = proxy.servers.get("lobby");
+    var ann = proxy.join("Ann", "lobby");
+    proxy.reload();
+    proxy.core.received(ann.player, Link.noKey());
+    assertEquals("linked", status("lobby"), "its answer to the greeting was signed");
+    lobby.refuses = Reason.SWITCHED_OFF;
+    proxy.reload();
+    assertEquals("switched off in its config.yml", status("lobby"));
+    assertFalse(ann.player.types("server <Where?>"));
+
+    lobby.refuses = null;
+    ann.greeted(ann.frames.get(ann.frames.size() - 1));
+    assertEquals("linked", status("lobby"));
+    lobby.secret = "other";
+    proxy.reload();
+    assertEquals("wrong or missing key", status("lobby"));
+    assertFalse(ann.player.types("server <Where?>"));
+
+    proxy.reload();
+    assertEquals("wrong or missing key", status("lobby"));
+  }
+
+  @Test
+  void aServerThatCannotBeGreetedAgainIsNotTakenForLinked() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann", "lobby");
+    int before = ann.frames.size();
+    proxy.write("config.yml", "menu-commands: [" + "x".repeat(70_000) + "]");
+    proxy.reload();
+    assertEquals(before, ann.frames.size());
+    assertEquals("no answer (plugin missing?)", status("lobby"));
+    assertFalse(ann.player.types("server <Where?>"));
+  }
+
+  /** A line that is typed while the greeting is being written. */
+  @Test
+  void theServerReadsTheGreetingBeforeAnythingElse() throws InterruptedException {
+    proxy.start(null, null);
+    var player = proxy.login("Ann");
+    var lobby = proxy.new Connection(player, proxy.servers.get("lobby"));
+    var typing = new Thread(() -> player.types("server <Where?>"));
+    boolean[] reloading = {false};
+    player.at = lobby;
+    proxy.core.joined(
+        player,
+        "lobby",
+        frame -> {
+          if (reloading[0] && Link.isGreeting(frame)) {
+            typing.start();
+            while (typing.isAlive() && typing.getState() != Thread.State.BLOCKED) {
+              Thread.onSpinWait();
+            }
+          }
+          lobby.receive(frame);
+        });
+    reloading[0] = true;
+    proxy.reload();
+    typing.join();
+    assertEquals("server <Where?>", lobby.next(Message.Prompt.class).line());
   }
 }

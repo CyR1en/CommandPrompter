@@ -114,7 +114,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     /** Whether the client has stopped reading, which keeps every answer from getting through. */
     boolean muted;
 
-    private Connection(Player player, Server server) {
+    Connection(Player player, Server server) {
       this.player = player;
       this.server = server;
     }

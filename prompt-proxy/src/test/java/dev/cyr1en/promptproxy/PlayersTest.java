@@ -421,4 +421,27 @@ class PlayersTest {
     proxy.core.received(bob.player, new byte[60]);
     assertTrue(proxy.log.get(5).contains("Bob on pvp"), "Bob's own problems are still logged");
   }
+
+  @Test
+  void aReloadTakesNobodyOffTheLists() {
+    proxy.join("Cleo", "pvp");
+    server("pvp").vanished.add("Cleo");
+    proxy.players.get(FakeProxy.idOf("Cleo")).at.report();
+    server("pvp").reports = false;
+    var before = ann.list("", 0, 45, true, "");
+    proxy.reload();
+    assertEquals(before, ann.list("", 0, 45, true, ""));
+    assertEquals(List.of("Bob"), ann.names(""), "someone vanished stays so");
+    assertEquals("pvp", ann.confirm("Bob", ""));
+  }
+
+  @Test
+  void aReloadForgetsWhoPassedAFilter() {
+    server("pvp").passing.put(VIP, Set.of("Bob"));
+    assertEquals(1, ann.list("", 0, 45, false, VIP).total());
+    proxy.write("config.yml", "servers: { pvp: { hidden: true } }");
+    proxy.reload();
+    assertEquals(0, ann.list("", 0, 45, false, VIP).total());
+    assertEquals(List.of(VIP), server("pvp").asked);
+  }
 }

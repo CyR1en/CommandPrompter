@@ -80,11 +80,16 @@ final class Approvals<P> {
         && seats.known(asker, seat).contains(target.server);
   }
 
-  /** The player's server can show questions now, with the time that is left. */
+  /**
+   * The player's server can show questions now, with the time that is left. After a reload it may
+   * have been sent some right behind the greeting.
+   */
   synchronized void linked(Seat seat) {
     changed(seat);
     if (!seats.current(seat)) return;
-    for (var ask : about(seat)) show(ask, seat);
+    for (var ask : about(seat)) {
+      if (ask.shownOn != seat) show(ask, seat);
+    }
   }
 
   /**
@@ -139,6 +144,12 @@ final class Approvals<P> {
   /** The player who asked has left this seat. */
   synchronized void left(Seat seat) {
     withdraw(ask -> ask.asker == seat);
+  }
+
+  /** That server waits for no more answers, and has dropped the questions it showed. */
+  synchronized void refused(Seat seat) {
+    left(seat);
+    for (var ask : about(seat)) ask.shownOn = null;
   }
 
   synchronized void quit(Seat seat) {

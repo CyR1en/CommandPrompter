@@ -69,17 +69,6 @@ class TypedTest {
   }
 
   @Test
-  void aLineThatMovesToANewConversationCountsOnlyThere() {
-    var earlier = new TypedLines();
-    earlier.remember(typed("send <Who?>"));
-    var now = new TypedLines();
-    now.takeFrom(earlier);
-    assertFalse(earlier.finish("send Bob"));
-    assertTrue(now.finish("send Bob"));
-    assertFalse(now.finish("send Bob"));
-  }
-
-  @Test
   void theLabelIsTheFirstWordInLowerCase() {
     assertEquals("server", Typed.label("Server Lobby"));
     assertEquals("server", Typed.label("server"));

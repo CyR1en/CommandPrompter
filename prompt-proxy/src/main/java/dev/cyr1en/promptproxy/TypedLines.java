@@ -26,16 +26,4 @@ final class TypedLines {
     }
     return false;
   }
-
-  /** Moves everything here, so that no line counts in both places. */
-  void takeFrom(TypedLines earlier) {
-    Deque<Typed> taken;
-    synchronized (earlier) {
-      taken = new ArrayDeque<>(earlier.newestFirst);
-      earlier.newestFirst.clear();
-    }
-    synchronized (this) {
-      newestFirst.addAll(taken);
-    }
-  }
 }

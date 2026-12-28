@@ -192,7 +192,8 @@ public final class NetworkCore<P> {
     var old = seats.put(seat);
     if (old != null) approvals.left(old);
     following.moved(seat);
-    greet(seat);
+    var greeting = greeting(seat);
+    if (greeting != null) seat.write(greeting);
     return seat;
   }
 
@@ -250,11 +251,12 @@ public final class NetworkCore<P> {
         earlier);
   }
 
-  private void greet(Seat seat) {
-    if (!ready) return;
+  /** The first frame for a seat, or null if its server cannot be greeted now. */
+  private byte[] greeting(Seat seat) {
+    if (!ready) return null;
     var settings = seats.settings();
     try {
-      seat.greet(
+      return seat.link.hello(
           new Message.Hello(
               seat.server,
               seat.player,
@@ -262,6 +264,7 @@ public final class NetworkCore<P> {
               List.copyOf(settings.config().menuCommands())));
     } catch (IOException e) {
       seats.complain(seat, "Could not write a greeting: " + e.getMessage());
+      return null;
     }
   }
 
@@ -300,7 +303,9 @@ public final class NetworkCore<P> {
     var seat = seats.of(carrier);
     if (seat == null) return;
     if (Link.isNoKey(frame)) {
-      if (!seat.linked()) seat.contact = Contact.WRONG_KEY;
+      if (seat.linked() && !seat.carriedOver) return;
+      seat.contact = Contact.WRONG_KEY;
+      approvals.refused(seat);
       return;
     }
     try {
@@ -324,8 +329,7 @@ public final class NetworkCore<P> {
             case OTHER_ID -> Contact.OTHER_ID;
             case SWITCHED_OFF -> Contact.SWITCHED_OFF;
           };
-      // That server waits for no more answers.
-      approvals.left(seat);
+      approvals.refused(seat);
     } else if (!seat.linked()) {
       return;
     } else if (message instanceof Message.Go go) {
@@ -373,7 +377,7 @@ public final class NetworkCore<P> {
             state.label().length() > LONGEST_LABEL ? "" : state.label(),
             tags ? state.open() : before.open(),
             tags ? state.close() : before.close());
-    if (seat.linked()) {
+    if (seat.linked() && !seat.carriedOver) {
       approvals.changed(seat);
       return;
     }
@@ -382,6 +386,7 @@ public final class NetworkCore<P> {
       // command that waits for this player can be handed over only once.
       if (!seats.current(seat)) return;
       seat.contact = Contact.LINKED;
+      seat.carriedOver = false;
       following.linked(seat);
     }
     approvals.linked(seat);
@@ -468,12 +473,16 @@ public final class NetworkCore<P> {
       var player = proxy.byId(old.player);
       if (player == null || player != old.owner) continue;
       var seat = seat(player, old.server, old.from, old.connection, old);
-      // A prompt that is open there can still finish.
-      seat.typed.takeFrom(old.typed);
-      seats.put(seat);
+      var greeting = greeting(seat);
+      if (greeting != null) seat.goOnFrom(old);
+      // Whoever finds the new seat may send something at once. That waits for this lock, because
+      // the server can read it only after the greeting.
+      synchronized (seat.link) {
+        seats.put(seat);
+        if (greeting != null) seat.write(greeting);
+      }
       // One that was asked since the others were withdrawn.
       approvals.left(old);
-      greet(seat);
     }
     var lines = new ArrayList<>(List.of("Reloaded."));
     lines.addAll(next.describe(before, proxy.servers()));
