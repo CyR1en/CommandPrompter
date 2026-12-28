@@ -1,15 +1,17 @@
 package dev.cyr1en.promptcore.logic.condition;
 
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import java.util.Objects;
 import java.util.Set;
 
-/** An operand referencing a collected answer by zero-based index: {@code {N}}. */
-public record AnswerRefOperand(int index) implements ValueOperand {
+/**
+ * An operand referencing a collected answer by zero-based index, {@code {N}}, or the player picked
+ * for it, {@code {N.uuid}} and {@code {N.server}}.
+ */
+public record AnswerRefOperand(AnswerRef ref) implements ValueOperand {
 
   public AnswerRefOperand {
-    if (index < 0) {
-      throw new IllegalArgumentException("Answer index must be non-negative: " + index);
-    }
+    Objects.requireNonNull(ref, "ref cannot be null");
   }
 
   @Override
@@ -17,15 +19,15 @@ public record AnswerRefOperand(int index) implements ValueOperand {
     Objects.requireNonNull(bindings, "bindings cannot be null");
     var answer =
         bindings
-            .getAnswer(index)
+            .getAnswer(ref)
             .orElseThrow(
                 () ->
                     new ConditionEvaluationException(
-                        "Missing or unresolvable answer reference: {" + index + "}"));
+                        "Missing or unresolvable answer reference: {" + ref + "}"));
     if (answer.length() > MAX_OPERAND_LENGTH) {
       throw new ConditionEvaluationException(
           "Resolved answer {"
-              + index
+              + ref
               + "} length ("
               + answer.length()
               + ") exceeds maximum limit of "
@@ -36,11 +38,11 @@ public record AnswerRefOperand(int index) implements ValueOperand {
 
   @Override
   public void collectAnswerIndices(Set<Integer> indices) {
-    indices.add(index);
+    indices.add(ref.index());
   }
 
   @Override
   public String toString() {
-    return "{" + index + "}";
+    return "{" + ref + "}";
   }
 }

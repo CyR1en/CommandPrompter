@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen;
 import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.i18n.Placeholder;
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
@@ -14,10 +15,14 @@ import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateLimits;
 import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -147,16 +152,45 @@ final class ScreenAnswerValidator {
       CommandPrompterConfig settings) {
     boolean guarded =
         (delegated && !tag.allowsArgs())
-            || consoleGuardedAnswerIndices(player, settings).contains(answerIndex);
+            || consoleGuardedReferences(player, settings)
+                .contains(new AnswerRef(answerIndex, AnswerRef.Part.ANSWER));
     return guarded && ConsoleAnswerRule.isUnsafe(answer, tag.sanitize());
   }
 
-  /** The answer indices that console preset actions of the player's session reference. */
-  private Set<Integer> consoleGuardedAnswerIndices(Player player, CommandPrompterConfig settings) {
+  /**
+   * Whether what is known about a picked player may go where the session's commands put it: the
+   * same rule as for the answer itself, applied to {@code {N.uuid}} and {@code {N.server}}. The
+   * player is told when it may not.
+   */
+  boolean acceptsPick(
+      Player player, PickedPlayer picked, PromptTag tag, int answerIndex, boolean delegated) {
+    var snapshot = plugin.getConfigLoader().snapshot();
+    var guarded = new HashSet<>(consoleGuardedReferences(player, snapshot.config()));
+    if (delegated && !tag.allowsArgs()) {
+      engine
+          .getInceptionArtifacts(player.getUniqueId())
+          .ifPresent(
+              artifacts ->
+                  guarded.addAll(
+                      ConsoleAnswerRule.inlineReferences(
+                          artifacts.originalPostCommands(), snapshot.config().templateSyntax())));
+    }
+    for (var part : List.of(AnswerRef.Part.UUID, AnswerRef.Part.SERVER)) {
+      if (guarded.contains(new AnswerRef(answerIndex, part))
+          && ConsoleAnswerRule.isUnsafe(SessionAnswers.partOf(picked, part), false)) {
+        player.sendMessage(snapshot.i18n().get("validation.delegated_single_argument", player));
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** What console preset actions of the player's session reference. */
+  private Set<AnswerRef> consoleGuardedReferences(Player player, CommandPrompterConfig settings) {
     var artifacts = engine.getInceptionArtifacts(player.getUniqueId()).orElse(null);
     if (artifacts == null) return Set.of();
     var templateSyntax = settings != null ? settings.templateSyntax() : TemplateSyntax.DEFAULT;
-    return ConsoleAnswerRule.guardedAnswerIndices(
+    return ConsoleAnswerRule.guardedReferences(
         artifacts.presetSnapshot(),
         artifacts.originalPostCommands(),
         artifacts.planDefinition() != null
@@ -169,6 +203,15 @@ final class ScreenAnswerValidator {
    * Evaluate breakIf against accepted and candidate answers, failing closed on resolution errors.
    */
   Optional<CancelReason> breakReason(Player player, PromptTag tag, List<String> candidateAnswers) {
+    return breakReason(player, tag, candidateAnswers, Map.of());
+  }
+
+  /** As above, for a session in which players were picked. */
+  Optional<CancelReason> breakReason(
+      Player player,
+      PromptTag tag,
+      List<String> candidateAnswers,
+      Map<Integer, PickedPlayer> pickedPlayers) {
     if (tag == null || tag.breakIf() == null) {
       return Optional.empty();
     }
@@ -178,13 +221,12 @@ final class ScreenAnswerValidator {
     combinedAnswers.addAll(existingAnswers);
     combinedAnswers.addAll(candidateAnswers);
     try {
-      var bindings = ConditionBindings.ofAnswers(combinedAnswers);
-      if (tag.breakIf().hasPapiRefs()) {
-        var resolver = ExecutionCoordinator.defaultPapiResolver(plugin, player);
-        bindings =
-            ConditionBindings.custom(bindings::getAnswer, key -> resolvePlaceholder(resolver, key));
-      }
-      boolean shouldBreak = tag.breakIf().evaluate(bindings);
+      boolean shouldBreak =
+          tag.breakIf()
+              .evaluate(
+                  new BreakIfBindings(
+                      new SessionAnswers(combinedAnswers, pickedPlayers),
+                      ExecutionCoordinator.defaultPapiResolver(plugin, player)));
       if (shouldBreak) {
         plugin
             .getPluginLogger()
@@ -207,6 +249,24 @@ final class ScreenAnswerValidator {
               player.getName(),
               tag.breakIf().hasPapiRefs() ? "invalid condition or PlaceholderAPI value" : msg);
       return Optional.of(CancelReason.ERROR);
+    }
+  }
+
+  private record BreakIfBindings(SessionAnswers answers, PapiReferenceResolver placeholders)
+      implements ConditionBindings {
+    @Override
+    public Optional<String> getAnswer(int index) {
+      return getAnswer(new AnswerRef(index, AnswerRef.Part.ANSWER));
+    }
+
+    @Override
+    public Optional<String> getAnswer(AnswerRef ref) {
+      return Optional.ofNullable(answers.get(ref));
+    }
+
+    @Override
+    public Optional<String> getPlaceholder(String placeholder) {
+      return resolvePlaceholder(placeholders, placeholder);
     }
   }
 

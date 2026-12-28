@@ -93,6 +93,11 @@ public record InputCompletion(
         CommandOrigin.SERVER);
   }
 
+  /** What the templates and conditions of this completion can refer to. */
+  public SessionAnswers sessionAnswers() {
+    return new SessionAnswers(answers, pickedPlayers);
+  }
+
   /** This completion with the given item selections. */
   public InputCompletion withItemSelections(Map<Integer, ItemSnapshot> itemSelections) {
     return new InputCompletion(

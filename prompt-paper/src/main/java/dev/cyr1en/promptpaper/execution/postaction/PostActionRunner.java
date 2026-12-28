@@ -307,7 +307,8 @@ public final class PostActionRunner {
 
     if (resolved.guardsAnswers()) {
       var unsafe =
-          ConsoleAnswerRule.firstUnsafeAnswer(resolved.template(), inputCompletion.answers());
+          ConsoleAnswerRule.firstUnsafeAnswer(
+              resolved.template(), inputCompletion.sessionAnswers());
       if (unsafe.isPresent()) {
         instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);
         notifyComplete(
@@ -325,7 +326,8 @@ public final class PostActionRunner {
     ActionTemplateResult renderResult;
     try {
       ActionTemplateBindings bindings =
-          ActionTemplateBindings.of(inputCompletion.answers(), player.getName(), papiResolver);
+          ActionTemplateBindings.of(
+              inputCompletion.sessionAnswers(), player.getName(), papiResolver);
       renderResult = resolved.template().render(bindings, MathMode.LEGACY);
     } catch (Throwable t) {
       instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);

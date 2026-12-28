@@ -1,41 +1,48 @@
 package dev.cyr1en.promptpaper.execution.postaction.template;
 
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import java.util.List;
+import java.util.Map;
 
 /** Immutable container for runtime values bound to action template placeholders. */
 public final class ActionTemplateBindings implements TemplateBindings {
 
-  private final List<String> answers;
+  private final SessionAnswers answers;
   private final String playerName;
   private final PapiReferenceResolver papiResolver;
 
   private ActionTemplateBindings(
-      List<String> answers, String playerName, PapiReferenceResolver papiResolver) {
-    this.answers = answers == null ? List.of() : List.copyOf(answers);
+      SessionAnswers answers, String playerName, PapiReferenceResolver papiResolver) {
+    this.answers = answers;
     this.playerName = playerName;
     this.papiResolver = papiResolver;
   }
 
   public static ActionTemplateBindings of(
-      List<String> answers, String playerName, PapiReferenceResolver papiResolver) {
+      SessionAnswers answers, String playerName, PapiReferenceResolver papiResolver) {
     return new ActionTemplateBindings(answers, playerName, papiResolver);
   }
 
+  public static ActionTemplateBindings of(
+      List<String> answers, String playerName, PapiReferenceResolver papiResolver) {
+    return of(new SessionAnswers(answers, Map.of()), playerName, papiResolver);
+  }
+
   public static ActionTemplateBindings of(List<String> answers, String playerName) {
-    return new ActionTemplateBindings(answers, playerName, PapiReferenceResolver.empty());
+    return of(answers, playerName, PapiReferenceResolver.empty());
   }
 
   public static ActionTemplateBindings ofAnswers(List<String> answers) {
-    return new ActionTemplateBindings(answers, null, PapiReferenceResolver.empty());
+    return of(answers, null, PapiReferenceResolver.empty());
   }
 
   public static ActionTemplateBindings empty() {
-    return new ActionTemplateBindings(List.of(), null, PapiReferenceResolver.empty());
+    return of(List.of(), null, PapiReferenceResolver.empty());
   }
 
   public List<String> answers() {
-    return answers;
+    return answers.answers();
   }
 
   public String playerName() {
@@ -55,15 +62,8 @@ public final class ActionTemplateBindings implements TemplateBindings {
       return playerName;
     }
     if ("input".equals(key)) {
-      return answers.isEmpty() ? null : answers.get(0);
+      return answers.get("0");
     }
-    try {
-      int idx = Integer.parseInt(key);
-      if (idx >= 0 && idx < answers.size()) {
-        return answers.get(idx);
-      }
-    } catch (NumberFormatException ignored) {
-    }
-    return null;
+    return answers.get(key);
   }
 }

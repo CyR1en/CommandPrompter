@@ -38,6 +38,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
@@ -789,7 +790,7 @@ public class ExecutionCoordinator {
               ActionTrustLevel.TRUSTED_PRESET);
       var unsafeAnswer =
           onDenyAction.executeAs() == ExecuteAs.CONSOLE && !onDenyAction.allowArgs()
-              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.answers())
+              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.sessionAnswers())
               : java.util.OptionalInt.empty();
       renderResult =
           unsafeAnswer.isPresent()
@@ -800,7 +801,7 @@ public class ExecutionCoordinator {
                       + " is not a single argument; the console action was not dispatched")
               : onDenyTemplate.render(
                   ActionTemplateBindings.of(
-                      completion.answers(),
+                      completion.sessionAnswers(),
                       player.getName(),
                       papiResolver != null ? papiResolver : PapiReferenceResolver.empty()),
                   MathMode.STRICT);
@@ -1430,20 +1431,13 @@ public class ExecutionCoordinator {
     }
   }
 
-  public static TemplateBindings createTemplateBindings(Player player, List<String> answers) {
+  public static TemplateBindings createTemplateBindings(Player player, SessionAnswers answers) {
     String playerName = player != null ? player.getName() : "";
     return key -> {
       if ("player".equalsIgnoreCase(key)) {
         return playerName;
       }
-      try {
-        int idx = Integer.parseInt(key);
-        if (idx >= 0 && idx < answers.size()) {
-          return answers.get(idx);
-        }
-      } catch (NumberFormatException ignored) {
-      }
-      return null;
+      return answers.get(key);
     };
   }
 

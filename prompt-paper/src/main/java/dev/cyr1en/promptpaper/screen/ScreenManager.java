@@ -589,6 +589,7 @@ public class ScreenManager {
         cancelTimeout(uuid);
         lifecycle.unlink(uuid);
         var dispatchContext = takeDispatchContext(uuid);
+        var picks = currentPicks(player);
         // As in teardown: release before the cancel, which starts the on-cancel actions that a
         // later executionCoordinator.cancel would stop again.
         releaseDerivedResources(uuid);
@@ -596,7 +597,12 @@ public class ScreenManager {
           player.closeInventory();
         } catch (Throwable ignored) {
         }
-        engine.cancel(player, CancelReason.MANUAL, dispatchContext);
+        engine.cancel(
+            player,
+            CancelReason.MANUAL,
+            dispatchContext,
+            dev.cyr1en.promptpaper.engine.CancellationMode.USER_ACTIONS,
+            picks);
         return;
       }
 
@@ -825,19 +831,28 @@ public class ScreenManager {
       long expectedIncarnation,
       long expectedGeneration) {
     int answerIndex = nextAnswerIndex(player);
+    var picked = pickedIn(screen);
     var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex);
-    if (cleanAnswer == null) {
+    if (cleanAnswer == null
+        || (picked != null
+            && !validator.acceptsPick(
+                player,
+                picked,
+                tag,
+                answerIndex,
+                dispatchModes.containsKey(player.getUniqueId())))) {
       plugin.getPluginLogger().debug("Validation failed for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
       return;
     }
 
+    // Before the break condition, which may ask about the player just picked.
+    recordPick(player, picked, answerIndex);
     if (checkBreakIf(player, tag, List.of(cleanAnswer))) {
       return;
     }
 
     recordItemSelection(player, screen, answerIndex);
-    recordPick(player, screen, answerIndex);
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
@@ -1043,7 +1058,7 @@ public class ScreenManager {
   }
 
   private boolean checkBreakIf(Player player, PromptTag tag, List<String> candidateAnswers) {
-    var reason = validator.breakReason(player, tag, candidateAnswers);
+    var reason = validator.breakReason(player, tag, candidateAnswers, currentPicks(player));
     reason.ifPresent(cancel -> teardown(player, cancel, false, true));
     return reason.isPresent();
   }
@@ -1098,10 +1113,12 @@ public class ScreenManager {
         : Map.of();
   }
 
+  private static PickedPlayer pickedIn(InputScreen screen) {
+    return ScreenResultRouter.unwrap(screen) instanceof PicksPlayer picker ? picker.picked() : null;
+  }
+
   /** Keeps who was picked in PlayerUI, because the answer is only a name. */
-  private void recordPick(Player player, InputScreen screen, int answerIndex) {
-    if (!(ScreenResultRouter.unwrap(screen) instanceof PicksPlayer picker)) return;
-    var picked = picker.picked();
+  private void recordPick(Player player, PickedPlayer picked, int answerIndex) {
     var session = engine.getSession(player).orElse(null);
     if (picked == null || session == null) return;
     playerPicks.compute(
@@ -1114,6 +1131,18 @@ public class ScreenManager {
           picks.put(answerIndex, picked);
           return new PlayerPicks(session.incarnation(), Map.copyOf(picks));
         });
+  }
+
+  /** The players picked so far in the player's session. */
+  private Map<Integer, PickedPlayer> currentPicks(Player player) {
+    var picks = playerPicks.get(player.getUniqueId());
+    return picks != null
+            && engine
+                .getSession(player)
+                .filter(session -> session.incarnation() == picks.incarnation())
+                .isPresent()
+        ? picks.byAnswerIndex()
+        : Map.of();
   }
 
   /** The players picked in the session with this incarnation, removing them. */
@@ -1361,6 +1390,7 @@ public class ScreenManager {
     try {
       var screen = unlinkAndInvalidateScreen(uuid, false);
       var dispatchContext = takeDispatchContext(uuid);
+      var picks = currentPicks(player);
       releaseDerivedResources(uuid);
       // Close before the on-cancel actions run: one of them may open a menu or dialog, which the
       // prompt screen's close would dismiss. The attempt is already unlinked, so a result that
@@ -1374,7 +1404,7 @@ public class ScreenManager {
               .debug("Unable to close screen for " + uuid + ": " + e.getMessage());
         }
       }
-      engine.cancel(player, reason, dispatchContext, mode);
+      engine.cancel(player, reason, dispatchContext, mode, picks);
       if (notifyCancelled
           && plugin.getConfigLoader() != null
           && plugin.getConfigLoader().getConfig() != null

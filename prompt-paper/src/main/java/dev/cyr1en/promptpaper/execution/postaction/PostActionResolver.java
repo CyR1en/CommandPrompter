@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.execution.postaction;
 
 import dev.cyr1en.promptcore.PostCommandMeta;
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
@@ -19,7 +20,6 @@ import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -197,15 +197,17 @@ public final class PostActionResolver {
       return null;
     }
 
-    List<String> answers = completion.answers();
+    var answers = completion.sessionAnswers();
     ConditionBindings conditionBindings =
         new ConditionBindings() {
           @Override
           public Optional<String> getAnswer(int index) {
-            if (index >= 0 && index < answers.size()) {
-              return Optional.ofNullable(answers.get(index));
-            }
-            return Optional.empty();
+            return getAnswer(new AnswerRef(index, AnswerRef.Part.ANSWER));
+          }
+
+          @Override
+          public Optional<String> getAnswer(AnswerRef ref) {
+            return Optional.ofNullable(answers.get(ref));
           }
 
           @Override

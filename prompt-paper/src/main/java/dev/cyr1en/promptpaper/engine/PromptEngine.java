@@ -24,6 +24,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.runtime.DispatchContextSnapshot;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
@@ -947,7 +948,26 @@ public class PromptEngine {
 
   public void cancel(
       Player player, CancelReason reason, DispatchContext dispatchContext, CancellationMode mode) {
-    cancel(player, reason, dispatchContext != null ? dispatchContext.toSnapshot() : null, mode);
+    cancel(player, reason, dispatchContext, mode, Map.of());
+  }
+
+  /**
+   * As above, for a session in which players were picked.
+   *
+   * @param pickedPlayers who was picked in PlayerUI, by answer index
+   */
+  public void cancel(
+      Player player,
+      CancelReason reason,
+      DispatchContext dispatchContext,
+      CancellationMode mode,
+      Map<Integer, PickedPlayer> pickedPlayers) {
+    cancel(
+        player,
+        reason,
+        dispatchContext != null ? dispatchContext.toSnapshot() : null,
+        mode,
+        pickedPlayers);
   }
 
   public void cancel(
@@ -955,6 +975,15 @@ public class PromptEngine {
       CancelReason reason,
       DispatchContextSnapshot dispatchContextSnapshot,
       CancellationMode mode) {
+    cancel(player, reason, dispatchContextSnapshot, mode, Map.of());
+  }
+
+  private void cancel(
+      Player player,
+      CancelReason reason,
+      DispatchContextSnapshot dispatchContextSnapshot,
+      CancellationMode mode,
+      Map<Integer, PickedPlayer> pickedPlayers) {
     if (player == null) return;
     UUID uuid = player.getUniqueId();
 
@@ -1033,16 +1062,17 @@ public class PromptEngine {
 
     var completion =
         InputCompletion.of(
-            player.getUniqueId(),
-            inc,
-            gen,
-            cancelledResult.get(),
-            artifacts.planDefinition(),
-            snapshot,
-            dispatchContextSnapshot != null
-                ? dispatchContextSnapshot
-                : DispatchContextSnapshot.player(),
-            pcms);
+                player.getUniqueId(),
+                inc,
+                gen,
+                cancelledResult.get(),
+                artifacts.planDefinition(),
+                snapshot,
+                dispatchContextSnapshot != null
+                    ? dispatchContextSnapshot
+                    : DispatchContextSnapshot.player(),
+                pcms)
+            .withPickedPlayers(pickedPlayers);
 
     var coordinator = getExecutionCoordinator();
     if (coordinator != null) {

@@ -1,12 +1,13 @@
 package dev.cyr1en.promptcore.logic.transform;
 
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import java.util.Objects;
-import java.util.OptionalInt;
+import java.util.Optional;
 
 /**
  * A compiled reference segment pointing to a bound variable with an optional transformer.
  *
- * @param key the reference key (e.g. "0", "player")
+ * @param key the reference key (e.g. "0", "0.uuid", "player")
  * @param transformer the transformer to execute on the bound value
  */
 public record ReferenceSegment(String key, Transformer transformer) implements TemplateSegment {
@@ -19,11 +20,8 @@ public record ReferenceSegment(String key, Transformer transformer) implements T
     }
   }
 
-  public OptionalInt numericIndex() {
-    try {
-      return OptionalInt.of(Integer.parseInt(key));
-    } catch (NumberFormatException e) {
-      return OptionalInt.empty();
-    }
+  /** The answer, or the player picked for it, that this segment refers to. */
+  public Optional<AnswerRef> answerRef() {
+    return AnswerRef.parse(key);
   }
 }

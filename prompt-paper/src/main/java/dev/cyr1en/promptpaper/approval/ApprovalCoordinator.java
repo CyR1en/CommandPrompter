@@ -24,6 +24,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.SelfApprovalPolicy;
@@ -317,7 +318,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
 
     TemplateBindings bindings =
-        ExecutionCoordinator.createTemplateBindings(initiatorPlayer, completion.answers());
+        ExecutionCoordinator.createTemplateBindings(initiatorPlayer, completion.sessionAnswers());
 
     List<CandidateGate> candidates = new ArrayList<>();
     for (int i = 0; i < allGateSpecs.size(); i++) {
@@ -670,7 +671,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             return;
           }
 
-          var msgResult = renderApprovalMessage(gate, initiatorPlayer, completion.answers());
+          var msgResult = renderApprovalMessage(gate, initiatorPlayer, completion.sessionAnswers());
           if (msgResult.isFailure() || msgResult.renderedText().isBlank()) {
             cleanupExecution(executionId, plan);
             callback.onResult(
@@ -794,14 +795,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   }
 
   private ActionTemplateResult renderApprovalMessage(
-      ApprovalGateDefinition gate, Player initiator, List<String> answers) {
+      ApprovalGateDefinition gate, Player initiator, SessionAnswers answers) {
     var message = gate.message();
     var baseBindings = ExecutionCoordinator.createTemplateBindings(initiator, answers);
     TemplateBindings bindings =
-        key ->
-            "input".equalsIgnoreCase(key)
-                ? (answers.isEmpty() ? null : answers.get(0))
-                : baseBindings.get(key);
+        key -> "input".equalsIgnoreCase(key) ? answers.get("0") : baseBindings.get(key);
     if (message.source().indexOf('%') >= 0) {
       try {
         var template = ActionTemplateCompiler.compile(message, ActionTrustLevel.TRUSTED_PRESET);
