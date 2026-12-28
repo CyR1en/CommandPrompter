@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.network;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptnetwork.Link;
@@ -13,19 +14,23 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -59,9 +64,17 @@ import org.mockbukkit.mockbukkit.ServerMock;
  * }
  * }</pre>
  *
- * <p>Messages arrive at once, on the thread of the test. A simulated server passes a {@code Check}
- * without a filter and stays silent on everything else, until {@link Server#answer} says otherwise.
- * What it was told is in {@link Server#heard}. Delays of the proxy pass with the ticks of the test.
+ * <p>It works in the same way with the real plugin class once that is enabled, as in {@code
+ * CommandPrompterEnableTest}. Then it stubs nothing, and the handlers are those of {@code
+ * onEnable}.
+ *
+ * <p>As with a real proxy, a message arrives after whoever sent it has finished with what they were
+ * doing. All of that is over when a call from the test returns, and it happens on the thread of the
+ * test. So an error in a handler of the plugin fails the test.
+ *
+ * <p>A simulated server passes a {@code Check} without a filter and stays silent on everything
+ * else, until {@link Server#answer} says otherwise. What it was told is in {@link Server#heard}.
+ * Delays of the proxy pass with the ticks of the test.
  */
 public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   public static final String HERE = "here";
@@ -115,7 +128,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
     /** Says something to the proxy over the connection of one of this server's players. */
     public void say(Person carrier, Message message) {
-      links.get(carrier).send(message, frame -> proxy.core.received(carrier, frame));
+      links.get(carrier).send(message, frame -> proxy.received(carrier, frame));
     }
 
     /** Reports how one of this server's players looks. */
@@ -164,7 +177,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   /** What happens to a message on its way to the server under test. */
   UnaryOperator<byte[]> toHere = UnaryOperator.identity();
 
-  final NetworkCore<Person> core;
+  private final NetworkCore<Person> core;
   private final CommandPrompter plugin;
   private final ProxyLink link;
   private final Path folder;
@@ -172,8 +185,12 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   private final Map<String, Server> servers = new LinkedHashMap<>();
   private final Map<String, BiConsumer<Person, String>> commands = new HashMap<>();
 
+  /** What is still to happen before this thread's call returns, or null outside of one. */
+  private final ThreadLocal<Queue<Runnable>> next = new ThreadLocal<>();
+
   /**
-   * Starts the link of the mocked plugin and makes it {@code plugin.network()}.
+   * Uses the link of a plugin that is enabled. For a mocked one it starts a link and makes that
+   * {@code plugin.network()}.
    *
    * @param folder an empty one. {@code proxy} in it holds the proxy's files, {@code server} is the
    *     plugin's data folder unless the test has given it another one.
@@ -181,17 +198,23 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   public TestProxy(CommandPrompter plugin, Path folder) throws IOException {
     this.plugin = plugin;
     this.folder = Files.createDirectories(folder.resolve("proxy"));
-    if (plugin.getDataFolder() == null) {
+    boolean mocked = mockingDetails(plugin).isMock();
+    if (mocked && plugin.getDataFolder() == null) {
       when(plugin.getDataFolder()).thenReturn(folder.resolve("server").toFile());
     }
     var data = Files.createDirectories(plugin.getDataFolder().toPath());
     if (Files.notExists(data.resolve("network.key"))) {
       Files.writeString(data.resolve("network.key"), SECRET);
     }
+    core = new NetworkCore<>(this, this.folder, SECRET);
+    if (!mocked) {
+      link = plugin.getProxyLink();
+      link.reload(); // It has looked for the key already.
+      return;
+    }
     if (plugin.getConfigLoader().getPromptConfig().skullNameFormat() == null) {
       when(plugin.getConfigLoader().getPromptConfig().skullNameFormat()).thenReturn("%s");
     }
-    core = new NetworkCore<>(this, this.folder, SECRET);
     link = new ProxyLink(plugin);
     link.start();
     when(plugin.network()).thenReturn(link);
@@ -203,22 +226,73 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
     return link;
   }
 
+  // ---- One thing after the other ------------------------------------------------------------
+
+  /** Makes a call. The outermost one also sees to everything that follows from it, in order. */
+  private <R> R call(Supplier<R> call) {
+    if (next.get() != null) return call.get();
+    var queue = new ArrayDeque<Runnable>();
+    next.set(queue);
+    try {
+      var result = call.get();
+      while (!queue.isEmpty()) queue.remove().run();
+      return result;
+    } finally {
+      next.remove();
+    }
+  }
+
+  private void act(Runnable action) {
+    call(
+        () -> {
+          action.run();
+          return null;
+        });
+  }
+
+  /** Does something once the code that is running now has finished. */
+  private void then(Runnable action) {
+    act(() -> next.get().add(action));
+  }
+
+  /** The same for something the proxy waits for. */
+  private CompletionStage<Boolean> done(Runnable action) {
+    var done = new CompletableFuture<Boolean>();
+    then(
+        () -> {
+          action.run();
+          done.complete(true);
+        });
+    return done;
+  }
+
+  /** A server says something to the proxy over this player's connection. */
+  void received(Person carrier, byte[] frame) {
+    then(() -> core.received(carrier, frame));
+  }
+
   // ---- Players and servers ------------------------------------------------------------------
 
   /** Connects a player who is on the server under test. */
   public Person join(Player player) {
     var person = new Person(player.getUniqueId(), player.getName());
     people.put(person.id, person);
-    arrive(person, (TestPlayerMock) player);
-    return person;
+    return call(
+        () -> {
+          arrive(person, (TestPlayerMock) player);
+          return person;
+        });
   }
 
   /** Connects a new player to a simulated server. */
   public Person join(String name, String server) {
     var person = new Person(UUID.randomUUID(), name);
     people.put(person.id, person);
-    arrive(person, server);
-    return person;
+    return call(
+        () -> {
+          arrive(person, server);
+          return person;
+        });
   }
 
   /** The one who is, or was, this player. */
@@ -228,21 +302,27 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   /** Moves a player to another server. One who comes back here has a new {@code player()}. */
   public void move(Person person, String server) {
-    leave(person);
-    if (server.equals(HERE)) {
-      var mock = (ServerMock) Bukkit.getServer();
-      var player = new TestPlayerMock(mock, person.name, person.id);
-      mock.addPlayer(player);
-      arrive(person, player);
-    } else {
-      arrive(person, server);
-    }
+    act(
+        () -> {
+          leave(person);
+          if (server.equals(HERE)) {
+            var mock = (ServerMock) Bukkit.getServer();
+            var player = new TestPlayerMock(mock, person.name, person.id);
+            mock.addPlayer(player);
+            arrive(person, player);
+          } else {
+            arrive(person, server);
+          }
+        });
   }
 
   public void quit(Person person) {
-    leave(person);
-    people.remove(person.id);
-    core.quit(person);
+    act(
+        () -> {
+          leave(person);
+          people.remove(person.id);
+          core.quit(person);
+        });
   }
 
   /** A simulated server. The proxy knows it from the first time it is mentioned. */
@@ -254,14 +334,18 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   private void arrive(Person person, String server) {
     var there = server(server);
     person.server = server;
-    core.joined(person, server, frame -> there.receive(person, frame));
+    core.joined(person, server, frame -> then(() -> there.receive(person, frame)));
   }
 
   private void arrive(Person person, TestPlayerMock player) {
     person.player = player;
     person.server = HERE;
-    player.onPluginMessage(frame -> core.received(person, frame));
-    core.joined(person, HERE, frame -> deliver(player, toHere.apply(frame)));
+    // Nothing gets through any more once the player has left this server.
+    player.onPluginMessage(
+        frame -> {
+          if (person.player == player && player.isOnline()) received(person, frame);
+        });
+    core.joined(person, HERE, frame -> then(() -> deliver(player, toHere.apply(frame))));
   }
 
   /** As Paper does it, except that an error in the plugin fails the test. */
@@ -286,7 +370,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   /** Gives the proxy a command that does something as well. */
   public void command(String label, BiConsumer<Person, String> action) {
-    commands.put(label, action);
+    commands.put(label(label), action);
   }
 
   /**
@@ -296,16 +380,23 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
    */
   public boolean type(Player player, String line) {
     var person = person(player);
-    if (core.prompt(person, line)) return true;
-    if (!owns(person, line.split(" ", 2)[0])) return false;
-    run(person, line);
-    return true;
+    return call(
+        () -> {
+          if (core.prompt(person, line)) return true;
+          if (!owns(person, label(line))) return false;
+          run(person, line);
+          return true;
+        });
+  }
+
+  private static String label(String line) {
+    return line.split(" ", 2)[0].toLowerCase(Locale.ROOT);
   }
 
   /** Writes {@code config.yml} or {@code presets.json} of the proxy part and reloads it. */
   public List<String> write(String file, String text) throws IOException {
     Files.writeString(folder.resolve(file), text);
-    return core.admin(new String[] {"reload"});
+    return call(() -> core.admin(new String[] {"reload"}));
   }
 
   /** What {@code /cmdpproxy status} says about one server. */
@@ -366,14 +457,15 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   @Override
   public boolean owns(Person person, String label) {
-    return commands.containsKey(label);
+    return commands.containsKey(label(label));
   }
 
   @Override
   public CompletionStage<Boolean> run(Person person, String line) {
+    var command = commands.get(label(line));
+    if (command == null) return CompletableFuture.completedFuture(false);
     ran.add(person.name + ": " + line);
-    commands.get(line.split(" ", 2)[0]).accept(person, line);
-    return CompletableFuture.completedFuture(true);
+    return done(() -> command.accept(person, line));
   }
 
   @Override
@@ -385,13 +477,13 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   @Override
   public CompletionStage<Boolean> connect(Person person, String server) {
     if (down.contains(server)) return CompletableFuture.completedFuture(false);
-    move(person, server);
-    return CompletableFuture.completedFuture(true);
+    return done(() -> move(person, server));
   }
 
   @Override
   public void later(Runnable task, long millis) {
-    Bukkit.getScheduler().runTaskLater(plugin, task, Math.max(1, (millis + 49) / 50));
+    long ticks = Math.max(1, (millis + 49) / 50);
+    Bukkit.getScheduler().runTaskLater(plugin, () -> act(task), ticks);
   }
 
   @Override

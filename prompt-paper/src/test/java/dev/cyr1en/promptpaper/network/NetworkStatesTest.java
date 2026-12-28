@@ -4,16 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Decision;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.network.Network.Standing;
 import dev.cyr1en.promptpaper.network.ProxyLink.Contact;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
@@ -24,6 +27,9 @@ import java.util.Optional;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -137,15 +143,15 @@ class NetworkStatesTest extends MockBukkitTest {
     var run = frames.getLast();
     var forged = run.clone();
     forged[12] ^= 1;
-    proxy.core.received(person, forged);
+    proxy.received(person, forged);
     assertEquals(1, proxy.ran.size());
-    proxy.core.received(person, run);
-    proxy.core.received(person, run);
+    proxy.received(person, run);
+    proxy.received(person, run);
     assertEquals(2, proxy.ran.size());
 
     proxy.toHere =
         frame -> {
-          proxy.core.received(person, frame);
+          proxy.received(person, frame);
           return frame;
         };
     int dropped = proxy.log.size();
@@ -253,5 +259,124 @@ class NetworkStatesTest extends MockBukkitTest {
             .getNow(Optional.empty())
             .orElseThrow()
             .found());
+  }
+
+  private List<String> ranHere() {
+    var lines = new ArrayList<String>();
+    proxy
+        .link()
+        .on(
+            Message.RunHere.class,
+            (player, run) -> {
+              lines.add(player.getName() + ": " + run.line());
+              proxy.link().tell(player, new Message.RanHere(true));
+            });
+    return lines;
+  }
+
+  /** Bob follows Ann, who is here, from another server. */
+  private void bobFollows(PlayerMock ann) throws IOException {
+    proxy.write("config.yml", "menu-commands: [tpa]");
+    var bob = proxy.join("Bob", "survival");
+    proxy
+        .server("survival")
+        .say(bob, new Message.Follow(1, ann.getUniqueId(), "tpa Ann", Message.Orders.NONE));
+    assertEquals(TestProxy.HERE, bob.server());
+  }
+
+  @Test
+  void aCommandArrivesWithThePlayerWhoFollowsSomeoneHere() throws IOException {
+    var lines = ranHere();
+    var ann = createPlayer("Ann");
+    proxy.join(ann);
+    proxy
+        .link()
+        .on(Message.Hello.class, (player, hello) -> lines.add(player.getName() + " is greeted"));
+    bobFollows(ann);
+    // The settings are written first, and that greets Ann again.
+    assertEquals(List.of("Ann is greeted", "Bob is greeted", "Bob: tpa Ann"), lines);
+    assertEquals(List.of(), proxy.log);
+  }
+
+  @Test
+  void aCommandThatWaitsForTheLinkArrivesWhenAReloadMakesIt() throws Exception {
+    var lines = ranHere();
+    var ann = createPlayer("Ann");
+    proxy.join(ann);
+    server
+        .getPluginManager()
+        .registerEvent(
+            PlayerJoinEvent.class,
+            new Listener() {},
+            EventPriority.NORMAL,
+            (listener, event) -> when(config.networkEnabled()).thenReturn(false),
+            plugin);
+    bobFollows(ann);
+    assertEquals(List.of(), lines);
+
+    when(config.networkEnabled()).thenReturn(true);
+    proxy.link().reload();
+    assertEquals(List.of("Bob: tpa Ann"), lines);
+  }
+
+  @Test
+  void aQuestionMovesHereWithThePlayerWhoIsAsked() {
+    var asked = new ArrayList<Message.AskTarget>();
+    proxy
+        .link()
+        .on(
+            Message.AskTarget.class,
+            (player, ask) -> {
+              asked.add(ask);
+              proxy.link().tell(player, new Message.Answer(ask.question(), Decision.YES));
+            });
+    var bob = proxy.join("Bob", "survival");
+    var cleo = proxy.join("Cleo", "creative");
+    proxy.server("creative").say(cleo, new Message.Ask(5, "Bob", "Trade?", 30, false));
+    assertEquals(1, proxy.server("survival").heard(Message.AskTarget.class).size());
+
+    proxy.move(bob, TestProxy.HERE);
+    assertEquals(List.of("Trade?"), asked.stream().map(Message.AskTarget::text).toList());
+    assertEquals(
+        List.of(new Message.AskResult(5, Decision.YES)),
+        proxy.server("creative").heard(Message.AskResult.class));
+  }
+
+  @Test
+  void anErrorInAHandlerFailsTheTest() {
+    var ann = createPlayer("Ann");
+    proxy.join(ann);
+    proxy.command("msg");
+    proxy
+        .link()
+        .on(
+            Message.Prompt.class,
+            (player, prompt) -> {
+              throw new IllegalStateException("broken");
+            });
+    assertThrows(IllegalStateException.class, () -> proxy.type(ann, "msg <Who?>"));
+
+    var bob = proxy.join("Bob", "survival");
+    proxy
+        .link()
+        .on(
+            Message.Hello.class,
+            (player, hello) -> {
+              throw new IllegalStateException("broken");
+            });
+    assertThrows(IllegalStateException.class, () -> proxy.move(bob, TestProxy.HERE));
+    assertEquals(List.of(), proxy.log);
+  }
+
+  @Test
+  void onlyKnownCommandsRunInEitherCase() {
+    var ann = createPlayer("Ann");
+    proxy.join(ann);
+    var person = proxy.person(ann);
+    proxy.command("Msg");
+    assertTrue(proxy.type(ann, "MSG Bob hi"));
+    assertFalse(proxy.type(ann, "tell Bob hi"));
+    assertFalse(proxy.run(person, "tell Bob hi").toCompletableFuture().getNow(true));
+    assertEquals(List.of("Ann: MSG Bob hi"), proxy.ran);
   }
 }

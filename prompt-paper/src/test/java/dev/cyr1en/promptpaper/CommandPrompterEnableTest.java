@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockConstruction;
 
 import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.network.TestProxy;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -17,16 +21,19 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import org.bstats.bukkit.Metrics;
+import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 
 /** Enables the real plugin class on a mocked server. */
 class CommandPrompterEnableTest {
 
+  @TempDir Path folder;
   private ServerMock server;
 
   @BeforeEach
@@ -84,6 +91,22 @@ class CommandPrompterEnableTest {
     server.getPluginManager().disablePlugin(plugin);
     assertFalse(messenger.isIncomingChannelRegistered(plugin, Link.CHANNEL));
     assertFalse(messenger.isOutgoingChannelRegistered(plugin, Link.CHANNEL));
+  }
+
+  @Test
+  void aPlayerIsLinkedToTheProxyUntilThePluginIsDisabled() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = new TestPlayerMock(server, "Ann");
+    server.addPlayer(ann);
+    proxy.join(ann);
+    assertEquals(Network.Standing.LINKED, plugin.network().standing(ann.getUniqueId()));
+    assertEquals("linked", proxy.status(TestProxy.HERE));
+
+    // MockBukkit fires this only after the plugin is disabled, Paper before.
+    server.getPluginManager().callEvent(new PluginDisableEvent(plugin));
+    server.getPluginManager().disablePlugin(plugin);
+    assertEquals("switched off in its config.yml", proxy.status(TestProxy.HERE));
   }
 
   private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {
