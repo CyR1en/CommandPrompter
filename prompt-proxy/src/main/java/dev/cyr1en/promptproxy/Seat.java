@@ -1,0 +1,99 @@
+package dev.cyr1en.promptproxy;
+
+import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptnetwork.Message;
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+/**
+ * A player's place on one server, with the conversation their connection carries. A new one starts
+ * at every server change and every reload.
+ */
+final class Seat {
+  /** What the server made of the greeting. Later ones say more about the server. */
+  enum Contact {
+    SILENT("no answer (plugin missing?)"),
+    WRONG_KEY("wrong or missing key"),
+    OTHER_VERSION("different version"),
+    OTHER_ID("player forwarding is off, so UUIDs differ"),
+    SWITCHED_OFF("switched off in its config.yml"),
+    LINKED("linked");
+
+    final String text;
+
+    Contact(String text) {
+      this.text = text;
+    }
+  }
+
+  private static final Message.State UNKNOWN = new Message.State(false, "", "", "<", ">");
+
+  /** The proxy's player object. The same account on a new connection is another one. */
+  final Object owner;
+
+  final UUID player;
+  final String name;
+  final String server;
+  final Consumer<byte[]> connection;
+
+  /** When this seat was taken, on the proxy's clock. */
+  final long since;
+
+  final Link link;
+
+  volatile Contact contact = Contact.SILENT;
+
+  /** How the server describes its player. Checked before it gets here. */
+  volatile Message.State look = UNKNOWN;
+
+  final TypedLines typed = new TypedLines();
+
+  /** Who passed the filter this player looked at last. */
+  volatile Players.Matches matches;
+
+  /** How many things this server started and that are not over yet. */
+  final AtomicInteger open = new AtomicInteger();
+
+  final AtomicInteger presetTransfers = new AtomicInteger();
+  final AtomicInteger complaints = new AtomicInteger();
+
+  Seat(
+      Object owner,
+      UUID player,
+      String name,
+      String server,
+      Consumer<byte[]> connection,
+      Link link,
+      long since) {
+    this.owner = owner;
+    this.player = player;
+    this.name = name;
+    this.server = server;
+    this.connection = connection;
+    this.link = link;
+    this.since = since;
+  }
+
+  boolean linked() {
+    return contact == Contact.LINKED;
+  }
+
+  void greet(Message.Hello hello) throws IOException {
+    write(link.hello(hello));
+  }
+
+  /** Returns false if the message is too large for the server. Then nothing was sent. */
+  boolean send(Message message) {
+    return link.send(message, this::write);
+  }
+
+  private void write(byte[] frame) {
+    try {
+      connection.accept(frame);
+    } catch (RuntimeException e) {
+      // Velocity throws when the connection has just closed. Whoever is told next must not suffer.
+    }
+  }
+}

@@ -1,0 +1,155 @@
+package dev.cyr1en.promptproxy;
+
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Decision;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+
+/**
+ * Questions to a player on another server. They follow the player who is asked, and end when the
+ * one who asks moves on.
+ *
+ * <p>One lock guards all of it. Without it, a player who arrives while a question is being filed
+ * would never be shown it.
+ */
+final class Approvals<P> {
+  private static final int LONGEST_SECONDS = 3600;
+
+  private static final class Ask {
+    final long id;
+    final Seat asker;
+    final long request;
+    final UUID target;
+    final String text;
+    final long until;
+    Seat shownOn;
+
+    Ask(long id, Seat asker, long request, UUID target, String text, long until) {
+      this.id = id;
+      this.asker = asker;
+      this.request = request;
+      this.target = target;
+      this.text = text;
+      this.until = until;
+    }
+  }
+
+  private final Seats<P> seats;
+  private final Map<Long, Ask> asks = new LinkedHashMap<>();
+  private long ids;
+
+  Approvals(Seats<P> seats) {
+    this.seats = seats;
+  }
+
+  synchronized CompletionStage<?> ask(P asker, Seat seat, Message.Ask asked) {
+    if (!seats.current(seat)) return Seats.DONE;
+    withdraw(open -> open.asker == seat);
+    var target = seats.find(asked.target());
+    boolean reachable =
+        target != null
+            && (target.linked()
+                ? seats.visible(seats.known(asker, seat), target)
+                : asked.justLeft() && seats.joining(target));
+    if (!reachable) {
+      seats.send(seat, new Message.AskResult(asked.request(), Decision.NOT_THERE));
+      return Seats.DONE;
+    }
+    int seconds = Math.max(1, Math.min(LONGEST_SECONDS, asked.seconds()));
+    long until = seats.proxy.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+    long id = ++ids;
+    var ask = new Ask(id, seat, asked.request(), target.player, asked.text(), until);
+    asks.put(id, ask);
+    if (target.linked()) show(ask, target);
+    // Holds only the number, because this timer runs on after the question is answered.
+    return seats.after(TimeUnit.SECONDS.toMillis(seconds), () -> timedOut(id));
+  }
+
+  /** The player's server can show questions now, with the time that is left. */
+  synchronized void linked(Seat seat) {
+    if (!seats.current(seat)) return;
+    for (var ask : about(seat)) show(ask, seat);
+  }
+
+  private void show(Ask ask, Seat target) {
+    var asker = seats.proxy.byId(ask.asker.player);
+    if (asker == null || !seats.visible(seats.known(asker, ask.asker), target)) {
+      finish(ask, Decision.NOT_THERE);
+      return;
+    }
+    // Rounded up, or a one-second question would never be shown.
+    long left = TimeUnit.NANOSECONDS.toSeconds(ask.until - seats.proxy.nanoTime() + 999_999_999);
+    if (left < 1) return;
+    ask.shownOn = target;
+    var viewer = seats.proxy.byId(target.player);
+    boolean named = viewer != null && seats.known(viewer, target).contains(ask.asker.server);
+    seats.send(
+        target,
+        new Message.AskTarget(
+            ask.id,
+            ask.asker.player,
+            ask.asker.name,
+            named ? ask.asker.server : "",
+            ask.text,
+            (int) left));
+  }
+
+  synchronized void answered(Seat seat, Message.Answer answer) {
+    var ask = asks.get(answer.question());
+    if (ask != null && ask.shownOn == seat) finish(ask, answer.decision());
+  }
+
+  synchronized void cancelled(Seat seat, long request) {
+    withdraw(ask -> ask.asker == seat && ask.request == request);
+  }
+
+  /** The player who asked has left this seat. */
+  synchronized void left(Seat seat) {
+    withdraw(ask -> ask.asker == seat);
+  }
+
+  synchronized void quit(Seat seat) {
+    left(seat);
+    for (var ask : about(seat)) finish(ask, Decision.NOT_THERE);
+  }
+
+  synchronized void withdrawAll() {
+    withdraw(ask -> true);
+  }
+
+  private synchronized void timedOut(long id) {
+    var ask = asks.get(id);
+    if (ask == null) return;
+    tellCancelled(ask);
+    finish(ask, Decision.TIMED_OUT);
+  }
+
+  private List<Ask> about(Seat target) {
+    return asks.values().stream().filter(a -> a.target.equals(target.player)).toList();
+  }
+
+  /** Takes questions back: their buttons stop working and nobody waits for an answer. */
+  private void withdraw(Predicate<Ask> which) {
+    asks.values()
+        .removeIf(
+            ask -> {
+              if (!which.test(ask)) return false;
+              tellCancelled(ask);
+              return true;
+            });
+  }
+
+  private void tellCancelled(Ask ask) {
+    if (ask.shownOn != null) seats.send(ask.shownOn, new Message.AskCancel(ask.id));
+  }
+
+  private void finish(Ask ask, Decision decision) {
+    asks.remove(ask.id);
+    seats.send(ask.asker, new Message.AskResult(ask.request, decision));
+  }
+}

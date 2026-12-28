@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import net.md_5.bungee.api.CommandSender;
 import net.md_5.bungee.api.chat.TextComponent;
@@ -22,9 +24,21 @@ import net.md_5.bungee.api.event.ServerConnectedEvent;
 import net.md_5.bungee.api.plugin.Command;
 import net.md_5.bungee.api.plugin.Listener;
 import net.md_5.bungee.api.plugin.Plugin;
+import net.md_5.bungee.api.plugin.TabExecutor;
 import net.md_5.bungee.event.EventHandler;
+import net.md_5.bungee.event.EventPriority;
 
+/** The plugin on BungeeCord. */
 public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform<ProxiedPlayer> {
+  /** BungeeCord's own scheduler puts a thread to sleep for every task that waits. */
+  private final ScheduledExecutorService timer =
+      Executors.newSingleThreadScheduledExecutor(
+          task -> {
+            var thread = new Thread(task, "CommandPrompter timer");
+            thread.setDaemon(true);
+            return thread;
+          });
+
   private NetworkCore<ProxiedPlayer> core;
 
   @Override
@@ -36,17 +50,13 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     }
     getProxy().registerChannel(Link.CHANNEL);
     getProxy().getPluginManager().registerListener(this, this);
-    getProxy()
-        .getPluginManager()
-        .registerCommand(
-            this,
-            new Command("cmdpproxy", NetworkCore.ADMIN) {
-              @Override
-              public void execute(CommandSender sender, String[] args) {
-                core.admin(args).forEach(line -> sender.sendMessage(new TextComponent(line)));
-              }
-            });
-    getLogger().info("CommandPrompter network prototype enabled on BungeeCord");
+    getProxy().getPluginManager().registerCommand(this, new AdminCommand());
+    getLogger().info("CommandPrompter network enabled on BungeeCord");
+  }
+
+  @Override
+  public void onDisable() {
+    timer.shutdownNow();
   }
 
   @EventHandler
@@ -62,9 +72,12 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     core.quit(event.getPlayer());
   }
 
-  @EventHandler
+  /** Runs last, so a plugin that denies commands, such as one for logins, has its say first. */
+  @EventHandler(priority = EventPriority.HIGHEST)
   public void onCommand(ChatEvent event) {
-    if (!event.isCommand() || !(event.getSender() instanceof ProxiedPlayer player)) return;
+    if (event.isCancelled()
+        || !event.isCommand()
+        || !(event.getSender() instanceof ProxiedPlayer player)) return;
     var line = event.getMessage().substring(1);
     if (!core.wantsPrompt(player, line)) return;
     event.setCancelled(true);
@@ -78,8 +91,8 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     if (event.getSender() instanceof Server
         && event.getReceiver() instanceof ProxiedPlayer player) {
       core.received(player, event.getData());
-    } else {
-      getLogger().warning("Dropped a network message sent by a client");
+    } else if (event.getSender() instanceof ProxiedPlayer player) {
+      core.clientSpoke(player);
     }
   }
 
@@ -96,6 +109,11 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   @Override
   public ProxiedPlayer byId(UUID id) {
     return getProxy().getPlayer(id);
+  }
+
+  @Override
+  public boolean online(ProxiedPlayer player) {
+    return player.isConnected();
   }
 
   @Override
@@ -144,8 +162,9 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   }
 
   @Override
-  public void runAsConsole(String line) {
-    getProxy().getPluginManager().dispatchCommand(getProxy().getConsole(), line);
+  public CompletionStage<Boolean> runAsConsole(String line) {
+    return CompletableFuture.completedFuture(
+        getProxy().getPluginManager().dispatchCommand(getProxy().getConsole(), line));
   }
 
   @Override
@@ -159,11 +178,29 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
 
   @Override
   public void later(Runnable task, long millis) {
-    getProxy().getScheduler().schedule(this, task, millis, TimeUnit.MILLISECONDS);
+    // Away from the timer's only thread, because a task may run a command.
+    timer.schedule(
+        () -> getProxy().getScheduler().runAsync(this, task), millis, TimeUnit.MILLISECONDS);
   }
 
   @Override
   public void log(String message) {
     getLogger().info(message);
+  }
+
+  private final class AdminCommand extends Command implements TabExecutor {
+    AdminCommand() {
+      super("cmdpproxy", NetworkCore.ADMIN);
+    }
+
+    @Override
+    public void execute(CommandSender sender, String[] args) {
+      core.admin(args).forEach(line -> sender.sendMessage(new TextComponent(line)));
+    }
+
+    @Override
+    public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+      return NetworkCore.suggest(args);
+    }
   }
 }

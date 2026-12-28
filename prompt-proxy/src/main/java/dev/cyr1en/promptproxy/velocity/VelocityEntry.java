@@ -2,6 +2,7 @@ package dev.cyr1en.promptproxy.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -9,6 +10,7 @@ import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
@@ -29,6 +31,14 @@ import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 
+/**
+ * The plugin on Velocity.
+ *
+ * <p>Velocity runs event handlers on a thread pool unless they say otherwise, and then two messages
+ * of one connection can overtake each other. After one such handler the rest of the event stays on
+ * the pool, whatever they say. So handlers that need the order also run first, which keeps them on
+ * the thread of the player's connection.
+ */
 public final class VelocityEntry implements ProxyPlatform<Player> {
   private static final MinecraftChannelIdentifier CHANNEL =
       MinecraftChannelIdentifier.from(Link.CHANNEL);
@@ -50,10 +60,10 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     server.getChannelRegistrar().register(CHANNEL);
     var commands = server.getCommandManager();
     commands.register(commands.metaBuilder("cmdpproxy").plugin(this).build(), new AdminCommand());
-    logger.info("CommandPrompter network prototype enabled on Velocity");
+    logger.info("CommandPrompter network enabled on Velocity");
   }
 
-  @Subscribe
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
   public void onServer(ServerPostConnectEvent event) {
     event
         .getPlayer()
@@ -66,36 +76,39 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
                     frame -> s.sendPluginMessage(CHANNEL, frame)));
   }
 
-  @Subscribe
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
   public void onQuit(DisconnectEvent event) {
     core.quit(event.getPlayer());
   }
 
-  @Subscribe
+  /** Runs last, so a plugin that denies commands, such as one for logins, has its say first. */
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MIN_VALUE, async = false)
   public void onCommand(CommandExecuteEvent event) {
+    var result = event.getResult();
     if (event.getInvocationInfo().source() != CommandExecuteEvent.Source.PLAYER) return;
-    if (event.getCommandSource() instanceof Player player
-        && core.wantsPrompt(player, event.getCommand())) {
-      // Velocity disconnects a player whose signed command is denied, so pass that one on as is.
-      if (event.getInvocationInfo().signedState()
-          == CommandExecuteEvent.SignedState.SIGNED_WITH_ARGS) {
-        event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
-        return;
-      }
-      event.setResult(CommandExecuteEvent.CommandResult.denied());
-      core.prompt(player, event.getCommand());
+    if (!result.isAllowed() && !result.isForwardToServer()) return;
+    if (!(event.getCommandSource() instanceof Player player)) return;
+    var line = result.getCommand().orElse(event.getCommand());
+    if (!core.wantsPrompt(player, line) || result.isForwardToServer()) return;
+    // Velocity disconnects a player whose signed command is denied, so pass that one on as is.
+    if (event.getInvocationInfo().signedState()
+        == CommandExecuteEvent.SignedState.SIGNED_WITH_ARGS) {
+      event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+      return;
     }
+    event.setResult(CommandExecuteEvent.CommandResult.denied());
+    core.prompt(player, line);
   }
 
-  @Subscribe
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
   public void onMessage(PluginMessageEvent event) {
     if (!event.getIdentifier().equals(CHANNEL)) return;
     // Never pass this channel through, in either direction.
     event.setResult(PluginMessageEvent.ForwardResult.handled());
     if (event.getSource() instanceof ServerConnection connection) {
       core.received(connection.getPlayer(), event.getData());
-    } else {
-      logger.warn("Dropped a network message sent by a client");
+    } else if (event.getSource() instanceof Player player) {
+      core.clientSpoke(player);
     }
   }
 
@@ -112,6 +125,11 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   @Override
   public Player byId(UUID id) {
     return server.getPlayer(id).orElse(null);
+  }
+
+  @Override
+  public boolean online(Player player) {
+    return player.isActive();
   }
 
   @Override
@@ -153,8 +171,8 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   }
 
   @Override
-  public void runAsConsole(String line) {
-    server.getCommandManager().executeAsync(server.getConsoleCommandSource(), line);
+  public CompletionStage<Boolean> runAsConsole(String line) {
+    return server.getCommandManager().executeAsync(server.getConsoleCommandSource(), line);
   }
 
   @Override
@@ -205,8 +223,15 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     }
 
     @Override
+    public List<String> suggest(Invocation invocation) {
+      return NetworkCore.suggest(invocation.arguments());
+    }
+
+    @Override
     public boolean hasPermission(Invocation invocation) {
-      return invocation.source().hasPermission(NetworkCore.ADMIN);
+      // A permission plugin may give the console less than everything.
+      return invocation.source() instanceof ConsoleCommandSource
+          || invocation.source().hasPermission(NetworkCore.ADMIN);
     }
   }
 }

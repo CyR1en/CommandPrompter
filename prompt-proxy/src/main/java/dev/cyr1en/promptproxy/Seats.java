@@ -1,0 +1,185 @@
+package dev.cyr1en.promptproxy;
+
+import dev.cyr1en.promptnetwork.Message;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/** Who is where, who may know about it, and how to reach them. Everything else builds on this. */
+final class Seats<P> {
+  static final CompletionStage<Void> DONE = CompletableFuture.completedFuture(null);
+
+  /** How long another server, or a ping, may take. */
+  static final long REPLY_MILLIS = 750;
+
+  private static final long JOINING_NANOS = TimeUnit.SECONDS.toNanos(5);
+
+  /** Far more than one player can keep a server busy with, and little enough to hold. */
+  private static final int OPEN_LIMIT = 200;
+
+  private static final int COMPLAINT_LIMIT = 5;
+  private static final Pattern UNPRINTABLE = Pattern.compile("[\\p{C}\\p{Zl}\\p{Zp}§]");
+
+  final ProxyPlatform<P> proxy;
+  private final Map<UUID, Seat> seats = new ConcurrentHashMap<>();
+  private volatile Settings settings;
+
+  Seats(ProxyPlatform<P> proxy, Settings settings) {
+    this.proxy = proxy;
+    this.settings = settings;
+  }
+
+  Settings settings() {
+    return settings;
+  }
+
+  void use(Settings settings) {
+    this.settings = settings;
+  }
+
+  /** Returns the seat this one replaces, or null. */
+  Seat put(Seat seat) {
+    return seats.put(seat.player, seat);
+  }
+
+  boolean remove(Seat seat) {
+    return seats.remove(seat.player, seat);
+  }
+
+  Seat get(UUID player) {
+    return seats.get(player);
+  }
+
+  Seat of(P player) {
+    return seats.get(proxy.id(player));
+  }
+
+  /** False once the player left, changed servers or was greeted again. */
+  boolean current(Seat seat) {
+    return seats.get(seat.player) == seat;
+  }
+
+  Stream<Seat> all() {
+    return seats.values().stream();
+  }
+
+  Stream<Seat> on(String server) {
+    return all().filter(s -> s.server.equals(server));
+  }
+
+  Seat find(String nameOrId) {
+    try {
+      return seats.get(UUID.fromString(nameOrId));
+    } catch (IllegalArgumentException e) {
+      return all().filter(s -> s.name.equalsIgnoreCase(nameOrId)).findFirst().orElse(null);
+    }
+  }
+
+  // ---- Who may know -------------------------------------------------------------------------
+
+  /**
+   * The servers this player may know about: their own, and every one that is not hidden, not behind
+   * a permission they lack and, on BungeeCord, not restricted for them. Its /glist skips those too.
+   */
+  Set<String> known(P viewer, Seat from) {
+    var names = new HashSet<String>();
+    names.add(from.server);
+    for (var name : proxy.servers(viewer)) {
+      var listed = settings.config().server(name);
+      if (listed.hidden()) continue;
+      var permission = listed.permission();
+      if (permission.isEmpty() || proxy.allowed(viewer, permission)) names.add(name);
+    }
+    return names;
+  }
+
+  /** Whether someone who knows about these servers may know that the target is there. */
+  boolean visible(Set<String> known, Seat target) {
+    if (!known.contains(target.server)) return false;
+    if (target.linked()) return target.look.shown();
+    return settings.config().showUnreported() && !joining(target);
+  }
+
+  /** Whether the server may still answer the greeting. */
+  boolean joining(Seat seat) {
+    return seat.contact == Seat.Contact.SILENT && proxy.nanoTime() - seat.since < JOINING_NANOS;
+  }
+
+  // ---- Reaching them ------------------------------------------------------------------------
+
+  void send(Seat seat, Message message) {
+    if (seat == null || !current(seat)) return;
+    // Losing one only makes the question time out. Sending it would get the player disconnected.
+    if (!seat.send(message)) {
+      complain(seat, "A " + message.getClass().getSimpleName() + " message is too large to send");
+    }
+  }
+
+  /**
+   * Does something for a server. The work counts as open until its stage completes, and a server
+   * that has too much open gets no answer, because each of them holds memory and a timer.
+   */
+  void work(Seat seat, Supplier<CompletionStage<?>> work) {
+    if (seat.open.incrementAndGet() > OPEN_LIMIT) {
+      seat.open.decrementAndGet();
+      complain(seat, "Too many requests are open");
+      return;
+    }
+    CompletionStage<?> done = null;
+    try {
+      done = work.get();
+    } finally {
+      if (done == null) seat.open.decrementAndGet();
+    }
+    done.whenComplete(
+        (x, error) -> {
+          seat.open.decrementAndGet();
+          if (error != null) complain(seat, "Could not finish a request: " + error);
+        });
+  }
+
+  CompletionStage<Void> after(long millis, Runnable task) {
+    var done = new CompletableFuture<Void>();
+    proxy.later(
+        () -> {
+          try {
+            task.run();
+          } finally {
+            done.complete(null);
+          }
+        },
+        millis);
+    return done;
+  }
+
+  void log(String text) {
+    proxy.log(plain(text));
+  }
+
+  /** Logs what went wrong with one connection, but not so often that it could fill the console. */
+  void complain(Seat about, String problem) {
+    int count = about.complaints.incrementAndGet();
+    if (count > COMPLAINT_LIMIT) return;
+    log(
+        problem
+            + " ("
+            + about.name
+            + " on "
+            + about.server
+            + ")"
+            + (count == COMPLAINT_LIMIT ? ". More like this are not logged for now." : ""));
+  }
+
+  /** Text from another side, safe to print: no control characters, line breaks or colours. */
+  static String plain(String text) {
+    return UNPRINTABLE.matcher(text).replaceAll("");
+  }
+}

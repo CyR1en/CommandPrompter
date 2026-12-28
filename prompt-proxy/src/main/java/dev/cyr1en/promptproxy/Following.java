@@ -1,0 +1,106 @@
+package dev.cyr1en.promptproxy;
+
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.FollowResult;
+import dev.cyr1en.promptnetwork.Message.FollowResult.Stayed;
+import dev.cyr1en.promptnetwork.Message.Order;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Moves a player to where someone else is and has their command run there. */
+final class Following<P> {
+  /** For the move, and once more for the command to run after it. */
+  private static final long ARRIVAL_MILLIS = 10_000;
+
+  /** {@code told} is set once the server has been given the line, which happens only once. */
+  private record Arrival(
+      String server, String line, SharedPresets presets, List<Order> orders, AtomicBoolean told) {}
+
+  private final Seats<P> seats;
+  private final Commands<P> commands;
+  private final Map<UUID, Arrival> arrivals = new ConcurrentHashMap<>();
+
+  Following(Seats<P> seats, Commands<P> commands) {
+    this.seats = seats;
+    this.commands = commands;
+  }
+
+  CompletionStage<?> follow(P player, Seat seat, Message.Follow asked) {
+    var target = seats.get(asked.target());
+    // Also stops a move to a restricted server: BungeeCord's connect() does not look at that.
+    if (target == null || !target.linked() || !seats.visible(seats.known(player, seat), target)) {
+      return stayed(seat, asked, Stayed.GONE, "");
+    }
+    var label = Typed.label(asked.line());
+    if (seats.proxy.owns(player, label)) {
+      return stayed(seat, asked, Stayed.REFUSED, "the proxy runs " + label + ", not a server");
+    }
+    var presets = seats.settings().presets();
+    var problem = commands.problem(seat, asked.line(), presets, asked.orders());
+    if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
+
+    var arrival =
+        new Arrival(
+            target.server, asked.line(), presets, asked.orders().list(), new AtomicBoolean());
+    arrivals.put(seat.player, arrival);
+    var over =
+        seats.after(
+            ARRIVAL_MILLIS,
+            () -> {
+              if (!arrival.told().get()) arrivals.remove(seat.player, arrival);
+            });
+    if (target.server.equals(seat.server)) {
+      runHere(seat, arrival);
+      return over;
+    }
+    seats
+        .proxy
+        .connect(player, target.server)
+        .thenAccept(
+            connected -> {
+              if (!connected && arrivals.remove(seat.player, arrival)) {
+                stayed(seat, asked, Stayed.CANNOT_JOIN, "");
+              }
+            });
+    return over;
+  }
+
+  private CompletionStage<?> stayed(Seat to, Message.Follow asked, Stayed why, String reason) {
+    seats.send(to, new FollowResult(asked.request(), why, reason));
+    return Seats.DONE;
+  }
+
+  /** The player is on a new server. If it is not the one they followed someone to, that is over. */
+  void moved(Seat to) {
+    arrivals.computeIfPresent(to.player, (id, a) -> a.server().equals(to.server) ? a : null);
+  }
+
+  void quit(Seat seat) {
+    arrivals.remove(seat.player);
+  }
+
+  /** The player's server has answered the greeting, so it can be told to run the command. */
+  void linked(Seat seat) {
+    var arrival = arrivals.get(seat.player);
+    if (arrival != null && arrival.server().equals(seat.server)) runHere(seat, arrival);
+  }
+
+  /** Sent once. A reload greets the server again, and the command must not run twice. */
+  private void runHere(Seat seat, Arrival arrival) {
+    if (!arrival.told().compareAndSet(false, true)) return;
+    seats.after(ARRIVAL_MILLIS, () -> arrivals.remove(seat.player, arrival));
+    seats.send(seat, new Message.RunHere(arrival.line()));
+  }
+
+  /** The command ran, or failed, on the server the player followed someone to. */
+  CompletionStage<?> ran(Seat seat, boolean succeeded) {
+    var arrival = arrivals.get(seat.player);
+    if (arrival == null || !arrival.server().equals(seat.server)) return Seats.DONE;
+    if (!arrivals.remove(seat.player, arrival) || !succeeded) return Seats.DONE;
+    return commands.perform(seat, arrival.presets(), arrival.orders());
+  }
+}

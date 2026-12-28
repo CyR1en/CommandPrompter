@@ -1,0 +1,23 @@
+# CommandPrompter on the proxy. Every line is optional. To use one, remove the # in front of it,
+# then run /cmdpproxy reload.
+
+# Proxy commands that a menu may start, or finish with -follow. What a player types always works.
+#menu-commands: [server]
+
+# Players on a server that is not linked are left out of every list, because nobody can say whether
+# they are vanished. Set this to true to list them anyway. /cmdpproxy status shows what is linked.
+#show-unreported-players: false
+
+# Names for several servers at once, as in <p:srvsurvival;:Who?>.
+#groups:
+#  survival: [survival-1, survival-2]
+
+# How servers look in the server picker, in this order. Servers that are not here follow by name.
+#   name:       what players see, with colours
+#   icon:       an item
+#   permission: only players who have it on the proxy know about the server and who is there
+#   hidden:     true if nobody on another server may know about it
+#servers:
+#  survival-1: { name: "<green>Survival 1", icon: GRASS_BLOCK }
+#  vip: { permission: network.vip }
+#  staff: { hidden: true }
