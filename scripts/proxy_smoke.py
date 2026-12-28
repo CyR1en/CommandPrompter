@@ -1026,9 +1026,13 @@ async def pickers(proxy):
     with proxy.check("a server that accepts a ping but never replies counts as down"):
         proxy.servers["factions"].pings = False
         with at_most(SILENCE):
-            servers = (await lobby.servers())[0]
-        expect({name: up for name, (_, _, up, _) in servers.items()},
-               {"lobby": True, "factions": False, "minigames": True})
+            await lobby.servers()
+
+        async def up():
+            return {name: up for name, (_, _, up, _) in (await lobby.servers())[0].items()}
+
+        # On a small machine, the first ping of a proxy can take longer than the proxy waits.
+        await proxy.eventually(up, {"lobby": True, "factions": False, "minigames": True})
     await proxy.join("Bob", "factions")
     await proxy.join("Cleo", "minigames")
 
@@ -1665,7 +1669,10 @@ async def approvals(proxy):
         await cleo.expect_withdrawn(question)
         here = await proxy.at("Alice", "factions")
     with proxy.check("an empty server that is up is not marked as down"):
-        expect((await here.servers())[0]["lobby"], ("lobby", "", True, 0))
+        async def empty():
+            return (await here.servers())[0]["lobby"]
+
+        await proxy.eventually(empty, ("lobby", "", True, 0))
     with proxy.check("a vanished player looks like one who is offline"):
         minigames.hidden.add("Bob")
         await minigames.report_again(there)
@@ -1752,10 +1759,10 @@ async def owner(proxy):
         await cleo.reply()
         await bare.quiet()
     with proxy.check("lists such players if the owner allows it"):
-        # Bob's server has answered, with another version. Cleo's still might, so Cleo has to wait.
+        # Bob's server answers, with another version. Cleo's still might, so Cleo has to wait.
         await proxy.reload(config="show-unreported-players: true\n"
                                   "servers: { minigames: {}, Lobby: { icon: BEACON } }")
-        expect(await alice.names(), ["Bob"])
+        await proxy.eventually(alice.names, ["Bob"])
         await proxy.eventually(alice.page, Page([
             Listed("Bob", "factions", "", ""), Listed("Cleo", "minigames", "", "")], 2, []))
         expect(await alice.confirm("Cleo"), ("Cleo", "minigames"))

@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.ServersResult;
 import dev.cyr1en.promptnetwork.Message.ServersResult.Row;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -102,6 +104,37 @@ class ServersTest {
     proxy.advance(1);
     assertFalse(ann.next(ServersResult.class).rows().get(0).up());
     assertFalse(ann.next(ServersResult.class).rows().get(0).up());
+  }
+
+  /** The first ping of a proxy on a small machine can take that long. */
+  @Test
+  void aServerWhosePingEndsLateIsUpForWhoeverAsksNext() {
+    var ping = lateFor("pvp");
+    ping.complete(true);
+    assertEquals(true, ann.servers(0, 1).rows().get(0).up());
+    proxy.advance(9_999);
+    assertEquals(true, ann.servers(0, 1).rows().get(0).up());
+    assertEquals(List.of("pvp"), proxy.pinged);
+    proxy.advance(1);
+    ann.servers(0, 1);
+    assertEquals(List.of("pvp", "pvp"), proxy.pinged);
+  }
+
+  @Test
+  void aServerWhosePingFailsLateStaysDown() {
+    lateFor("pvp").completeExceptionally(new IOException("timed out"));
+    assertFalse(ann.servers(0, 1).rows().get(0).up());
+    assertEquals(List.of("pvp"), proxy.pinged);
+  }
+
+  /** Lets Ann ask for the servers, and read that this one is down because its ping takes long. */
+  private CompletableFuture<Boolean> lateFor(String server) {
+    var ping = new CompletableFuture<Boolean>();
+    proxy.slowPings.put(server, ping);
+    ann.say(new Message.ListServers(1, 0, 1));
+    proxy.advance(1_000);
+    assertFalse(ann.next(ServersResult.class).rows().get(0).up());
+    return ping;
   }
 
   @Test

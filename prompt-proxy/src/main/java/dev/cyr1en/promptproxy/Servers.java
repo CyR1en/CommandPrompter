@@ -62,7 +62,18 @@ final class Servers<P> {
   private CompletableFuture<Boolean> ping(String server) {
     var done = new CompletableFuture<Boolean>();
     seats.after(Seats.REPLY_MILLIS, () -> done.complete(false));
-    seats.proxy.ping(server).whenComplete((up, error) -> done.complete(error == null && up));
+    seats
+        .proxy
+        .ping(server)
+        .whenComplete(
+            (up, error) -> {
+              boolean answers = error == null && up;
+              // Too late for whoever asked, but the next one should not read that it is down.
+              if (!done.complete(answers) && answers) {
+                var known = CompletableFuture.completedFuture(true);
+                pings.put(server, new Ping(known, seats.proxy.nanoTime()));
+              }
+            });
     return done;
   }
 }

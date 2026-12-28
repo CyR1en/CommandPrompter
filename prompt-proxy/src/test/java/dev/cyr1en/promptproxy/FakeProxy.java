@@ -293,6 +293,9 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   final Set<String> down = new HashSet<>();
   final Set<String> hanging = new HashSet<>();
 
+  /** Pings that end when a test says so, by server. */
+  final Map<String, CompletableFuture<Boolean>> slowPings = new HashMap<>();
+
   /** Runs once, the next time the shared code asks which servers a player may join. */
   volatile Runnable onServers;
 
@@ -424,6 +427,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   @Override
   public CompletionStage<Boolean> ping(String server) {
     pinged.add(server);
+    if (slowPings.containsKey(server)) return slowPings.get(server);
     if (hanging.contains(server)) return new CompletableFuture<>();
     if (down.contains(server)) return CompletableFuture.failedFuture(new IOException("refused"));
     return CompletableFuture.completedFuture(true);
