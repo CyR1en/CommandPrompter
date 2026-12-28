@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
  * @param timeout timeout in seconds (1..3600, default 30)
  * @param selfApprovalPolicy whether approvers auto-approve their own actions
  * @param onDenyAction optional immediate structured action executed upon denial (delay must be 0)
+ * @param network whether the approver may always be on another server. Without it, they may be if
+ *     the proxy owns the command or the approver was picked from there.
  */
 public record ApprovalGateDefinition(
     String id,
@@ -26,7 +28,8 @@ public record ApprovalGateDefinition(
     CompiledTemplate message,
     int timeout,
     @SerializedName("self_approval_policy") SelfApprovalPolicy selfApprovalPolicy,
-    @SerializedName("on_deny") TrustedPresetAction onDenyAction) {
+    @SerializedName("on_deny") TrustedPresetAction onDenyAction,
+    boolean network) {
 
   public static final int DEFAULT_TIMEOUT = 30;
   public static final int MIN_TIMEOUT = 1;
@@ -56,6 +59,16 @@ public record ApprovalGateDefinition(
     }
   }
 
+  public ApprovalGateDefinition(
+      String id,
+      CompiledTemplate target,
+      CompiledTemplate message,
+      int timeout,
+      SelfApprovalPolicy selfApprovalPolicy,
+      TrustedPresetAction onDenyAction) {
+    this(id, target, message, timeout, selfApprovalPolicy, onDenyAction, false);
+  }
+
   public ApprovalGateDefinition(String id, CompiledTemplate target, CompiledTemplate message) {
     this(id, target, message, DEFAULT_TIMEOUT, SelfApprovalPolicy.AUTO_APPROVE, null);
   }
@@ -63,6 +76,12 @@ public record ApprovalGateDefinition(
   public ApprovalGateDefinition(
       String id, CompiledTemplate target, CompiledTemplate message, int timeout) {
     this(id, target, message, timeout, SelfApprovalPolicy.AUTO_APPROVE, null);
+  }
+
+  /** This gate with {@code network} set as given. */
+  public ApprovalGateDefinition withNetwork(boolean network) {
+    return new ApprovalGateDefinition(
+        id, target, message, timeout, selfApprovalPolicy, onDenyAction, network);
   }
 
   public static void validateId(String id) {

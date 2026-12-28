@@ -336,6 +336,11 @@
           "default": "auto_approve",
           "description": "Self-approval policy when the initiating player is also the target."
         },
+        "network": {
+          "type": "boolean",
+          "default": false,
+          "description": "Look for the target on the other servers of the network if they are not on this one. Without it, the gate looks there only if the proxy owns the command or the target was picked from another server."
+        },
         "on_deny": {
           "type": "object",
           "additionalProperties": false,
