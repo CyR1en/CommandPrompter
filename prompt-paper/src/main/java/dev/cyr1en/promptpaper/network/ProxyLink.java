@@ -3,7 +3,6 @@ package dev.cyr1en.promptpaper.network;
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Link.Greeting;
 import dev.cyr1en.promptnetwork.Message;
-import dev.cyr1en.promptnetwork.Message.Decision;
 import dev.cyr1en.promptnetwork.Message.Refuse;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
@@ -135,52 +134,6 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   public ProxyLink(CommandPrompter plugin) {
     this.plugin = plugin;
-    offerNothing();
-  }
-
-  private void go(Player player, long run) {
-    ask(player, GO, Message.RunResult.class, id -> new Message.Go(id, run))
-        .thenRun(() -> tell(player, new Message.MayLeave(run)));
-  }
-
-  /** Answers as a server that has nothing to offer, until {@link #on} says who does. */
-  private void offerNothing() {
-    // Back to the proxy as it came, so that the command does what it does without prompts.
-    on(
-        Message.Prompt.class,
-        (player, prompt) ->
-            ask(
-                    player,
-                    COMMAND,
-                    Message.RunResult.class,
-                    id -> new Message.Run(id, prompt.line(), Message.Orders.NONE))
-                .thenAccept(
-                    result ->
-                        result
-                            .filter(r -> r.outcome() == Message.Outcome.ACCEPTED)
-                            .ifPresent(r -> go(player, r.request()))));
-    on(
-        Message.Check.class,
-        (player, check) -> {
-          var asked = Bukkit.getPlayer(check.player());
-          boolean passes = asked != null && check.who().isEmpty() && shown(asked);
-          tell(player, new Message.CheckResult(check.question(), passes));
-        });
-    on(
-        Message.Query.class,
-        (player, query) -> {
-          var passing = new ArrayList<UUID>();
-          if (query.who().isEmpty()) {
-            for (var one : Bukkit.getOnlinePlayers()) {
-              if (shown(one)) passing.add(one.getUniqueId());
-            }
-          }
-          tell(player, new Message.QueryResult(query.question(), passing));
-        });
-    on(Message.RunHere.class, (player, run) -> tell(player, new Message.RanHere(false)));
-    on(
-        Message.AskTarget.class,
-        (player, ask) -> tell(player, new Message.Answer(ask.question(), Decision.BUSY)));
   }
 
   /** Listens for a proxy. Call this once vanish plugins are hooked. */

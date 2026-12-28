@@ -134,6 +134,22 @@ class NetworkStatesTest extends MockBukkitTest {
     var ann = (TestPlayerMock) createPlayer("Ann");
     var person = proxy.join(ann);
     proxy.command("msg");
+    var link = proxy.link();
+    link.on(
+        Message.Prompt.class,
+        (player, prompt) ->
+            link.ask(
+                    player,
+                    Network.COMMAND,
+                    Message.RunResult.class,
+                    id -> new Message.Run(id, prompt.line(), Message.Orders.NONE))
+                .thenAccept(
+                    result ->
+                        link.ask(
+                            player,
+                            Network.GO,
+                            Message.RunResult.class,
+                            id -> new Message.Go(id, result.orElseThrow().request()))));
     assertTrue(proxy.type(ann, "msg <red>Hi"));
     assertEquals(List.of("Ann: msg <red>Hi"), proxy.ran, "handed back and run once");
 

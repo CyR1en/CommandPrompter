@@ -19,7 +19,6 @@ import static org.mockito.Mockito.when;
 import dev.cyr1en.promptcore.ParserConfig;
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
-import dev.cyr1en.promptnetwork.Message.Decision;
 import dev.cyr1en.promptnetwork.Message.RunResult;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
@@ -396,6 +395,7 @@ class ProxyLinkTest extends MockBukkitTest {
 
   @Test
   void theNumbersGoOnWhenTheSameGreetingIsAnsweredAgain() throws IOException {
+    link.on(Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(false)));
     var ann = linked("Ann");
     var old = ann.say(new Message.RunHere("tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(false)), ann.heard());
@@ -834,46 +834,11 @@ class ProxyLinkTest extends MockBukkitTest {
     verify(papi, times(1)).expand(any(), any());
   }
 
-  // ---- With nothing to offer ----------------------------------------------------------------
+  // ---- Handlers -----------------------------------------------------------------------------
 
   @Test
-  void aPromptGoesBackAsItCame() throws IOException {
+  void aMessageThatNobodyHandlesIsIgnored() throws IOException {
     var ann = linked("Ann");
-    ann.say(new Message.Prompt("alert <red>Hi"));
-    var run = (Message.Run) ann.heard().getFirst();
-    assertEquals("alert <red>Hi", run.line());
-    assertTrue(run.orders().isEmpty());
-  }
-
-  @Test
-  void onlyAnEmptyFilterPassesAndNeverSomeoneVanished() throws IOException {
-    var ann = linked("Ann");
-    var bob = linked("Bob");
-    var viewer = UUID.randomUUID();
-    ann.say(new Message.Check(1, ann.player.getUniqueId(), viewer, "Cleo", ""));
-    ann.say(new Message.Check(2, ann.player.getUniqueId(), viewer, "Cleo", "lpgvip;"));
-    ann.say(new Message.Query(3, viewer, "Cleo", "lpgvip;"));
-    vanished.add(ann.player);
-    ann.say(new Message.Check(4, ann.player.getUniqueId(), viewer, "Cleo", ""));
-    ann.say(new Message.Query(5, viewer, "Cleo", ""));
-    assertEquals(
-        List.of(
-            new Message.CheckResult(1, true),
-            new Message.CheckResult(2, false),
-            new Message.QueryResult(3, List.of()),
-            new Message.CheckResult(4, false),
-            new Message.QueryResult(5, List.of(bob.player.getUniqueId()))),
-        ann.heard());
-  }
-
-  @Test
-  void whatThisServerCannotDoIsRefusedAndTheRestIgnored() throws IOException {
-    var ann = linked("Ann");
-    ann.say(new Message.RunHere("tpa Bob", false));
-    ann.say(new Message.AskTarget(7, UUID.randomUUID(), "Bob", "survival", "Trade?", 30));
-    assertEquals(
-        List.of(new Message.RanHere(false), new Message.Answer(7, Decision.BUSY)), ann.heard());
-
     ann.say(new Message.AskCancel(7));
     ann.say(new Message.ActionsHere(Message.NO_PRESETS, "Bob", "post_commands/x", List.of()));
     ann.say(new Message.PresetsPart(0, 1, new byte[0]));
@@ -883,6 +848,7 @@ class ProxyLinkTest extends MockBukkitTest {
   @Test
   void aLaterHandlerReplacesTheEarlierOne() throws IOException {
     var ann = linked("Ann");
+    link.on(Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(false)));
     link.on(Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(true)));
     ann.say(new Message.RunHere("tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(true)), ann.heard());
