@@ -97,6 +97,55 @@ class FollowingTest {
   }
 
   @Test
+  void aTypedCommandDoesNotGetAroundALostServerCommand() {
+    proxy.withoutServerCommand.add("Ann");
+    ann.follow("Bob", "tpa Bob");
+    var reason = stayed(Stayed.REFUSED).reason();
+    assertTrue(reason.contains("may not use /server"), reason);
+    assertTrue(reason.contains("add tpa to menu-commands in the proxy's config.yml"), reason);
+
+    proxy.withoutServerCommand.clear();
+    ann.follow("Bob", "tpa Bob");
+    assertTrue(ann.player.at.heard(RunHere.class), "the typed line still counts");
+  }
+
+  @Test
+  void aCommandOnTheListTakesEveryoneAlong() {
+    proxy.withoutServerCommand.add("Ann");
+    ann.follow("Bob", "tpa Bob");
+    stayed(Stayed.REFUSED);
+
+    proxy.write("config.yml", "menu-commands: [tpa]");
+    proxy.reload();
+    ann.follow("Bob", "tpa Bob");
+    assertTrue(ann.player.at.heard(RunHere.class));
+  }
+
+  @Test
+  void theListDoesNotGiveBackAServerCommandThatWasTakenAway() {
+    proxy.withoutServerCommand.add("Ann");
+    proxy.forbidden.add("send");
+    proxy.write("config.yml", "menu-commands: [server, send]");
+    proxy.reload();
+    for (var command : List.of("server", "send")) {
+      ann.player.types(command + " <p:n:Who? -follow>");
+      ann.follow("Bob", command + " Bob");
+      assertEquals("the player may not use /server", stayed(Stayed.REFUSED).reason());
+    }
+    proxy.commands.remove("server");
+    ann.follow("Bob", "server Bob");
+    assertEquals("the player may not use /server", stayed(Stayed.REFUSED).reason());
+  }
+
+  @Test
+  void nobodyNeedsTheServerCommandToStay() {
+    proxy.withoutServerCommand.add("Ann");
+    proxy.join("Dan", "lobby");
+    ann.follow("Dan", "tpa Dan");
+    assertEquals("tpa Dan", ann.next(RunHere.class).line());
+  }
+
+  @Test
   void aCommandOfTheProxyIsRefused() {
     ann.player.types("msg <p:n:Who? -follow>");
     ann.follow("Bob", "msg Bob");

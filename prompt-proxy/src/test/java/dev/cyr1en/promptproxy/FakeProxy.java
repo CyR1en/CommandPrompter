@@ -290,6 +290,10 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   final Map<String, CompletableFuture<Boolean>> slow = new HashMap<>();
 
   final Set<String> restricted = new HashSet<>();
+
+  /** Names of players who may not use {@code /server}. */
+  final Set<String> withoutServerCommand = new HashSet<>();
+
   final Set<String> down = new HashSet<>();
   final Set<String> hanging = new HashSet<>();
 
@@ -412,6 +416,11 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   }
 
   @Override
+  public boolean mayUseServerCommand(Player player) {
+    return !withoutServerCommand.contains(player.name);
+  }
+
+  @Override
   public Collection<String> servers() {
     return servers.keySet();
   }
@@ -441,7 +450,13 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   @Override
   public boolean owns(Player player, String label) {
     if (broken.contains(label)) throw new IllegalStateException("broken plugin");
-    return commands.contains(label) && !forbidden.contains(label);
+    if (label.equals("server") && !mayUseServerCommand(player)) return false;
+    return has(label) && !forbidden.contains(label);
+  }
+
+  @Override
+  public boolean has(String label) {
+    return commands.contains(label);
   }
 
   @Override

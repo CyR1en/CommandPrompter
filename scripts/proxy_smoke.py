@@ -127,7 +127,7 @@ LIST_SERVERS, SERVERS_RESULT, COMPLETE, COMPLETE_RESULT = 72, 73, 74, 75
 PRESETS, PRESETS_PART, PRESETS_RESULT = 80, 81, 82
 
 OTHER_VERSION, OTHER_ID, SWITCHED_OFF = 1, 2, 3  # REFUSE
-NOT_MINE, ACCEPTED, REFUSED = range(3)  # RUN_RESULT and ACTIONS_RESULT
+NOT_MINE, ACCEPTED, REFUSED, CANCELLED = range(4)  # RUN_RESULT and ACTIONS_RESULT
 GONE, MOVE_REFUSED, CANNOT_JOIN = 1, 2, 3  # FOLLOW_RESULT
 NO, YES, BUSY, NOT_THERE, TIMED_OUT = range(5)  # ANSWER and ASK_RESULT
 
@@ -1358,7 +1358,7 @@ async def following(proxy):
         expect([c.name for c in proxy.clients.values() if c.leaked], [], "clients that got one")
 
 
-@checks(13, bungee=1)
+@checks(13, bungee=4)
 async def filters(proxy):
     """Which players a filter lists, and who answers for them."""
     _, alice = await proxy.join("Alice", "lobby")
@@ -1383,6 +1383,45 @@ async def filters(proxy):
             expect(list((await bob.servers())[0]), ["factions", "lobby"])
             request = await bob.follow("Cleo", "server lobby")
             expect((await bob.outcome(FOLLOW_RESULT, request))[0], GONE)
+        with proxy.check("a typed command moves only players who may use /server"):
+            for name, seat, target, result in (
+                    ("Bob", bob, "Alice", None), ("Bob", bob, "Dan", "tpa Dan"),
+                    ("Alice", alice, "Bob", "tpa Bob")):
+                typed = "tpa <p:n:Who? -follow>"
+                await proxy.clients[name].command(typed)
+                await seat.expect_typed(typed)
+                request = await seat.follow(target, f"tpa {target}")
+                if result is None:
+                    code, reason = await seat.outcome(FOLLOW_RESULT, request)
+                    expect(code, MOVE_REFUSED)
+                    expect_in("may not use /server", reason)
+                    continue
+                there = await proxy.at(name, "factions")
+                expect(unpack("S?", await there.next(RUN_HERE)), [result, False])
+            await proxy.clients["Alice"].command("server lobby")
+            alice = await proxy.at("Alice", "lobby")
+        with proxy.check("menu-commands does not get anyone around that"):
+            typed = "send <p:n:Who? -follow>"  # disabled for players, so it goes to the server
+            await proxy.clients["Bob"].command(typed)
+            await bob.expect_typed(typed)
+            request = await bob.follow("Alice", "send Alice")
+            expect(await bob.outcome(FOLLOW_RESULT, request),
+                   (MOVE_REFUSED, "the player may not use /server"))
+    if proxy.kind == "bungee":  # Velocity acts as if there were no such command
+        with proxy.check("a command without the right to it is refused at once and never counts"):
+            chat = proxy.clients["Bob"].chat
+            for ask in ("server <Where to?>", "SERVER <Where to?>", "finished"):
+                chat.clear()
+                if ask != "finished":
+                    await proxy.clients["Bob"].command(ask)
+                else:
+                    run, outcome = await bob.finish("server lobby")
+                    expect(outcome, (ACCEPTED, ""))
+                    expect(await bob.go(run), (CANCELLED, ""))
+                await proxy.until(lambda: b"do not have permission" in b"".join(chat),
+                                  f"answer to the command ({ask})")
+                await bob.quiet()
+            expect(proxy.seats["Bob"], bob, "place of Bob")
     with proxy.check("a server answers only for its own players"):
         lobby.who[vip], factions.who[vip], minigames.who[vip] = ["Alice"], ["Bob", "Cleo"], ["Eve"]
         expect(await alice.names(where=["games"], who=vip), ["Bob", "Eve"])
@@ -1853,10 +1892,11 @@ CASES = {
     "commands": ([pickers, clicks, commands, messages, following],
                  Setup(config="menu-commands: []", presets=FULL_PRESETS)),
     "filters": ([filters, secrecy], Setup(
-        config="groups: { games: [factions, minigames] }",
+        config="groups: { games: [factions, minigames] }\nmenu-commands: [server, send]",
         restricted=("minigames",),
-        access="groups:\n  Alice: [games]\npermissions:\n  default: [bungeecord.command.server]\n"
-               "  games: [net.games, bungeecord.server.minigames]\n")),
+        access="disabled_commands: [send]\n"
+               "groups:\n  Alice: [games]\npermissions:\n  default: []\n  games: "
+               "[bungeecord.command.server, net.games, bungeecord.server.minigames]\n")),
     "actions": ([leaving, actions], Setup()),
     "approvals": ([approvals], Setup(forwarding="legacy")),
     "owner": ([broken_start, owner], Setup(config="servers: [", key="chosen by the owner")),

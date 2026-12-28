@@ -49,6 +49,11 @@ final class Following<P> {
     if (seats.proxy.owns(player, label)) {
       return stayed(seat, asked, Stayed.REFUSED, "the proxy runs " + label + ", not a server");
     }
+    // Before the typed line is used up, so that it still counts once the owner has changed this.
+    if (!target.server.equals(seat.server) && !seats.proxy.mayUseServerCommand(player)) {
+      var problem = withoutServerCommand(label);
+      if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
+    }
     var presets = seats.settings().presets();
     var problem = commands.problem(seat, asked.line(), presets, asked.orders());
     if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
@@ -77,6 +82,19 @@ final class Following<P> {
               if (!connected) giveUp(arrival);
             });
     return over;
+  }
+
+  /** Why a player who may not use {@code /server} cannot follow with this command, or null. */
+  private String withoutServerCommand(String label) {
+    var problem = "the player may not use /server";
+    // The owner lists a command of the proxy for menus. That must not become a way around a
+    // /server they took away.
+    if (label.equals("server") || seats.proxy.has(label)) return problem;
+    if (seats.settings().config().menuCommands().contains(label)) return null;
+    return problem
+        + ". To let everyone follow with this command, add "
+        + label
+        + " to menu-commands in the proxy's config.yml";
   }
 
   private CompletionStage<?> stayed(Seat to, Message.Follow asked, Stayed why, String reason) {

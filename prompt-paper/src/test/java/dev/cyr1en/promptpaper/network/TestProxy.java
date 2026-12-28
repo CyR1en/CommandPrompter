@@ -456,6 +456,11 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   }
 
   @Override
+  public boolean mayUseServerCommand(Person person) {
+    return true;
+  }
+
+  @Override
   public Collection<String> servers() {
     var names = new ArrayList<>(servers.keySet());
     names.add(HERE);
@@ -479,6 +484,11 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   @Override
   public boolean owns(Person person, String label) {
+    return has(label);
+  }
+
+  @Override
+  public boolean has(String label) {
     return commands.containsKey(label(label));
   }
 

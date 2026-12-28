@@ -3,7 +3,7 @@
 
 # Commands that a menu may start: those of the proxy, such as server, and those of your servers that
 # have a prompt with -follow, such as tpa. Without this line, it is only server.
-# What a player types works without this.
+# What a player types works without this, but then -follow only takes along who may use /server.
 #menu-commands: [server, tpa]
 
 # Players on a server that is not linked are left out of every list, because nobody can say whether

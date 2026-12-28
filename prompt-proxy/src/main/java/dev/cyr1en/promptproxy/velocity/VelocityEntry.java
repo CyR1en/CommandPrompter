@@ -200,6 +200,15 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     return player.hasPermission(permission);
   }
 
+  /**
+   * The command itself asks for its permission, which counts as granted until someone denies it.
+   * {@link #allowed} would say no to that.
+   */
+  @Override
+  public boolean mayUseServerCommand(Player player) {
+    return owns(player, "server");
+  }
+
   @Override
   public Collection<String> servers() {
     return server.getAllServers().stream().map(s -> s.getServerInfo().getName()).toList();
@@ -226,6 +235,11 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   @Override
   public boolean owns(Player player, String label) {
     return server.getCommandManager().hasCommand(label, player);
+  }
+
+  @Override
+  public boolean has(String label) {
+    return server.getCommandManager().hasCommand(label);
   }
 
   /** What {@code executeAsync} does before it runs a command, with the same event. */

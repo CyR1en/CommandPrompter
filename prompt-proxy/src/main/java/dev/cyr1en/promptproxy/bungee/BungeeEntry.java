@@ -179,6 +179,12 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     return player.hasPermission(permission);
   }
 
+  /** {@link #owns} knows whether the owner took the command away, but nothing of permissions. */
+  @Override
+  public boolean mayUseServerCommand(ProxiedPlayer player) {
+    return owns(player, "server") && !forbidden(player, "server");
+  }
+
   @Override
   public Collection<String> servers() {
     return List.copyOf(getProxy().getServers().keySet());
@@ -211,6 +217,12 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   @Override
   public boolean owns(ProxiedPlayer player, String label) {
     return getProxy().getPluginManager().isExecutableCommand(label, player);
+  }
+
+  /** What the owner disabled is only disabled for players. */
+  @Override
+  public boolean has(String label) {
+    return getProxy().getPluginManager().isExecutableCommand(label, getProxy().getConsole());
   }
 
   /** Fires the event that BungeeCord itself only fires for what a player types. */

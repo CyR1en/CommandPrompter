@@ -25,6 +25,9 @@ public interface ProxyPlatform<P> {
 
   boolean allowed(P player, String permission);
 
+  /** Whether the player may go to another server with the proxy's own {@code /server}. */
+  boolean mayUseServerCommand(P player);
+
   Collection<String> servers();
 
   /** Names of the servers this player may join. */
@@ -36,6 +39,9 @@ public interface ProxyPlatform<P> {
 
   /** Whether the proxy would run this label itself if the player typed it. */
   boolean owns(P player, String label);
+
+  /** Whether the proxy has this command at all, even if some players may not use it. */
+  boolean has(String label);
 
   /**
    * Asks the other plugins on the proxy whether the player may run this line. Completes with the
