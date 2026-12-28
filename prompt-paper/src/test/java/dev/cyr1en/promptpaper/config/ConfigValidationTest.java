@@ -79,7 +79,8 @@ class ConfigValidationTest {
   @Test
   void screenMappingsRejectsReservedKeyOverrides() {
     for (String key : PromptConfig.RESERVED_SCREEN_KEYS) {
-      if (key.isEmpty()) continue;
+      // An old file can have srv, so it only warns: PaperConfigLoaderTest.
+      if (key.isEmpty() || key.equals("srv")) continue;
       var rawConfig = org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class);
       org.mockito.Mockito.when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of(key));
       org.mockito.Mockito.when(rawConfig.getString("screen-mappings." + key)).thenReturn("CHAT");

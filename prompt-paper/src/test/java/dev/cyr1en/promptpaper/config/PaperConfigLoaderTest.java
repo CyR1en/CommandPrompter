@@ -862,4 +862,28 @@ class PaperConfigLoaderTest {
     loader.reload();
     assertEquals(2, warnings.size(), warnings::toString);
   }
+
+  /** The key was free before the server picker, so a file that has it must not stop the plugin. */
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"srv", "Srv", "SRV"})
+  void anOldMappingForTheServerPickersKeyIsSkippedWithAWarningOnEveryLoad(String key)
+      throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "screen-mappings:\n  " + key + ": PLAYER\n  who: PLAYER\n",
+        StandardCharsets.UTF_8);
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+
+    var mappings = loader.getPromptConfig().getScreenMappings();
+    assertEquals(ScreenType.SERVER, mappings.get("srv"));
+    assertEquals(ScreenType.PLAYER, mappings.get("who"));
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains("'" + key + "'"), warnings::toString);
+    assertTrue(warnings.getFirst().contains("Rename"), warnings::toString);
+
+    loader.reload();
+    assertEquals(2, warnings.size(), warnings::toString);
+  }
 }

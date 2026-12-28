@@ -710,7 +710,7 @@ public record PromptConfig(
      * Reads the sections of a document that has its defaults. No script is compiled here.
      *
      * @param js the runtime of the {@code JS-Expression} validators
-     * @param warn receives one message for each validator that cannot be used as written
+     * @param warn receives one message for each entry that cannot be used as written
      */
     public static Sections read(YamlDocument document, JsRuntime js, Consumer<String> warn) {
       Map<String, ScreenType> screenMappings = Map.of();
@@ -719,7 +719,7 @@ public record PromptConfig(
       try {
         validateConfiguredRegexes(document);
         validateUniqueValidatorAliases(document);
-        screenMappings = readScreenMappings(document);
+        screenMappings = readScreenMappings(document, warn);
         validators = ValidatorSet.read(document, js, warn);
       } catch (RuntimeException e) {
         mistake = e;
@@ -855,7 +855,8 @@ public record PromptConfig(
 
   public static final Set<String> RESERVED_SCREEN_KEYS = BuiltInPromptType.allAliases();
 
-  private static Map<String, ScreenType> readScreenMappings(YamlDocument rawConfig) {
+  private static Map<String, ScreenType> readScreenMappings(
+      YamlDocument rawConfig, Consumer<String> warn) {
     var map = new HashMap<String, ScreenType>();
     map.put("", ScreenType.CHAT);
     map.put("a", ScreenType.ANVIL);
@@ -878,6 +879,15 @@ public record PromptConfig(
     for (String key : keys) {
       if (key == null) continue;
       String normalized = key.trim().toLowerCase(Locale.ROOT);
+      if (normalized.equals("srv")) {
+        // Files from before the server picker can have this key, and must still load.
+        warn.accept(
+            "Ignoring the screen-mappings entry '"
+                + key
+                + "' in prompt-config.yml: <srv:...> is the server picker now. Rename the entry, and"
+                + " its tags in your commands.");
+        continue;
+      }
       if (RESERVED_SCREEN_KEYS.contains(normalized)) {
         throw new IllegalArgumentException(
             "Cannot override reserved screen mapping key: '" + key + "'");
