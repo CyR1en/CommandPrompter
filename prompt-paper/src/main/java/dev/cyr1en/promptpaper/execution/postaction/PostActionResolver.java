@@ -19,6 +19,7 @@ import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.Objects;
 import java.util.Optional;
@@ -184,12 +185,13 @@ public final class PostActionResolver {
       }
 
       return ResolvedPostAction.ofPreset(
-          template,
-          def.executeAs(),
-          def.delayTicks(),
-          def.allowArgs(),
-          presetProvenance(def.id(), completion),
-          def.id());
+              template,
+              def.executeAs(),
+              def.delayTicks(),
+              def.allowArgs(),
+              presetProvenance(def.id(), completion),
+              def.id())
+          .elsewhere(def.runOn(), SharedPresets.postCommandPath(def.id()));
     }
 
     ConditionalPostCommandDefinition def = conditionalPostCommand.get();
@@ -281,12 +283,13 @@ public final class PostActionResolver {
     }
 
     return ResolvedPostAction.ofPreset(
-        template,
-        branch.executeAs(),
-        branch.delayTicks(),
-        branch.allowArgs(),
-        presetProvenance(def.id(), completion),
-        def.id());
+            template,
+            branch.executeAs(),
+            branch.delayTicks(),
+            branch.allowArgs(),
+            presetProvenance(def.id(), completion),
+            def.id())
+        .elsewhere(branch.runOn(), SharedPresets.branchPath(def.id(), conditionResult));
   }
 
   /** Console delegation comes only from the session (e.g. {@code /consoledelegate}). */

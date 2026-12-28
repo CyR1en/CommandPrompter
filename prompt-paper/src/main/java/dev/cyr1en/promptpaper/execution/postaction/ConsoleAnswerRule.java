@@ -140,6 +140,12 @@ public final class ConsoleAnswerRule {
     return references;
   }
 
+  /** Whether an answer goes into this gap, or something about the player picked in one. */
+  static boolean takesAnswer(ActionTemplateSegment gap) {
+    return gap instanceof ActionTemplateSegment.Reference reference
+        && reference.reference().key().matches("\\d+(\\..*)?");
+  }
+
   /**
    * The first answer index for which the template would insert a value that breaks the rule, be it
    * the answer or something about the player picked for it. Checked right before a console action

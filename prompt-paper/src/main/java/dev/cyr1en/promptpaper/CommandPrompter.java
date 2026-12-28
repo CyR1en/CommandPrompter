@@ -18,6 +18,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
+import dev.cyr1en.promptpaper.execution.postaction.OrdersFromNetwork;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.hook.ChatInputRouter;
@@ -318,6 +319,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   private void initNetworkHandlers() {
     new SharedPresetsDownload(this).register();
+    new OrdersFromNetwork(this).register();
   }
 
   private void initCommands() {

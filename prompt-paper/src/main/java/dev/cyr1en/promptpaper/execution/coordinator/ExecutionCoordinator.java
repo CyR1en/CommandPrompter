@@ -8,7 +8,6 @@ import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
-import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
@@ -27,6 +26,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
+import dev.cyr1en.promptpaper.execution.postaction.RunOnOrders;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateErrorCode;
@@ -94,6 +94,7 @@ public class ExecutionCoordinator {
   private final Function<Player, PapiReferenceResolver> papiResolverFactory;
   private final Function<Player, PlayerExecutor> playerExecutorFactory;
   private final Predicate<Player> ownsPlayer;
+  private final RunOnOrders runOnOrders;
 
   public ExecutionCoordinator(
       CommandPrompter plugin,
@@ -230,6 +231,7 @@ public class ExecutionCoordinator {
             ? playerExecutorFactory
             : p -> PlayerExecutor.forPlayer(plugin, p);
     this.ownsPlayer = ownsPlayer != null ? ownsPlayer : PlayerExecutor::isCurrentThreadOwningPlayer;
+    this.runOnOrders = new RunOnOrders(plugin);
   }
 
   /** Returns the underlying execution registry. */
@@ -779,6 +781,18 @@ public class ExecutionCoordinator {
     }
 
     InputCompletion completion = instance.getInputCompletion();
+    if (onDenyAction.runOn() != null) {
+      runOnOrders.sendOnDeny(
+          player,
+          completion,
+          gateId,
+          onDenyAction,
+          placeholdersFor(player),
+          currentTemplateSyntax());
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+      return;
+    }
+
     // Rendered like the other trusted preset actions, so {input}, {input:N} and %papi% resolve.
     ActionTemplateResult renderResult;
     try {
@@ -1054,6 +1068,7 @@ public class ExecutionCoordinator {
     // thread that owns the player: Folia runs console commands on its global region thread, which
     // must not read a player's inventory, and there the check above is the last one.
     AtomicBoolean itemChangedAtDispatch = new AtomicBoolean();
+    var decision = decideRunOn(player, completion, ExecutionPolicy.ON_COMPLETE);
     PrimaryDispatchRequest request =
         new PrimaryDispatchRequest(
             player,
@@ -1076,7 +1091,7 @@ public class ExecutionCoordinator {
               return true;
             },
             completion.origin(),
-            Message.Orders.NONE);
+            decision.orders());
 
     long expectedIncarnation = completion.incarnation();
 
@@ -1099,6 +1114,7 @@ public class ExecutionCoordinator {
                           command,
                           outcome,
                           itemChangedAtDispatch.get(),
+                          decision,
                           completion,
                           initiatorExecutor);
                     } catch (Throwable t) {
@@ -1111,7 +1127,12 @@ public class ExecutionCoordinator {
                           "primary dispatch callback error");
                     }
                   },
-                  () -> handleInitiatorRetired(instance, executionId, initiatorUuid));
+                  () -> {
+                    handleInitiatorRetired(instance, executionId, initiatorUuid);
+                    if (outcome != null && outcome.isSuccess() && !outcome.elsewhere()) {
+                      runOnOrders.notSent(player, decision.orders(), "the player has left");
+                    }
+                  });
             } catch (Throwable t) {
               handleInitiatorRetired(instance, executionId, initiatorUuid);
             }
@@ -1162,6 +1183,39 @@ public class ExecutionCoordinator {
     runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
+  /**
+   * Decides which post-commands run on the proxy or another server. Their orders travel with the
+   * command, so this happens before it runs.
+   */
+  private RunOnOrders.Decision decideRunOn(
+      Player player, InputCompletion completion, ExecutionPolicy policy) {
+    if (completion.capturedPresetSnapshot().sharedHash().isEmpty()) {
+      return RunOnOrders.Decision.NONE;
+    }
+    try {
+      return runOnOrders.decide(
+          player, completion, policy, placeholdersFor(player), currentTemplateSyntax());
+    } catch (RuntimeException e) {
+      // The player's own command does not depend on these.
+      if (plugin != null && plugin.getPluginLogger() != null) {
+        plugin
+            .getPluginLogger()
+            .err(
+                "The run_on commands of "
+                    + player.getName()
+                    + " did not run: "
+                    + DispatchSanitizer.sanitizeDetail(e.getMessage()));
+      }
+      return RunOnOrders.Decision.NONE;
+    }
+  }
+
+  private PapiReferenceResolver placeholdersFor(Player player) {
+    var resolver = papiResolverFactory.apply(player);
+    return resolver != null ? resolver : PapiReferenceResolver.empty();
+  }
+
+  /** Runs the post-commands of a session that has no command, or none that succeeded. */
   private void runPostActions(
       Player player,
       ExecutionPlanInstance instance,
@@ -1169,12 +1223,15 @@ public class ExecutionCoordinator {
       ExecutionPolicy lifecyclePolicy,
       Runnable onSuccess,
       Consumer<DispatchError> onFailure) {
+    var decision = decideRunOn(player, instance.getInputCompletion(), lifecyclePolicy);
+    runOnOrders.send(player, decision.orders());
     runPostActions(
         player,
         instance,
         initiatorExecutor,
         lifecyclePolicy,
         postActionScheduler,
+        decision,
         onSuccess,
         onFailure);
   }
@@ -1185,6 +1242,7 @@ public class ExecutionCoordinator {
       PlayerExecutor initiatorExecutor,
       ExecutionPolicy lifecyclePolicy,
       PostActionScheduler scheduler,
+      RunOnOrders.Decision decision,
       Runnable onSuccess,
       Consumer<DispatchError> onFailure) {
     InputCompletion completion = instance.getInputCompletion();
@@ -1194,13 +1252,7 @@ public class ExecutionCoordinator {
 
     PapiReferenceResolver papiResolver;
     try {
-      papiResolver =
-          papiResolverFactory != null
-              ? papiResolverFactory.apply(player)
-              : defaultPapiResolver(plugin, player);
-      if (papiResolver == null) {
-        papiResolver = PapiReferenceResolver.empty();
-      }
+      papiResolver = placeholdersFor(player);
     } catch (Throwable t) {
       if (plugin != null && plugin.getPluginLogger() != null) {
         plugin
@@ -1236,6 +1288,7 @@ public class ExecutionCoordinator {
           papiResolver,
           templateSyntax,
           () -> registry.getByExecutionId(executionId).orElse(null) == instance,
+          decision,
           result -> {
             try {
               initiatorExecutor.execute(
@@ -1347,6 +1400,7 @@ public class ExecutionCoordinator {
       String command,
       DispatchOutcome outcome,
       boolean itemChangedAtDispatch,
+      RunOnOrders.Decision decision,
       InputCompletion completion,
       PlayerExecutor initiatorExecutor) {
     Optional<ExecutionPlanInstance> verifiedOpt =
@@ -1397,6 +1451,7 @@ public class ExecutionCoordinator {
         sendCompletedCommand(
             player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
       }
+      if (!outcome.elsewhere()) runOnOrders.send(player, decision.orders());
 
       PostActionScheduler scheduler =
           (who, task, retired, ticks) -> {
@@ -1410,6 +1465,7 @@ public class ExecutionCoordinator {
           initiatorExecutor,
           ExecutionPolicy.ON_COMPLETE,
           scheduler,
+          decision,
           () -> {
             instance.tryTransitionTo(ExecutionStage.COMPLETED);
             registry.removeIfExact(initiatorUuid, executionId);
