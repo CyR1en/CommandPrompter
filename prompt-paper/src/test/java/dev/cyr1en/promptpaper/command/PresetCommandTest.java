@@ -239,4 +239,16 @@ class PresetCommandTest extends MockBukkitTest {
     assertEquals(
         java.util.List.of("reason"), results.getList().stream().map(s -> s.getText()).toList());
   }
+
+  @Test
+  void aServerPickerCanBeSaved() throws Exception {
+    assertEquals(1, run("add travel <srv:Where to?>"));
+    assertEquals(1, run("add form <d:server:Where to?>"));
+    registry.reload();
+
+    var picker = assertInstanceOf(ServerUiPrompt.class, registry.getPrompt("travel").orElseThrow());
+    assertEquals("Where to?", picker.promptText());
+    var form = assertInstanceOf(DialogPrompt.class, registry.getPrompt("form").orElseThrow());
+    assertEquals(InputType.SERVER, form.renderedInputs().getFirst().inputType());
+  }
 }

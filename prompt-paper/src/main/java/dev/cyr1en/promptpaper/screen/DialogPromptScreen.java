@@ -6,6 +6,7 @@ import dev.cyr1en.promptcore.session.PromptSession;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.factory.MaterialMapper;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
@@ -14,6 +15,7 @@ import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.DialogRow;
 import dev.cyr1en.promptpaper.preset.DialogType;
 import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
+import dev.cyr1en.promptpaper.preset.InputType;
 import dev.cyr1en.promptpaper.screen.dialog.ActionButtonAnswers;
 import dev.cyr1en.promptpaper.screen.dialog.DialogBodyItems;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
@@ -22,6 +24,7 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogInputBuilder;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptpaper.screen.dialog.TabCompletionService;
+import dev.cyr1en.promptpaper.screen.server.ServerList;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
@@ -37,7 +40,9 @@ import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
@@ -49,7 +54,7 @@ import org.bukkit.inventory.ItemStack;
  * definitions. It supports compound inputs and tab completion as buttons with a text-input
  * fallback.
  */
-public class DialogPromptScreen implements InputScreen, DialogScreen {
+public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProxy {
 
   private static final int DEFAULT_BUTTON_WIDTH = 200;
 
@@ -72,6 +77,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   private final DialogLifecycle lifecycle;
   private final DialogInputKind kind;
   private final String customTitle;
+  private final ServerList serverList;
+  private final ServerUiConfig serverUi;
+
+  /** What a server field offers, fetched before the dialog opens. */
+  private List<ServerList.Server> servers = List.of();
+
+  private Consumer<Throwable> openFailureCallback;
 
   /**
    * The number of answers this dialog submits when confirmed, decided and cached at {@link #open()}
@@ -85,13 +97,31 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   private TabPageActions<DialogResponseView, DialogAction> tabActions;
   private boolean manualTabEntry;
 
-  /** Builds a dialog screen from a parsed inline {@link PromptTag}. */
+  /**
+   * Builds a dialog screen from a parsed inline {@link PromptTag}. A server field offers only the
+   * server the player is on.
+   */
   public DialogPromptScreen(
       CommandPrompter plugin,
       Player player,
       PromptTag tag,
       PromptConfig promptConfig,
       DialogCompletionContext context) {
+    this(plugin, player, tag, promptConfig, context, false);
+  }
+
+  /**
+   * Builds a dialog screen from a parsed inline {@link PromptTag}.
+   *
+   * @param wholeNetwork whether a server field may offer more than the server the player is on
+   */
+  public DialogPromptScreen(
+      CommandPrompter plugin,
+      Player player,
+      PromptTag tag,
+      PromptConfig promptConfig,
+      DialogCompletionContext context,
+      boolean wholeNetwork) {
     this.plugin = plugin;
     this.player = player;
     this.tag = tag;
@@ -116,6 +146,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     this.tabCompletionService = new TabCompletionService();
     this.lifecycle = new DialogLifecycle();
     this.kind = computeKind();
+    this.serverList = new ServerList(plugin, player, wholeNetwork);
+    this.serverUi = promptConfig.serverUi();
   }
 
   /** Backward-compatible constructor for non-TAB dialogs. Delegates with a null context. */
@@ -171,6 +203,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
     this.staticActions = dt.actions() != null ? dt.actions() : List.of();
 
     this.kind = computePresetKind();
+    this.serverList = new ServerList(plugin, player, true);
+    this.serverUi = promptConfig.serverUi();
   }
 
   /** Convenience overload that defaults the completion context to {@code null}. */
@@ -196,6 +230,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         case NUMBER -> DialogInputKind.NUMBER;
         case CHOICE -> DialogInputKind.CHOICE;
         case TEXT -> DialogInputKind.TEXT;
+        case SERVER -> DialogInputKind.SERVER;
       };
     }
     return DialogInputKind.TEXT;
@@ -203,6 +238,27 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
 
   @Override
   public void open() {
+    if (!offersServers()) {
+      show();
+      return;
+    }
+    serverList.all(
+        found -> {
+          servers = found;
+          show();
+        },
+        failure -> {
+          if (openFailureCallback != null) openFailureCallback.accept(failure);
+        });
+  }
+
+  private boolean offersServers() {
+    return inputRows.stream().anyMatch(row -> row.inputType() == InputType.SERVER)
+        || rows.stream()
+            .anyMatch(row -> DialogInputKind.parse(row.filter()) == DialogInputKind.SERVER);
+  }
+
+  private void show() {
     lifecycle.beginRender();
     clearTabActions();
     manualTabEntry = false;
@@ -604,6 +660,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
         var value = view.getText(key);
         yield constraints.acceptsChoice(value) ? value : null;
       }
+      case SERVER -> {
+        var value = view.getText(key);
+        yield servers.stream().anyMatch(server -> server.name().equals(value)) ? value : null;
+      }
       case NUMBER -> {
         var value = view.getFloat(key);
         if (!constraints.acceptsNumber(value)) yield null;
@@ -739,6 +799,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
       case TEXT -> constraintsForTextRow(row);
       case NUMBER -> constraintsForNumberRow(row);
       case CHOICE -> constraintsForChoiceRow(row);
+      case SERVER -> DialogConstraints.from("server", dialogConfig);
     };
   }
 
@@ -747,8 +808,26 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
       case TEXT -> DialogInputBuilder.buildText(constraints, label, key);
       case NUMBER -> DialogInputBuilder.buildNumber(constraints, label, key);
       case CHOICE -> DialogInputBuilder.buildChoice(constraints, label, key);
+      case SERVER -> DialogInputBuilder.buildLabelledChoice(serverOptions(), label, key);
       case TAB, TITLE, BODY -> throw new IllegalArgumentException("Expected an input row");
     };
+  }
+
+  /** Marks the servers as the menu does, so that both read the same. */
+  private Map<String, Component> serverOptions() {
+    var options = new LinkedHashMap<String, Component>();
+    for (var server : servers) {
+      var mark = !server.up() ? serverUi.offlineLine() : server.here() ? serverUi.hereLine() : "";
+      options.put(
+          server.name(),
+          mark.isBlank()
+              ? server.title()
+              : Component.textOfChildren(
+                  server.title(),
+                  Component.space(),
+                  ComponentUtil.mini(presentation.expand(mark))));
+    }
+    return options;
   }
 
   private DialogConstraints constraintsForTextRow(DialogRow row) {
@@ -1087,7 +1166,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   }
 
   @Override
+  public void stopWaiting() {
+    serverList.cancel();
+  }
+
+  @Override
   public void close() {
+    stopWaiting();
     if (!lifecycle.close(this::closeClientDialog)) return;
     plugin.getPluginLogger().debug("Dialog prompt closed for " + player.getName());
   }
@@ -1100,5 +1185,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen {
   @Override
   public void onResult(Consumer<ScreenResult> callback) {
     lifecycle.onResult(callback);
+  }
+
+  @Override
+  public void onOpenFailure(Consumer<Throwable> callback) {
+    openFailureCallback = callback;
   }
 }

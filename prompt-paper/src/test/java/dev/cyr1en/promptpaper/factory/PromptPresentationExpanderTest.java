@@ -28,6 +28,7 @@ import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import dev.cyr1en.promptpaper.preset.InputType;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
+import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import java.util.ArrayList;
@@ -346,7 +347,8 @@ class PromptPresentationExpanderTest {
             new String[] {"p", null, "Who?"},
             new String[] {"d", "text", "Name?"},
             new String[] {"c", null, "Sure?"},
-            new String[] {"i", null, "Which?"})) {
+            new String[] {"i", null, "Which?"},
+            new String[] {"srv", null, "Where?"})) {
       tags.add(
           new PromptTag(
               "<" + source[0] + ":" + source[2] + ">",
@@ -386,7 +388,9 @@ class PromptPresentationExpanderTest {
       assertFalse(expander.expand(player, saved).inline(), saved.type());
     }
     assertEquals(
-        List.of("chat", "anvil", "sign", "player_ui", "dialog", "confirmation", "item"), types);
+        List.of(
+            "chat", "anvil", "sign", "player_ui", "dialog", "confirmation", "item", "server_ui"),
+        types);
   }
 
   /**
@@ -771,5 +775,32 @@ class PromptPresentationExpanderTest {
         "Warning must contain original length");
     assertTrue(warningMsg.contains("1024"), "Warning must contain max length");
     assertFalse(warningMsg.contains(secretContent), "Warning must NOT contain expansion content");
+  }
+
+  @Test
+  void serverUiExpandsPromptTextAndButtonsButNeverIcons() {
+    var raw =
+        new ServerUiPrompt(
+            "server_ui",
+            "srv_id",
+            "prompt %a%",
+            new UIButton(true, 3, "cancel %b%", "BARRIER", "hover %c%", 5, "mypack:%keep%"),
+            null,
+            new UIButton(true, 4, "next %d%", "ARROW", "", 6),
+            false,
+            null,
+            null,
+            false);
+
+    var out = (ServerUiPrompt) expand(raw);
+
+    assertEquals("[prompt %a%]", out.promptText());
+    assertEquals("[cancel %b%]", out.cancelButton().buttonText());
+    assertEquals("[hover %c%]", out.cancelButton().buttonHoverText());
+    assertEquals("BARRIER", out.cancelButton().buttonIcon());
+    assertEquals("mypack:%keep%", out.cancelButton().itemModel());
+    assertNull(out.previousButton());
+    assertEquals("[next %d%]", out.nextButton().buttonText());
+    assertFalse(out.sanitize());
   }
 }

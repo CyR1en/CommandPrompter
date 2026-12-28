@@ -135,6 +135,10 @@ public record DialogConstraints(
       case CHOICE -> parseChoice(bracketContent, defaults);
       case NUMBER -> parseNumber(bracketContent, defaults);
       case TAB -> parseTab(bracketContent, defaults);
+      // The proxy knows the options.
+      case SERVER ->
+          new DialogConstraints(
+              kind, bracketContent, 0, false, 0, 200, List.of(), 0f, 0f, 0f, 0f, null);
       // TITLE rows are handled by DialogPromptScreen's constructor.
       case TITLE -> parseTitle(bracketContent, defaults);
       case BODY -> parseBody(bracketContent, defaults);

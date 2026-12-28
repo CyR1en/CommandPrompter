@@ -139,6 +139,8 @@ final class ScreenLifecycle {
       adapter.teardownDetach();
     } else if (screen instanceof PlayerUIScreen playerUIScreen) {
       playerUIScreen.invalidateCallbacks();
+    } else if (screen instanceof AwaitsProxy waiting) {
+      waiting.stopWaiting();
     }
   }
 

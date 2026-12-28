@@ -1607,4 +1607,62 @@ class PromptDefinitionDeserializerTest {
     assertThrows(
         IllegalArgumentException.class, () -> gson.fromJson(jsonOver, PromptDefinition.class));
   }
+
+  @Test
+  void serverUiPromptDeserialize() {
+    var full =
+        assertInstanceOf(
+            ServerUiPrompt.class,
+            gson.fromJson(
+                """
+                {
+                  "type": "server_ui",
+                  "id": "travel",
+                  "prompt_text": "Where to?",
+                  "sanitize": false,
+                  "next_button": {
+                    "show": true,
+                    "slot": 8,
+                    "button_text": "Next",
+                    "button_icon": "ARROW",
+                    "button_hover_text": "",
+                    "custom_model_data": 0
+                  }
+                }
+                """,
+                PromptDefinition.class));
+    assertEquals("Where to?", full.promptText());
+    assertEquals(8, full.nextButton().slot());
+    assertFalse(full.sanitize());
+
+    var small =
+        assertInstanceOf(
+            ServerUiPrompt.class,
+            gson.fromJson(
+                "{\"type\": \"server_ui\", \"id\": \"travel\", \"prompt_text\": \"Where?\"}",
+                PromptDefinition.class));
+    assertTrue(small.sanitize());
+    assertNull(small.cancelButton());
+    assertNull(small.previousButton());
+    assertNull(small.nextButton());
+  }
+
+  @Test
+  void aDialogRowCanAskForAServer() {
+    var dialog =
+        assertInstanceOf(
+            DialogPrompt.class,
+            gson.fromJson(
+                """
+                {
+                  "type": "dialog",
+                  "id": "travel",
+                  "title": "Travel",
+                  "base": {"inputs": [{"label": "Where to?", "input_type": "server"}]},
+                  "dialog_type": {"type": "confirmation"}
+                }
+                """,
+                PromptDefinition.class));
+    assertEquals(InputType.SERVER, dialog.renderedInputs().getFirst().inputType());
+  }
 }

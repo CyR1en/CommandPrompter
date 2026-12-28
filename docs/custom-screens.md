@@ -335,7 +335,7 @@ CommandPrompter reads these flags on every key, custom ones included. They are r
 
 - **Key Format**: Registration strictly requires lowercase grammar matching `^[a-z][a-z0-9_]{0,31}$` (starts with lowercase letter, lowercase alphanumeric or underscore, maximum 32 characters).
 - **Reserved Keys**: Third-party plugins cannot register built-in keys:
-  `""` (chat), `a`, `anvil`, `s`, `sign`, `p`, `player`, `d`, `dialog`, `c`, `confirm`, `confirmation`, `i`, `item`, or `@` (presets).
+  `""` (chat), `a`, `anvil`, `s`, `sign`, `p`, `player`, `d`, `dialog`, `c`, `confirm`, `confirmation`, `i`, `item`, `srv`, or `@` (presets).
 - **Flag Limits**: Maximum 16 custom flags per tag; maximum 32 characters per flag name; maximum 512 characters per flag value; maximum 1024 characters total across all flag values.
 
 ---

@@ -375,4 +375,29 @@ class PresetSchemaTest {
     assertNotNull(bodyModel, "dialogPrompt base.body items must define optional item_model");
     assertEquals("#/$defs/itemModel", bodyModel.get("$ref").getAsString());
   }
+
+  @Test
+  void theSchemaAcceptsEveryKeyOfAServerPromptAndNoOther() throws Exception {
+    var defs =
+        JsonParser.parseString(readResourceSchema()).getAsJsonObject().getAsJsonObject("$defs");
+    var keys = new java.util.HashSet<String>();
+    for (var component : ServerUiPrompt.class.getRecordComponents()) {
+      var field = ServerUiPrompt.class.getDeclaredField(component.getName());
+      var name = field.getAnnotation(com.google.gson.annotations.SerializedName.class);
+      keys.add(name == null ? component.getName() : name.value());
+    }
+    // Only the code says whether a prompt came from a tag.
+    keys.remove("inline");
+    assertEquals(
+        keys, defs.getAsJsonObject("serverUiPrompt").getAsJsonObject("properties").keySet());
+
+    var types =
+        defs.getAsJsonObject("dialogRow")
+            .getAsJsonObject("properties")
+            .getAsJsonObject("input_type")
+            .getAsJsonArray("enum");
+    var known = new JsonArray();
+    for (var type : InputType.values()) known.add(PresetGson.presetGson().toJsonTree(type));
+    assertEquals(known, types);
+  }
 }

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.YamlDocument;
+import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import java.util.List;
 import java.util.Set;
@@ -143,7 +144,11 @@ class PromptConfigTest {
         "",
         "",
         "",
-        "");
+        "",
+        "Compass",
+        "&7%players% online",
+        "&aYou are here",
+        "&cOffline");
   }
 
   @Test
@@ -366,7 +371,11 @@ class PromptConfigTest {
             "",
             "",
             "",
-            "");
+            "",
+            "Compass",
+            "&7%players% online",
+            "&aYou are here",
+            "&cOffline");
 
     var dialog = cfg.dialogConfig();
     assertEquals("Custom Title", dialog.title());
@@ -529,7 +538,11 @@ class PromptConfigTest {
             "",
             "",
             "",
-            "");
+            "",
+            "Compass",
+            "&7%players% online",
+            "&aYou are here",
+            "&cOffline");
 
     var customConfirm = customCfg.confirmationConfig();
     assertEquals(dev.cyr1en.promptcore.ConfirmationMode.DIALOG, customConfirm.defaultMode());
@@ -726,5 +739,39 @@ class PromptConfigTest {
     assertEquals("mypack:item/page_info", custom.itemUi().pageInfoItemModel());
     assertEquals("mypack:item/filler", custom.itemUi().fillerItemModel());
     assertEquals("mypack:item/empty", custom.itemUi().emptyItemModel());
+  }
+
+  @Test
+  void theServerPickerHasItsKeyAndCanGetOthers() {
+    var rawConfig = mock(YamlDocument.class);
+    when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of("hop"));
+    when(rawConfig.getString("screen-mappings.hop")).thenReturn("Server");
+
+    var mappings = makeDefaultCfg(rawConfig).getScreenMappings();
+    assertEquals(ScreenType.SERVER, mappings.get("srv"));
+    assertEquals(ScreenType.SERVER, mappings.get("hop"));
+    assertFalse(mappings.containsKey("server"));
+  }
+
+  @Test
+  void theServerPickerSettingsHaveDefaultsAndLoadFromYaml(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    var loader = new dev.cyr1en.promptcore.config.RecordConfigLoader(dir.toFile());
+    assertEquals(
+        new ServerUiConfig("Compass", "&7%players% online", "&aYou are here", "&cOffline"),
+        loader.getConfig(PromptConfig.class, PromptConfigTest::sections).serverUi());
+
+    java.nio.file.Files.writeString(
+        dir.resolve("prompt-config.yml"),
+        """
+        ServerUI:
+          Default-Icon: Clock
+          Players-Line: ''
+          Here-Line: Here
+          Offline-Line: Down
+        """);
+    assertEquals(
+        new ServerUiConfig("Clock", "", "Here", "Down"),
+        loader.getConfig(PromptConfig.class, PromptConfigTest::sections).serverUi());
   }
 }

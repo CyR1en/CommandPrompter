@@ -168,9 +168,7 @@ public class TitleWrapperScreen implements InputScreen {
       pendingTask.cancel();
       pendingTask = null;
     }
-    if (delegate instanceof dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen playerUIScreen) {
-      playerUIScreen.invalidateCallbacks();
-    }
+    ScreenLifecycle.invalidate(delegate, false);
   }
 
   /** Cancels any pending delegate open, clears the title, and closes the delegate. */

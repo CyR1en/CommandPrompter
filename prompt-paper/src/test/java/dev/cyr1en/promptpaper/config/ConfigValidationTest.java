@@ -224,7 +224,11 @@ class ConfigValidationTest {
               "",
               "",
               "",
-              "");
+              "",
+              "Compass",
+              "&7%players% online",
+              "&aYou are here",
+              "&cOffline");
     }
 
     private PromptConfig copy(Map<String, Object> changes) {

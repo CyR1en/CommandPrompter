@@ -21,6 +21,7 @@ import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
+import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
@@ -108,6 +109,7 @@ import org.bukkit.Material;
         "Available kinds",
         "  <d:num[a,b]:Display>, <d:num[a,b,s]:Display>, <d:num[a,b,s,i]:Display>",
         "  <d:choice[opt1,opt2,...]:Display> - single-select dropdown",
+        "  <d:server:Display> - dropdown of the servers behind the proxy",
         "Compound form split sub-tags with ' && ' inside a single <d:...> block",
         "  <d:choice[set,add]:Sub && d:num[0,24]:Value>",
         "  renders ONE dialog with TWO input rows; block-level flags (-ds, -iv:alias, ...)",
@@ -124,7 +126,13 @@ import org.bukkit.Material;
       comments = {"Confirmation UI Settings"}),
   @SectionComment(
       path = "ItemUI",
-      comments = {"Item Selector UI Settings"})
+      comments = {"Item Selector UI Settings"}),
+  @SectionComment(
+      path = "ServerUI",
+      comments = {
+        "Server picker <srv:...>, which needs CommandPrompter on the proxy.",
+        "Its size and its buttons come from PlayerUI. An empty line is not shown."
+      })
 })
 public record PromptConfig(
     Sections sections,
@@ -663,7 +671,20 @@ public record PromptConfig(
           "Optional item_model key for the empty-catalog item; leave empty to disable (do not use"
               + " '0')."
         })
-        String itemUiEmptyItemModel) {
+        String itemUiEmptyItemModel,
+
+    // ============================== Server picker ==============================
+    @ConfigNode
+        @NodeName("ServerUI.Default-Icon")
+        @NodeDefault("Compass")
+        @NodeComment({"For servers without an icon in the config.yml of the proxy"})
+        String serverUiDefaultIcon,
+    @ConfigNode @NodeName("ServerUI.Players-Line") @NodeDefault("&7%players% online")
+        String serverUiPlayersLine,
+    @ConfigNode @NodeName("ServerUI.Here-Line") @NodeDefault("&aYou are here")
+        String serverUiHereLine,
+    @ConfigNode @NodeName("ServerUI.Offline-Line") @NodeDefault("&cOffline")
+        String serverUiOfflineLine) {
 
   /**
    * What {@code prompt-config.yml} holds besides the nodes of the record, read once while the file
@@ -850,6 +871,7 @@ public record PromptConfig(
     map.put("confirmation", ScreenType.CONFIRMATION);
     map.put("i", ScreenType.ITEM);
     map.put("item", ScreenType.ITEM);
+    map.put("srv", ScreenType.SERVER);
 
     Set<String> keys = rawConfig.getKeys("screen-mappings");
     if (keys == null || keys.isEmpty()) return Map.copyOf(map);
@@ -948,8 +970,8 @@ public record PromptConfig(
    * Returns the immutable prefix-to-type map of the {@code screen-mappings} section.
    *
    * <p>Preserves all built-in mappings (empty→CHAT, a/anvil→ANVIL, s/sign→SIGN, d/dialog→DIALOG,
-   * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION) while allowing partial custom mappings.
-   * Reserved built-in keys cannot be overridden in any case variant.
+   * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION, i/item→ITEM, srv→SERVER) while allowing
+   * partial custom mappings. Reserved built-in keys cannot be overridden in any case variant.
    */
   public Map<String, ScreenType> getScreenMappings() {
     return sections.screenMappings();
@@ -1102,6 +1124,12 @@ public record PromptConfig(
         itemUiPageInfoItemModel,
         itemUiFillerItemModel,
         itemUiEmptyItemModel);
+  }
+
+  /** Grouped server picker configuration. Reads from the {@code ServerUI:} section. */
+  public ServerUiConfig serverUi() {
+    return new ServerUiConfig(
+        serverUiDefaultIcon, serverUiPlayersLine, serverUiHereLine, serverUiOfflineLine);
   }
 
   /**

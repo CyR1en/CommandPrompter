@@ -45,8 +45,8 @@ import org.bukkit.plugin.Plugin;
  *       resolves to a registered {@code "ecoitem"} provider).
  *   <li>Built-in keys (e.g. {@code ""}, {@code "a"}, {@code "anvil"}, {@code "s"}, {@code "sign"},
  *       {@code "p"}, {@code "player"}, {@code "d"}, {@code "dialog"}, {@code "c"}, {@code
- *       "confirm"}, {@code "i"}, {@code "item"}, and {@code "@"} presets) are reserved and cannot
- *       be registered.
+ *       "confirm"}, {@code "i"}, {@code "item"}, {@code "srv"}, and {@code "@"} presets) are
+ *       reserved and cannot be registered.
  *   <li>Keys are globally unique while registered. Attempting to register an existing active key
  *       will throw {@link IllegalArgumentException}.
  * </ul>

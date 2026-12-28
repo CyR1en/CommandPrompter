@@ -21,6 +21,7 @@ import java.lang.reflect.Type;
  *   <li>{@code "dialog"} → {@link DialogPrompt}
  *   <li>{@code "confirmation"} → {@link ConfirmationPrompt}
  *   <li>{@code "item"} → {@link ItemPrompt}
+ *   <li>{@code "server_ui"} → {@link ServerUiPrompt}
  * </ul>
  *
  * <p>The deserializer also injects the schema-declared default of {@code true} for the
@@ -78,6 +79,7 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
       case "dialog" -> deserializeDialog(obj, context);
       case "confirmation" -> deserializeConfirmation(obj, context);
       case "item" -> deserializeItem(obj, context);
+      case "server_ui" -> context.deserialize(obj, ServerUiPrompt.class);
       default -> throw new JsonParseException("Unknown PromptDefinition type: " + type);
     };
   }

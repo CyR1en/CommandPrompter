@@ -19,7 +19,8 @@
           { "$ref": "#/$defs/signPrompt" },
           { "$ref": "#/$defs/dialogPrompt" },
           { "$ref": "#/$defs/confirmationPrompt" },
-          { "$ref": "#/$defs/itemPrompt" }
+          { "$ref": "#/$defs/itemPrompt" },
+          { "$ref": "#/$defs/serverUiPrompt" }
         ]
       }
     },
@@ -179,6 +180,23 @@
         "sanitize": { "type": "boolean", "default": true },
         "title_display": { "$ref": "#/$defs/titleDisplay" },
         "filter": { "type": "string" },
+        "cancel_button": { "$ref": "#/$defs/uiButton" },
+        "previous_button": { "$ref": "#/$defs/uiButton" },
+        "next_button": { "$ref": "#/$defs/uiButton" }
+      }
+    },
+    "serverUiPrompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Lets the player pick a server behind the proxy. The answer is the server's name. Needs CommandPrompter on the proxy.",
+      "required": ["type", "id", "prompt_text"],
+      "properties": {
+        "behavior": { "$ref": "#/$defs/promptBehavior" },
+        "type": { "const": "server_ui" },
+        "id": { "type": "string", "minLength": 1 },
+        "prompt_text": { "type": "string", "minLength": 1 },
+        "sanitize": { "type": "boolean", "default": true },
+        "title_display": { "$ref": "#/$defs/titleDisplay" },
         "cancel_button": { "$ref": "#/$defs/uiButton" },
         "previous_button": { "$ref": "#/$defs/uiButton" },
         "next_button": { "$ref": "#/$defs/uiButton" }
@@ -369,7 +387,7 @@
       "required": ["label", "input_type"],
       "properties": {
         "label": { "type": "string", "minLength": 1 },
-        "input_type": { "type": "string", "enum": ["text", "number", "choice"] },
+        "input_type": { "type": "string", "enum": ["text", "number", "choice", "server"] },
         "validator": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Input-Validation alias for this field, in addition to the prompt's behavior.validator." },
         "constraints": {
           "type": "array",

@@ -14,6 +14,7 @@ import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
+import dev.cyr1en.promptpaper.screen.server.ServerPickerScreen;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
@@ -115,14 +116,16 @@ final class ScreenResultRouter {
   /**
    * Which answers of a result the player typed as free text. The cancel keyword applies only to
    * those: a value the player picked from options the plugin offered (a player head, an item, a
-   * dialog button, a choice or a number) is submitted even when it equals the keyword. Those
-   * screens have their own cancel or exit controls.
+   * server, a dialog button, a choice or a number) is submitted even when it equals the keyword.
+   * Those screens have their own cancel or exit controls.
    */
   private boolean[] typedAnswers(
       Player player, PromptTag tag, InputScreen screen, DialogScreen dialog, int count) {
     var typed = new boolean[count];
     var inner = screen instanceof TitleWrapperScreen wrapper ? wrapper.delegate() : screen;
-    if (inner instanceof PlayerUIScreen || inner instanceof ItemPromptScreen) {
+    if (inner instanceof PlayerUIScreen
+        || inner instanceof ItemPromptScreen
+        || inner instanceof ServerPickerScreen) {
       return typed;
     }
     if (dialog == null) {

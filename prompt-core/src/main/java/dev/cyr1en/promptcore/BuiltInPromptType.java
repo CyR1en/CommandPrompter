@@ -13,7 +13,8 @@ public enum BuiltInPromptType {
   PLAYER("p", "player"),
   DIALOG("d", "dialog"),
   CONFIRMATION("c", "confirm", "confirmation"),
-  ITEM("i", "item");
+  ITEM("i", "item"),
+  SERVER("srv");
 
   private static final Map<String, BuiltInPromptType> BY_ALIAS;
 
