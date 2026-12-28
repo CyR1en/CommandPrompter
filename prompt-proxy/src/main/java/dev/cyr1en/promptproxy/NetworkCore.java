@@ -290,6 +290,8 @@ public final class NetworkCore<P> {
             case OTHER_ID -> Contact.OTHER_ID;
             case SWITCHED_OFF -> Contact.SWITCHED_OFF;
           };
+      // That server waits for no more answers.
+      approvals.left(seat);
     } else if (seat.linked()) {
       seats.work(seat, () -> work(carrier, seat, message));
     }

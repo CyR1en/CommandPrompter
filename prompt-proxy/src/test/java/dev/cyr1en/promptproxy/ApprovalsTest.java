@@ -242,6 +242,16 @@ class ApprovalsTest {
   }
 
   @Test
+  void aServerThatIsSwitchedOffTakesItsQuestionsBack() {
+    ann.ask(1, "Bob", 30);
+    var question = bob.next(AskTarget.class);
+    proxy.servers.get("lobby").refuses =
+        dev.cyr1en.promptnetwork.Message.Refuse.Reason.SWITCHED_OFF;
+    ann.greeted(ann.frames.get(0));
+    withdrawn(bob, question);
+  }
+
+  @Test
   void aConnectionThatHasJustClosedDoesNotHoldUpAnyoneElse() {
     ann.ask(1, "Bob", 30);
     var player = bob.player;
