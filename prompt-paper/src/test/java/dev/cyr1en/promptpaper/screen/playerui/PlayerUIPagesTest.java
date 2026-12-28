@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.clearInvocations;
@@ -23,6 +24,7 @@ import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.Gui;
 import java.util.ArrayList;
@@ -252,6 +254,10 @@ class PlayerUIPagesTest extends MockBukkitTest {
   }
 
   private void click(int slot) {
+    click(slot, ClickType.LEFT);
+  }
+
+  private void click(int slot, ClickType type) {
     server
         .getPluginManager()
         .callEvent(
@@ -259,7 +265,7 @@ class PlayerUIPagesTest extends MockBukkitTest {
                 viewer.getOpenInventory(),
                 InventoryType.SlotType.CONTAINER,
                 slot,
-                ClickType.LEFT,
+                type,
                 InventoryAction.PICKUP_ALL));
   }
 
@@ -434,18 +440,166 @@ class PlayerUIPagesTest extends MockBukkitTest {
     var source = new HeldSource();
     open(source);
     source.answerPage(page(200, "Bob"));
+    search("b");
+    source.answerPage(page(200, "Bob"));
     click("Next");
-    click("Previous");
-    var next = source.pages.get(1);
-    var previous = source.pages.get(2);
+    click("Clear search");
+    var next = source.pages.get(2);
+    var everyone = source.pages.get(3);
     assertEquals(45, next.offset());
-    assertEquals(180, previous.offset(), "the page before the first is the last");
+    assertNull(everyone.search());
 
-    previous.answer().complete(page(200, "Last"));
+    everyone.answer().complete(page(200, "Everyone"));
     next.answer().complete(page(200, "Second"));
 
-    assertEquals(List.of("Last"), heads());
-    assertEquals(List.of("5/5"), lore("Next"));
+    assertEquals(List.of("Everyone"), heads());
+    assertEquals(List.of("1/5"), lore("Next"));
+  }
+
+  @Test
+  void twoClicksOnSomeoneWhoLeftPickNobody() {
+    var source = new ListedSource(3);
+    open(source);
+    source.names.remove("P000");
+
+    click(0);
+    click(0);
+    performTicks(PlayerUIScreen.REFUSED_TICKS - 1);
+    click(0);
+
+    assertEquals("P001", shown().get(0), "someone else has the slot now");
+    assertEquals(List.of(), results);
+
+    performTicks(1);
+    click(0);
+    assertEquals("P001", results.getFirst().answer());
+  }
+
+  @Test
+  void twoClicksOnSomeoneWhoLeftThisServerPickNobody() {
+    var cache = new HeadCache(plugin, scheduler);
+    when(plugin.getHeadCache()).thenReturn(cache);
+    when(promptConfig.sorted()).thenReturn(true);
+    var alan = createPlayer("Alan");
+    createPlayer("Bella");
+    open(new LocalPlayerSource(plugin, viewer, null, true));
+    assertEquals(List.of("Alan", "Bella", "Viewer"), heads());
+    alan.disconnect();
+
+    click(0);
+    click(0);
+
+    assertEquals(List.of("Bella", "Viewer"), heads());
+    assertEquals(List.of(), results);
+    assertTrue(screen.isOpen());
+  }
+
+  @Test
+  void clicksDuringACheckDoNotStartAnother() {
+    var source = new HeldSource();
+    open(source);
+    source.answerPage(page(100, "Bob", "Carl"));
+
+    click("Bob");
+    click("Bob");
+    click("Carl");
+    click("Next");
+
+    assertEquals(1, source.clicks.size());
+    assertEquals(1, source.pages.size());
+    source.clicks.getFirst().answer().complete(Optional.of(player("Bob")));
+    assertEquals("Bob", results.getFirst().answer());
+  }
+
+  @Test
+  void clicksWhileAPageIsFetchedAfterARefusalDoNothing() {
+    var source = new HeldSource();
+    open(source);
+    source.answerPage(page(2, "Bob", "Carl"));
+    click(0);
+    source.clicks.getFirst().answer().complete(Optional.empty());
+
+    click(0);
+    source.answerPage(page(1, "Carl"));
+    click(0);
+
+    assertEquals(1, source.clicks.size());
+    assertEquals(2, source.pages.size());
+    performTicks(PlayerUIScreen.REFUSED_TICKS);
+    click(0);
+    assertEquals("Carl", source.clicks.getLast().player().name());
+  }
+
+  @Test
+  void twoClicksOnNextTurnOnePage() {
+    open(new ListedSource(200));
+
+    click("Next");
+    click("Next");
+    assertEquals(List.of("2/5"), lore("Next"));
+    click(0);
+    assertEquals(List.of(), results, "the page has only just changed");
+
+    performTicks(PlayerUIScreen.DOUBLE_CLICK_TICKS);
+    click("Next");
+    assertEquals(List.of("3/5"), lore("Next"));
+  }
+
+  @Test
+  void twoClicksOnNextAskALateSourceOnce() {
+    var source = new HeldSource();
+    open(source);
+    source.answerPage(page(200, "Bob"));
+
+    click("Next");
+    click("Next");
+
+    assertEquals(2, source.pages.size());
+    source.answerPage(page(200, "Carl"));
+    assertEquals(List.of("2/5"), lore("Next"));
+  }
+
+  /** The client reports the two clicks first, and this one when the button is let go. */
+  @Test
+  void theReportOfADoubleClickIsNotAnotherClick() {
+    open(new ListedSource(200));
+
+    click(slotOf("Next"), ClickType.DOUBLE_CLICK);
+    click(0, ClickType.DOUBLE_CLICK);
+
+    assertEquals(List.of("1/5"), lore("Next"));
+    assertEquals(List.of(), results);
+  }
+
+  @Test
+  void aSlotClashIsLoggedOnceHoweverManyPagesAreShown() {
+    when(promptConfig.cancelColumn()).thenReturn(7);
+    when(promptConfig.searchClearColumn()).thenReturn(12);
+    var logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    open(new ListedSource(200));
+    // Cancel has the column of Next, so only Previous turns the page.
+    click("Previous");
+    performTicks(PlayerUIScreen.DOUBLE_CLICK_TICKS);
+    click("Previous");
+    assertEquals(List.of("4/5"), lore("Previous"));
+
+    verify(logger).warn(contains("cancel_column uses slot 6 and replaces next_column"));
+    verify(logger).warn(contains("search_clear_column out of bounds"));
+  }
+
+  @Test
+  void aLaterPageOfAListThatIsNowEmptyIsTheFirst() {
+    var source = new ListedSource(100);
+    open(source);
+    click("Next");
+    source.names.clear();
+    performTicks(PlayerUIScreen.DOUBLE_CLICK_TICKS);
+
+    click("Next");
+
+    assertEquals(List.of("No players found!"), heads());
+    assertEquals(List.of("1/1"), lore("Next"));
   }
 
   @Test
@@ -471,6 +625,7 @@ class PlayerUIPagesTest extends MockBukkitTest {
     open(source);
     click("Next");
     source.names.subList(10, 100).clear();
+    performTicks(PlayerUIScreen.DOUBLE_CLICK_TICKS);
 
     click("Next");
 

@@ -1,7 +1,9 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.parser.CommandLineParser;
@@ -11,6 +13,7 @@ import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptui.InputScreen;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +95,87 @@ class LocalPlayerSourceTest extends MockBukkitTest {
 
     assertEquals(1, page.total());
     assertEquals("Carl", page.rows().getFirst().player().name());
+  }
+
+  private static List<String> names(PlayerSource source, String search, int offset, int limit) {
+    return page(source, search, offset, limit).rows().stream()
+        .map(row -> row.player().name())
+        .toList();
+  }
+
+  @Test
+  void turningThePageNeitherSkipsNorRepeatsAnyoneWhenPlayersComeAndGo() {
+    var source = source(null);
+    assertEquals(List.of("Bob", "Carl"), names(source, null, 0, 2));
+
+    createPlayer("Aaron");
+    assertEquals(List.of("Viewer"), names(source, null, 2, 2), "Carl was on the page before");
+    bob.disconnect();
+    assertEquals(List.of("Viewer"), names(source, null, 2, 2), "Viewer was not shown yet");
+    assertEquals(3, page(source, null, 2, 2).total());
+
+    assertEquals(List.of("Aaron", "Carl"), names(source, null, 0, 2));
+    assertEquals(3, page(source, null, 2, 2).total());
+  }
+
+  @Test
+  void whoLeftOrVanishedSinceTheListWasMadeIsNotShown() {
+    var vanish = mock(VanishProvider.class);
+    hooks.replace(VanishProvider.class, vanish);
+    var source = source(null);
+    names(source, null, 0, 1);
+
+    when(vanish.isVanished(carl)).thenReturn(true);
+
+    assertEquals(List.of("Viewer"), names(source, null, 1, 2));
+  }
+
+  @Test
+  void aPageThatEveryoneLeftIsLookedUpAgain() {
+    var source = source(null);
+    names(source, null, 0, 1);
+    createPlayer("Dora");
+
+    carl.disconnect();
+
+    assertEquals(List.of("Dora"), names(source, null, 1, 1));
+    assertEquals(3, page(source, null, 1, 1).total());
+  }
+
+  @Test
+  void aNewSearchIsMadeOnEveryPage() {
+    var source = source(null);
+    names(source, null, 0, 1);
+
+    assertEquals(List.of("Carl"), names(source, "r", 0, 1));
+    assertEquals(List.of("Viewer"), names(source, "r", 1, 1));
+    assertEquals(List.of("Carl"), names(source, null, 1, 1));
+  }
+
+  @Test
+  void aRefusedClickEndsTheOldList() {
+    var source = source(null);
+    names(source, null, 0, 1);
+    bob.disconnect();
+    assertEquals(List.of("Carl"), names(source, null, 1, 1));
+
+    assertEquals(Optional.empty(), confirm(source, bob));
+
+    assertEquals(List.of("Viewer"), names(source, null, 1, 1));
+  }
+
+  @Test
+  void aFilterWithoutItsPluginIsLoggedOnce() {
+    var logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    var source = source("wgrmspawn;");
+
+    assertEquals(List.of(), names(source, null, 0, 1));
+    names(source, null, 0, 1);
+    names(source, "b", 0, 1);
+    confirm(source, bob);
+
+    verify(logger).warn(contains("needs a plugin that is not installed"));
   }
 
   @Test

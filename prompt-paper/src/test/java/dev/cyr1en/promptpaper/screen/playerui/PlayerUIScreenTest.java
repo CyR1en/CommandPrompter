@@ -29,6 +29,7 @@ import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -151,7 +152,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     lenient().when(promptConfig.searchCancelItemText()).thenReturn("&cCancel");
     lenient().when(promptConfig.searchCancelItemHoverText()).thenReturn("&cClick to Cancel");
 
-    screen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    screen = picker(player, tag, null, List.of());
     resultRef = new AtomicReference<>();
     screen.onResult(resultRef::set);
 
@@ -161,6 +162,36 @@ class PlayerUIScreenTest extends MockBukkitTest {
     screenManager =
         new ScreenManager(plugin, engine, null, scheduler, (p, t, context) -> managedScreen);
     registerPromptHandlers(screenManager);
+  }
+
+  /** A picker for the players of this server. */
+  private PlayerUIScreen picker(
+      Player viewer, PromptTag tag, PlayerUiPrompt preset, List<ScreenProvider> providers) {
+    return new PlayerUIScreen(
+        plugin,
+        viewer,
+        tag,
+        preset,
+        providers,
+        new LocalPlayerSource(plugin, viewer, tag.filter(), true));
+  }
+
+  /** The heads of the first page. */
+  private static List<ItemStack> filteredHeads(PlayerUIScreen screen) throws Exception {
+    var field = PlayerUIScreen.class.getDeclaredField("source");
+    field.setAccessible(true);
+    var answer = ((PlayerSource) field.get(screen)).page(null, 0, 45).toCompletableFuture().join();
+    return ((PlayerSource.Page) answer)
+        .rows().stream().map(row -> row.head().get()).filter(Objects::nonNull).toList();
+  }
+
+  /** Picks the player a head belongs to, as a click on it does. */
+  private void selectHead(PlayerUIScreen screen, ItemStack head) throws Exception {
+    var target = Bukkit.getPlayerExact(plugin.getHeadCache().getOwnerName(head));
+    if (target == null) return;
+    var pick = PlayerUIScreen.class.getDeclaredMethod("pick", PickedPlayer.class);
+    pick.setAccessible(true);
+    pick.invoke(screen, new PickedPlayer(target.getUniqueId(), target.getName(), ""));
   }
 
   /** Opens the picker as the player's active prompt, as a command with a player tag does. */
@@ -196,7 +227,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
 
   @Test
   void onResultStoresCallback() {
-    var screen2 = new PlayerUIScreen(plugin, createPlayer(), tag, null, List.of());
+    var screen2 = picker(createPlayer(), tag, null, List.of());
     screen2.onResult(result -> {});
     assertNotNull(screen2);
   }
@@ -204,7 +235,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   /** Another plugin cancelling the open must fail it, not leave an invisible "open" prompt. */
   @Test
   void cancelledOpenFailsInsteadOfStayingInvisiblyOpen() {
-    var cancelledScreen = new PlayerUIScreen(plugin, paperPlayer("Blocked"), tag, null, List.of());
+    var cancelledScreen = picker(paperPlayer("Blocked"), tag, null, List.of());
     cancelInventoryOpens();
     int handlers = handlersOnceAGuiWasBuilt();
 
@@ -221,7 +252,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
       value = EventPriority.class,
       names = {"NORMAL", "MONITOR"})
   void cancelledOpenLeavesNoRegisteredGui(EventPriority priority) {
-    var cancelledScreen = new PlayerUIScreen(plugin, paperPlayer("Blocked"), tag, null, List.of());
+    var cancelledScreen = picker(paperPlayer("Blocked"), tag, null, List.of());
     cancelInventoryOpens(priority);
 
     assertThrows(IllegalStateException.class, cancelledScreen::open);
@@ -253,7 +284,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     server.addPlayer(viewer);
     viewer.openInventory(server.createInventory(null, 9));
     cancelInventoryOpens();
-    var cancelledScreen = new PlayerUIScreen(plugin, viewer, tag, null, List.of());
+    var cancelledScreen = picker(viewer, tag, null, List.of());
 
     assertThrows(IllegalStateException.class, cancelledScreen::open);
 
@@ -266,7 +297,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   void pickerReopenedByOtherCodeAfterItsCloseStillBlocksTransfers() {
     var viewer = paperPlayer("Viewer");
     var pickerInventory = lastOpenedInventory();
-    new PlayerUIScreen(plugin, viewer, tag, null, List.of()).open();
+    picker(viewer, tag, null, List.of()).open();
     assertTrue(swapIntoTheTopIsCancelled(viewer));
     viewer.closeInventory();
 
@@ -281,7 +312,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var viewer = paperPlayer("Blocked");
     var pickerInventory = lastOpenedInventory();
     cancelInventoryOpens();
-    var cancelledScreen = new PlayerUIScreen(plugin, viewer, tag, null, List.of());
+    var cancelledScreen = picker(viewer, tag, null, List.of());
     assertThrows(IllegalStateException.class, cancelledScreen::open);
     org.bukkit.event.HandlerList.unregisterAll(openCanceller);
 
@@ -324,8 +355,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var anvil = mock(AnvilInputScreen.class);
     var provider = mock(ScreenProvider.class);
     when(provider.createAnvil(any(), any(), any())).thenReturn(anvil);
-    var searchScreen =
-        new PlayerUIScreen(plugin, paperPlayer("Searcher"), tag, null, List.of(provider));
+    var searchScreen = picker(paperPlayer("Searcher"), tag, null, List.of(provider));
     var failure = new AtomicReference<Throwable>();
     searchScreen.onOpenFailure(failure::set);
     searchScreen.open();
@@ -396,13 +426,10 @@ class PlayerUIScreenTest extends MockBukkitTest {
     when(plugin.getHeadCache()).thenReturn(realCache);
 
     var filteredTag = new PromptTag("<p:w:Choose>", "p", "w", "Choose");
-    var filteredScreen = new PlayerUIScreen(plugin, player, filteredTag, null, List.of());
+    var filteredScreen = picker(player, filteredTag, null, List.of());
     filteredScreen.onResult(result -> {});
 
-    var method = PlayerUIScreen.class.getDeclaredMethod("getFilteredHeads");
-    method.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    var heads = (List<ItemStack>) method.invoke(filteredScreen);
+    var heads = filteredHeads(filteredScreen);
 
     var skullNames =
         heads.stream()
@@ -536,7 +563,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Consumer<ScreenResult>> resultCaptor = ArgumentCaptor.forClass(Consumer.class);
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of(provider));
+    var searchScreen = picker(player, tag, null, List.of(provider));
 
     searchScreen.open();
     startSearch(searchScreen);
@@ -602,7 +629,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     createPlayer("Nearby");
     createPlayer("Other");
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
 
     openAsPrompt(searchScreen, player);
     startSearch(searchScreen);
@@ -668,7 +695,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     stubRealCacheWithBuiltins();
     createPlayer("Nearby");
     createPlayer("Other");
-    var searchScreen = new PlayerUIScreen(plugin, searching, tag, null, List.of());
+    var searchScreen = picker(searching, tag, null, List.of());
     openAsPrompt(searchScreen, searching);
     startSearch(searchScreen);
 
@@ -695,7 +722,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             (listener, event) -> seen.add(((AsyncChatEvent) event).getPlayer().getName()),
             plugin,
             true);
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     openAsPrompt(searchScreen, player);
     startSearch(searchScreen);
 
@@ -710,7 +737,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   void chatSearchBehindATitleIsAnswered() throws Exception {
     stubRealCacheWithBuiltins();
     createPlayer("Nearby");
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     managedScreen = searchScreen;
     var titled =
         new ScreenManager(
@@ -750,7 +777,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
               queued.incrementAndGet();
               return mock(ScheduledTask.class);
             });
-    var searchScreen = new PlayerUIScreen(plugin, searching, tag, null, List.of());
+    var searchScreen = picker(searching, tag, null, List.of());
     searchScreen.open();
     startSearch(searchScreen);
     var start = new java.util.concurrent.CountDownLatch(1);
@@ -776,7 +803,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   @Test
   void chatAfterTheSearchingPromptEndedIsLeftAlone() throws Exception {
     stubRealCacheWithBuiltins();
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     openAsPrompt(searchScreen, player);
     startSearch(searchScreen);
 
@@ -791,7 +818,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   void pickerAndItsChatSearchRegisterNoListener() throws Exception {
     stubRealCacheWithBuiltins();
     int handlers = handlersOnceAGuiWasBuilt();
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
 
     openAsPrompt(searchScreen, player);
     assertEquals(handlers, registeredHandlers(), "while the picker shows");
@@ -1111,8 +1138,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             null,
             null,
             true);
-    var overrides =
-        controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var overrides = controlPane(picker(player, tag, preset, List.of())).display();
     var meta = overrides.getItem(0, 0).getItem().getItemMeta();
     assertEquals("%already_expanded%", plain.serialize(meta.displayName()));
     assertEquals("%already_expanded_lore%", plain.serialize(meta.lore().getFirst()));
@@ -1150,7 +1176,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var inlinePrompt =
         new PlayerUiPrompt(
             "player_ui", "inline-1", "Choose", null, null, null, null, true, null, null, true);
-    var inlineScreen = new PlayerUIScreen(plugin, player, tag, inlinePrompt, List.of());
+    var inlineScreen = picker(player, tag, inlinePrompt, List.of());
     inlineScreen.open();
     var renderedInlineTitle = capturedTitles.getLast();
     assertEquals("Pick (TestPlayer)", plain.serialize(renderedInlineTitle));
@@ -1169,7 +1195,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var presetPrompt =
         new PlayerUiPrompt(
             "player_ui", "pui_preset", "%preset_title%", null, null, null, null, true);
-    var presetScreen = new PlayerUIScreen(plugin, player, presetTag, presetPrompt, List.of());
+    var presetScreen = picker(player, presetTag, presetPrompt, List.of());
     presetScreen.open();
     assertEquals("%preset_title%", plain.serialize(capturedTitles.getLast()));
     presetScreen.close();
@@ -1180,7 +1206,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   }
 
   @Test
-  void staleHeadsCannotSelectVanishedOfflineOrFilteredPlayers() {
+  void staleHeadsCannotSelectVanishedOfflineOrFilteredPlayers() throws Exception {
     var cache = stubRealCacheWithBuiltins();
     var vanish = mock(VanishProvider.class);
     hooks.replace(VanishProvider.class, vanish);
@@ -1200,7 +1226,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     teleportRelative(moving, 100, 0);
 
     for (var head : heads) {
-      filtered.selectHead(head);
+      selectHead(filtered, head);
       assertNull(resultRef.get());
     }
     assertTrue(filtered.isOpen());
@@ -1232,7 +1258,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
   private PlayerUIScreen screenWithAnvil(AnvilInputScreen anvil) {
     var provider = mock(ScreenProvider.class);
     when(provider.createAnvil(any(), any(), any())).thenReturn(anvil);
-    return new PlayerUIScreen(plugin, player, tag, null, List.of(provider));
+    return picker(player, tag, null, List.of(provider));
   }
 
   private static void startSearch(PlayerUIScreen screen) throws Exception {
@@ -1281,20 +1307,14 @@ class PlayerUIScreenTest extends MockBukkitTest {
    */
   private PlayerUIScreen buildFilteredScreen(String filter) {
     var filteredTag = new PromptTag("<p:" + filter + ":Choose>", "p", filter, "Choose");
-    var filteredScreen = new PlayerUIScreen(plugin, player, filteredTag, null, List.of());
+    var filteredScreen = picker(player, filteredTag, null, List.of());
     filteredScreen.onResult(result -> {});
     return filteredScreen;
   }
 
-  /**
-   * Reflectively invokes {@code getFilteredHeads()} and extracts the owning-player names of the
-   * resulting skulls.
-   */
+  /** Extracts the owning-player names of the resulting skulls. */
   private static List<String> skullNames(PlayerUIScreen screen) throws Exception {
-    var method = PlayerUIScreen.class.getDeclaredMethod("getFilteredHeads");
-    method.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    var heads = (List<ItemStack>) method.invoke(screen);
+    var heads = filteredHeads(screen);
     return heads.stream()
         .map(ItemStack::getItemMeta)
         .filter(SkullMeta.class::isInstance)
@@ -1397,7 +1417,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     var typed =
         new CommandLineParser().parse("/msg <p:zzSenior-Mod;s:Choose>").promptTags().getFirst();
 
-    var skullNames = skullNames(new PlayerUIScreen(plugin, player, typed, null, List.of()));
+    var skullNames = skullNames(picker(player, typed, null, List.of()));
 
     assertEquals(List.of("Senior-Mod"), skullNames);
   }
@@ -1407,13 +1427,13 @@ class PlayerUIScreenTest extends MockBukkitTest {
    * must still answer the prompt with that player's name.
    */
   @Test
-  void clickingPlainHeadSelectsItsPlayer() {
+  void clickingPlainHeadSelectsItsPlayer() throws Exception {
     var realCache = stubRealCacheWithBuiltins();
     var plain = offlinePlayer("PlainClick");
     var head = realCache.getHeadFor(plain).orElseThrow();
     assertNull(((SkullMeta) head.getItemMeta()).getOwningPlayer(), "fixture must be a plain head");
 
-    screen.selectHead(head.clone());
+    selectHead(screen, head.clone());
 
     assertNotNull(resultRef.get(), "clicking a plain head must answer the prompt");
     assertEquals("PlainClick", resultRef.get().answer());
@@ -1492,15 +1512,9 @@ class PlayerUIScreenTest extends MockBukkitTest {
         "r10w must use the radial format");
   }
 
-  /**
-   * Reflectively invokes {@code getFilteredHeads()} and extracts the display-name colors of the
-   * resulting skulls.
-   */
+  /** Extracts the display-name colors of the resulting skulls. */
   private static List<TextColor> skullDisplayColors(PlayerUIScreen screen) throws Exception {
-    var method = PlayerUIScreen.class.getDeclaredMethod("getFilteredHeads");
-    method.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    var heads = (List<ItemStack>) method.invoke(screen);
+    var heads = filteredHeads(screen);
     return heads.stream()
         .map(ItemStack::getItemMeta)
         .map(meta -> meta != null ? meta.displayName() : null)
@@ -1561,7 +1575,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             new UIButton(true, 2, "&aNext", "FEATHER", "&7Go forward", 0),
             true);
 
-    var puiScreen = new PlayerUIScreen(plugin, player, tag, preset, List.of());
+    var puiScreen = picker(player, tag, preset, List.of());
     var method = PlayerUIScreen.class.getDeclaredMethod("buildControlPane", PromptConfig.class);
     method.setAccessible(true);
     var pane = (StaticPane) method.invoke(puiScreen, promptConfig);
@@ -1596,7 +1610,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             null,
             true);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var display = controlPane(picker(player, tag, preset, List.of())).display();
 
     assertEquals(Material.BARRIER, display.getItem(4, 0).getItem().getType(), "default cancel");
     assertEquals(Material.FEATHER, display.getItem(6, 0).getItem().getType(), "default next");
@@ -1620,7 +1634,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             new UIButton(true, 8, "&aNext", "FEATHER", "&7Go forward", 0),
             true);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var display = controlPane(picker(player, tag, preset, List.of())).display();
 
     assertEquals(Material.FEATHER, display.getItem(8, 0).getItem().getType(), "preset next");
     verify(logger)
@@ -1646,7 +1660,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             null,
             true);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var display = controlPane(picker(player, tag, preset, List.of())).display();
 
     assertEquals(Material.ARROW, display.getItem(6, 0).getItem().getType(), "preset previous");
     verify(logger)
@@ -1672,7 +1686,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             null,
             true);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var display = controlPane(picker(player, tag, preset, List.of())).display();
 
     assertEquals(Material.REDSTONE, display.getItem(2, 0).getItem().getType(), "preset cancel");
     verify(logger)
@@ -1697,7 +1711,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             null,
             true);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var display = controlPane(picker(player, tag, preset, List.of())).display();
 
     assertEquals(Material.REDSTONE, display.getItem(1, 0).getItem().getType(), "cancel is later");
     verify(logger)
@@ -1713,7 +1727,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     when(plugin.getPluginLogger()).thenReturn(logger);
     when(promptConfig.searchColumn()).thenReturn(7);
 
-    var display = controlPane(new PlayerUIScreen(plugin, player, tag, null, List.of())).display();
+    var display = controlPane(picker(player, tag, null, List.of())).display();
 
     assertEquals(Material.NAME_TAG, display.getItem(6, 0).getItem().getType(), "search");
     verify(logger)
@@ -1763,8 +1777,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
             new UIButton(true, 1, "Prev", "ARROW", "H", 0, "mypack:preset/prev"),
             new UIButton(true, 7, "Next", "ARROW", "H", 0, "mypack:preset/next"),
             true);
-    var presetDisplay =
-        controlPane(new PlayerUIScreen(plugin, player, tag, preset, List.of())).display();
+    var presetDisplay = controlPane(picker(player, tag, preset, List.of())).display();
     assertEquals("mypack:preset/prev", capturedItemModel(presetDisplay.getItem(1, 0).getItem()));
     assertEquals("mypack:preset/next", capturedItemModel(presetDisplay.getItem(7, 0).getItem()));
     assertNull(capturedItemModel(presetDisplay.getItem(4, 0).getItem()));
@@ -1887,7 +1900,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     createPlayer("Other");
     var provider = enableFormSearch();
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     searchScreen.open();
     startSearch(searchScreen);
 
@@ -1907,7 +1920,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     createPlayer("Nearby");
     var provider = enableFormSearch();
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     searchScreen.open();
     startSearch(searchScreen);
     performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
@@ -1928,7 +1941,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     createPlayer("Other");
     var provider = enableFormSearch();
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     searchScreen.open();
     startSearch(searchScreen);
     performTicks(PlayerUIScreen.BEDROCK_FORM_SEARCH_DELAY_TICKS);
@@ -1949,7 +1962,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     stubRealCacheWithBuiltins();
     var provider = enableFormSearch();
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     searchScreen.onResult(resultRef::set);
     searchScreen.open();
     startSearch(searchScreen);
@@ -1966,7 +1979,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     stubRealCacheWithBuiltins();
     var provider = enableFormSearch();
 
-    var searchScreen = new PlayerUIScreen(plugin, player, tag, null, List.of());
+    var searchScreen = picker(player, tag, null, List.of());
     searchScreen.onResult(resultRef::set);
     searchScreen.open();
     startSearch(searchScreen);

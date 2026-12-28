@@ -24,6 +24,9 @@ public interface PlayerSource {
    * Asks for a part of the list. A source that is asked for a part past the end answers with no
    * rows and the right total.
    *
+   * <p>The list may be as old as the last request for its first part, so that nobody is left out or
+   * shown twice while the viewer turns the pages.
+   *
    * @param search what the viewer searches for, or null
    * @param offset how many matching players to leave out
    * @param limit how many rows the menu has room for
