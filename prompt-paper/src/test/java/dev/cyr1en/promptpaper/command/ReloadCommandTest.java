@@ -24,6 +24,9 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogException;
@@ -315,6 +318,44 @@ class ReloadCommandTest extends MockBukkitTest {
 
     assertEquals("Your pending command was cancelled.", waiting.nextMessage());
     assertNull(bystander.nextMessage());
+  }
+
+  @Test
+  void aCommandThatTheProxyMayStillRunIsNotCalledCancelled() {
+    var atProxy = createPlayer("AtProxy");
+    var gated = createPlayer("WaitingOnApproval");
+    var alone = createPlayer("WithoutProxy");
+    network.link(atProxy, "lobby");
+    network.link(gated, "lobby");
+    var inFlight =
+        List.of(
+            inFlight(atProxy, ExecutionStage.PRIMARY_DISPATCH),
+            inFlight(gated, ExecutionStage.PRE_DISPATCH_GATES),
+            inFlight(alone, ExecutionStage.PRIMARY_DISPATCH));
+    var executions = mock(ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(inFlight);
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.execution_cancelled"), any(Player.class)))
+        .thenReturn(Component.text("Cancelled."));
+    when(reloadI18n.get(eq("network.command.unconfirmed"), any(Player.class)))
+        .thenReturn(Component.text("Unconfirmed."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("Unconfirmed.", atProxy.nextMessage());
+    assertNull(atProxy.nextMessage());
+    assertEquals("Cancelled.", gated.nextMessage());
+    assertEquals("Cancelled.", alone.nextMessage());
+  }
+
+  private static ExecutionPlanInstance inFlight(Player player, ExecutionStage stage) {
+    var instance = mock(ExecutionPlanInstance.class);
+    when(instance.getInitiatorUuid()).thenReturn(player.getUniqueId());
+    when(instance.getStage()).thenReturn(stage);
+    return instance;
   }
 
   @Test

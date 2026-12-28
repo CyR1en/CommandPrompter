@@ -1541,6 +1541,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     return Set.copyOf(pendingByTarget.keySet());
   }
 
+  /** The player who has to answer the request this execution waits for on this server. */
+  public Optional<UUID> pendingApprovalTarget(ExecutionId executionId) {
+    return Optional.ofNullable(pendingByExecution.get(executionId))
+        .map(pending -> pending.capability().target());
+  }
+
   /**
    * The nonce of the approval request currently shown to {@code responder}, for answering it by
    * {@code /commandprompter approve} or {@code deny}. Empty when no request has been presented to
