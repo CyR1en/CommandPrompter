@@ -19,11 +19,15 @@ public final class Holes {
 
   private Holes() {}
 
+  /**
+   * @throws IllegalArgumentException if a server would not accept the text either
+   */
   public static List<Part> split(String s) {
     var parts = new ArrayList<Part>();
     var run = new StringBuilder();
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
+      if (c < ' ' || c == 0x7F) throw new IllegalArgumentException("control character");
       if (c == '\\') {
         if (++i == s.length()) throw new IllegalArgumentException("dangling escape");
         char next = s.charAt(i);
@@ -57,6 +61,7 @@ public final class Holes {
     boolean quoted = false;
     for (int i = from; i < s.length(); i++) {
       char c = s.charAt(i);
+      if (c < ' ' || c == 0x7F) break;
       if (quoted && c == '\\') i++;
       else if (c == '"') quoted = !quoted;
       else if (!quoted && c == '}') return i;
