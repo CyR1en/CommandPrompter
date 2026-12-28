@@ -27,7 +27,7 @@ final class Servers<P> {
     var known = seats.known(player, seat);
     var all = known.stream().sorted(config.order()).toList();
     var names = Players.onPage(all, asked.offset(), asked.limit());
-    var up = names.stream().map(this::up).toList();
+    var up = names.stream().map(n -> up(n, known)).toList();
     return CompletableFuture.allOf(up.toArray(CompletableFuture[]::new))
         .thenRun(
             () -> {
@@ -42,12 +42,18 @@ final class Servers<P> {
   private ServersResult.Row row(String name, ProxyConfig config, boolean up, Set<String> known) {
     var listed = config.server(name);
     long players = seats.on(name).filter(s -> seats.visible(known, s)).count();
-    return new ServersResult.Row(name, listed.title(), listed.icon(), up, (int) players);
+    return new ServersResult.Row(
+        name, listed.title(), listed.icon(), up || players > 0, (int) players);
   }
 
-  /** A server with players on it is up. Any other one is pinged, at most every ten seconds. */
-  private CompletableFuture<Boolean> up(String server) {
-    if (seats.on(server).findAny().isPresent()) return CompletableFuture.completedFuture(true);
+  /**
+   * A server with players on it is up. Any other one is pinged, at most every ten seconds. That
+   * includes one with players this viewer may not see, who would show in the answer otherwise.
+   */
+  private CompletableFuture<Boolean> up(String server, Set<String> known) {
+    if (seats.on(server).anyMatch(s -> seats.visible(known, s))) {
+      return CompletableFuture.completedFuture(true);
+    }
     long now = seats.proxy.nanoTime();
     pings.values().removeIf(ping -> now - ping.at() >= PING_NANOS);
     return pings.computeIfAbsent(server, s -> new Ping(ping(s), now)).up();

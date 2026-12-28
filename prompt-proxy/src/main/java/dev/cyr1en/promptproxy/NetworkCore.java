@@ -4,8 +4,13 @@ import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptproxy.Seat.Contact;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -13,6 +18,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,6 +61,9 @@ public final class NetworkCore<P> {
   /** Why a server does not use the shared presets, by the server's name. */
   private final Map<String, String> presetProblems = new ConcurrentHashMap<>();
 
+  /** What is wrong with the prompt tags of a server, by the server's name. */
+  private final Map<String, String> tagProblems = new ConcurrentHashMap<>();
+
   /**
    * False until there are settings to work with. Nobody is greeted before: a mistake in config.yml
    * must not show servers it was meant to hide, nor one in presets.json make every server drop the
@@ -94,6 +104,11 @@ public final class NetworkCore<P> {
     }
   }
 
+  /** Call this once the proxy knows its servers. */
+  public void started() {
+    seats.settings().mistakes(proxy.servers()).forEach(seats::log);
+  }
+
   private void use(Settings settings) {
     seats.use(settings);
     ready = true;
@@ -109,7 +124,7 @@ public final class NetworkCore<P> {
       if (forwardingSecret != null) return Link.key(forwardingSecret);
       var random = new byte[32];
       new SecureRandom().nextBytes(random);
-      Files.writeString(file, HexFormat.of().formatHex(random));
+      writeSecret(file, HexFormat.of().formatHex(random));
       seats.log(
           "Copy "
               + file
@@ -130,6 +145,18 @@ public final class NetworkCore<P> {
     return Link.key(shared);
   }
 
+  /** So that other users of the machine cannot read it, where the file system knows about those. */
+  private static void writeSecret(Path file, String text) throws IOException {
+    var owner = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+    boolean posix = file.getFileSystem().supportedFileAttributeViews().contains("posix");
+    FileAttribute<?>[] attributes =
+        posix ? new FileAttribute<?>[] {owner} : new FileAttribute<?>[0];
+    var options = Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+    try (var out = Channels.newOutputStream(Files.newByteChannel(file, options, attributes))) {
+      out.write(text.getBytes(StandardCharsets.UTF_8));
+    }
+  }
+
   private void writeExample(Path file) {
     if (Files.exists(file)) return;
     try (var example = NetworkCore.class.getResourceAsStream("config.yml")) {
@@ -146,15 +173,27 @@ public final class NetworkCore<P> {
    * server stays silent when the proxy part is not installed. Call this once the player is in game
    * there: Paper has no player to attach an earlier message to.
    */
-  public synchronized void joined(P player, String server, Consumer<byte[]> connection) {
+  public void joined(P player, String server, Consumer<byte[]> connection) {
+    var seat = arrive(player, server, connection);
+    if (seat != null) approvals.changed(seat);
+  }
+
+  private synchronized Seat arrive(P player, String server, Consumer<byte[]> connection) {
     // The event for leaving may have come first, and nothing else would remove a new seat. The
     // same account may even be back already, and its seat must stay.
-    if (!proxy.online(player)) return;
-    var seat = seat(player, server, connection);
+    if (!proxy.online(player)) return null;
+    var before = seats.of(player);
+    var seat = seat(player, server, before == null ? null : before.server, connection);
     var old = seats.put(seat);
     if (old != null) approvals.left(old);
     following.moved(seat);
     greet(seat);
+    return seat;
+  }
+
+  /** The server turned the player away while they were on their way to it. */
+  public void refused(P player, String server) {
+    following.refused(proxy.id(player), server);
   }
 
   public synchronized void quit(P player) {
@@ -165,12 +204,13 @@ public final class NetworkCore<P> {
     approvals.quit(seat);
   }
 
-  private Seat seat(P player, String server, Consumer<byte[]> connection) {
+  private Seat seat(P player, String server, String from, Consumer<byte[]> connection) {
     return new Seat(
         player,
         proxy.id(player),
         proxy.name(player),
         server,
+        from,
         connection,
         Link.fromProxy(key),
         proxy.nanoTime());
@@ -193,13 +233,24 @@ public final class NetworkCore<P> {
 
   // ---- Typed commands -----------------------------------------------------------------------
 
-  /** Whether a typed line should go to the server's prompts instead of the proxy command. */
-  public boolean wantsPrompt(P player, String line) {
-    return commands.wantsPrompt(player, line);
+  // An adapter calls exactly one of these for each typed line, because each call allows the
+  // server to finish it once.
+
+  /**
+   * Gives a typed line to the server's prompts if it has a tag and the proxy has the command.
+   * Returns false if the proxy should carry on with it.
+   */
+  public boolean prompt(P player, String line) {
+    var seat = seats.of(player);
+    return commands.typed(player, seat, line) && seats.send(seat, new Message.Prompt(line));
   }
 
-  public void prompt(P player, String line) {
-    seats.send(seats.of(player), new Message.Prompt(line));
+  /**
+   * For a line that reaches the server as it was typed, or may have to. Returns whether it should,
+   * although the proxy has the command.
+   */
+  public boolean typed(P player, String line) {
+    return commands.typed(player, seats.of(player), line);
   }
 
   // ---- Messages -----------------------------------------------------------------------------
@@ -269,7 +320,9 @@ public final class NetworkCore<P> {
 
   private void state(Seat seat, Message.State state) {
     var before = seat.look;
-    boolean tags = symbol(state.open()) && symbol(state.close());
+    boolean tags = Typed.tags(state.open(), state.close());
+    if (tags) tagProblems.remove(seat.server);
+    else refuseTags(seat, state);
     seat.look =
         new Message.State(
             state.shown(),
@@ -277,7 +330,10 @@ public final class NetworkCore<P> {
             state.label().length() > LONGEST_LABEL ? "" : state.label(),
             tags ? state.open() : before.open(),
             tags ? state.close() : before.close());
-    if (seat.linked()) return;
+    if (seat.linked()) {
+      approvals.changed(seat);
+      return;
+    }
     synchronized (this) {
       // A reload may have replaced it just now. The answer to the new greeting counts then, and a
       // command that waits for this player can be handed over only once.
@@ -288,12 +344,21 @@ public final class NetworkCore<P> {
     approvals.linked(seat);
   }
 
-  /**
-   * Tag characters have to contain a symbol. With letters or spaces alone, a server could make
-   * nearly every command its players type count as one with a tag.
-   */
-  private static boolean symbol(String tag) {
-    return tag.chars().anyMatch(c -> !Character.isLetterOrDigit(c) && !Character.isWhitespace(c));
+  /** An honest server may have such tags too. Its prompts just never open for a proxy command. */
+  private void refuseTags(Seat seat, Message.State state) {
+    var problem =
+        "no prompts in proxy commands, because its tags "
+            + shown(state.open())
+            + " and "
+            + shown(state.close())
+            + " look like ordinary text";
+    if (problem.equals(tagProblems.put(seat.server, problem))) return;
+    seats.complain(seat, seat.server + ": " + problem + ". Tags such as < and > work");
+  }
+
+  private static String shown(String tag) {
+    var text = Seats.plain(tag);
+    return '"' + (text.length() > 20 ? text.substring(0, 20) + "..." : text) + '"';
   }
 
   private CompletionStage<?> sendPresets(Seat seat) {
@@ -355,13 +420,16 @@ public final class NetworkCore<P> {
     use(next);
     problem = null;
     presetProblems.clear();
+    tagProblems.clear();
     for (var old : seats.all().toList()) {
       var player = proxy.byId(old.player);
       if (player == null || player != old.owner) continue;
-      var seat = seat(player, old.server, old.connection);
+      var seat = seat(player, old.server, old.from, old.connection);
       // A prompt that is open there can still finish.
       seat.typed.takeFrom(old.typed);
       seats.put(seat);
+      // One that was asked since the others were withdrawn.
+      approvals.left(old);
       greet(seat);
     }
     var lines = new ArrayList<>(List.of("Reloaded."));
@@ -374,12 +442,15 @@ public final class NetworkCore<P> {
     if (problem != null) lines.add(problem);
     for (var name : new TreeSet<>(proxy.servers())) {
       var contact = seats.on(name).map(s -> s.contact).max(Comparator.naturalOrder());
-      var refused = contact.filter(Contact.LINKED::equals).map(c -> presetProblems.get(name));
-      lines.add(
-          name
-              + ": "
-              + contact.map(c -> c.text).orElse("nobody there, cannot check")
-              + refused.map(why -> ", " + why).orElse(""));
+      var line = new StringBuilder(name + ": ");
+      line.append(contact.map(c -> c.text).orElse("nobody there, cannot check"));
+      if (contact.filter(Contact.LINKED::equals).isPresent()) {
+        Stream.of(presetProblems, tagProblems)
+            .map(problems -> problems.get(name))
+            .filter(Objects::nonNull)
+            .forEach(why -> line.append(", ").append(why));
+      }
+      lines.add(line.toString());
     }
     return lines;
   }

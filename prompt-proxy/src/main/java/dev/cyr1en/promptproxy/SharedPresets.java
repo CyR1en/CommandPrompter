@@ -32,7 +32,7 @@ final class SharedPresets {
   static final int LIMIT = 1024 * 1024;
 
   /** What a server allows for one finished command, and for the ticks it may wait. */
-  private static final int LONGEST_COMMAND = 4096;
+  static final int LONGEST_COMMAND = 4096;
 
   private static final int LONGEST_DELAY = 72_000;
 

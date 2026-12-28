@@ -21,6 +21,7 @@ import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
 import net.md_5.bungee.api.event.ServerConnectedEvent;
+import net.md_5.bungee.api.event.ServerKickEvent;
 import net.md_5.bungee.api.plugin.Command;
 import net.md_5.bungee.api.plugin.Listener;
 import net.md_5.bungee.api.plugin.Plugin;
@@ -51,6 +52,7 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     getProxy().registerChannel(Link.CHANNEL);
     getProxy().getPluginManager().registerListener(this, this);
     getProxy().getPluginManager().registerCommand(this, new AdminCommand());
+    core.started();
     getLogger().info("CommandPrompter network enabled on BungeeCord");
   }
 
@@ -72,6 +74,14 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     core.quit(event.getPlayer());
   }
 
+  /** connect() below reports success before the login, where a whitelist or a ban comes in. */
+  @EventHandler
+  public void onRefused(ServerKickEvent event) {
+    if (event.getState() == ServerKickEvent.State.CONNECTING) {
+      core.refused(event.getPlayer(), event.getKickedFrom().getName());
+    }
+  }
+
   /** Runs last, so a plugin that denies commands, such as one for logins, has its say first. */
   @EventHandler(priority = EventPriority.HIGHEST)
   public void onCommand(ChatEvent event) {
@@ -79,9 +89,7 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
         || !event.isCommand()
         || !(event.getSender() instanceof ProxiedPlayer player)) return;
     var line = event.getMessage().substring(1);
-    if (!core.wantsPrompt(player, line)) return;
-    event.setCancelled(true);
-    core.prompt(player, line);
+    if (core.prompt(player, line)) event.setCancelled(true);
   }
 
   @EventHandler

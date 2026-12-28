@@ -85,4 +85,28 @@ class TypedTest {
     assertEquals("server", Typed.label("server"));
     assertEquals("", Typed.label(" server"), "a proxy does not look past the space either");
   }
+
+  @Test
+  void tagsNeedACharacterThatCommandsWithoutThemDoNotContain() {
+    for (var pair :
+        List.of("< >", "[ ]", "( )", "{ }", "<< >>", "$( )", "p< >", "| <", "\u00ab \u00bb")) {
+      var tags = pair.split(" ");
+      assertTrue(Typed.tags(tags[0], tags[1]), pair);
+    }
+    for (int c = ' '; c < 0x7F; c++) {
+      if ("<>[](){}|$%`\\".indexOf(c) >= 0) continue;
+      var tag = Character.toString(c);
+      assertFalse(Typed.tags(tag, ">"), tag);
+      assertFalse(Typed.tags("<", tag.repeat(3)), tag);
+    }
+    var never =
+        List.of("", "\u00a7", "\u6f22", "< ", "<\"", "<'", "<\t", "<\u00a0", "<".repeat(17));
+    for (var tag : never) {
+      assertFalse(Typed.tags(tag, "]"), tag);
+      assertFalse(Typed.tags("[", tag), tag);
+    }
+    assertFalse(Typed.tags("<", "<"));
+    assertFalse(Typed.tags("<", "<<"), "one starts with the other, which Paper refuses too");
+    assertFalse(Typed.tags("<<", "<"));
+  }
 }

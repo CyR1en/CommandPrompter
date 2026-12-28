@@ -191,4 +191,94 @@ class FollowingTest {
     ann.player.at.say(new RanHere(true));
     assertEquals(List.of(), proxy.ran);
   }
+
+  @Test
+  void aServerThatKicksThemAtTheLoginIsReportedAtOnce() {
+    proxy.kicking.add("pvp");
+    ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
+    assertFalse(ann.heard(FollowResult.class), "the proxy calls this a success");
+    proxy.core.refused(bob.player, "pvp");
+    proxy.core.refused(ann.player, "games");
+    assertFalse(ann.heard(FollowResult.class), "someone else, or somewhere else");
+    proxy.core.refused(ann.player, "pvp");
+    stayed(Stayed.CANNOT_JOIN);
+    assertFalse(ann.player.moveTo("pvp").heard(RunHere.class));
+    proxy.advance(20_000);
+    assertFalse(ann.heard(FollowResult.class), "answered once");
+  }
+
+  @Test
+  void silenceIsReportedAfterTenSeconds() {
+    for (var how : List.of(proxy.kicking, proxy.hanging)) {
+      how.add("pvp");
+      ann.player.types("tpa <p:n:Who? -follow>");
+      ann.follow("Bob", "tpa Bob");
+      proxy.advance(9_999);
+      assertFalse(ann.heard(FollowResult.class));
+      proxy.advance(1);
+      stayed(Stayed.CANNOT_JOIN);
+      how.clear();
+    }
+  }
+
+  @Test
+  void aSecondFollowAnswersTheFirst() {
+    proxy.hanging.add("pvp");
+    ann.follow("Bob", "tpa Bob");
+    ann.player.types("tpa <p:n:Who? -follow>");
+    ann.follow("Bob", "tpa Bob");
+    stayed(Stayed.CANNOT_JOIN);
+    assertFalse(ann.heard(FollowResult.class), "the second is still on its way");
+    assertTrue(ann.player.moveTo("pvp").heard(RunHere.class));
+  }
+
+  @Test
+  void nobodyIsToldAfterTheyMoved() {
+    proxy.servers.get("pvp").reports = false;
+    ann.follow("Bob", "tpa Bob");
+    var there = ann.player.at;
+    proxy.advance(10_000);
+    assertFalse(ann.heard(FollowResult.class));
+    there.report();
+    assertFalse(there.heard(FollowResult.class));
+  }
+
+  @Test
+  void aTargetOnAServerThatIsNotLinkedIsGone() {
+    proxy.write("config.yml", "{ menu-commands: [home], show-unreported-players: true }");
+    proxy.reload();
+    proxy.servers.get("games").plugin = false;
+    proxy.join("Dan", "games");
+    proxy.advance(5_000);
+    assertEquals(List.of("Bob", "Dan"), ann.names(""), "listed, but nobody there can run it");
+    ann.follow("Dan", "tpa Dan");
+    stayed(Stayed.GONE);
+  }
+
+  @Test
+  void ordersStayTheOnesThatWereCheckedWhenTheFileChanges() {
+    ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
+    proxy.write("presets.json", CommandsTest.PRESETS.replace("alert", "msg"));
+    proxy.reload();
+    ann.player.at.say(new RanHere(true));
+    assertEquals(List.of("console: alert Ann"), proxy.ran);
+  }
+
+  /** The seat was looked up before the reload, and the report handled after it. */
+  @Test
+  void aReportThatMeetsAReloadDoesNotUseUpTheCommand() throws InterruptedException {
+    proxy.servers.get("pvp").reports = false;
+    ann.follow("Bob", "tpa Bob");
+    var there = ann.player.at;
+    var report = new Thread(there::report);
+    synchronized (proxy.core) {
+      report.start();
+      while (report.isAlive() && report.getState() != Thread.State.BLOCKED) Thread.sleep(1);
+      proxy.reload();
+    }
+    report.join();
+    assertFalse(there.heard(RunHere.class));
+    there.report();
+    assertEquals("tpa Bob", there.next(RunHere.class).line());
+  }
 }

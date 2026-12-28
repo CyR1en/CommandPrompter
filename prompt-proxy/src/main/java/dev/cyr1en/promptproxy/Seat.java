@@ -36,6 +36,10 @@ final class Seat {
   final UUID player;
   final String name;
   final String server;
+
+  /** The server they came from, or null. */
+  final String from;
+
   final Consumer<byte[]> connection;
 
   /** When this seat was taken, on the proxy's clock. */
@@ -64,6 +68,7 @@ final class Seat {
       UUID player,
       String name,
       String server,
+      String from,
       Consumer<byte[]> connection,
       Link link,
       long since) {
@@ -71,6 +76,7 @@ final class Seat {
     this.player = player;
     this.name = name;
     this.server = server;
+    this.from = from;
     this.connection = connection;
     this.link = link;
     this.since = since;

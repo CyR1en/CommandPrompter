@@ -55,7 +55,7 @@ final class Approvals<P> {
         target != null
             && (target.linked()
                 ? seats.visible(seats.known(asker, seat), target)
-                : asked.justLeft() && seats.joining(target));
+                : asked.justLeft() && justLeft(asker, seat, target));
     if (!reachable) {
       seats.send(seat, new Message.AskResult(asked.request(), Decision.NOT_THERE));
       return Seats.DONE;
@@ -70,18 +70,45 @@ final class Approvals<P> {
     return seats.after(TimeUnit.SECONDS.toMillis(seconds), () -> timedOut(id));
   }
 
+  /**
+   * Whether the target was on the asker's server a moment ago and may still turn up. Only that
+   * server knew of them, so for anyone else this would give away who is online.
+   */
+  private boolean justLeft(P asker, Seat seat, Seat target) {
+    return seat.server.equals(target.from)
+        && seats.joining(target)
+        && seats.known(asker, seat).contains(target.server);
+  }
+
   /** The player's server can show questions now, with the time that is left. */
   synchronized void linked(Seat seat) {
+    changed(seat);
     if (!seats.current(seat)) return;
     for (var ask : about(seat)) show(ask, seat);
   }
 
-  private void show(Ask ask, Seat target) {
-    var asker = seats.proxy.byId(ask.asker.player);
-    if (asker == null || !seats.visible(seats.known(asker, ask.asker), target)) {
+  /**
+   * The player arrived somewhere, or their server says something new about them. For someone who
+   * may not see them any more, that has to look as if they had left.
+   */
+  synchronized void changed(Seat seat) {
+    if (!seats.current(seat)) return;
+    for (var ask : about(seat)) {
+      if (mayKnow(ask, seat)) continue;
+      tellCancelled(ask);
       finish(ask, Decision.NOT_THERE);
-      return;
     }
+  }
+
+  private boolean mayKnow(Ask ask, Seat target) {
+    var asker = seats.proxy.byId(ask.asker.player);
+    if (asker == null) return false;
+    var known = seats.known(asker, ask.asker);
+    // Where nobody can show it yet, the question waits. Whether they are vanished is not known.
+    return target.linked() ? seats.visible(known, target) : known.contains(target.server);
+  }
+
+  private void show(Ask ask, Seat target) {
     // Rounded up, or a one-second question would never be shown.
     long left = TimeUnit.NANOSECONDS.toSeconds(ask.until - seats.proxy.nanoTime() + 999_999_999);
     if (left < 1) return;
@@ -96,7 +123,8 @@ final class Approvals<P> {
             ask.asker.name,
             named ? ask.asker.server : "",
             ask.text,
-            (int) left));
+            (int) left),
+        ask.asker);
   }
 
   synchronized void answered(Seat seat, Message.Answer answer) {

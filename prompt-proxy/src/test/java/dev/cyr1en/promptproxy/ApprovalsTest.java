@@ -11,6 +11,9 @@ import dev.cyr1en.promptnetwork.Message.AskResult;
 import dev.cyr1en.promptnetwork.Message.AskTarget;
 import dev.cyr1en.promptnetwork.Message.Decision;
 import java.nio.file.Path;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -161,7 +164,7 @@ class ApprovalsTest {
   @Test
   void someoneWhoWasJustHereIsAskedOnceTheyArrive() {
     proxy.servers.get("games").reports = false;
-    var late = bob.player.moveTo("games");
+    var late = bob.player.moveTo("lobby").player.moveTo("games");
     ann.ask(1, "Bob", 30);
     result(1, Decision.NOT_THERE);
     ann.say(new Ask(2, "Bob", "Trade?", 30, true));
@@ -171,7 +174,7 @@ class ApprovalsTest {
     late.report();
     assertFalse(late.heard(AskTarget.class), "a later report does not ask again");
 
-    late = bob.player.moveTo("games");
+    late = bob.player.moveTo("lobby").player.moveTo("games");
     proxy.advance(5_000);
     ann.say(new Ask(3, "Bob", "Trade?", 30, true));
     ann.next(AskResult.class); // that server says nothing any more
@@ -249,5 +252,118 @@ class ApprovalsTest {
           throw new IllegalStateException("Not connected to server!");
         });
     assertTrue(ann.player.moveTo("games").greeting != null, "she is greeted all the same");
+  }
+
+  @Test
+  void someoneWhoWasJustElsewhereIsNotGivenAway() {
+    proxy.write("config.yml", "servers: { games: { hidden: true } }");
+    proxy.reload();
+    var dan = proxy.join("Dan", "pvp");
+    proxy.servers.get("lobby").reports = false;
+    bob.player.moveTo("lobby");
+    ann.say(new Ask(1, "Bob", "Trade?", 30, true));
+    result(1, Decision.NOT_THERE);
+    dan.say(new Ask(1, "Bob", "Trade?", 30, true));
+    assertFalse(dan.heard(AskResult.class), "that server has just seen them leave");
+    proxy.servers.get("games").reports = false;
+    bob.player.moveTo("pvp").player.moveTo("games");
+    assertEquals(1, dan.next(AskResult.class).request(), "they are where Dan may not see them");
+    dan.say(new Ask(2, "Bob", "Trade?", 30, true));
+    assertEquals(new AskResult(2, Decision.NOT_THERE), dan.next(AskResult.class));
+  }
+
+  @Test
+  void itEndsAtOnceWhenTheAskerMayNoLongerSeeTheTarget() {
+    ann.ask(1, "Bob", 30);
+    var question = bob.next(AskTarget.class);
+    bob.report();
+    assertFalse(ann.heard(AskResult.class));
+    proxy.servers.get("pvp").vanished.add("Bob");
+    bob.report();
+    result(1, Decision.NOT_THERE);
+    withdrawn(bob, question);
+  }
+
+  @Test
+  void itEndsAtOnceOnAHiddenServerThatDoesNotAnswer() {
+    proxy.write("config.yml", "servers: { games: { hidden: true } }");
+    proxy.reload();
+    proxy.servers.get("games").plugin = false;
+    ann.ask(1, "Bob", 30);
+    bob.player.moveTo("games");
+    result(1, Decision.NOT_THERE);
+  }
+
+  @Test
+  void aQuestionThatIsAskedInTheMiddleOfAReloadIsWithdrawn() {
+    var first = new FakeProxy.Connection[1];
+    proxy.onGreeted =
+        connection -> {
+          if (first[0] != null) return;
+          first[0] = connection;
+          // Their server has not been greeted again yet.
+          (connection == ann ? bob : ann).ask(7, connection.player.name, 30);
+        };
+    proxy.reload();
+    var question = first[0].next(AskTarget.class);
+    assertEquals(question.question(), first[0].next(AskCancel.class).number());
+  }
+
+  @Test
+  void aTextThatIsTooLargeCountsAgainstTheOneWhoAsks() {
+    proxy.log.clear();
+    for (int i = 0; i < 10; i++) ann.say(new Ask(i, "Bob", "x".repeat(40_000), 30, false));
+    assertEquals(5, proxy.log.size());
+    assertTrue(proxy.log.stream().allMatch(line -> line.contains("Ann on lobby")));
+  }
+
+  @Test
+  void aTargetWhoMovesWhileTheQuestionIsFiledIsAskedThere() throws InterruptedException {
+    var move = new Thread(() -> bob.player.moveTo("games"));
+    proxy.onServers =
+        () -> {
+          // Their old seat has been found, and the question is not there yet.
+          move.start();
+          while (move.isAlive() && move.getState() != Thread.State.BLOCKED) Thread.onSpinWait();
+        };
+    ann.ask(1, "Bob", 30);
+    move.join();
+    bob.player.at.next(AskTarget.class);
+  }
+
+  /**
+   * One question and one move at the same time. Either Bob sees it where they are now, or Ann hears
+   * that they are not there, because their new server has not reported yet.
+   */
+  @Test
+  void aQuestionThatMeetsAMoveIsNotLost() throws Exception {
+    var target = bob.player;
+    var start = new CyclicBarrier(2);
+    int shown = 0;
+    var mover = Executors.newSingleThreadExecutor();
+    try {
+      for (int i = 0; i < 5_000; i++) {
+        var next = i % 2 == 0 ? "games" : "pvp";
+        var move =
+            mover.submit(
+                () -> {
+                  start.await();
+                  return target.moveTo(next);
+                });
+        start.await();
+        ann.ask(i, "Bob", 30);
+        var there = move.get(10, TimeUnit.SECONDS);
+        if (there.heard(AskTarget.class)) {
+          there.say(new Answer(there.next(AskTarget.class).question(), Decision.YES));
+          result(i, Decision.YES);
+          shown++;
+        } else result(i, Decision.NOT_THERE);
+        there.inbox.clear();
+        proxy.advance(30_000); // or too many would count as open
+      }
+    } finally {
+      mover.shutdownNow();
+    }
+    assertTrue(shown > 0);
   }
 }

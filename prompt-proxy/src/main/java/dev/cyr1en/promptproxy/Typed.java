@@ -23,6 +23,35 @@ record Typed(List<String> before, List<String> after) {
     return typed.before.isEmpty() ? null : typed;
   }
 
+  /** Letters and digits aside, what commands contain anyway: names, nodes, times, places, text. */
+  private static final String ORDINARY = "_-.:/*=,+@#~^!?&;\u00a7";
+
+  private static final int LONGEST_TAG = 16;
+
+  /**
+   * Whether a server may use these around its prompts. Beyond what a server checks itself, each
+   * needs a character that commands without a prompt hardly ever contain. With {@code _}, a hacked
+   * server could rewrite the middle of {@code lp user some_name parent add some_group}.
+   */
+  static boolean tags(String open, String close) {
+    return tag(open) && tag(close) && !open.startsWith(close) && !close.startsWith(open);
+  }
+
+  private static boolean tag(String text) {
+    return text.length() <= LONGEST_TAG
+        && text.chars().noneMatch(c -> blank(c) || Character.isISOControl(c) || quote(c))
+        && text.codePoints()
+            .anyMatch(c -> !Character.isLetterOrDigit(c) && ORDINARY.indexOf(c) < 0);
+  }
+
+  private static boolean blank(int c) {
+    return Character.isWhitespace(c) || Character.isSpaceChar(c);
+  }
+
+  private static boolean quote(int c) {
+    return c == '"' || c == '\'';
+  }
+
   /** The command a line starts with, as both proxies look it up. */
   static String label(String line) {
     return line.split(" ", 2)[0].toLowerCase(Locale.ROOT);

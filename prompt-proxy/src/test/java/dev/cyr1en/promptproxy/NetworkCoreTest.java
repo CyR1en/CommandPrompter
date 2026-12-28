@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Outcome;
@@ -15,8 +17,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -463,5 +467,59 @@ class NetworkCoreTest {
     proxy.write("config.yml", "groups: {}");
     new NetworkCore<>(proxy, folder, "secret");
     assertEquals("groups: {}", Files.readString(file));
+  }
+
+  @Test
+  void onlyTheOwnerOfTheProxyCanReadTheKey() throws IOException {
+    assumeTrue(folder.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    new NetworkCore<>(proxy, folder, null);
+    var allowed = Files.getPosixFilePermissions(folder.resolve("network.key"));
+    assertEquals("rw-------", PosixFilePermissions.toString(allowed));
+  }
+
+  @Test
+  void aServerInTheConfigThatDoesNotExistIsNamedAtTheStart() {
+    proxy.start("{ servers: { staf: { hidden: true }, PVP: {} }, groups: { a: [gone] } }", null);
+    proxy.core.started();
+    assertEquals(
+        List.of("config.yml names servers this proxy does not have: gone, staf"), proxy.log);
+  }
+
+  @Test
+  void aFileThatMayNotBeReadIsNamedWithTheReason() throws IOException {
+    assumeTrue(folder.getFileSystem().supportedFileAttributeViews().contains("posix"));
+    proxy.start(null, null);
+    var file = folder.resolve("config.yml");
+    Files.setPosixFilePermissions(file, Set.of());
+    assumeFalse(Files.isReadable(file), "root may read everything");
+    assertEquals(
+        List.of("Nothing changed: not allowed to read the file (in " + file + ")"),
+        proxy.admin("reload"));
+  }
+
+  @Test
+  void requestsThatBreakAreNotCountedAsOpen() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    proxy.broken.add("odd");
+    for (int i = 0; i < 300; i++) {
+      ann.say(new Message.Run(i, "odd one", Message.Orders.NONE));
+    }
+    assertTrue(proxy.log.stream().anyMatch(line -> line.contains("broken plugin")));
+    assertEquals(Outcome.ACCEPTED, ann.run("send Bob").outcome());
+  }
+
+  /** Neither the quit of the old connection nor the join of the new one was handled yet. */
+  @Test
+  void aReloadLeavesAnOldConnectionAloneWhenTheAccountIsBack() {
+    proxy.start(null, null);
+    var old = proxy.join("Ann", "lobby");
+    var again = proxy.new Player("Ann");
+    proxy.players.put(again.id, again);
+    int greeted = old.frames.size();
+    proxy.reload();
+    assertEquals(greeted, old.frames.size());
+    proxy.core.quit(old.player);
+    assertEquals("nobody there, cannot check", status("lobby"));
   }
 }

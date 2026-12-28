@@ -103,4 +103,17 @@ class ServersTest {
     assertFalse(ann.next(ServersResult.class).rows().get(0).up());
     assertFalse(ann.next(ServersResult.class).rows().get(0).up());
   }
+
+  @Test
+  void aServerWithPlayersWhoCannotBeSeenIsPingedLikeAnEmptyOne() {
+    proxy.servers.get("pvp").vanished.add("Bob");
+    proxy.join("Bob", "pvp");
+    proxy.down.add("pvp");
+    assertEquals(
+        new Row("pvp", "<red>PvP", "IRON_SWORD", false, 0), ann.servers(0, 1).rows().get(0));
+    assertEquals(List.of("pvp"), proxy.pinged);
+    proxy.join("Cleo", "pvp");
+    assertEquals(
+        new Row("pvp", "<red>PvP", "IRON_SWORD", true, 1), ann.servers(0, 1).rows().get(0));
+  }
 }

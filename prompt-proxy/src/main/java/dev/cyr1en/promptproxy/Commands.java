@@ -15,9 +15,11 @@ final class Commands<P> {
     this.seats = seats;
   }
 
-  /** Whether a typed line should go to the server's prompts instead of the proxy command. */
-  boolean wantsPrompt(P player, String line) {
-    var seat = seats.of(player);
+  /**
+   * Remembers what a player typed, so that their server may finish it. Returns whether the proxy
+   * has this command but the server's prompts have to come first.
+   */
+  boolean typed(P player, Seat seat, String line) {
     if (seat == null || !seat.linked()) return false;
     var typed = Typed.read(line, seat.look.open(), seat.look.close());
     if (typed == null) return false;
@@ -76,6 +78,7 @@ final class Commands<P> {
     if (line.chars().anyMatch(Character::isISOControl)) {
       return "the command has control characters in it";
     }
+    if (line.length() > SharedPresets.LONGEST_COMMAND) return "the command is too long";
     var problem = presets.problem(orders);
     if (problem != null || allowed(seat, line)) return problem;
     return "the player did not type this, and " + Typed.label(line) + " is not on menu-commands";
@@ -128,6 +131,7 @@ final class Commands<P> {
           by, order.path() + " did not run: the picked player is not on a linked server");
       return;
     }
-    seats.send(seat, new Message.ActionsHere(presets.hash, by.name, order.path(), order.values()));
+    var action = new Message.ActionsHere(presets.hash, by.name, order.path(), order.values());
+    seats.send(seat, action, by);
   }
 }

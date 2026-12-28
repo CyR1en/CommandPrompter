@@ -115,12 +115,21 @@ final class Seats<P> {
 
   // ---- Reaching them ------------------------------------------------------------------------
 
-  void send(Seat seat, Message message) {
-    if (seat == null || !current(seat)) return;
+  /** Returns whether it was sent. */
+  boolean send(Seat seat, Message message) {
+    return send(seat, message, seat);
+  }
+
+  /**
+   * @param by whose server chose what is in it. Problems count against them, or one server could
+   *     use up what is logged about a player on another.
+   */
+  boolean send(Seat seat, Message message, Seat by) {
+    if (seat == null || !current(seat)) return false;
     // Losing one only makes the question time out. Sending it would get the player disconnected.
-    if (!seat.send(message)) {
-      complain(seat, "A " + message.getClass().getSimpleName() + " message is too large to send");
-    }
+    if (seat.send(message)) return true;
+    complain(by, "A " + message.getClass().getSimpleName() + " message is too large to send");
+    return false;
   }
 
   /**

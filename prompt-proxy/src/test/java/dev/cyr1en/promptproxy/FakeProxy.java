@@ -23,6 +23,9 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * A proxy without a network: its clock moves only in {@link #advance}, its servers are linked
@@ -53,9 +56,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
 
     /** What the adapters do with a typed command. Returns whether it went to the server. */
     boolean types(String line) {
-      if (!core.wantsPrompt(this, line)) return false;
-      core.prompt(this, line);
-      return true;
+      return core.prompt(this, line);
     }
 
     Connection moveTo(String server) {
@@ -103,7 +104,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   final class Connection {
     final Player player;
     final Server server;
-    final List<Message> inbox = new ArrayList<>();
+    final List<Message> inbox = new CopyOnWriteArrayList<>();
     final List<byte[]> frames = new ArrayList<>();
     Message.Hello greeting;
     Link link;
@@ -150,6 +151,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
         greeting = readable.hello();
         if (server.refuses != null) say(new Refuse(Link.VERSION, server.refuses));
         else if (server.reports) report();
+        if (onGreeted != null) onGreeted.accept(this);
       } else core.received(player, Link.noKey());
     }
 
@@ -164,7 +166,10 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     }
 
     void say(Message message) {
-      assertTrue(link.send(message, frame -> core.received(player, frame)));
+      // Delivered after the link is done with it, as over a network.
+      var sent = new ArrayList<byte[]>();
+      assertTrue(link.send(message, sent::add));
+      sent.forEach(frame -> core.received(player, frame));
     }
 
     /** Takes the next message of this kind out of the inbox. */
@@ -236,7 +241,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
 
   final Path folder;
   NetworkCore<Player> core;
-  final Map<UUID, Player> players = new HashMap<>();
+  final Map<UUID, Player> players = new ConcurrentHashMap<>();
   final Map<String, Server> servers = new TreeMap<>();
   final List<String> log = new ArrayList<>();
 
@@ -252,9 +257,23 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   final Set<String> restricted = new HashSet<>();
   final Set<String> down = new HashSet<>();
   final Set<String> hanging = new HashSet<>();
+
+  /** Runs once, the next time the shared code asks which servers a player may join. */
+  volatile Runnable onServers;
+
+  /** Called whenever a server has dealt with a greeting. */
+  Consumer<Connection> onGreeted;
+
   final List<String> pinged = new ArrayList<>();
   List<String> suggestions = List.of();
   boolean refusesConnections;
+
+  /** Servers that accept a connection, which the proxy reports as a success, and then kick. */
+  final Set<String> kicking = new HashSet<>();
+
+  /** Labels about which the proxy cannot say whether it has them. */
+  final Set<String> broken = new HashSet<>();
+
   private final PriorityQueue<Task> tasks =
       new PriorityQueue<>(Comparator.comparingLong(Task::at).thenComparingLong(Task::number));
   private long now = 1_000;
@@ -351,6 +370,9 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
 
   @Override
   public Collection<String> servers(Player player) {
+    var meanwhile = onServers;
+    onServers = null;
+    if (meanwhile != null) meanwhile.run();
     return servers.keySet().stream().filter(s -> !restricted.contains(s)).toList();
   }
 
@@ -369,6 +391,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
 
   @Override
   public boolean owns(Player player, String label) {
+    if (broken.contains(label)) throw new IllegalStateException("broken plugin");
     return commands.contains(label);
   }
 
@@ -391,12 +414,13 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   @Override
   public CompletionStage<Boolean> connect(Player player, String server) {
     if (hanging.contains(server)) return new CompletableFuture<>();
+    if (kicking.contains(server)) return CompletableFuture.completedFuture(true);
     if (!refusesConnections) player.moveTo(server);
     return CompletableFuture.completedFuture(!refusesConnections);
   }
 
   @Override
-  public void later(Runnable task, long millis) {
+  public synchronized void later(Runnable task, long millis) {
     tasks.add(new Task(task, now + millis, scheduled++));
   }
 

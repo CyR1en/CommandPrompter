@@ -284,4 +284,57 @@ class PlayersTest {
     assertEquals(45, ann.list("", 0, 45, false, "", "games").rows().size());
     assertTrue(ann.frames.stream().allMatch(frame -> frame.length <= Link.TO_SERVER));
   }
+
+  @Test
+  void aVanishedPlayerIsNotListedWhereUnreportedOnesAre() {
+    proxy.write("config.yml", "show-unreported-players: true");
+    server("pvp").vanished.add("Bob");
+    proxy.reload();
+    proxy.advance(60_000);
+    assertEquals(List.of(), ann.names(""));
+    assertNull(ann.confirm("Bob", ""));
+    assertEquals(1, ann.servers(0, 1).rows().size());
+  }
+
+  @Test
+  void anAnswerIsNotReusedForOtherServers() {
+    proxy.join("Cleo", "games");
+    server("pvp").passing.put(VIP, Set.of("Bob"));
+    server("games").passing.put(VIP, Set.of("Cleo"));
+    assertEquals(1, ann.list("", 0, 45, false, VIP, "pvp").total());
+    assertEquals(2, ann.list("", 0, 45, false, VIP, "fun").total());
+    assertEquals(List.of(VIP, VIP), server("pvp").asked);
+  }
+
+  @Test
+  void aServerThatMayNotBeKnownAboutLooksLikeOneThatDoesNotExist() {
+    proxy.write(
+        "config.yml",
+        "servers: { games: { hidden: true } }\n"
+            + "groups: { secret: [games], fun: [pvp, games], none: [nowhere] }");
+    proxy.reload();
+    proxy.join("Cleo", "games");
+    for (var name : List.of("nowhere", "games", "Games", "secret", "none")) {
+      assertEquals(name, ann.list("", 0, 45, false, "", "pvp", name).unknownServer(), name);
+      assertNull(ann.confirm("Bob", "", name), name);
+      assertNull(ann.confirm("Cleo", "", name), name);
+    }
+    assertEquals(List.of("Bob"), ann.names("", "fun"), "the part they may know about");
+    assertEquals(List.of(), ann.names("", "lobby"));
+  }
+
+  @Test
+  void aFilterThatIsTooLongCountsAgainstTheOneWhoAsks() {
+    proxy.log.clear();
+    var who = "x".repeat(5_000);
+    for (int i = 0; i < 10; i++) {
+      ann.say(new Message.Confirm(i, "Bob", List.of(), who));
+      ann.say(new ListPlayers(i, "", 0, 45, true, true, List.of(), who));
+    }
+    assertEquals(5, proxy.log.size());
+    assertTrue(proxy.log.stream().allMatch(line -> line.contains("Ann on lobby")));
+    assertEquals(List.of(), server("pvp").asked);
+    proxy.core.received(bob.player, new byte[60]);
+    assertTrue(proxy.log.get(5).contains("Bob on pvp"), "Bob's own problems are still logged");
+  }
 }

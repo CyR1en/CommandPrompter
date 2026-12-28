@@ -305,4 +305,54 @@ class CommandsTest {
     proxy.advance(500);
     assertEquals(List.of("console: alert slow", "console: alert old"), proxy.ran);
   }
+
+  @Test
+  void aServerCannotTurnAnOrdinaryCommandIntoAnotherOne() {
+    proxy.commands.addAll(List.of("lp", "login"));
+    var lobby = proxy.servers.get("lobby");
+    for (var tags : List.of("_ _", "_ .", ": =", "- -", ". .", "= ,", "a_ _p")) {
+      lobby.open = tags.split(" ")[0];
+      lobby.close = tags.split(" ")[1];
+      ann.report();
+      assertFalse(ann.player.types("lp user dream_eater parent add vip_plus.x server=lobby,a:b"));
+      assertFalse(ann.player.types("login my_secret_1"));
+      assertEquals(Outcome.REFUSED, ann.run("lp user Evil permission set * true").outcome(), tags);
+      assertFalse(ann.heard(Message.Prompt.class));
+    }
+  }
+
+  @Test
+  void theOwnerIsToldOnceAboutTagsThatCannotBeUsed() {
+    var lobby = proxy.servers.get("lobby");
+    lobby.open = "_";
+    lobby.close = "~\n";
+    proxy.log.clear();
+    ann.report();
+    ann.report();
+    proxy.join("Dan", "lobby");
+    assertEquals(1, proxy.log.size(), proxy.log::toString);
+    assertTrue(proxy.log.get(0).contains("lobby: no prompts in proxy commands"));
+    assertTrue(status("lobby").startsWith("lobby: linked, no prompts in proxy commands"));
+    assertTrue(status("lobby").contains("\"_\" and \"~\""), status("lobby"));
+    lobby.open = "<";
+    lobby.close = ">";
+    ann.report();
+    assertEquals("lobby: linked", status("lobby"));
+  }
+
+  private String status(String server) {
+    return proxy.admin("status").stream().filter(l -> l.startsWith(server)).findFirst().get();
+  }
+
+  @Test
+  void aCommandThatIsTooLongIsRefused() {
+    ann.player.types("server <Where?>");
+    assertEquals(Outcome.REFUSED, ann.run("server " + "x".repeat(4096)).outcome());
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp").outcome());
+  }
+
+  @Test
+  void aLineThatCannotBeHandedOverIsLeftToTheProxy() {
+    assertFalse(ann.player.types("server <" + "x".repeat(40_000) + ">"));
+  }
 }

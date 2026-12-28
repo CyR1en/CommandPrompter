@@ -49,16 +49,18 @@ final class Players<P> {
   }
 
   CompletionStage<?> list(P viewer, Seat seat, Message.ListPlayers wanted) {
+    if (tooLong(seat, wanted.who())) return Seats.DONE;
+    var known = seats.known(viewer, seat);
     var servers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     for (var name : wanted.servers()) {
-      var meant = seats.settings().config().expand(name, seats.proxy.servers());
+      // One they may not know about has to look like one that does not exist.
+      var meant = seats.settings().config().expand(name, known);
       if (meant.isEmpty()) {
         seats.send(seat, ListResult.unknown(wanted.request(), name));
         return Seats.DONE;
       }
       servers.addAll(meant);
     }
-    var known = seats.known(viewer, seat);
     Predicate<Seat> candidate =
         s ->
             (wanted.servers().isEmpty() || servers.contains(s.server))
@@ -100,6 +102,7 @@ final class Players<P> {
     var carrier = seats.on(server).filter(Seat::linked).findAny();
     if (carrier.isEmpty()) return CompletableFuture.completedFuture(null);
     return ask(
+            viewer,
             carrier.get(),
             Message.QueryResult.class,
             id -> new Message.Query(id, viewer.player, viewer.name, who))
@@ -136,6 +139,7 @@ final class Players<P> {
 
   /** Finds one player, then asks their own server whether the pick still stands. */
   CompletionStage<?> confirm(P viewer, Seat seat, Message.Confirm asked) {
+    if (tooLong(seat, asked.who())) return Seats.DONE;
     var target = seats.find(asked.target());
     var known = seats.known(viewer, seat);
     if (target == null || !on(target, asked.servers()) || !seats.visible(known, target)) {
@@ -148,6 +152,7 @@ final class Players<P> {
       return Seats.DONE;
     }
     return ask(
+            seat,
             target,
             Message.CheckResult.class,
             id -> new Message.Check(id, seat.player, seat.name, asked.who()))
@@ -175,9 +180,16 @@ final class Players<P> {
 
   // ---- Questions to one server --------------------------------------------------------------
 
+  /** A filter is part of a command or a preset, so it is never longer than a whole command. */
+  private boolean tooLong(Seat by, String who) {
+    if (who.length() <= SharedPresets.LONGEST_COMMAND) return false;
+    seats.complain(by, "Dropped a request with a filter that is too long");
+    return true;
+  }
+
   /** Completes with the answer, or with nothing when the time is up. */
   private <M extends Message> CompletableFuture<Optional<M>> ask(
-      Seat carrier, Class<M> kind, LongFunction<Message> question) {
+      Seat by, Seat carrier, Class<M> kind, LongFunction<Message> question) {
     long id = ids.incrementAndGet();
     var answer = new CompletableFuture<Optional<Message>>();
     questions.put(id, new Question(carrier, kind, answer));
@@ -186,7 +198,7 @@ final class Players<P> {
         () -> {
           if (questions.remove(id) != null) answer.complete(Optional.empty());
         });
-    seats.send(carrier, question.apply(id));
+    seats.send(carrier, question.apply(id), by);
     return answer.thenApply(reply -> reply.map(kind::cast));
   }
 

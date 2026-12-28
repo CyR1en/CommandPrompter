@@ -2,6 +2,8 @@ package dev.cyr1en.promptproxy;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -65,6 +67,11 @@ record Settings(ProxyConfig config, SharedPresets presets) {
       return reader.read(file);
     } catch (CharacterCodingException e) {
       throw new IOException("the file is not saved as UTF-8 (in " + file + ")", e);
+    } catch (FileSystemException e) {
+      // Its message is only the path.
+      var why =
+          e instanceof AccessDeniedException ? "not allowed to read the file" : "" + e.getReason();
+      throw new IOException(why + " (in " + file + ")", e);
     } catch (IOException | RuntimeException e) {
       throw new IOException(e.getMessage() + " (in " + file + ")", e);
     }
@@ -94,15 +101,20 @@ record Settings(ProxyConfig config, SharedPresets presets) {
             .map(s -> s.getKey() + (s.getValue().hidden() ? "" : " (needs a permission)"))
             .collect(Collectors.joining(", "));
     if (!restricted.isEmpty()) lines.add("Hidden servers: " + restricted);
+    lines.addAll(mistakes(known));
+    return lines;
+  }
+
+  /** A server that is meant to be hidden, but written wrong, is not hidden. */
+  List<String> mistakes(Collection<String> known) {
     var unknown = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
     Stream.concat(
             config.servers().keySet().stream(),
             config.groups().values().stream().flatMap(List::stream))
         .forEach(unknown::add);
     known.forEach(unknown::remove);
-    if (!unknown.isEmpty()) {
-      lines.add("config.yml names servers this proxy does not have: " + String.join(", ", unknown));
-    }
-    return lines;
+    if (unknown.isEmpty()) return List.of();
+    return List.of(
+        "config.yml names servers this proxy does not have: " + String.join(", ", unknown));
   }
 }

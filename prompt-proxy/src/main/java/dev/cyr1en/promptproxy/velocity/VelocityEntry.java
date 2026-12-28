@@ -60,6 +60,7 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     server.getChannelRegistrar().register(CHANNEL);
     var commands = server.getCommandManager();
     commands.register(commands.metaBuilder("cmdpproxy").plugin(this).build(), new AdminCommand());
+    core.started();
     logger.info("CommandPrompter network enabled on Velocity");
   }
 
@@ -89,15 +90,21 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     if (!result.isAllowed() && !result.isForwardToServer()) return;
     if (!(event.getCommandSource() instanceof Player player)) return;
     var line = result.getCommand().orElse(event.getCommand());
-    if (!core.wantsPrompt(player, line) || result.isForwardToServer()) return;
+    if (result.isForwardToServer()) {
+      core.typed(player, line);
+      return;
+    }
     // Velocity disconnects a player whose signed command is denied, so pass that one on as is.
     if (event.getInvocationInfo().signedState()
         == CommandExecuteEvent.SignedState.SIGNED_WITH_ARGS) {
-      event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+      if (core.typed(player, line)) {
+        event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+      }
       return;
     }
-    event.setResult(CommandExecuteEvent.CommandResult.denied());
-    core.prompt(player, line);
+    if (core.prompt(player, line)) {
+      event.setResult(CommandExecuteEvent.CommandResult.denied());
+    }
   }
 
   @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)

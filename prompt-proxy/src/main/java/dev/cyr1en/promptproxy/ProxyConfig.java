@@ -46,17 +46,27 @@ record ProxyConfig(
 
     var groups = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
     section("groups", root.get("groups"))
-        .forEach((name, list) -> groups.put(text("groups", name), texts("groups." + name, list)));
+        .forEach(
+            (name, list) ->
+                add("groups", groups, text("groups", name), texts("groups." + name, list)));
 
     var servers = new LinkedHashMap<String, Listed>();
     section("servers", root.get("servers"))
-        .forEach((name, s) -> servers.put(key(text("servers", name)), listed("" + name, s)));
+        .forEach(
+            (name, s) -> add("servers", servers, key(text("servers", name)), listed("" + name, s)));
 
     return new ProxyConfig(
         menus,
         flag("show-unreported-players", root.get("show-unreported-players")),
         groups,
         servers);
+  }
+
+  /** Upper and lower case do not matter, so the second would silently replace the first. */
+  private static <T> void add(String where, Map<String, T> all, String name, T value) {
+    if (all.put(name, value) == null) return;
+    throw new IllegalArgumentException(
+        where + "." + name + " is there twice, in upper and lower case");
   }
 
   private static Listed listed(String name, Object value) {

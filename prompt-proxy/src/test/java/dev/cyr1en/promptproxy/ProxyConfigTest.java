@@ -116,4 +116,15 @@ class ProxyConfigTest {
           assertTrue(e.getMessage().contains(reason), yaml + " says " + e.getMessage());
         });
   }
+
+  @Test
+  void namesThatDifferOnlyInCaseAreRefused() {
+    for (var yaml :
+        List.of(
+            "servers: { Staff: { hidden: true }, staff: { name: x } }",
+            "groups: { Fun: [a], fun: [b] }")) {
+      var e = assertThrows(IllegalArgumentException.class, () -> ProxyConfig.parse(yaml));
+      assertTrue(e.getMessage().contains("is there twice"), e.getMessage());
+    }
+  }
 }

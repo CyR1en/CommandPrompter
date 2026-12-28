@@ -40,7 +40,11 @@ public interface ProxyPlatform<P> {
   /** As {@link #run}, with the console's permissions. */
   CompletionStage<Boolean> runAsConsole(String line);
 
-  /** Completes with whether the player is on that server now. Never fails. */
+  /**
+   * Completes with false as soon as it is clear that the player stays. True may come too early,
+   * when the server can still turn them away. The adapter then calls {@link NetworkCore#refused}.
+   * Never fails.
+   */
   CompletionStage<Boolean> connect(P player, String server);
 
   /** Must not occupy a thread while it waits. */
