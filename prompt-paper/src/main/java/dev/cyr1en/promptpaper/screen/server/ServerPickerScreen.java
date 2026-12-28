@@ -131,6 +131,11 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
   }
 
   private void fail(Throwable failure) {
+    if (open && failure instanceof ServerList.NoAnswer) {
+      // The page stays, and the buttons can ask again.
+      waiting = false;
+      return;
+    }
     if (openFailureCallback != null) openFailureCallback.accept(failure);
   }
 

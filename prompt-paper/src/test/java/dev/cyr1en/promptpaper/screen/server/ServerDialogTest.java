@@ -231,11 +231,35 @@ class ServerDialogTest extends ServerPromptTest {
   }
 
   @Test
-  void aPromptCancelledWhileItWaitsStaysClosedWhenTheAnswerComes() {
+  void aPromptCancelledWhileItWaitsStaysClosedAndAsksForNoMorePages() {
     ask();
     screens.cancelAll(player);
     messages();
-    proxyAnswers(LOBBY);
+    proxyAnswers(servers(100));
+
+    assertEnded();
+    assertEquals(List.of(0), askedOffsets());
+  }
+
+  @Test
+  void allPagesShareOneTimeLimit() throws InterruptedException {
+    ask();
+    Thread.sleep(100);
+    proxyAnswers(servers(100));
+
+    var left = Network.REPLY.minus(network.waiting.getFirst().limit);
+    assertTrue(left.toMillis() >= 100, left::toString);
+
+    Thread.sleep(Network.REPLY.toMillis());
+    proxyAnswers(servers(100));
+    assertEnded(NO_ANSWER);
+    assertEquals(List.of(0, 45), askedOffsets());
+  }
+
+  @Test
+  void aRowThatCannotBeReadEndsThePrompt() {
+    proxyHas(new Row("broken", null, "", true, 0));
+    ask();
 
     assertEnded();
   }

@@ -6,6 +6,7 @@ import dev.cyr1en.promptnetwork.Message.ServersResult;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.RemoteText;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,13 @@ public final class ServerList {
    */
   public record Page(int total, List<Server> servers) {}
 
+  /** The proxy sent no servers, and the player knows why. */
+  public static final class NoAnswer extends RuntimeException {
+    private NoAnswer() {
+      super("The proxy sent no servers");
+    }
+  }
+
   private final CommandPrompter plugin;
   private final Player player;
   private final boolean wholeNetwork;
@@ -47,35 +55,43 @@ public final class ServerList {
     this.wholeNetwork = wholeNetwork;
   }
 
-  /** Fetches one page. Only the newest question of a list is answered. */
+  /**
+   * Fetches one page. Only the newest question of a list is answered.
+   *
+   * @param failed gets a {@link NoAnswer} if the proxy sent nothing, or what went wrong with the
+   *     answer
+   */
   public void page(int offset, int limit, Consumer<Page> shown, Consumer<Throwable> failed) {
     if (!wholeNetwork) {
       all(servers -> shown.accept(new Page(servers.size(), servers)), failed);
       return;
     }
     long asked = question.incrementAndGet();
-    ask(offset, limit)
+    ask(offset, limit, Network.REPLY)
         .thenAccept(
-            reply -> {
-              var page = reply.map(result -> new Page(result.total(), servers(result.rows())));
-              // Servers can disappear between two pages. Only an empty first page means none.
-              answer(asked, page.filter(p -> offset > 0 || !p.servers().isEmpty()), shown, failed);
-            });
+            reply ->
+                answer(
+                    asked,
+                    // Servers can disappear between two pages. Only an empty first page means none.
+                    reply.filter(result -> offset > 0 || !result.rows().isEmpty()),
+                    result -> shown.accept(new Page(result.total(), servers(result.rows()))),
+                    failed));
   }
 
-  /** Fetches every page. */
+  /** Fetches every page, all of them within the time that one answer may take. */
   public void all(Consumer<List<Server>> shown, Consumer<Throwable> failed) {
     long asked = question.incrementAndGet();
-    rest(0, new LinkedHashMap<>())
+    rest(asked, System.nanoTime() + Network.REPLY.toNanos(), 0, new LinkedHashMap<>())
         .thenAccept(
-            rows -> {
-              var servers =
-                  rows.map(this::servers)
-                      .map(
-                          list -> wholeNetwork ? list : list.stream().filter(Server::here).toList())
-                      .filter(list -> !list.isEmpty());
-              answer(asked, servers, shown, failed);
-            });
+            rows ->
+                answer(
+                    asked,
+                    rows.map(
+                            found ->
+                                wholeNetwork ? found : found.stream().filter(this::here).toList())
+                        .filter(found -> !found.isEmpty()),
+                    found -> shown.accept(servers(found)),
+                    failed));
   }
 
   /** Drops the answer that is still on its way. */
@@ -83,20 +99,25 @@ public final class ServerList {
     question.incrementAndGet();
   }
 
-  private CompletableFuture<Optional<ServersResult>> ask(int offset, int limit) {
+  private CompletableFuture<Optional<ServersResult>> ask(int offset, int limit, Duration wait) {
     return plugin
         .network()
-        .ask(
-            player,
-            Network.REPLY,
-            ServersResult.class,
-            number -> new ListServers(number, offset, limit));
+        .ask(player, wait, ServersResult.class, number -> new ListServers(number, offset, limit));
   }
 
-  /** The rows from this offset on, added to the ones before it. */
+  /**
+   * The rows from this offset on, added to the ones before it. Empty if the question is out of date
+   * or the time is up.
+   *
+   * @param end when the time is up, as {@link System#nanoTime()}
+   */
   private CompletableFuture<Optional<List<ServersResult.Row>>> rest(
-      int offset, Map<String, ServersResult.Row> found) {
-    return ask(offset, Message.PAGE)
+      long asked, long end, int offset, Map<String, ServersResult.Row> found) {
+    var left = Duration.ofNanos(end - System.nanoTime());
+    if (question.get() != asked || !left.isPositive()) {
+      return CompletableFuture.completedFuture(Optional.empty());
+    }
+    return ask(offset, Message.PAGE, left)
         .thenCompose(
             reply -> {
               if (reply.isEmpty()) return CompletableFuture.completedFuture(Optional.empty());
@@ -106,12 +127,19 @@ public final class ServerList {
               int next = offset + rows.size();
               return rows.isEmpty() || next >= reply.get().total()
                   ? CompletableFuture.completedFuture(Optional.of(List.copyOf(found.values())))
-                  : rest(next, found);
+                  : rest(asked, end, next, found);
             });
   }
 
+  private boolean here(ServersResult.Row row) {
+    return plugin
+        .network()
+        .greeting(player.getUniqueId())
+        .filter(hello -> hello.server().equals(row.name()))
+        .isPresent();
+  }
+
   private List<Server> servers(List<ServersResult.Row> rows) {
-    var here = plugin.network().greeting(player.getUniqueId()).map(Message.Hello::server);
     return rows.stream()
         .map(
             row ->
@@ -123,7 +151,7 @@ public final class ServerList {
                     row.icon(),
                     row.up(),
                     row.players(),
-                    here.filter(row.name()::equals).isPresent()))
+                    here(row)))
         .toList();
   }
 
@@ -134,7 +162,7 @@ public final class ServerList {
       var alone = plugin.network().standing(player.getUniqueId()) == Network.Standing.ABSENT;
       var reason = alone ? "server_ui.no_proxy" : "server_ui.no_answer";
       player.sendMessage(plugin.getConfigLoader().getI18n().get(reason, player));
-      failed.accept(new IllegalStateException("The proxy sent no servers"));
+      failed.accept(new NoAnswer());
       return;
     }
     try {

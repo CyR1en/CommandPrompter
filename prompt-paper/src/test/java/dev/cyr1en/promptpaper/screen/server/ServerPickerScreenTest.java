@@ -258,13 +258,62 @@ class ServerPickerScreenTest extends ServerPromptTest {
   }
 
   @Test
-  void noAnswerToAPageEndsThePrompt() {
+  void noAnswerToAPageTurnKeepsThePageAndTheButtonsCanAskAgain() {
     proxyHas(servers(46));
     ask();
     network.answer(ListServers.class, asked -> null);
     click(NEXT);
 
-    assertEnded(NO_ANSWER);
+    assertEquals(List.of(NO_ANSWER), messages());
+    assertEquals("s0", name(0));
+    assertEquals(List.of(), ran);
+
+    proxyHas(servers(46));
+    click(NEXT);
+    assertEquals("s45", name(0));
+    click(0);
+    assertEquals(List.of("go s45"), ran);
+  }
+
+  /** Closing cancels the prompt, and a page that comes afterwards must not bring the menu back. */
+  @Test
+  void aPageThatComesAfterTheMenuWasClosedOpensNothing() {
+    proxyHas(servers(46));
+    ask();
+    network.hold(ListServers.class);
+    click(NEXT);
+    player.closeInventory();
+    assertEquals(List.of("sorry"), ran);
+    messages();
+    proxyAnswers(servers(46));
+
+    assertFalse(menuIsOpen());
+    assertEquals(1, titles.size());
+    assertEquals(List.of(), messages());
+  }
+
+  /** A row without a title cannot come over the network. It stands for any row that fails. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aRowThatCannotBeReadEndsThePrompt(boolean firstPage) {
+    var rows = servers(46);
+    rows[firstPage ? 0 : 45] = new Row("broken", null, "", true, 0);
+    proxyHas(rows);
+    ask();
+    if (!firstPage) {
+      assertTrue(menuIsOpen());
+      click(NEXT);
+    }
+
+    assertEnded();
+  }
+
+  @Test
+  void aTitleThatIsTooLongIsReplacedByTheName() {
+    proxyHas(new Row("lobby", "<b>".repeat(10_000) + "Hub", "", true, 0));
+    ask();
+
+    assertEquals("lobby", name(0));
   }
 
   @ParameterizedTest
