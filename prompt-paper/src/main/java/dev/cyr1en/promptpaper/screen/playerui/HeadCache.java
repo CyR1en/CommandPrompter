@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
+import com.destroystokyo.paper.profile.ProfileProperty;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.FilterKey;
@@ -8,13 +9,17 @@ import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ItemModelUtil;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -45,7 +50,9 @@ import org.bukkit.persistence.PersistentDataType;
  */
 public class HeadCache implements Listener {
 
+  private static final Pattern SKIN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
   private static final Pattern SEPARATORS = Pattern.compile("[;\\s]*");
+  private static final Pattern UNFINISHED_SERVER = Pattern.compile("srv[^;]*$");
 
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
@@ -56,6 +63,8 @@ public class HeadCache implements Listener {
   // new PromptConfig, and heads built with the old name format or model data are dropped.
   private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
+  // What the console was warned about since the last reload; guarded by the cache lock.
+  private final Set<String> warned = new HashSet<>();
 
   /**
    * A built head plus what it was built from: the textures key ({@code null} for a head built
@@ -96,15 +105,17 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Registers the built-in player-list filters (world, radial, self, permission). Hook-contributed
-   * filters and reserved unavailable-hook patterns are resolved dynamically from {@code
-   * plugin.hooks()}.
+   * Registers the built-in player-list filters (world, radial, self, permission, network, server).
+   * Hook-contributed filters and reserved unavailable-hook patterns are resolved dynamically from
+   * {@code plugin.hooks()}.
    */
   public void registerBuiltInFilters() {
     registerFilter(new CacheFilter.WorldFilter());
     registerFilter(new CacheFilter.RadialFilter());
     registerFilter(new CacheFilter.SelfFilter());
     registerFilter(new CacheFilter.PermissionFilter());
+    registerFilter(new CacheFilter.NetworkFilter());
+    registerFilter(new CacheFilter.ServerFilter());
   }
 
   public void registerFilter(CacheFilter filter) {
@@ -168,17 +179,42 @@ public class HeadCache implements Listener {
    * @param text the part as written
    * @param filter what it means, or null if nothing on this server knows it
    */
-  record FilterPart(String text, CacheFilter filter) {}
+  record FilterPart(String text, CacheFilter filter) {
+
+    /** Whether nobody can match it here, because it is unknown or its plugin is missing. */
+    boolean unusable() {
+      return filter == null || filter instanceof UnavailableHookFilter;
+    }
+
+    /** Whether it would name a server if it ended with a {@code ;}. */
+    boolean unfinishedServer() {
+      return filter == null && UNFINISHED_SERVER.matcher(text).matches();
+    }
+  }
+
+  /** Warns the console, unless it was already warned about the same thing since the last reload. */
+  void warnOnce(String about, String warning) {
+    synchronized (cache) {
+      forgetOldConfig();
+      if (!warned.add(about)) return;
+    }
+    plugin.getPluginLogger().warn(warning);
+  }
 
   /**
    * Splits a filter as {@link #extractFilters} does, but logs nothing and keeps what is unknown. A
-   * {@code ;} or space that belongs to no part only separates them and is left out.
+   * {@code ;} or space that belongs to no part only separates them and is left out. The name of a
+   * server without its {@code ;} is one unknown part, although its letters could be filters.
    */
   List<FilterPart> readFilter(String filterKey) {
     if (filterKey == null || filterKey.isBlank()) return List.of();
     var result = new ArrayList<FilterPart>();
     int cursor = 0;
     while (cursor < filterKey.length()) {
+      if (UNFINISHED_SERVER.matcher(filterKey).region(cursor, filterKey.length()).lookingAt()) {
+        result.add(new FilterPart(filterKey.substring(cursor), null));
+        break;
+      }
       var match = longestMatchAt(filterKey, cursor);
       if (match == null) {
         int skipStart = cursor;
@@ -316,7 +352,7 @@ public class HeadCache implements Listener {
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
     synchronized (cache) {
-      dropHeadsFromOldConfig();
+      forgetOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
@@ -327,12 +363,13 @@ public class HeadCache implements Listener {
     }
   }
 
-  /** Clears the cache when a reload has published a new config. Call with the cache lock held. */
-  private void dropHeadsFromOldConfig() {
+  /** Starts over when a reload has published a new config. Call with the cache lock held. */
+  private void forgetOldConfig() {
     var current = plugin.getConfigLoader().getPromptConfig();
     if (current == cachedWith) return;
     cachedWith = current;
     cache.clear();
+    warned.clear();
   }
 
   /**
@@ -379,6 +416,40 @@ public class HeadCache implements Listener {
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures, nameText);
+  }
+
+  /**
+   * Makes a head for a player who may be on another server. It is not kept, because nothing here
+   * hears of it when that player changes their skin or leaves.
+   *
+   * @param skin the last part of the skin's address on Mojang's texture server. Without one the
+   *     head stays plain, so that this server does not look the profile up.
+   */
+  ItemStack remoteHead(UUID id, String name, String skin, Component shownName) {
+    var skull = new ItemStack(Material.PLAYER_HEAD);
+    skull.editMeta(
+        SkullMeta.class,
+        meta -> {
+          if (SKIN.matcher(skin).matches()) {
+            // Without the name: one with the prefix of a Bedrock player can be too long for it.
+            var profile = Bukkit.createProfile(id);
+            profile.setProperty(textures(skin));
+            meta.setPlayerProfile(profile);
+          }
+          style(meta, name, shownName);
+        });
+    return skull;
+  }
+
+  /**
+   * The skin as a profile carries it. {@code PlayerTextures} does not work for somebody who is
+   * here: their profile has this skin already, and Paper removes one that is set again unchanged.
+   */
+  private static ProfileProperty textures(String skin) {
+    var address = "http://textures.minecraft.net/texture/" + skin;
+    var json = "{\"textures\":{\"SKIN\":{\"url\":\"" + address + "\"}}}";
+    var encoded = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    return new ProfileProperty("textures", encoded);
   }
 
   /** Gives a head its name, its owner and the looks from the settings. */
@@ -496,7 +567,7 @@ public class HeadCache implements Listener {
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
     synchronized (cache) {
-      dropHeadsFromOldConfig();
+      forgetOldConfig();
       entries = cache.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
     }
     return entries.stream()

@@ -697,7 +697,7 @@ public class ScreenManager {
             var session = engine.getSession(player).orElse(null);
             if (session == null) return null;
             var partial = session.buildPartialCommand();
-            return new DialogCompletionContext(player, partial, originOf(player));
+            return new DialogCompletionContext(player, partial, engine.originOf(player));
           }
         }
       }
@@ -711,15 +711,7 @@ public class ScreenManager {
     var session = engine.getSession(player).orElse(null);
     if (session == null) return null;
     var partial = session.buildPartialCommand();
-    return new DialogCompletionContext(player, partial, originOf(player));
-  }
-
-  /** Who wrote the command line that the player is answering prompts for. */
-  private CommandOrigin originOf(Player player) {
-    return engine
-        .getInceptionArtifacts(player.getUniqueId())
-        .map(artifacts -> artifacts.origin())
-        .orElse(CommandOrigin.SERVER);
+    return new DialogCompletionContext(player, partial, engine.originOf(player));
   }
 
   /** Routes chat on the player's executor, retaining the attempt that received the message. */
@@ -881,7 +873,7 @@ public class ScreenManager {
       boolean inChat,
       Set<String> names,
       Consumer<NetworkNames> next) {
-    var origin = originOf(player);
+    var origin = engine.originOf(player);
     Consumer<Optional<Set<String>>> goOn =
         elsewhere -> {
           if (elsewhere.isPresent()) {
@@ -928,7 +920,7 @@ public class ScreenManager {
         names ->
             submitSingleAnswer(
                 player, tag, screen, result, names, expectedIncarnation, expectedGeneration);
-    var origin = originOf(player);
+    var origin = engine.originOf(player);
     var name = validator.nameToLookUp(player, result.answer(), tag, null, origin);
     var picked = pickedIn(screen);
     if (picked != null && name.isPresent() && name.get().equals(picked.name())) {
@@ -1160,7 +1152,7 @@ public class ScreenManager {
       reshowAfterRejectedAnswer(player, tag);
       return;
     }
-    var origin = originOf(player);
+    var origin = engine.originOf(player);
     var toLookUp = new HashSet<String>();
     for (int i = 0; i < rawAnswers.size(); i++) {
       validator

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.clearInvocations;
@@ -43,6 +44,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
@@ -315,6 +317,49 @@ class PlayerUIPagesTest extends MockBukkitTest {
 
     assertEquals("P045", heads().getFirst());
     assertEquals(90, source.built.size());
+  }
+
+  private void openWithSilentServers(List<String> silent, String... names) {
+    when(i18n.get(eq("player_ui.silent_servers"), any(Player.class)))
+        .thenReturn(Component.text("No answer"));
+    var answer = page(names.length, names);
+    var source = new HeldSource();
+    open(source);
+    source.answerPage(new PlayerSource.Page(answer.rows(), answer.total(), silent));
+  }
+
+  @Test
+  void theMenuNamesTheServersThatDidNotAnswer() {
+    openWithSilentServers(List.of("<red>creative", "pvp"), "Bob");
+
+    assertEquals(Material.CLOCK, button("No answer").getType());
+    assertEquals(List.of("<red>creative", "pvp"), lore("No answer"));
+    click("No answer");
+    assertEquals(List.of(), results);
+    assertEquals(List.of("Bob"), heads());
+  }
+
+  @Test
+  void anEmptyListNamesThemAsWell() {
+    openWithSilentServers(List.of("creative"));
+
+    assertEquals(List.of("creative"), lore("No answer"));
+    assertEquals(List.of("No players found!"), heads());
+  }
+
+  @Test
+  void onlySomeOfManySilentServersAreNamed() {
+    openWithSilentServers(IntStream.range(0, 40).mapToObj(i -> "s" + i).toList(), "Bob");
+
+    assertEquals(11, lore("No answer").size());
+    assertEquals("…", lore("No answer").getLast());
+  }
+
+  @Test
+  void nothingIsSaidWhenEveryServerAnswered() {
+    openWithSilentServers(List.of(), "Bob");
+
+    assertFalse(shown().containsValue("No answer"));
   }
 
   @Test

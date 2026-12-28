@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
@@ -46,6 +47,8 @@ public final class ControlRow {
   private final CommandPrompter plugin;
   private final Player player;
   private final Map<Integer, Control> controls = new TreeMap<>();
+  private Supplier<ItemStack> notice = () -> null;
+  private int noticeSlot;
 
   public ControlRow(CommandPrompter plugin, Player player) {
     this.plugin = plugin;
@@ -103,13 +106,27 @@ public final class ControlRow {
       Consumer<InventoryClickEvent> action) {
     var fullName = name + "_column";
     var button = configured(fullName, fromSettings);
-    int slot =
-        IntStream.range(0, SLOTS)
-            .filter(free -> !controls.containsKey(free))
-            .boxed()
-            .min(Comparator.comparingInt(free -> Math.abs(free - button.slot())))
-            .orElseThrow();
-    controls.put(slot, new Control(fullName, button, false, false, shown, action));
+    controls.put(
+        freeSlot(button.slot()), new Control(fullName, button, false, false, shown, action));
+  }
+
+  /**
+   * Shows an item that does nothing, in the free slot closest to the left. Call this after every
+   * button is added.
+   *
+   * @param item makes the item for each page, or returns null when there is nothing to say
+   */
+  public void addNotice(Supplier<ItemStack> item) {
+    noticeSlot = freeSlot(0);
+    notice = item;
+  }
+
+  private int freeSlot(int wanted) {
+    return IntStream.range(0, SLOTS)
+        .filter(free -> !controls.containsKey(free))
+        .boxed()
+        .min(Comparator.comparingInt(free -> Math.abs(free - wanted)))
+        .orElseThrow();
   }
 
   /** The button that the settings describe, with its text expanded for the player. */
@@ -149,6 +166,8 @@ public final class ControlRow {
           var item = itemFor(control.button(), control.numbered() ? line : null);
           pane.addItem(new GuiItem(item, control.action()), slot, 0);
         });
+    var said = notice.get();
+    if (said != null) pane.addItem(new GuiItem(said), noticeSlot, 0);
     return pane;
   }
 

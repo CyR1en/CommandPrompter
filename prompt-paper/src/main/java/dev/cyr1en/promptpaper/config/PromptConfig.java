@@ -165,6 +165,13 @@ public record PromptConfig(
         })
         String skullItemModel,
     @ConfigNode
+        @NodeName("PlayerUI.Server-Line")
+        @NodeDefault("&8%server%")
+        @NodeComment({
+          "The line under a head in a list with players of other servers; leave empty to hide it"
+        })
+        String serverLine,
+    @ConfigNode
         @NodeName("PlayerUI.Size")
         @NodeDefault("54")
         @NodeComment({"the size of the UI (multiple of 9, between 18-54)"})

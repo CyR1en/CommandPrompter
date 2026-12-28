@@ -9,6 +9,7 @@ import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.network.PicksPlayer;
+import dev.cyr1en.promptpaper.screen.AwaitsProxy;
 import dev.cyr1en.promptpaper.screen.BedrockFormInputScreen;
 import dev.cyr1en.promptpaper.screen.BedrockFormText;
 import dev.cyr1en.promptpaper.screen.ControlRow;
@@ -39,7 +40,10 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -54,7 +58,7 @@ import org.bukkit.inventory.ItemStack;
  * <p>The players come from a {@link PlayerSource}, one page at a time. The screen is not open until
  * the first page is there. While it waits for another page, it keeps showing the one it has.
  */
-public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPlayer {
+public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPlayer, AwaitsProxy {
 
   /** Stands for no chat search. A lifecycle token is never negative. */
   private static final long NO_CHAT_SEARCH = -1;
@@ -67,6 +71,9 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
 
   /** How long nobody can be picked after the one who was clicked turned out to be gone. */
   static final long REFUSED_TICKS = 10;
+
+  /** How many servers without an answer are named. */
+  private static final int SILENT_SERVERS_SHOWN = 10;
 
   private final CommandPrompter plugin;
   private final Player player;
@@ -367,7 +374,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
   }
 
   private void failOpen(Throwable failure) {
-    invalidateCallbacks();
+    stopWaiting();
     if (openFailureCallback != null) openFailureCallback.accept(failure);
     else discardScreenState(player.getUniqueId());
   }
@@ -476,7 +483,33 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
           search(null);
           showPage(0, DOUBLE_CLICK_TICKS);
         });
+    row.addNotice(this::silentServersItem);
     return row;
+  }
+
+  /** Names the servers whose players are missing, or returns null if every one answered. */
+  private ItemStack silentServersItem() {
+    var silent = page == null ? List.<String>of() : page.silentServers();
+    if (silent.isEmpty()) return null;
+    var names =
+        Stream.concat(
+                silent.stream().limit(SILENT_SERVERS_SHOWN),
+                silent.size() > SILENT_SERVERS_SHOWN ? Stream.of("…") : Stream.empty())
+            .map(name -> upright(Component.text(name, NamedTextColor.GRAY)))
+            .toList();
+    var title = plugin.getConfigLoader().getI18n().get("player_ui.silent_servers", player);
+    var item = new ItemStack(Material.CLOCK);
+    item.editMeta(
+        meta -> {
+          meta.displayName(upright(title));
+          meta.lore(names);
+        });
+    return item;
+  }
+
+  /** Minecraft shows names and lore in italics unless told otherwise. */
+  private static Component upright(Component text) {
+    return text.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
   }
 
   /**
@@ -554,13 +587,13 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
             // A fatal Error already unwound the form screen; tear this screen down completely
             // and report through onOpenFailure — never fall back to anvil/chat search.
             var failureCallback = openFailureCallback;
-            invalidateCallbacks();
+            stopWaiting();
             if (failureCallback != null) failureCallback.accept(failure);
             else discardScreenState(playerUuid);
             return;
           }
           if (!player.isOnline()) {
-            invalidateCallbacks();
+            stopWaiting();
             discardScreenState(playerUuid);
             return;
           }
@@ -815,7 +848,8 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
     }
   }
 
-  public void invalidateCallbacks() {
+  @Override
+  public void stopWaiting() {
     lifecycleToken.incrementAndGet();
     open = false;
   }

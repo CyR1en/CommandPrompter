@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.screen.playerui.CacheFilter.Where;
 import java.util.ArrayList;
 import java.util.List;
 import org.bukkit.Bukkit;
@@ -41,12 +42,17 @@ public final class PlayerAnswers {
     plugin.network().tell(carrier, new Message.QueryResult(asked.question(), passing));
   }
 
-  /** Nobody passes a filter with a part that this server does not know. */
+  /**
+   * Nobody passes a filter with a part that this server does not know, or one that no server sends:
+   * where to look is for the proxy to decide.
+   */
   private List<Player> passing(String who, Viewer viewer) {
     if (who.length() > LONGEST_WHO) return List.of();
     var heads = plugin.getHeadCache();
     var parts = heads.readFilter(who);
-    if (parts.stream().anyMatch(part -> part.filter() == null)) return List.of();
+    if (parts.stream().anyMatch(part -> part.filter() == null || part.filter() instanceof Where)) {
+      return List.of();
+    }
     var passing = new ArrayList<Player>(Bukkit.getOnlinePlayers());
     passing.removeIf(heads::isVanished);
     for (var part : parts) {

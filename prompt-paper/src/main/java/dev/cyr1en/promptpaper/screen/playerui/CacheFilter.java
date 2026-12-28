@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -196,6 +197,67 @@ public abstract class CacheFilter {
     public CacheFilter reConstruct(String s) {
       var m = getRegexKey().matcher(s);
       return new PermissionFilter(m.find() ? m.group(1).trim() : "");
+    }
+  }
+
+  /** A part that says where to look, not for whom. {@link PromptPlayerSource} acts on it. */
+  abstract static class Where extends CacheFilter {
+    private Where(Pattern regexKey, String configKey) {
+      super(regexKey, configKey);
+    }
+
+    @Override
+    public List<Player> filter(Viewer viewer) {
+      return List.copyOf(Bukkit.getOnlinePlayers());
+    }
+  }
+
+  /** Players of the whole network: {@code n}. */
+  static final class NetworkFilter extends Where {
+    NetworkFilter() {
+      super(Pattern.compile("n"), "Network");
+    }
+
+    @Override
+    public CacheFilter reConstruct(String s) {
+      return this;
+    }
+  }
+
+  /**
+   * Players of some servers, or groups of servers: {@code srvsurvival,creative;}. Without a name,
+   * {@code srv;} means the viewer's own server.
+   */
+  static final class ServerFilter extends Where {
+    private final List<String> servers;
+
+    ServerFilter() {
+      this(List.of());
+    }
+
+    private ServerFilter(List<String> servers) {
+      super(Pattern.compile("srv([^;]*);"), "Server");
+      this.servers = servers;
+    }
+
+    List<String> servers() {
+      return servers;
+    }
+
+    @Override
+    public boolean onlyHere() {
+      return servers.isEmpty();
+    }
+
+    @Override
+    public CacheFilter reConstruct(String s) {
+      var m = getRegexKey().matcher(s);
+      if (!m.matches()) return new ServerFilter();
+      return new ServerFilter(
+          Arrays.stream(m.group(1).split(","))
+              .map(String::strip)
+              .filter(name -> !name.isEmpty())
+              .toList());
     }
   }
 }

@@ -22,8 +22,6 @@ import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
@@ -49,8 +47,8 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
     logger = mock(PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(logger);
     server.getPluginManager().registerEvents(this, plugin);
-    register("warp");
-    register("server");
+    registerCommand("warp", (sender, line) -> ranHere.add(sender.getName() + ": " + line));
+    registerCommand("server", (sender, line) -> ranHere.add(sender.getName() + ": " + line));
     player = createPlayer("Ann");
   }
 
@@ -62,20 +60,6 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
   @EventHandler
   public void on(PlayerCommandPreprocessEvent event) {
     events.add(event.getMessage());
-  }
-
-  private void register(String name) {
-    server
-        .getCommandMap()
-        .register(
-            "test",
-            new Command(name) {
-              @Override
-              public boolean execute(CommandSender sender, String label, String[] args) {
-                ranHere.add(sender.getName() + ": " + label + " " + String.join(" ", args));
-                return true;
-              }
-            });
   }
 
   private void dispatch(String command, DispatchMode mode, CommandOrigin origin) {

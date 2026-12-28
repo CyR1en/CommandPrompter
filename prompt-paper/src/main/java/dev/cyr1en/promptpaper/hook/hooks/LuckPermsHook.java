@@ -42,7 +42,9 @@ public final class LuckPermsHook {
         },
         viewer -> {
           var group = getPrimaryGroup(api, viewer.id());
-          return group == null ? null : "lpg" + group + ";";
+          var filter = "lpg" + group + ";";
+          // LuckPerms allows a ; in the name of a group, which would start another filter.
+          return group != null && GROUP.pattern().matcher(filter).matches() ? filter : null;
         });
     ctx.provideFilter(GROUP, (groupName, viewer) -> getPlayersWithGroup(api, groupName));
     return true;

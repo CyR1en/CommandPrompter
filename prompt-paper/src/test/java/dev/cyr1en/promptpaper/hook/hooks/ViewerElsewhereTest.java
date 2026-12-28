@@ -2,8 +2,10 @@ package dev.cyr1en.promptpaper.hook.hooks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
@@ -25,14 +27,19 @@ import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.managers.RegionManager;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import com.sk89q.worldguard.protection.regions.RegionContainer;
+import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.network.TestProxy.Person;
+import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerAnswers;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerSource;
+import dev.cyr1en.promptpaper.screen.playerui.PromptPlayerSource;
 import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,6 +47,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import net.kyori.adventure.text.Component;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.model.user.UserManager;
@@ -52,6 +60,8 @@ import org.bukkit.plugin.ServicePriority;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
@@ -170,7 +180,7 @@ class ViewerElsewhereTest extends MockBukkitTest {
     }
   }
 
-  private LuckPerms luckPerms(Map<UUID, String> groups) {
+  private void enableLuckPerms(Map<UUID, String> groups) {
     var users = mock(UserManager.class);
     when(users.getUser(any(UUID.class)))
         .thenAnswer(
@@ -183,20 +193,59 @@ class ViewerElsewhereTest extends MockBukkitTest {
             });
     var api = mock(LuckPerms.class);
     when(api.getUserManager()).thenReturn(users);
-    return api;
-  }
-
-  @Test
-  void luckPermsListsAGroupForAnyViewer() {
-    var api = luckPerms(Map.of(ann.getUniqueId(), "vip", al.getUniqueId(), "admin"));
     var owner = MockBukkit.createMockPlugin("LuckPerms");
     server.getServicesManager().register(LuckPerms.class, api, owner, ServicePriority.Normal);
     enable(LuckPermsHook.DESCRIPTOR);
+  }
+
+  @Test
+  void luckPermsListsAGroupForAnyViewerAndSendsTheViewersOwnAlong() {
+    enableLuckPerms(Map.of(ann.getUniqueId(), "vip", al.getUniqueId(), "admin"));
 
     assertEquals("Ann", listed("lpgvip;"));
     assertTrue(confirmed(al, "lpgadmin;"));
     assertFalse(confirmed(ann, "lpgadmin;"));
     assertEquals("", listed("lpo"), "Bob's group is not known here");
+
+    // Ann looks at the network.
+    proxy
+        .server("survival")
+        .answer(Message.Query.class, asked -> new Message.QueryResult(asked.question(), List.of()));
+    list("nlpo", false);
+    var asked = proxy.server("survival").heard(Message.Query.class).getLast();
+    assertEquals("lpgvip;", asked.who());
+  }
+
+  private PlayerSource.Answer list(String filter, boolean typed) {
+    var prompt = new PlayerUiPrompt("player_ui", "group", "Who?", filter, null, null, null, true);
+    var source = new PromptPlayerSource(plugin, ann, prompt, CommandOrigin.SERVER, typed, true);
+    return source.page(null, 0, 45).toCompletableFuture().getNow(null);
+  }
+
+  /** LuckPerms allows any character but a space in the name of a group. */
+  @ParameterizedTest
+  @ValueSource(strings = {"vip;permduels.join", "vip;", "two words"})
+  void aGroupNameBringsNoOtherFilterAlong(String group) {
+    enableLuckPerms(Map.of(ann.getUniqueId(), group));
+
+    list("nlpo", true);
+
+    var asked = proxy.server("survival").heard(Message.Query.class).getLast();
+    assertEquals("lpo", asked.who());
+  }
+
+  @Test
+  void aTypedTagIsCheckedAsItIsSent() {
+    when(i18n.get(anyString(), any(Player.class), any(Placeholder[].class)))
+        .thenAnswer(call -> Component.text(call.<String>getArgument(0)));
+    enableLuckPerms(Map.of(ann.getUniqueId(), "vip"));
+
+    // The group ends the permission that has no end of its own.
+    var answer = list("npermduels.joilpo", true);
+
+    var refused = assertInstanceOf(PlayerSource.NoPage.class, answer);
+    assertEquals(Component.text("player_ui.permission_filter"), refused.reason());
+    assertEquals(List.of(), proxy.server("survival").heard(Message.Query.class));
   }
 
   /** Every region is named spawn. */
@@ -308,5 +357,16 @@ class ViewerElsewhereTest extends MockBukkitTest {
       assertEquals("Ann", here(ann, "wgr"));
       assertEquals("", here(al, "wgr"), "Al stands in no region");
     }
+  }
+
+  @Test
+  void theRegionOfTheViewerCannotBeListedOnOtherServers() {
+    when(i18n.get(anyString(), any(Player.class), any(Placeholder[].class)))
+        .thenAnswer(call -> Component.text(call.<String>getArgument(0)));
+    enable(WorldGuardHook.DESCRIPTOR);
+
+    var refused = assertInstanceOf(PlayerSource.NoPage.class, list("nwgr", false));
+
+    assertEquals(Component.text("player_ui.only_here"), refused.reason());
   }
 }

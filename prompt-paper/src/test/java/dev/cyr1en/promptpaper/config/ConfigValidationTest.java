@@ -109,6 +109,7 @@ class ConfigValidationTest {
               "%s",
               0,
               "",
+              "&8%server%",
               54,
               256,
               1,

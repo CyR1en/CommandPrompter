@@ -27,9 +27,12 @@ import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
+import java.util.function.BiConsumer;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
@@ -305,6 +308,21 @@ public abstract class MockBukkitTest {
     if (promptInputListener == null) return;
     HandlerList.unregisterAll(promptInputListener);
     HandlerList.unregisterAll((Listener) plugin);
+  }
+
+  /** Registers a command that hands who ran it, and the line as they ran it, to the test. */
+  protected void registerCommand(String name, BiConsumer<CommandSender, String> ran) {
+    server
+        .getCommandMap()
+        .register(
+            "test",
+            new Command(name) {
+              @Override
+              public boolean execute(CommandSender sender, String label, String[] args) {
+                ran.accept(sender, label + " " + String.join(" ", args));
+                return true;
+              }
+            });
   }
 
   /** How many handlers the plugin has on the server's events. */

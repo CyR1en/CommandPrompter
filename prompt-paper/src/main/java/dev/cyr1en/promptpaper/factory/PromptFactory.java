@@ -6,6 +6,7 @@ import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
@@ -27,8 +28,8 @@ import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationScreenFactory;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
-import dev.cyr1en.promptpaper.screen.playerui.LocalPlayerSource;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
+import dev.cyr1en.promptpaper.screen.playerui.PromptPlayerSource;
 import dev.cyr1en.promptpaper.screen.server.ServerPickerScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
@@ -358,13 +359,15 @@ public class PromptFactory {
     resolveUiButton(pui.cancelButton(), pui, "cancel_button");
     resolveUiButton(pui.previousButton(), pui, "previous_button");
     resolveUiButton(pui.nextButton(), pui, "next_button");
+    var engine = plugin.getEngine();
+    var origin = engine == null ? CommandOrigin.SERVER : engine.originOf(player);
     return new PlayerUIScreen(
         plugin,
         player,
         tag,
         pui,
         providers,
-        new LocalPlayerSource(plugin, player, pui.filter(), typed));
+        new PromptPlayerSource(plugin, player, pui, origin, typed, listsNetwork(player, typed)));
   }
 
   private ServerPickerScreen createServerUi(

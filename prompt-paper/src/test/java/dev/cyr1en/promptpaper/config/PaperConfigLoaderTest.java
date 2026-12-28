@@ -150,6 +150,7 @@ class PaperConfigLoaderTest {
     var prompts = new PaperConfigLoader(plugin).getPromptConfig();
 
     assertEquals("&8%page%/%pages%", prompts.pageLine());
+    assertEquals("&8%server%", prompts.serverLine());
     assertEquals("Barrier", prompts.searchClearItem());
     assertEquals(8, prompts.searchClearColumn());
     assertEquals("&7Clear search", prompts.searchClearText());

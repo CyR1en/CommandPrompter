@@ -38,8 +38,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.kyori.adventure.text.Component;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
@@ -113,7 +111,8 @@ class ProxyCommandTest extends MockBukkitTest implements Listener {
     network.on(Message.Prompt.class, listener::onProxyPrompt);
 
     server.getPluginManager().registerEvents(this, plugin);
-    for (var name : List.of("server", "alert", "note")) register(name);
+    for (var name : List.of("server", "alert", "note"))
+      registerCommand(name, (sender, line) -> ranHere.add(line));
     player = createPlayer("Ann");
     network.link(player, "lobby");
     proxySays(Outcome.ACCEPTED);
@@ -131,20 +130,6 @@ class ProxyCommandTest extends MockBukkitTest implements Listener {
 
   private void message(String key, String text) {
     when(i18n.get(eq(key), any(Player.class))).thenReturn(Component.text(text));
-  }
-
-  private void register(String name) {
-    server
-        .getCommandMap()
-        .register(
-            "test",
-            new Command(name) {
-              @Override
-              public boolean execute(CommandSender sender, String label, String[] args) {
-                ranHere.add(label + " " + String.join(" ", args));
-                return true;
-              }
-            });
   }
 
   private void proxySays(Outcome outcome) {

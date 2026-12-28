@@ -1188,6 +1188,13 @@ public class PromptEngine {
     return Optional.ofNullable(sessionInceptionArtifacts.get(uuid));
   }
 
+  /** Who wrote the command line that the player is answering prompts for. */
+  public CommandOrigin originOf(Player player) {
+    return getInceptionArtifacts(player.getUniqueId())
+        .map(SessionInceptionArtifacts::origin)
+        .orElse(CommandOrigin.SERVER);
+  }
+
   /**
    * Looks up the captured session inception artifacts for the given player UUID and expected
    * incarnation without removing.
