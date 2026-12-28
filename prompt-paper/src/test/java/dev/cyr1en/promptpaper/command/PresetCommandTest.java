@@ -71,7 +71,7 @@ class PresetCommandTest extends MockBukkitTest {
   void onlyTheServersOwnPresetsAreSuggestedAndASharedOneIsNotRemoved() throws Exception {
     assertEquals(1, run("add mine <Name?>"));
     var file = directory.resolve("presets.json");
-    registry.useShared(Files.readString(file).replace("mine", "shared").getBytes());
+    SharedFile.use(registry, Files.readString(file).replace("mine", "shared"));
     assertTrue(registry.getPrompt("shared").isPresent());
 
     var typed = dispatcher.parse("commandprompter preset remove ", source);

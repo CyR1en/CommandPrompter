@@ -506,17 +506,19 @@ class DoctorCommandTest extends MockBukkitTest {
     var post =
         "{\"id\":\"shared\",\"command\":\"say hi\",\"execution_policy\":\"on_complete\","
             + "\"execute_as\":\"player\"}";
-    registry.useShared(("{\"post_commands\":[" + post + "]}").getBytes(StandardCharsets.UTF_8));
-    registry.offerShared(registry.shared().hash());
+    var file = "{\"post_commands\":[" + post + "]}";
+    SharedFile.use(registry, file);
     var text = doctorText();
     assertTrue(text.contains("post-commands 2"), text);
     assertTrue(text.contains("Shared presets from the proxy are in use"), text);
 
-    var broken = "{\"post_commands\":[{\"id\":\"private_id\"}]}".getBytes(StandardCharsets.UTF_8);
-    assertThrows(PresetRegistry.PresetLoadException.class, () -> registry.useShared(broken));
-    registry.offerShared(
-        java.util.HexFormat.of()
-            .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(broken)));
+    registry.offerShared("another file");
+    text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("has not arrived here yet"), text);
+
+    var broken = "{\"post_commands\":[{\"id\":\"private_id\"}]}";
+    assertThrows(PresetRegistry.PresetLoadException.class, () -> SharedFile.use(registry, broken));
     assertEquals(SharedPresets.Status.REFUSED, DoctorReport.capture(plugin).presets().shared());
     text = doctorText();
     assertTrue(text.contains("post-commands 2"), text);

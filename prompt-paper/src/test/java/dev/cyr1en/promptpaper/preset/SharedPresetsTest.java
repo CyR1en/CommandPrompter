@@ -12,6 +12,7 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.preset.SharedPresets.Status;
+import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,6 +21,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -179,27 +182,90 @@ class SharedPresetsTest extends MockBukkitTest {
   }
 
   @Test
-  void aNewGreetingOnTheSameConnectionAsksAgain() {
+  void onlyAConnectionThatWasOfferedTheSameFileIsTriedNext() {
+    var bob = createPlayer("Bob");
+    greet(ann, prompts(chat("shared", "all")));
+    network.link(bob, "elsewhere");
+    greet(ann, prompts(chat("shared", "all")));
+
+    server.getScheduler().performTicks(SharedPresetsDownload.PATIENCE_TICKS + 1);
+
+    assertEquals(1, asked());
+  }
+
+  @Test
+  void aPlayerWhoRejoinsIsAskedAgain() {
     var file = prompts(chat("shared", "all"));
     greet(ann, file);
     network.receive(ann, new Message.PresetsPart(0, 2, new byte[10]));
+    ann.disconnect();
+    var rejoined = new TestPlayerMock(server, "Ann", ann.getUniqueId());
+    server.addPlayer(rejoined);
 
-    share(ann, file);
+    share(rejoined, file);
 
     assertEquals(2, asked());
     assertTrue(registry.getPrompt("shared").isPresent());
   }
 
   @Test
-  void partsThatDoNotFitTogetherAreDropped() {
+  void theSameGreetingDuringADownloadDoesNotDisturbIt() {
+    var file = prompts(chat("shared", "x".repeat(40_000)));
+    var all = bytes(file);
+    greet(ann, file);
+    network.receive(ann, new Message.PresetsPart(0, 2, Arrays.copyOf(all, 30_000)));
+
+    greet(ann, file);
+    network.receive(
+        ann, new Message.PresetsPart(1, 2, Arrays.copyOfRange(all, 30_000, all.length)));
+
+    assertEquals(1, asked());
+    assertEquals(List.of(""), results());
+  }
+
+  @Test
+  void afterPartsThatDoNotFitTogetherAnotherConnectionIsTried() {
+    var bob = createPlayer("Bob");
+    var file = prompts(chat("shared", "all"));
+    greet(ann, file);
+    greet(bob, file);
+    network.receive(ann, new Message.PresetsPart(1, 2, bytes(file)));
+    assertEquals(2, asked());
+    assertEquals(Set.of("own"), registry.getPromptIds());
+
+    send(bob, file);
+
+    assertEquals(Set.of("own", "shared"), registry.getPromptIds());
+    assertEquals(List.of("", ""), results());
+  }
+
+  private void assertDidNotArrive() {
+    assertEquals(List.of("the file did not arrive"), results());
+    verify(log).warn(contains("did not arrive"));
+    assertEquals(Set.of("own"), registry.getPromptIds());
+    assertFalse(Files.exists(stored()));
+    assertEquals(Status.MISSING, registry.sharedStatus());
+  }
+
+  @Test
+  void aGreetingIsAnsweredWhenAPartIsMissing() {
     var file = prompts(chat("shared", "all"));
     greet(ann, file);
     network.receive(ann, new Message.PresetsPart(1, 2, bytes(file)));
-    verify(log).warn(contains("incomplete"));
-    send(ann, file);
 
-    assertEquals(Set.of("own"), registry.getPromptIds());
-    assertFalse(Files.exists(stored()));
+    assertDidNotArrive();
+    share(ann, file);
+    assertEquals(List.of("the file did not arrive", ""), results());
+  }
+
+  @Test
+  void aGreetingIsAnsweredWhenNothingComes() {
+    greet(ann, prompts(chat("shared", "all")));
+    assertEquals(List.of(), results());
+
+    server.getScheduler().performTicks(SharedPresetsDownload.PATIENCE_TICKS + 1);
+
+    assertDidNotArrive();
   }
 
   @Test
@@ -209,8 +275,7 @@ class SharedPresetsTest extends MockBukkitTest {
       network.receive(ann, new Message.PresetsPart(i, 1_000, new byte[30_000]));
     }
 
-    verify(log).warn(contains("incomplete"));
-    assertEquals(Set.of("own"), registry.getPromptIds());
+    assertDidNotArrive();
   }
 
   @Test
@@ -218,7 +283,47 @@ class SharedPresetsTest extends MockBukkitTest {
     greet(ann, prompts(chat("shared", "all")));
     send(ann, prompts(chat("other", "all")));
 
+    assertDidNotArrive();
+  }
+
+  @Test
+  void aFileThatIsOutOfDateWhenItIsReadyIsNotUsed() {
+    var old = prompts(chat("shared", "old"));
+    registry.offerShared(Message.presetsHash(bytes(old)));
+    registry.offerShared(Message.presetsHash(bytes(prompts(chat("shared", "new")))));
+
+    registry.useShared(bytes(old));
+
     assertEquals(Set.of("own"), registry.getPromptIds());
+    assertFalse(Files.exists(stored()));
+  }
+
+  @Test
+  void aGreetingDoesNotWaitForAFileThatIsBeingWritten() throws Exception {
+    var writing = new CountDownLatch(1);
+    var greeted = new CountDownLatch(1);
+    // Files are written while the registry itself is locked.
+    var writer =
+        Thread.ofPlatform()
+            .start(
+                () -> {
+                  synchronized (registry) {
+                    writing.countDown();
+                    try {
+                      greeted.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                  }
+                });
+    writing.await();
+
+    greet(ann, prompts(chat("shared", "all")));
+    registry.sharedStatus();
+
+    assertTrue(writer.isAlive(), "the greeting waited until the file was written");
+    greeted.countDown();
+    writer.join();
   }
 
   // ---- Restarts, changes and mistakes ---------------------------------------------------------
@@ -324,34 +429,57 @@ class SharedPresetsTest extends MockBukkitTest {
     assertTrue(registry.getPrompt("own").isPresent());
   }
 
+  /** What /cmdp reload does with the presets, and the greeting that is handled again after it. */
+  private void reload(TemplateSyntax syntax, String offered) {
+    var prepared = registry.prepareReload();
+    registry.publishReload(prepared);
+    when(config.templateSyntax()).thenReturn(syntax);
+    registry.mergeShared();
+    greet(ann, offered);
+  }
+
   @Test
-  void aServerWithItsOwnTemplateSyntaxUsesOnlyItsOwnPresets() {
-    share(ann, prompts(chat("shared", "all")));
-    when(config.templateSyntax()).thenReturn(new TemplateSyntax("[", "]", ":", "\\"));
-    registry.reload();
-
-    greet(ann, prompts(chat("shared", "changed")));
-
-    assertEquals(Set.of("own"), registry.getPromptIds());
-    assertEquals(1, asked());
+  void aServerWithItsOwnTemplateSyntaxUsesOnlyItsOwnPresetsUntilThatIsRepaired() {
+    var file = prompts(chat("shared", "all"));
+    var custom = new TemplateSyntax("[", "]", ":", "\\");
+    reload(custom, file);
+    assertEquals(0, asked());
     assertTrue(results().getLast().contains("Syntax.Template"), results().getLast());
     assertEquals(Status.OWN_SYNTAX, registry.sharedStatus());
 
-    when(config.templateSyntax()).thenReturn(TemplateSyntax.DEFAULT);
-    registry.reload();
+    reload(TemplateSyntax.DEFAULT, file);
+    assertEquals(1, asked());
+    assertEquals(Status.MISSING, registry.sharedStatus());
+    send(ann, file);
+    assertEquals("", results().getLast());
+    assertEquals(Set.of("own", "shared"), registry.getPromptIds());
+    assertEquals(Status.USED, registry.sharedStatus());
+
+    reload(custom, file);
+    assertTrue(results().getLast().contains("Syntax.Template"), results().getLast());
+    assertEquals(Set.of("own"), registry.getPromptIds());
+
+    reload(TemplateSyntax.DEFAULT, file);
+    assertEquals("", results().getLast());
+    assertEquals(1, asked(), "the file is still here");
     assertEquals(Set.of("own", "shared"), registry.getPromptIds());
   }
 
   @Test
-  void aReloadKeepsTheSharedPresetsAndNoticesARemovedCopy() throws Exception {
-    share(ann, prompts(chat("shared", "all")));
+  void aReloadKeepsTheSharedPresetsAndDoesNotReadTheStoredCopyAgain() throws Exception {
+    var old = prompts(chat("shared", "old"));
+    var current = prompts(chat("shared", "new"));
+    share(ann, old);
+    share(ann, current);
+    // As if the disk had been full when the new file came.
+    Files.writeString(stored(), old);
     Files.writeString(folder.resolve("presets.json"), prompts(chat("own2", "x")));
-    registry.reload();
-    assertEquals(Set.of("own2", "shared"), registry.getPromptIds());
 
-    Files.delete(stored());
-    registry.reload();
-    assertEquals(Set.of("own2"), registry.getPromptIds());
+    reload(TemplateSyntax.DEFAULT, current);
+
+    assertEquals(Set.of("own2", "shared"), registry.getPromptIds());
+    assertEquals("new", text(registry.getPrompt("shared")));
+    assertEquals(Status.USED, registry.sharedStatus());
   }
 
   @Test

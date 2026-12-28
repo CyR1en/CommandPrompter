@@ -85,6 +85,13 @@ public class PresetRegistry {
   private final java.util.function.Supplier<TemplateSyntax> syntaxSupplier;
   private final File promptsFile;
 
+  /**
+   * Guards what the proxy offers, the network's file and the merged snapshot. Every greeting takes
+   * it on a player's thread, so nothing slow happens inside. Files are read and written under this
+   * registry's own lock, which is always taken first.
+   */
+  private final Object sharing = new Object();
+
   /** What the server's own file defines. */
   private volatile PresetSnapshot own = PresetSnapshot.empty();
 
@@ -172,8 +179,11 @@ public class PresetRegistry {
    *   <li>Enforce category limits (&lt;= 256 entries each), validate non-blank IDs, and reject both
    *       duplicate IDs and cross-kind ID collisions.
    *   <li>Atomically swap in a new {@link PresetSnapshot} reference.
-   *   <li>Add the stored copy of the network's file, see {@link #reloadShared}.
+   *   <li>Add the stored copy of the network's file.
    * </ol>
+   *
+   * <p>This is for the start of the plugin. A later reload publishes only the server's own file:
+   * the network's file in memory is never older than the stored copy.
    *
    * @throws PresetLoadException if the file cannot be read, parsed, or validated. The previous
    *     snapshot is left untouched.
@@ -181,7 +191,7 @@ public class PresetRegistry {
   @SuppressWarnings("null")
   public synchronized void reload() {
     publishReload(prepareReload());
-    reloadShared();
+    loadStoredCopy();
   }
 
   /** Parses and validates the on-disk registry without changing the active snapshot. */
@@ -324,88 +334,102 @@ public class PresetRegistry {
           "Presets changed while reload was being prepared; retry reload");
     }
     this.own = prepared;
-    merge();
+    mergeShared();
   }
 
   // The network's file
 
   /**
    * Takes over the network's file and keeps it for the next start. Open sessions keep the snapshot
-   * they have.
+   * they have. This writes to the disk, so it does not belong on a player's thread.
    *
-   * @param file the whole file, or no bytes when the network shares nothing
+   * @param file the whole file, or no bytes when the network shares nothing. It is ignored when the
+   *     proxy has offered another one since.
    * @throws PresetLoadException if the file has a mistake. The copy that worked stays in use.
    */
   public synchronized void useShared(byte[] file) {
+    SharedPresets parsed;
     try {
-      shared = parseShared(file);
-      refused = null;
+      parsed = parseShared(file);
     } catch (PresetLoadException e) {
-      refused = new Refused(Message.presetsHash(file), e.getMessage());
+      synchronized (sharing) {
+        refused = new Refused(Message.presetsHash(file), e.getMessage());
+      }
       throw e;
     }
-    merge();
+    synchronized (sharing) {
+      if (!offered.equals(parsed.hash())) return;
+      shared = parsed;
+      mergeShared();
+    }
     try {
       storeShared(file);
     } catch (IOException e) {
       warn(
           "Could not save "
               + SHARED_FILE_NAME
-              + ", so the shared presets are missing after a restart until a player joins: "
+              + ", so a restart brings back older shared presets, or none, until a player joins: "
               + safeMessage(e));
     }
-    warnUnusableIds(shared.presets());
-    warnIgnoredDialogSettings(shared.presets());
+    warnUnusableIds(parsed.presets());
+    warnIgnoredDialogSettings(parsed.presets());
   }
 
-  /**
-   * Reads the stored copy of the network's file again, and checks whether this server can use it
-   * with the settings it has now. Never fails: a copy that cannot be read is reported, and the one
-   * in memory stays.
-   */
-  public synchronized void reloadShared() {
-    try {
-      byte[] file = new byte[0];
-      if (Files.exists(sharedFile())) {
-        try (var in = Files.newInputStream(sharedFile())) {
-          file = in.readNBytes((int) MAX_FILE_SIZE_BYTES + 1);
-        }
+  /** Until a proxy says otherwise, the stored copy is what the network has. */
+  private void loadStoredCopy() {
+    if (!Files.exists(sharedFile())) return;
+    try (var in = Files.newInputStream(sharedFile())) {
+      var stored = parseShared(in.readNBytes((int) MAX_FILE_SIZE_BYTES + 1));
+      synchronized (sharing) {
+        offered = stored.hash();
+        shared = stored;
+        mergeShared();
       }
-      var stored = parseShared(file);
-      // Until a proxy says otherwise, the stored copy is what the network has.
-      if (offered.equals(shared.hash())) offered = stored.hash();
-      shared = stored;
     } catch (IOException | PresetLoadException e) {
       warn("Could not read " + SHARED_FILE_NAME + ": " + safeMessage(e));
     }
-    merge();
   }
 
   /**
    * The proxy says which file it shares.
    *
+   * @return what {@link #sharedAnswer} says about it
+   */
+  public Optional<String> offerShared(String hash) {
+    synchronized (sharing) {
+      offered = hash;
+      return sharedAnswer(hash);
+    }
+  }
+
+  /**
+   * What the proxy should know about the file with this hash.
+   *
    * @return empty text when this server uses that file, a short reason when it cannot, or empty
    *     when it needs {@link #useShared} first
    */
-  public synchronized Optional<String> offerShared(String hash) {
-    offered = hash;
-    if (hash.equals(SharedPresets.NONE.hash())) {
-      if (shared != SharedPresets.NONE) useShared(new byte[0]);
-      return Optional.of("");
+  public Optional<String> sharedAnswer(String hash) {
+    synchronized (sharing) {
+      if (!hash.equals(SharedPresets.NONE.hash()) && !usesDefaultSyntax()) {
+        return Optional.of("this server has its own Syntax.Template");
+      }
+      if (hash.equals(shared.hash())) return Optional.of("");
+      return refused != null && hash.equals(refused.hash())
+          ? Optional.of(refused.reason())
+          : Optional.empty();
     }
-    if (!usesDefaultSyntax()) return Optional.of("this server has its own Syntax.Template");
-    if (hash.equals(shared.hash())) return Optional.of("");
-    return refused != null && hash.equals(refused.hash())
-        ? Optional.of(refused.reason())
-        : Optional.empty();
   }
 
   /** What the network's file means to this server right now. */
-  public synchronized SharedPresets.Status sharedStatus() {
-    if (offered.equals(SharedPresets.NONE.hash())) return SharedPresets.Status.NONE;
-    if (!usesDefaultSyntax()) return SharedPresets.Status.OWN_SYNTAX;
-    if (refused != null && offered.equals(refused.hash())) return SharedPresets.Status.REFUSED;
-    return shared == SharedPresets.NONE ? SharedPresets.Status.NONE : SharedPresets.Status.USED;
+  public SharedPresets.Status sharedStatus() {
+    synchronized (sharing) {
+      if (offered.equals(SharedPresets.NONE.hash())) return SharedPresets.Status.NONE;
+      if (!usesDefaultSyntax()) return SharedPresets.Status.OWN_SYNTAX;
+      if (offered.equals(shared.hash())) return SharedPresets.Status.USED;
+      return refused != null && offered.equals(refused.hash())
+          ? SharedPresets.Status.REFUSED
+          : SharedPresets.Status.MISSING;
+    }
   }
 
   /** The network's file as this server uses it, which is as an empty one if it cannot. */
@@ -419,9 +443,15 @@ public class PresetRegistry {
     return syntax == null || syntax.equals(TemplateSyntax.DEFAULT);
   }
 
-  private void merge() {
-    var usable = shared();
-    snapshot = usable == SharedPresets.NONE ? own : own.with(usable);
+  /**
+   * Adds the network's presets to the server's own ones, or leaves them out if this server cannot
+   * use them with the settings it has now.
+   */
+  public void mergeShared() {
+    synchronized (sharing) {
+      var usable = shared();
+      snapshot = usable == SharedPresets.NONE ? own : own.with(usable);
+    }
   }
 
   private SharedPresets parseShared(byte[] file) {

@@ -24,6 +24,8 @@ public record SharedPresets(
     USED,
     /** This server has its own {@code Syntax.Template}, and the file is written in the default. */
     OWN_SYNTAX,
+    /** The proxy has a file that has not arrived here. An older copy may still be in use. */
+    MISSING,
     /** The current file has a mistake. A copy that worked is still in use, if there was one. */
     REFUSED
   }

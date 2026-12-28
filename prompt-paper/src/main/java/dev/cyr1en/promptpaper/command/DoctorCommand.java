@@ -140,6 +140,7 @@ public final class DoctorCommand extends PromptCommand {
     switch (presets == null ? null : presets.shared()) {
       case USED -> lines.add(i18n.get("command.doctor.shared.used"));
       case OWN_SYNTAX -> lines.add(i18n.get("command.doctor.shared.syntax"));
+      case MISSING -> lines.add(i18n.get("command.doctor.shared.missing"));
       case REFUSED -> lines.add(i18n.get("command.doctor.shared.refused"));
       case NONE -> {}
       case null -> {}

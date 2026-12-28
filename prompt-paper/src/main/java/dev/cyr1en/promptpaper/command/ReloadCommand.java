@@ -264,7 +264,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
               if (engine != null) engine.publishParser(preparedParser);
             });
         // Whether the shared presets can be used depends on the syntax that was just published.
-        if (registry != null) registry.reloadShared();
+        if (registry != null) registry.mergeShared();
 
         plugin.refreshChatListenerPriority();
         if (plugin.getProxyLink() != null) plugin.getProxyLink().reload();

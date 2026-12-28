@@ -196,7 +196,7 @@ class ReloadCommandTest extends MockBukkitTest {
 
     var order = org.mockito.Mockito.inOrder(loader, registry);
     order.verify(loader).publishReload(same(preparedConfig), any(Runnable.class));
-    order.verify(registry).reloadShared();
+    order.verify(registry).mergeShared();
   }
 
   @Test

@@ -4,7 +4,9 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.bukkit.entity.Player;
@@ -24,16 +26,18 @@ public final class SharedPresetsDownload {
 
   private static final class Running {
     private final String hash;
-    private final UUID source;
 
-    /** Players whose connection did not bring the file in time. */
+    /** Compared as the object it is, which is another one after the player has rejoined. */
+    private final Player source;
+
+    /** Players whose connection did not bring the file. */
     private final Set<UUID> tried;
 
     private final ByteArrayOutputStream file = new ByteArrayOutputStream();
     private int next;
     private boolean complete;
 
-    private Running(String hash, UUID source, Set<UUID> tried) {
+    private Running(String hash, Player source, Set<UUID> tried) {
       this.hash = hash;
       this.source = source;
       this.tried = tried;
@@ -49,6 +53,7 @@ public final class SharedPresetsDownload {
     plugin.network().on(Message.PresetsPart.class, this::received);
   }
 
+  /** Also called with the last greeting again after a reload, which may change the answer. */
   private void greeted(Player player, Message.Hello hello) {
     var hash = hello.presets();
     var known = plugin.getPresetRegistry().offerShared(hash);
@@ -56,93 +61,103 @@ public final class SharedPresetsDownload {
       tell(player, known.get());
       return;
     }
-    var download = new Running(hash, player.getUniqueId(), new HashSet<>());
+    var download = new Running(hash, player, new HashSet<>());
+    // There is nothing to fetch when the network stops sharing, only a copy to remove.
+    download.complete = hash.equals(Message.NO_PRESETS);
     synchronized (this) {
-      // Another player's connection brings it, and finish() then answers this player too. A new
-      // greeting on that same connection means that what was asked there is not answered any more.
+      // The file is on its way already, and its end answers this player too. If this player's own
+      // connection was to bring it and they have rejoined, it has to be asked for again.
       if (running != null
           && running.hash.equals(hash)
-          && !running.source.equals(player.getUniqueId())) return;
+          && (running.source == player
+              || !running.source.getUniqueId().equals(player.getUniqueId()))) return;
       running = download;
     }
-    ask(player, download);
+    if (download.complete) plugin.getScheduler().runAsync(() -> finish(download));
+    else ask(download);
   }
 
-  private void ask(Player player, Running download) {
-    plugin.network().tell(player, new Message.Presets());
+  private void ask(Running download) {
+    plugin.network().tell(download.source, new Message.Presets());
     plugin.getScheduler().runLater(() -> giveUp(download), PATIENCE_TICKS);
   }
 
-  /** The player left, or a part was lost. Without anyone left to ask, the next greeting does. */
+  /** The player left, or the file did not arrive whole. Another connection may do better. */
   private void giveUp(Running download) {
-    download.tried.add(download.source);
-    var other =
-        plugin.getServer().getOnlinePlayers().stream()
-            .filter(player -> !download.tried.contains(player.getUniqueId()))
-            .filter(player -> offers(player, download.hash))
-            .findFirst();
-    var again =
-        other.map(player -> new Running(download.hash, player.getUniqueId(), download.tried));
+    var waiting = offered(download.hash);
+    Running again;
     synchronized (this) {
       if (running != download || download.complete) return;
-      running = again.orElse(null);
+      download.tried.add(download.source.getUniqueId());
+      again =
+          waiting.stream()
+              .filter(player -> !download.tried.contains(player.getUniqueId()))
+              .findFirst()
+              .map(player -> new Running(download.hash, player, download.tried))
+              .orElse(null);
+      running = again;
     }
-    if (again.isPresent()) ask(other.get(), again.get());
+    if (again != null) {
+      ask(again);
+      return;
+    }
+    if (waiting.isEmpty()) return;
+    plugin
+        .getPluginLogger()
+        .warn("The shared presets of the network did not arrive. The next player to join retries.");
+    waiting.forEach(player -> tell(player, "the file did not arrive"));
   }
 
   private void received(Player player, Message.PresetsPart part) {
     Running download;
     synchronized (this) {
       download = running;
-      if (download == null || download.complete || !download.source.equals(player.getUniqueId()))
-        return;
-      if (part.part() != download.next
-          || download.file.size() + part.bytes().length > PresetRegistry.MAX_FILE_SIZE_BYTES) {
-        running = null;
-        plugin.getPluginLogger().warn("The shared presets arrived incomplete and are not used");
-        return;
+      if (download == null || download.complete || download.source != player) return;
+      boolean fits =
+          part.part() == download.next
+              && download.file.size() + part.bytes().length <= PresetRegistry.MAX_FILE_SIZE_BYTES;
+      if (fits) {
+        download.file.writeBytes(part.bytes());
+        if (++download.next < part.parts()) return;
+        download.complete = Message.presetsHash(download.file.toByteArray()).equals(download.hash);
       }
-      download.file.writeBytes(part.bytes());
-      if (++download.next < part.parts()) return;
-      download.complete = true;
     }
-    plugin.getScheduler().runAsync(() -> finish(download));
+    if (download.complete) plugin.getScheduler().runAsync(() -> finish(download));
+    else giveUp(download);
   }
 
   private void finish(Running download) {
     var registry = plugin.getPresetRegistry();
-    var file = download.file.toByteArray();
-    // Another hash means that the file changed on the proxy meanwhile. It greets everyone again.
-    if (Message.presetsHash(file).equals(download.hash)) {
-      try {
-        registry.useShared(file);
+    try {
+      registry.useShared(download.file.toByteArray());
+      if (registry.sharedStatus() == SharedPresets.Status.USED) {
         plugin
             .getPluginLogger()
             .info(
                 "Using the shared presets of the network (%s)",
                 registry.shared().presets().totalCount());
-      } catch (PresetRegistry.PresetLoadException e) {
-        plugin
-            .getPluginLogger()
-            .warn("The shared presets of the network are not used: " + e.getMessage());
       }
+    } catch (PresetRegistry.PresetLoadException e) {
+      plugin
+          .getPluginLogger()
+          .warn("The shared presets of the network are not used: " + e.getMessage());
     }
     synchronized (this) {
       if (running == download) running = null;
     }
-    for (var player : plugin.getServer().getOnlinePlayers()) {
-      if (offers(player, download.hash)) {
-        registry.offerShared(download.hash).ifPresent(problem -> tell(player, problem));
-      }
+    for (var player : offered(download.hash)) {
+      registry.sharedAnswer(download.hash).ifPresent(problem -> tell(player, problem));
     }
   }
 
-  private boolean offers(Player player, String hash) {
-    return plugin
-        .network()
-        .greeting(player.getUniqueId())
-        .filter(hello -> hello.presets().equals(hash))
-        .isPresent();
+  /** The players whose proxy says that this is the file. */
+  private List<Player> offered(String hash) {
+    var players = new ArrayList<Player>();
+    for (var player : plugin.getServer().getOnlinePlayers()) {
+      var greeting = plugin.network().greeting(player.getUniqueId());
+      if (greeting.filter(hello -> hello.presets().equals(hash)).isPresent()) players.add(player);
+    }
+    return players;
   }
 
   private void tell(Player player, String problem) {
