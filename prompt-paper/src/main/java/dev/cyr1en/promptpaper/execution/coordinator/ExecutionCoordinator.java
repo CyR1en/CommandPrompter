@@ -1084,6 +1084,8 @@ public class ExecutionCoordinator {
       primaryDispatcher.dispatch(
           request,
           outcome -> {
+            // At once if the execution has already ended.
+            if (outcome != null) instance.registerCleanupHook(outcome.whenOver());
             try {
               initiatorExecutor.execute(
                   () -> {
@@ -1167,6 +1169,24 @@ public class ExecutionCoordinator {
       ExecutionPolicy lifecyclePolicy,
       Runnable onSuccess,
       Consumer<DispatchError> onFailure) {
+    runPostActions(
+        player,
+        instance,
+        initiatorExecutor,
+        lifecyclePolicy,
+        postActionScheduler,
+        onSuccess,
+        onFailure);
+  }
+
+  private void runPostActions(
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      ExecutionPolicy lifecyclePolicy,
+      PostActionScheduler scheduler,
+      Runnable onSuccess,
+      Consumer<DispatchError> onFailure) {
     InputCompletion completion = instance.getInputCompletion();
     ExecutionId executionId = instance.getExecutionId();
     UUID initiatorUuid = completion.initiatorUuid();
@@ -1212,7 +1232,7 @@ public class ExecutionCoordinator {
           completion,
           lifecyclePolicy,
           immediateActionDispatcher,
-          postActionScheduler,
+          scheduler,
           papiResolver,
           templateSyntax,
           () -> registry.getByExecutionId(executionId).orElse(null) == instance,
@@ -1378,11 +1398,18 @@ public class ExecutionCoordinator {
             player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
       }
 
+      PostActionScheduler scheduler =
+          (who, task, retired, ticks) -> {
+            // Nobody is kept here for a delay.
+            outcome.whenOver().run();
+            return postActionScheduler.scheduleDelayed(who, task, retired, ticks);
+          };
       runPostActions(
           player,
           instance,
           initiatorExecutor,
           ExecutionPolicy.ON_COMPLETE,
+          scheduler,
           () -> {
             instance.tryTransitionTo(ExecutionStage.COMPLETED);
             registry.removeIfExact(initiatorUuid, executionId);
@@ -1406,10 +1433,18 @@ public class ExecutionCoordinator {
             outcome != null && outcome.error() != null
                 ? outcome.error().detail()
                 : "dispatch failed";
-        reportCommandFailure(player, executionId, initiatorUuid, detail);
+        reportCommandFailure(
+            player,
+            executionId,
+            initiatorUuid,
+            detail,
+            outcome != null && outcome.error() != null
+                ? outcome.error().kind().messageKey()
+                : null);
       }
 
-      if (!instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
+      boolean mayHaveRun = outcome != null && outcome.error().kind().mayHaveRun();
+      if (mayHaveRun || !instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
         instance.tryTransitionTo(terminalStage);
         registry.removeIfExact(initiatorUuid, executionId);
         return;
@@ -1470,6 +1505,18 @@ public class ExecutionCoordinator {
 
   private void reportCommandFailure(
       Player player, ExecutionId executionId, UUID initiatorUuid, String detail) {
+    reportCommandFailure(player, executionId, initiatorUuid, detail, null);
+  }
+
+  /**
+   * @param messageKey what the player is told, or null for the general message with the detail
+   */
+  private void reportCommandFailure(
+      Player player,
+      ExecutionId executionId,
+      UUID initiatorUuid,
+      String detail,
+      String messageKey) {
     // The log takes the detail as literal text; the player's message is MiniMessage, so only
     // there are its tags escaped.
     String logDetail = DispatchSanitizer.sanitizeDetail(detail);
@@ -1500,11 +1547,11 @@ public class ExecutionCoordinator {
         executor.execute(
             () -> {
               try {
+                var i18n = plugin.getConfigLoader().getI18n();
                 player.sendMessage(
-                    plugin
-                        .getConfigLoader()
-                        .getI18n()
-                        .get(
+                    messageKey != null
+                        ? i18n.get(messageKey, player)
+                        : i18n.get(
                             "prompt.error.command_failed",
                             player,
                             Placeholder.of("message", safeDetail)));

@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper;
 
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.approval.ApprovalCoordinator;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.command.CommandRegistrar;
@@ -262,7 +263,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     registerEvents(headCache);
     pluginLogger.debug("HeadCache registered");
 
-    registerEvents(new PlayerCommandListener(this, screenManager));
+    var commandListener = new PlayerCommandListener(this, screenManager);
+    registerEvents(commandListener);
+    proxyLink.on(Message.Prompt.class, commandListener::onProxyPrompt);
     registerEvents(new CommandSendListener(this));
     registerEvents(new PluginDisableListener(this, screenManager));
     registerEvents(new PromptInputListener(screenManager));

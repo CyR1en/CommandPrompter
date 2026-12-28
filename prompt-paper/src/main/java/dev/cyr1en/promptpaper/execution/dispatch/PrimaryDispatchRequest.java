@@ -10,10 +10,10 @@ import org.bukkit.entity.Player;
 /**
  * Immutable request parameters for executing a primary prompt command.
  *
- * @param canDispatch a last check for a console command. A console command runs from a task that is
- *     queued when the request is made, so the dispatcher asks this inside that task, immediately
- *     before the command, and does not run the command on {@code false}. A command run as the
- *     player is dispatched without asking.
+ * @param canDispatch a last check for a command that runs later than the request was made: a
+ *     console command, which runs from a queued task, and a command that waited for the proxy
+ *     first. The dispatcher asks this immediately before the command, and does not run the command
+ *     on {@code false}. Any other command run as the player is dispatched without asking.
  * @param origin who wrote the command line, which decides where it runs
  * @param orders the {@code run_on} commands that belong to this one. They travel with a command
  *     that runs somewhere else.

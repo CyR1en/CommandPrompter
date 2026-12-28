@@ -14,6 +14,8 @@ import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.custom.ProviderLifecycleCoordinator;
 import dev.cyr1en.promptpaper.custom.ScreenResolution;
 import dev.cyr1en.promptpaper.custom.SessionVerificationSnapshot;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
+import dev.cyr1en.promptpaper.engine.InterceptResult;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
@@ -260,14 +262,18 @@ public class ScreenManager {
   /**
    * Intercepts the command line for prompt tags and begins showing the first prompt to the player.
    *
-   * @return how the engine classified this command, or null when it recorded nothing. It is read
-   *     before any screen starts: a screen that fails to start tears the session down and erases
-   *     the engine's per-player record, but the command was still claimed and must not run.
+   * @return how the engine classified this command. A screen that fails to start tears the session
+   *     down and erases the engine's per-player record, but the command was still claimed and must
+   *     not run.
    */
-  public dev.cyr1en.promptpaper.engine.InterceptResult startSession(
-      Player player, String commandLine) {
-    var parsed = engine.intercept(player, commandLine);
-    var result = engine.lastInterceptResult(player).orElse(null);
+  public InterceptResult startSession(Player player, String commandLine) {
+    return startSession(player, commandLine, CommandOrigin.SERVER);
+  }
+
+  /** Like {@link #startSession(Player, String)}, for a line from the given origin. */
+  public InterceptResult startSession(Player player, String commandLine, CommandOrigin origin) {
+    var result = engine.interceptResult(player, commandLine, origin);
+    var parsed = result.toOptional();
     if (parsed.isEmpty()) {
       plugin.getPluginLogger().debug("No prompts to show for " + player.getName());
       return result;
@@ -439,7 +445,8 @@ public class ScreenManager {
     var sessionResult =
         new dev.cyr1en.promptcore.SessionResult(commandLine, List.of(), List.of(), List.of());
     var completion =
-        InputCompletion.of(uuid, 1L, 0L, sessionResult, plan, snapshot, dispatchSnapshot);
+        InputCompletion.of(uuid, 1L, 0L, sessionResult, plan, snapshot, dispatchSnapshot)
+            .withOrigin(CommandOrigin.DELEGATE);
     executionCoordinator.coordinate(target, completion, sessionResult);
   }
 

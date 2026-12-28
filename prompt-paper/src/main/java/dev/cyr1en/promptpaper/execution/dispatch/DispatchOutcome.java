@@ -8,14 +8,23 @@ import java.util.Optional;
  *
  * @param elsewhere the proxy took the command, and its {@link PrimaryDispatchRequest#orders()} with
  *     it, so nothing is left to send
+ * @param whenOver what to do when nothing that belongs to the command has to run at once any more.
+ *     It may run more than once, on any thread.
  */
 public record DispatchOutcome(
-    boolean isSuccess, DispatchError error, String rewrittenCommand, boolean elsewhere) {
+    boolean isSuccess,
+    DispatchError error,
+    String rewrittenCommand,
+    boolean elsewhere,
+    Runnable whenOver) {
+  private static final Runnable NOTHING = () -> {};
+
   public DispatchOutcome(boolean isSuccess, DispatchError error, String rewrittenCommand) {
-    this(isSuccess, error, rewrittenCommand, false);
+    this(isSuccess, error, rewrittenCommand, false, NOTHING);
   }
 
   public DispatchOutcome {
+    Objects.requireNonNull(whenOver, "whenOver must not be null");
     if (!isSuccess && error == null) {
       error = DispatchError.of(DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch failed");
     }
@@ -31,8 +40,8 @@ public record DispatchOutcome(
   }
 
   /** Success for a command that the proxy took, together with its orders. */
-  public static DispatchOutcome successElsewhere() {
-    return new DispatchOutcome(true, null, null, true);
+  public static DispatchOutcome successElsewhere(Runnable whenOver) {
+    return new DispatchOutcome(true, null, null, true, whenOver);
   }
 
   public static DispatchOutcome cancelledByListener() {
