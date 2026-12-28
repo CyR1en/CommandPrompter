@@ -672,8 +672,12 @@ class ProxyLinkTest extends MockBukkitTest {
   /** The proxy may let the same account in again before this server notices that it left. */
   @Test
   void somebodyWhoIsBackHasNothingToDoWithTheirOldConnection() throws IOException {
-    var old = linked("Ann");
-    var id = old.player.getUniqueId();
+    // The UUID decides when the link looks at a player by itself. With this one it is not at once.
+    var id = new UUID(0, 1);
+    var old = new Wire(new TestPlayerMock(server, "Ann", id));
+    server.addPlayer(old.player);
+    old.greet();
+    old.state();
     var back = new Wire(new TestPlayerMock(server, "Ann", id));
     server.getPluginManager().callEvent(new PlayerJoinEvent(back.player, (Component) null));
     assertEquals(Optional.empty(), link.greeting(id), "a new conversation has to start");

@@ -29,6 +29,7 @@ import org.bukkit.Server;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -343,6 +344,19 @@ class HookManagerTest {
                 });
     assertTrue(soleThrowing.vanish().isVanished(dave));
     verify(logger, times(2)).warn(contains("treating player as vanished"), any(), any());
+  }
+
+  /** EssentialsX and many smaller plugins have no hook here, but leave this mark. */
+  @Test
+  void aPlayerWhomAVanishPluginMarkedIsVanished() {
+    var ann = mock(Player.class);
+    var vanish = HookManager.forTesting(plugin).vanish();
+    assertFalse(vanish.isVanished(ann));
+    var no = new FixedMetadataValue(plugin, false);
+    when(ann.getMetadata("vanished")).thenReturn(List.of(no));
+    assertFalse(vanish.isVanished(ann), "they are back");
+    when(ann.getMetadata("vanished")).thenReturn(List.of(no, new FixedMetadataValue(plugin, true)));
+    assertTrue(vanish.isVanished(ann), "one of two plugins still hides them");
   }
 
   @Test
