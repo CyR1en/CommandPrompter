@@ -397,7 +397,7 @@ class ProxyLinkTest extends MockBukkitTest {
   @Test
   void theNumbersGoOnWhenTheSameGreetingIsAnsweredAgain() throws IOException {
     var ann = linked("Ann");
-    var old = ann.say(new Message.RunHere("tpa Bob"));
+    var old = ann.say(new Message.RunHere("tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(false)), ann.heard());
 
     link.reload();
@@ -414,7 +414,7 @@ class ProxyLinkTest extends MockBukkitTest {
     ann.state();
     ann.deliver(old);
     assertTrue(ann.sent.isEmpty(), "what was heard before the reload still counts");
-    ann.say(new Message.RunHere("tpa Bob"));
+    ann.say(new Message.RunHere("tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(false)), ann.heard());
   }
 
@@ -514,7 +514,7 @@ class ProxyLinkTest extends MockBukkitTest {
     var lines = new ArrayList<String>();
     link.on(Message.RunHere.class, (player, run) -> lines.add(player.getName() + run.line()));
 
-    var frame = ann.say(new Message.RunHere(" one"));
+    var frame = ann.say(new Message.RunHere(" one", false));
     assertEquals(List.of("Ann one"), lines);
     ann.deliver(frame);
     bob.deliver(frame);
@@ -525,7 +525,7 @@ class ProxyLinkTest extends MockBukkitTest {
     }
     assertEquals(List.of("Ann one"), lines, "repeated, for somebody else, or changed");
 
-    link.tell(ann.player, new Message.RunHere(" back"));
+    link.tell(ann.player, new Message.RunHere(" back", false));
     ann.deliver(ann.sent.getFirst());
     assertEquals(List.of("Ann one"), lines, "its own words");
     assertTrue(ann.sent.size() == 1 && bob.sent.isEmpty(), "none of them got an answer");
@@ -869,7 +869,7 @@ class ProxyLinkTest extends MockBukkitTest {
   @Test
   void whatThisServerCannotDoIsRefusedAndTheRestIgnored() throws IOException {
     var ann = linked("Ann");
-    ann.say(new Message.RunHere("tpa Bob"));
+    ann.say(new Message.RunHere("tpa Bob", false));
     ann.say(new Message.AskTarget(7, UUID.randomUUID(), "Bob", "survival", "Trade?", 30));
     assertEquals(
         List.of(new Message.RanHere(false), new Message.Answer(7, Decision.BUSY)), ann.heard());
@@ -884,7 +884,7 @@ class ProxyLinkTest extends MockBukkitTest {
   void aLaterHandlerReplacesTheEarlierOne() throws IOException {
     var ann = linked("Ann");
     link.on(Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(true)));
-    ann.say(new Message.RunHere("tpa Bob"));
+    ann.say(new Message.RunHere("tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(true)), ann.heard());
   }
 

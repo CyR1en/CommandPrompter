@@ -244,7 +244,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     }
 
     void follow(String target, String line, Message.Order... orders) {
-      say(new Message.Follow(5, idOf(target), line, orders(orders)));
+      say(new Message.Follow(5, idOf(target), line, false, orders(orders)));
     }
 
     void ask(long request, String target, int seconds) {

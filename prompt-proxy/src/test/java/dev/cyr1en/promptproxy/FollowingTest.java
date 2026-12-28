@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.FollowResult;
 import dev.cyr1en.promptnetwork.Message.FollowResult.Stayed;
 import dev.cyr1en.promptnetwork.Message.RanHere;
@@ -46,6 +47,12 @@ class FollowingTest {
     proxy.reload();
     assertFalse(there.heard(RunHere.class));
     assertFalse(ann.heard(FollowResult.class), "nobody is left there to be told");
+  }
+
+  @Test
+  void theOtherServerLearnsThatTheLineIsSensitive() {
+    ann.say(new Message.Follow(5, bob.player.id, "tpa Bob", true, Message.Orders.NONE));
+    assertEquals(new RunHere("tpa Bob", true), ann.player.at.next(RunHere.class));
   }
 
   @Test

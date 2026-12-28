@@ -284,7 +284,7 @@ class NetworkStatesTest extends MockBukkitTest {
     var bob = proxy.join("Bob", "survival");
     proxy
         .server("survival")
-        .say(bob, new Message.Follow(1, ann.getUniqueId(), "tpa Ann", Message.Orders.NONE));
+        .say(bob, new Message.Follow(1, ann.getUniqueId(), "tpa Ann", false, Message.Orders.NONE));
     assertEquals(TestProxy.HERE, bob.server());
   }
 

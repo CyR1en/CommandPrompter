@@ -517,7 +517,7 @@ class Seat:
 
     async def follow(self, target, line, *orders):
         orders = pack_orders(self.proxy.presets, orders)
-        return await self.request(FOLLOW, "USR", id_of(target), line, orders)
+        return await self.request(FOLLOW, "US?R", id_of(target), line, False, orders)
 
     async def ask(self, target, seconds=30, just_left=False):
         return await self.request(ASK, "SSi?", target, "Trade?", seconds, just_left)
@@ -1321,13 +1321,13 @@ async def following(proxy):
     with proxy.check("a followed command runs on the picked player's server"):
         await follow_cleo(proxy.seats["Alice"])
         there = await proxy.at("Alice", "minigames")
-        expect(unpack("S", await there.next(RUN_HERE)), ["tpa Cleo"])
+        expect(unpack("S?", await there.next(RUN_HERE)), ["tpa Cleo", False])
     with proxy.check("a followed command is sent once, even after a reload"):
         await proxy.reload()
         await there.quiet()
     with proxy.check("following someone on the same server just runs the command"):
         await follow_cleo(there)
-        expect(unpack("S", await there.next(RUN_HERE)), ["tpa Cleo"])
+        expect(unpack("S?", await there.next(RUN_HERE)), ["tpa Cleo", False])
         expect(proxy.seats["Alice"], there, "place of Alice")
     with proxy.check("a prompt that is open during a reload can still finish"):
         await alice.command("server <Where to?>")

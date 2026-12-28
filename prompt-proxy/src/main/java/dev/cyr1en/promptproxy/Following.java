@@ -18,13 +18,13 @@ final class Following<P> {
 
   /**
    * @param from where the player was when they asked
-   * @param decided set once, either by giving the line to the server or by giving up
+   * @param decided set once, either by giving the command to the server or by giving up
    */
   private record Arrival(
       Seat from,
       long request,
       String server,
-      String line,
+      Message.RunHere command,
       SharedPresets presets,
       List<Order> orders,
       AtomicBoolean decided) {}
@@ -58,7 +58,7 @@ final class Following<P> {
             seat,
             asked.request(),
             target.server,
-            asked.line(),
+            new Message.RunHere(asked.line(), asked.sensitive()),
             presets,
             asked.orders().list(),
             new AtomicBoolean());
@@ -116,7 +116,7 @@ final class Following<P> {
   private void runHere(Seat seat, Arrival arrival) {
     if (!arrival.decided().compareAndSet(false, true)) return;
     seats.after(ARRIVAL_MILLIS, () -> arrivals.remove(seat.player, arrival));
-    seats.send(seat, new Message.RunHere(arrival.line()));
+    seats.send(seat, arrival.command());
   }
 
   /** The command ran, or failed, on the server the player followed someone to. */

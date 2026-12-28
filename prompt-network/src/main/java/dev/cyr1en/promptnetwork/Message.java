@@ -609,8 +609,13 @@ public sealed interface Message {
 
   // ---- Following ----------------------------------------------------------------------------
 
-  /** From the server: move the player to where the target is, then run the line there as them. */
-  record Follow(long request, UUID target, String line, Orders orders) implements Message {
+  /**
+   * From the server: move the player to where the target is, then run the line there as them.
+   *
+   * @param sensitive the line contains an answer that must not be shown when the command has run
+   */
+  record Follow(long request, UUID target, String line, boolean sensitive, Orders orders)
+      implements Message {
     @Override
     public byte type() {
       return FOLLOW;
@@ -621,12 +626,17 @@ public sealed interface Message {
       out.writeLong(request);
       id(out, target);
       out.writeUTF(line);
+      out.writeBoolean(sensitive);
       orders.write(out);
     }
   }
 
-  /** From the proxy: the player followed someone here to run this. Sent once. */
-  record RunHere(String line) implements Message {
+  /**
+   * From the proxy: the player followed someone here to run this. Sent once.
+   *
+   * @param sensitive as in {@link Follow}
+   */
+  record RunHere(String line, boolean sensitive) implements Message {
     @Override
     public byte type() {
       return RUN_HERE;
@@ -635,6 +645,7 @@ public sealed interface Message {
     @Override
     public void write(DataOutputStream out) throws IOException {
       out.writeUTF(line);
+      out.writeBoolean(sensitive);
     }
   }
 
@@ -984,8 +995,9 @@ public sealed interface Message {
           case ACTIONS_RESULT ->
               new ActionsResult(in.readLong(), one(Outcome.values(), in.readByte()), in.readUTF());
           case ACTIONS_HERE -> new ActionsHere(hash(in), in.readUTF(), in.readUTF(), texts(in));
-          case FOLLOW -> new Follow(in.readLong(), id(in), in.readUTF(), Orders.read(in));
-          case RUN_HERE -> new RunHere(in.readUTF());
+          case FOLLOW ->
+              new Follow(in.readLong(), id(in), in.readUTF(), in.readBoolean(), Orders.read(in));
+          case RUN_HERE -> new RunHere(in.readUTF(), in.readBoolean());
           case FOLLOW_RESULT ->
               new FollowResult(
                   in.readLong(),
