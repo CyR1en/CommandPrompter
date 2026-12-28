@@ -1,15 +1,8 @@
 package dev.cyr1en.promptpaper.execution.postaction;
 
-import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
-import dev.cyr1en.promptnetwork.Holes;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
-import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
-import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
-import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateLimits;
-import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
-import java.util.List;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -42,18 +35,13 @@ public final class OrdersFromNetwork {
       refuse(order, "it does not run on the server of a picked player");
       return;
     }
-    var problem = problem(action, order.values());
+    var command = action.command().source();
+    var problem = SharedCommand.problem(command, !action.allowArgs(), order.values());
     if (problem != null) {
       refuse(order, problem);
       return;
     }
-    var line =
-        DispatchSanitizer.stripLeadingSlash(
-            Holes.fill(Holes.split(action.command().source()), order.values()));
-    if (line.length() > ActionTemplateLimits.MAX_OUTPUT_LENGTH) {
-      refuse(order, "the command is too long");
-      return;
-    }
+    var line = SharedCommand.line(command, order.values());
     plugin
         .getPluginLogger()
         .info(
@@ -63,30 +51,6 @@ public final class OrdersFromNetwork {
                 + DispatchSanitizer.sanitizeDetail(order.startedBy()));
     if (action.delayTicks() == 0) plugin.getScheduler().runSync(() -> run(order, line));
     else plugin.getScheduler().runLater(() -> run(order, line), action.delayTicks());
-  }
-
-  /** Why these values cannot go into this command, or null. */
-  private static String problem(TrustedPresetAction action, List<String> values) {
-    var gaps =
-        RunOnOrders.gaps(
-            ActionTemplateCompiler.compile(
-                action.command().source(),
-                TemplateSyntax.DEFAULT,
-                ActionTrustLevel.TRUSTED_PRESET));
-    if (values.size() != gaps.size()) {
-      return "it has " + gaps.size() + " placeholders, not " + values.size();
-    }
-    for (int i = 0; i < gaps.size(); i++) {
-      if (values.get(i).chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
-        return "a value has control characters";
-      }
-      if (!action.allowArgs()
-          && ConsoleAnswerRule.takesAnswer(gaps.get(i))
-          && ConsoleAnswerRule.isUnsafe(values.get(i), false)) {
-        return "an answer is not a single argument";
-      }
-    }
-    return null;
   }
 
   private void run(Message.ActionsHere order, String line) {

@@ -90,13 +90,18 @@ class HolesAgreementTest {
   }
 
   /**
-   * Fixed text joined, and a mark for each gap, so that neighbouring pieces of text do not count.
+   * Fixed text joined, each stretch ending with the kind of the gap after it, so that neighbouring
+   * pieces of text do not count. The kind matters: only values of {@code {…}} are held to a single
+   * argument.
    */
   private static List<String> marked(CompiledActionTemplate template) {
     var parts = new ArrayList<String>(List.of(""));
     for (var segment : template.segments()) {
       if (segment instanceof ActionTemplateSegment.Literal literal) add(parts, literal.text());
-      else parts.add("");
+      else {
+        add(parts, segment instanceof ActionTemplateSegment.Reference ? "\n{" : "\n%");
+        parts.add("");
+      }
     }
     return parts;
   }
@@ -104,8 +109,12 @@ class HolesAgreementTest {
   private static List<String> marked(List<Holes.Part> split) {
     var parts = new ArrayList<String>(List.of(""));
     for (var part : split) {
-      if (part.hole()) parts.add("");
-      else add(parts, part.text());
+      if (part.hole()) {
+        add(parts, "\n" + part.text().charAt(0));
+        parts.add("");
+      } else {
+        add(parts, part.text());
+      }
     }
     return parts;
   }

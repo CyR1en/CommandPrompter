@@ -25,8 +25,8 @@ import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedFile;
 import dev.cyr1en.promptpaper.util.PluginLogger;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,7 +78,7 @@ class RunOnOrdersTest extends MockBukkitTest {
   }
 
   private void share(String file) throws Exception {
-    presets.useShared(file.getBytes(StandardCharsets.UTF_8));
+    SharedFile.use(presets, file);
     network.link(
         player,
         new Message.Hello("lobby", player.getUniqueId(), presets.shared().hash(), List.of()));
@@ -373,6 +373,33 @@ class RunOnOrdersTest extends MockBukkitTest {
   void anAnswerThatATransformerEmptiesStaysOutOfAConsoleCommand() throws Exception {
     assertLeftOut(
         post("bad", "log {0:stripcolor} 5", PROXY), List.of("\u00A7a"), "single argument");
+  }
+
+  // The proxy would refuse such an order, and the player's command along with it.
+
+  @Test
+  void aCommandThatGetsTooLongIsLeftOut() throws Exception {
+    placeholders = token -> "x".repeat(1_000);
+
+    assertLeftOut(post("bad", "log %a%%b%%c%%d%%e%", PROXY), List.of(), "too long");
+  }
+
+  @Test
+  void aPlaceholderValueWithControlCharactersIsLeftOut() throws Exception {
+    placeholders = token -> "a\u0085b";
+
+    assertLeftOut(post("bad", "log %a%", PROXY), List.of(), "control characters");
+  }
+
+  @Test
+  void aPlayerNameWithASpaceStaysOutOfAConsoleCommand() throws Exception {
+    player.setName("Ann B");
+    sharePosts(post("log", "log {player}", PROXY));
+
+    run(List.of(), "log");
+
+    assertTrue(withCommand.isEmpty());
+    verify(log).warn(contains("single argument"));
   }
 
   @Test

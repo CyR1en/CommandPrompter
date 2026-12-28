@@ -205,15 +205,10 @@ public final class RunOnOrders {
         ActionTemplateBindings.of(completion.sessionAnswers(), player.getName(), placeholders);
     var values = new ArrayList<String>();
     for (var gap : gaps(action.template())) {
-      var value = value(action.template(), gap, bindings, math);
-      // The other side sees only this value, and holds it to the same rule.
-      if (action.guardsAnswers()
-          && ConsoleAnswerRule.takesAnswer(gap)
-          && ConsoleAnswerRule.isUnsafe(value, false)) {
-        throw new IllegalArgumentException("an answer is not a single argument once filled in");
-      }
-      values.add(value);
+      values.add(value(action.template(), gap, bindings, math));
     }
+    var problem = SharedCommand.problem(action.template().source(), action.guardsAnswers(), values);
+    if (problem != null) throw new IllegalArgumentException(problem);
     return new Message.Order(action.path(), picked, values);
   }
 

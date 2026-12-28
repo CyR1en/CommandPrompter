@@ -8,8 +8,8 @@ import static org.mockito.Mockito.*;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.SharedFile;
 import dev.cyr1en.promptpaper.util.PluginLogger;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -36,6 +36,10 @@ class OrdersFromNetworkTest extends MockBukkitTest {
            "execute_as": "console", "run_on": "{0.server}", "allow_args": true},
           {"id": "rank", "command": "give {0} %rank%", "execution_policy": "on_complete",
            "execute_as": "console", "run_on": "{0.server}"},
+          {"id": "vip", "command": "give {player} vip", "execution_policy": "on_complete",
+           "execute_as": "console", "run_on": "{0.server}"},
+          {"id": "odd", "command": "give {-0} vip", "execution_policy": "on_complete",
+           "execute_as": "console", "run_on": "{0.server}"},
           {"id": "unknown", "command": "nosuchcommand", "execution_policy": "on_complete",
            "execute_as": "console", "run_on": "{0.server}"},
           {"id": "proxy", "command": "give proxy", "execution_policy": "on_complete",
@@ -57,7 +61,7 @@ class OrdersFromNetworkTest extends MockBukkitTest {
     log = mock(PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(log);
     presets = new PresetRegistry(folder.resolve("presets.json").toFile(), null);
-    presets.useShared(FILE.getBytes(StandardCharsets.UTF_8));
+    SharedFile.use(presets, FILE);
     when(plugin.getPresetRegistry()).thenReturn(presets);
     new OrdersFromNetwork(plugin).register();
     bob = createPlayer("Bob");
@@ -135,7 +139,7 @@ class OrdersFromNetworkTest extends MockBukkitTest {
 
   @Test
   void aServerWithoutSharedPresetsRunsNothing() throws Exception {
-    presets.useShared(new byte[0]);
+    SharedFile.use(presets, "");
 
     orderFrom(Message.NO_PRESETS, "post_commands/give", "Bob", "5");
 
@@ -178,6 +182,39 @@ class OrdersFromNetworkTest extends MockBukkitTest {
       order("post_commands/give", "Bob", answer);
       assertRefused("single argument");
     }
+  }
+
+  @Test
+  void aMadeUpPlayerNameCannotAddArguments() {
+    for (var name : List.of("Eve permission set * true --", "@a", "")) {
+      clearInvocations(log);
+      order("post_commands/vip", name);
+      assertRefused("single argument");
+    }
+    order("post_commands/vip", "Eve");
+    assertEquals(List.of("Eve vip"), ran);
+  }
+
+  /** Paper reads this as the first answer. */
+  @Test
+  void anUnusualWayToWriteAnAnswerIsHeldToOneArgumentToo() {
+    order("post_commands/odd", "Eve permission set");
+
+    assertRefused("single argument");
+  }
+
+  @Test
+  void aPlaceholderValueMayHaveSpaces() {
+    order("post_commands/rank", "Bob", "Head Admin");
+
+    assertEquals(List.of("Bob Head Admin"), ran);
+  }
+
+  @Test
+  void aCommandThatGetsTooLongIsRefused() {
+    order("post_commands/any", "x".repeat(4_096));
+
+    assertRefused("too long");
   }
 
   @Test
