@@ -29,7 +29,9 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.bukkit.Bukkit;
@@ -91,6 +93,14 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
     private TestPlayerMock player;
     private String server;
 
+    /** What a simulated server answers a greeting with. */
+    Message.State look = look(true, "", "");
+
+    private Wire toServer;
+
+    /** Another one for each connection to a server. */
+    Wire toProxy;
+
     private Person(UUID id, String name) {
       this.id = id;
       this.name = name;
@@ -104,6 +114,16 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
     public String server() {
       return server;
     }
+  }
+
+  static Message.State look(boolean shown, String skin, String label) {
+    return new Message.State(shown, skin, label, "<", ">");
+  }
+
+  /** One direction of one connection. What goes in first comes out first, however late. */
+  static final class Wire {
+    private final Queue<Runnable> under = new ArrayDeque<>();
+    private long free;
   }
 
   /** A server that says what the test tells it to. */
@@ -131,9 +151,14 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
       links.get(carrier).send(message, frame -> proxy.received(carrier, frame));
     }
 
+    /** Whether this server has had the greeting for one of its players. */
+    boolean greeted(Person player) {
+      return links.containsKey(player);
+    }
+
     /** Reports how one of this server's players looks. */
     public void show(Person player, boolean shown, String skin, String label) {
-      say(player, new Message.State(shown, skin, label, "<", ">"));
+      say(player, look(shown, skin, label));
     }
 
     /** What was heard of one kind, oldest first. */
@@ -145,7 +170,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
       if (Link.isGreeting(frame)) {
         var greeting = Link.greeted(Link.key(SECRET), frame, null);
         links.put(player, assertInstanceOf(Link.Greeting.Readable.class, greeting).link());
-        show(player, true, "", "");
+        say(player, player.look);
         return;
       }
       Message message;
@@ -179,6 +204,13 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   /** What the proxy suggests for a line. */
   public Function<String, List<String>> completions = line -> List.of();
+
+  /** How many ticks a message takes from now on, asked for each one. */
+  IntSupplier lag = () -> 0;
+
+  /** Makes the player object for one who comes to the server under test. */
+  Function<Person, TestPlayerMock> players =
+      person -> new TestPlayerMock((ServerMock) Bukkit.getServer(), person.name, person.id);
 
   /** What happens to a message on its way to the server under test. */
   UnaryOperator<byte[]> toHere = UnaryOperator.identity();
@@ -232,6 +264,10 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
     return link;
   }
 
+  NetworkCore<Person> core() {
+    return core;
+  }
+
   // ---- One thing after the other ------------------------------------------------------------
 
   /** Makes a call. The outermost one also sees to everything that follows from it, in order. */
@@ -274,7 +310,44 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   /** A server says something to the proxy over this player's connection. */
   void received(Person carrier, byte[] frame) {
-    then(() -> core.received(carrier, frame));
+    carry(carrier.toProxy, () -> core.received(carrier, frame));
+  }
+
+  /** Brings something to the other end, now or after the {@link #lag}. */
+  private void carry(Wire wire, Runnable delivery) {
+    long now = Bukkit.getCurrentTick();
+    wire.free = Math.max(wire.free, now + lag.getAsInt());
+    if (wire.free == now && wire.under.isEmpty()) {
+      then(delivery);
+      return;
+    }
+    wire.under.add(delivery);
+    Bukkit.getScheduler()
+        .runTaskLater(
+            plugin, () -> act(() -> wire.under.remove().run()), Math.max(1, wire.free - now));
+  }
+
+  /** The player's client stops reading for a while, which holds back what their server says. */
+  void stall(Person person, int ticks) {
+    var wire = person.toProxy;
+    wire.free = Math.max(wire.free, Bukkit.getCurrentTick() + ticks);
+  }
+
+  /** What is still on its way to a server when the player leaves it never gets there. */
+  private void connect(Person person, String server, Consumer<byte[]> there) {
+    var wire = new Wire();
+    person.server = server;
+    person.toServer = wire;
+    person.toProxy = new Wire();
+    core.joined(
+        person,
+        server,
+        frame ->
+            carry(
+                wire,
+                () -> {
+                  if (person.toServer == wire) there.accept(frame);
+                }));
   }
 
   // ---- Players and servers ------------------------------------------------------------------
@@ -292,7 +365,12 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   /** Connects a new player to a simulated server. */
   public Person join(String name, String server) {
-    var person = new Person(UUID.randomUUID(), name);
+    return join(UUID.randomUUID(), name, server);
+  }
+
+  /** The same for one who may have been here before. */
+  Person join(UUID id, String name, String server) {
+    var person = new Person(id, name);
     people.put(person.id, person);
     return call(
         () -> {
@@ -312,9 +390,8 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
         () -> {
           leave(person);
           if (server.equals(HERE)) {
-            var mock = (ServerMock) Bukkit.getServer();
-            var player = new TestPlayerMock(mock, person.name, person.id);
-            mock.addPlayer(player);
+            var player = players.apply(person);
+            ((ServerMock) Bukkit.getServer()).addPlayer(player);
             arrive(person, player);
           } else {
             arrive(person, server);
@@ -350,19 +427,17 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
 
   private void arrive(Person person, String server) {
     var there = server(server);
-    person.server = server;
-    core.joined(person, server, frame -> then(() -> there.receive(person, frame)));
+    connect(person, server, frame -> there.receive(person, frame));
   }
 
   private void arrive(Person person, TestPlayerMock player) {
     person.player = player;
-    person.server = HERE;
     // Nothing gets through any more once the player has left this server.
     player.onPluginMessage(
         frame -> {
           if (person.player == player && player.isOnline()) received(person, frame);
         });
-    core.joined(person, HERE, frame -> then(() -> deliver(player, toHere.apply(frame))));
+    connect(person, HERE, frame -> deliver(player, toHere.apply(frame)));
   }
 
   /** As Paper does it, except that an error in the plugin fails the test. */
@@ -374,6 +449,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   }
 
   private static void leave(Person person) {
+    person.toServer = null;
     if (person.player != null) person.player.disconnect();
     person.player = null;
   }
