@@ -383,6 +383,21 @@ class HookManagerTest {
     verify(logger, times(2)).warn(contains("treating player as vanished"), any(), any());
   }
 
+  /** The link asks about every player each second, which must not fill the console. */
+  @Test
+  void aBrokenVanishProviderIsLoggedOnce() {
+    VanishProvider broken =
+        p -> {
+          throw new IllegalStateException("did not start");
+        };
+    var vanish = HookManager.forTesting(plugin).with(VanishProvider.class, broken).vanish();
+    for (int i = 0; i < 3; i++) {
+      assertTrue(vanish.isVanished(mock(Player.class)));
+      assertTrue(vanish.isVanished(mock(Player.class)));
+    }
+    verify(logger).warn(contains("Vanish provider failed"), any(), any());
+  }
+
   /** EssentialsX and many smaller plugins have no hook here, but leave this mark. */
   @Test
   void aPlayerWhomAVanishPluginMarkedIsVanished() {

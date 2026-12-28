@@ -3,6 +3,8 @@ package dev.cyr1en.promptpaper.hook.capability;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.util.List;
 import java.util.ServiceConfigurationError;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.bukkit.metadata.MetadataValue;
@@ -20,6 +22,11 @@ public final class VanishService {
 
   private final Supplier<List<VanishProvider>> providersSupplier;
   private final Supplier<PluginLogger> loggerSupplier;
+
+  /**
+   * The providers the console has a warning about. The link asks about every player each second.
+   */
+  private final Set<VanishProvider> failed = ConcurrentHashMap.newKeySet();
 
   public VanishService(
       Supplier<List<VanishProvider>> providersSupplier, Supplier<PluginLogger> loggerSupplier) {
@@ -42,9 +49,10 @@ public final class VanishService {
       return provider.isVanished(player);
     } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
       var logger = loggerSupplier.get();
-      if (logger != null) {
+      if (logger != null && failed.add(provider)) {
         logger.warn(
-            "Vanish provider failed for player %s (%s); treating player as vanished",
+            "Vanish provider failed for player %s (%s); treating player as vanished, like everyone"
+                + " it fails for from now on. Update your vanish plugin or remove it.",
             player.getName(), e.getClass().getSimpleName());
       }
       return true;
