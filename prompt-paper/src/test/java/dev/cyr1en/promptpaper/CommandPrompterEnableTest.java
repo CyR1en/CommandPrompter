@@ -19,9 +19,9 @@ import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
+import dev.cyr1en.promptpaper.testutil.RealPlugin;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
-import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
 import dev.cyr1en.promptui.api.PromptNetworkException;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
@@ -30,18 +30,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.bstats.bukkit.Metrics;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -395,23 +394,9 @@ class CommandPrompterEnableTest {
   }
 
   private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {
-    // bStats refuses to run where it is not relocated.
-    try (var metrics = mockConstruction(Metrics.class)) {
-      var plugin =
-          (CommandPrompter)
-              server
-                  .getPluginManager()
-                  .loadPlugin(
-                      CommandPrompter.class,
-                      new PluginDescriptionFile(
-                          "CommandPrompterPaper", "test", CommandPrompter.class.getName()),
-                      new Object[] {JsRuntime.withoutEngine()});
-      Files.createDirectories(plugin.getDataFolder().toPath());
-      Files.writeString(plugin.getDataFolder().toPath().resolve("prompt-config.yml"), promptConfig);
-      captureWarnings(plugin, warnings);
-      server.getPluginManager().enablePlugin(plugin);
-      return plugin;
-    }
+    var plugin = RealPlugin.load(server, Map.of("prompt-config.yml", promptConfig));
+    captureWarnings(plugin, warnings);
+    return RealPlugin.enable(plugin);
   }
 
   private static void captureWarnings(CommandPrompter plugin, List<String> warnings) {

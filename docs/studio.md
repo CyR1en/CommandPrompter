@@ -2,6 +2,8 @@
 
 Use [Studio](https://cmdp.cyr1en.dev) to edit configuration files in your browser or [pair with the server](#pair-and-publish) to publish presets. Pairing gives Studio access to `presets.json` only. It never reads or writes the server's YAML files.
 
+Behind a proxy, Studio edits the presets of the paired server only. It does not show or change [presets that the proxy shares](network.md#share-presets).
+
 ## Install configuration files
 
 1. Back up `config.yml` and `prompt-config.yml` from `plugins/CommandPrompterPaper/`. In **Configuration** (**Config** on phones), choose **Import** and select your current files. Starting from the defaults would replace your existing settings.

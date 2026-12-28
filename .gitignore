@@ -129,6 +129,7 @@ testserver/
 AGENTS.md
 docs/*
 !docs/custom-screens.md
+!docs/network.md
 !docs/paper-smoke.md
 !docs/proxy-smoke.md
 !docs/studio.md
