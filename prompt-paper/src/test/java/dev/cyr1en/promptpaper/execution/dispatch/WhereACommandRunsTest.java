@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -203,7 +204,9 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
     assertEquals("network.command.refused", outcome().error().kind().messageKey());
     assertEquals(List.of("send Bob pvp"), sentToTheProxy());
     assertEquals(List.of(), events);
-    verify(logger).warn(contains("add %s to menu-commands"), any(), any(), any());
+    verify(logger)
+        .warn(
+            contains("add %s to menu-commands"), eq("send"), eq("Ann"), eq("a reason"), eq("send"));
   }
 
   // ---- What surrounds the table -------------------------------------------------------------
@@ -226,8 +229,8 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
 
     assertEquals(DispatchErrorKind.PROXY_REFUSED, outcome().error().kind());
     assertEquals(List.of(), ranHere);
-    verify(logger, never()).warn(contains("menu-commands"), any(), any(), any());
-    verify(logger).warn(contains("refused"), any(), any(), any());
+    verify(logger, never()).warn(contains("menu-commands"), any(), any(), any(), any());
+    verify(logger).warn(contains("refused"), eq("server"), eq("Ann"), eq("a reason"));
   }
 
   @ParameterizedTest

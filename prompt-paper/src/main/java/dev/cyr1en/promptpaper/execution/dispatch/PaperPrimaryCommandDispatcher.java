@@ -221,20 +221,22 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
             .greeting(player.getUniqueId())
             .map(hello -> hello.menuCommands().contains(label))
             .orElse(false);
+    var refusal = "The proxy refused to run /%s for %s: %s";
+    var detail = DispatchSanitizer.sanitizeDetail(reason);
     if (request.origin() == CommandOrigin.PROXY || listed) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "The proxy refused to run /%s for %s: %s",
-              label, player.getName(), DispatchSanitizer.sanitizeDetail(reason));
+      plugin.getPluginLogger().warn(refusal, label, player.getName(), detail);
       return;
     }
     plugin
         .getPluginLogger()
         .warn(
-            "/%s did not run for %s: it belongs to the proxy, and the player did not type it. To"
-                + " let menus start it, add %s to menu-commands in the proxy's config.yml.",
-            label, player.getName(), label);
+            refusal
+                + ". Menus can only start it if you add %s to menu-commands in the proxy's"
+                + " config.yml.",
+            label,
+            player.getName(),
+            detail,
+            label);
   }
 
   private void dispatchPlayer(

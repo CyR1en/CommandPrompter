@@ -120,6 +120,11 @@ public class ScreenManager {
   private record PlayerPicks(long incarnation, Map<Integer, PickedPlayer> byAnswerIndex) {}
 
   private final Map<UUID, PlayerPicks> playerPicks = new ConcurrentHashMap<>();
+
+  /** A session that waits to hear which players named in an answer are on other servers. */
+  private record NameCheck(PromptSession session, boolean inChat) {}
+
+  private final Map<UUID, NameCheck> nameChecks = new ConcurrentHashMap<>();
   private final PromptTimeoutWarnings timeoutWarnings = new PromptTimeoutWarnings();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
@@ -864,13 +869,16 @@ public class ScreenManager {
    * at once when there is nobody to ask about.
    *
    * <p>While the proxy is asked, the player has no screen and no timeout, because both ended with
-   * the answer, so another answer or a late timeout finds nothing to act on. A session that was
-   * cancelled or replaced meanwhile is left alone.
+   * the answer, so another answer or a late timeout finds nothing to act on. They still count as
+   * being in a prompt. A session that was cancelled or replaced meanwhile is left alone.
+   *
+   * @param inChat whether the answer was typed in chat
    */
   private void lookUpNames(
       Player player,
       PromptSession session,
       PromptTag tag,
+      boolean inChat,
       Set<String> names,
       Consumer<NetworkNames> next) {
     var origin = originOf(player);
@@ -889,16 +897,23 @@ public class ScreenManager {
       goOn.accept(lookup.join());
       return;
     }
+    var uuid = player.getUniqueId();
+    var check = new NameCheck(session, inChat);
+    nameChecks.put(uuid, check);
     lookup.thenAccept(
         elsewhere ->
             playerExecutorFactory
                 .apply(player)
                 .execute(
                     () -> {
+                      nameChecks.remove(uuid, check);
                       if (!isCurrent(player, session)) return;
                       runInSession(player, session, current -> goOn.accept(elsewhere));
                     },
-                    () -> discardIfCurrent(player, session)));
+                    () -> {
+                      nameChecks.remove(uuid, check);
+                      discardIfCurrent(player, session);
+                    }));
   }
 
   private void handleSingleResult(
@@ -921,7 +936,8 @@ public class ScreenManager {
       submit.accept(new NetworkNames(origin, Set.of(picked.name())));
       return;
     }
-    lookUpNames(player, session, tag, name.map(Set::of).orElseGet(Set::of), submit);
+    var inChat = withoutWrappers(screen) instanceof ChatPromptScreen;
+    lookUpNames(player, session, tag, inChat, name.map(Set::of).orElseGet(Set::of), submit);
   }
 
   private void submitSingleAnswer(
@@ -1155,6 +1171,7 @@ public class ScreenManager {
         player,
         session,
         tag,
+        false,
         toLookUp,
         names ->
             submitBatch(
@@ -1301,8 +1318,15 @@ public class ScreenManager {
         names);
   }
 
+  /** Whether the player is in a prompt: one is open, or the names in its answer are checked. */
   public boolean hasActiveScreen(Player player) {
-    return getActiveScreenHandle(player.getUniqueId()) != null;
+    return getActiveScreenHandle(player.getUniqueId()) != null || nameCheck(player) != null;
+  }
+
+  /** The check that the player's session waits for, otherwise {@code null}. */
+  private NameCheck nameCheck(Player player) {
+    var check = nameChecks.get(player.getUniqueId());
+    return check != null && isCurrent(player, check.session()) ? check : null;
   }
 
   public InputScreen getActiveScreen(Player player) {
@@ -1318,20 +1342,29 @@ public class ScreenManager {
         : null;
   }
 
+  /**
+   * Whether chat from this player belongs to a prompt and must stay private. While the names in an
+   * answer from chat are checked, {@link #handleChatInput} drops what the player types.
+   */
   public boolean hasChatScreen(Player player) {
-    return chatScreen(getActiveScreen(player)) != null;
+    if (chatScreen(getActiveScreen(player)) != null) return true;
+    var check = nameCheck(player);
+    return check != null && check.inChat();
   }
 
   private static ChatPromptScreen chatScreen(InputScreen screen) {
+    // A chat screen that is not open yet (a title wrapper still showing its title) does not take
+    // chat, so the player's messages reach chat normally until the prompt appears.
+    return withoutWrappers(screen) instanceof ChatPromptScreen chatScreen && chatScreen.isOpen()
+        ? chatScreen
+        : null;
+  }
+
+  private static InputScreen withoutWrappers(InputScreen screen) {
     if (screen instanceof TitleWrapperScreen wrapper) {
       screen = wrapper.delegate();
     }
-    if (screen instanceof AbstractWrapperPromptScreen wrapper) {
-      screen = wrapper.wrapped;
-    }
-    // A chat screen that is not open yet (a title wrapper still showing its title) does not take
-    // chat, so the player's messages reach chat normally until the prompt appears.
-    return screen instanceof ChatPromptScreen chatScreen && chatScreen.isOpen() ? chatScreen : null;
+    return screen instanceof AbstractWrapperPromptScreen wrapper ? wrapper.wrapped : screen;
   }
 
   /** Cancels the active screen, timeout, and session for the player. */

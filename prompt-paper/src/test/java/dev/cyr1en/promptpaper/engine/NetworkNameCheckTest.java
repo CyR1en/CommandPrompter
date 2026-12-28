@@ -21,16 +21,23 @@ import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
+import dev.cyr1en.promptpaper.listener.ChatPromptListener;
+import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.network.PicksPlayer;
+import dev.cyr1en.promptpaper.preset.CancelBehavior;
+import dev.cyr1en.promptpaper.preset.ChatPrompt;
+import dev.cyr1en.promptpaper.screen.ChatPromptScreen;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.dialog.AnswerEncoding;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import dev.cyr1en.promptui.ScreenResult;
+import io.papermc.paper.chat.ChatRenderer;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -39,8 +46,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import net.kyori.adventure.chat.SignedMessage;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,6 +73,7 @@ class NetworkNameCheckTest extends MockBukkitTest {
   @TempDir private Path data;
   private final Set<Player> vanished = new HashSet<>();
   private final AtomicBoolean retired = new AtomicBoolean();
+  private boolean asksInChat;
   private ExecutionCoordinator coordinator;
   private PromptEngine engine;
   private ScreenManager screens;
@@ -98,7 +108,14 @@ class NetworkNameCheckTest extends MockBukkitTest {
             engine,
             null,
             scheduler,
-            (p, tag, context) -> new Picker(),
+            (p, tag, context) ->
+                asksInChat
+                    ? new ChatPromptScreen(
+                        plugin,
+                        p,
+                        new ChatPrompt(
+                            "chat", "who", "Who?", new CancelBehavior(false, "", false, ""), true))
+                    : new Picker(),
             p ->
                 (task, onRetired) -> {
                   if (retired.get()) onRetired.run();
@@ -200,6 +217,16 @@ class NetworkNameCheckTest extends MockBukkitTest {
     answer("Bob");
     assertRan("msg Bob");
     assertEquals(List.of(), asked());
+  }
+
+  @Test
+  void aNameIsFoundInAnyCase() {
+    network.link(player, "lobby");
+    network.answer(Message.Confirm.class, asked -> found(asked, "Bob"));
+    start("msg <Who? -iv:network>", CommandOrigin.SERVER);
+    answer("bob");
+
+    assertRan("msg bob");
   }
 
   @Test
@@ -316,7 +343,7 @@ class NetworkNameCheckTest extends MockBukkitTest {
     answer("Bob");
     var asked = network.waiting.getFirst();
     assertEquals(Network.REPLY, asked.limit);
-    assertFalse(screens.hasActiveScreen(player));
+    assertNull(screen());
     return asked;
   }
 
@@ -338,6 +365,61 @@ class NetworkNameCheckTest extends MockBukkitTest {
     assertEquals(List.of("Bob"), answers());
     answer("hi");
     assertRan("msg Bob hi");
+  }
+
+  private boolean mayRun(String command) {
+    var event = new PlayerCommandPreprocessEvent(player, command);
+    new PlayerCommandListener(plugin, screens, engine).onPlayerCommand(event);
+    return !event.isCancelled();
+  }
+
+  private boolean staysPrivate(String text) {
+    var message = Component.text(text);
+    var event =
+        new AsyncChatEvent(
+            true,
+            player,
+            Set.of(player),
+            ChatRenderer.defaultRenderer(),
+            message,
+            message,
+            SignedMessage.system(text, message));
+    new ChatPromptListener(plugin, screens).onPlayerChat(event);
+    performOneTick();
+    return event.isCancelled();
+  }
+
+  @Test
+  void otherCommandsStayBlocked() {
+    when(config.allowedWhileInPrompt()).thenReturn(List.of("msg"));
+    waitForBob();
+    assertTrue(screens.hasActiveScreen(player));
+    assertFalse(mayRun("/spawn"));
+    assertTrue(mayRun("/msg Carl hi"));
+
+    screens.cancelAll(player);
+    assertFalse(screens.hasActiveScreen(player));
+    assertTrue(mayRun("/spawn"));
+  }
+
+  @Test
+  void chatStaysPrivateAfterAnAnswerInChat() {
+    asksInChat = true;
+    network.link(player, "lobby");
+    screens.startSession(player, "msg <Who? -iv:network>", CommandOrigin.SERVER);
+    assertTrue(staysPrivate("Bob"));
+    assertTrue(staysPrivate("a secret"));
+    assertEquals(List.of("Bob"), asked());
+
+    letIn(network.waiting.getFirst());
+    assertRan("msg Bob");
+    assertFalse(staysPrivate("Hello"));
+  }
+
+  @Test
+  void chatIsNotTouchedAfterAnAnswerInAMenu() {
+    waitForBob();
+    assertFalse(staysPrivate("Hello"));
   }
 
   @Test

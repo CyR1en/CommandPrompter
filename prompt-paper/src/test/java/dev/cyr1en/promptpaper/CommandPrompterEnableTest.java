@@ -103,9 +103,7 @@ class CommandPrompterEnableTest {
   void aPlayerIsLinkedToTheProxyUntilThePluginIsDisabled() throws Exception {
     var plugin = enable("", new ArrayList<>());
     var proxy = new TestProxy(plugin, folder);
-    var ann = new TestPlayerMock(server, "Ann");
-    server.addPlayer(ann);
-    proxy.join(ann);
+    var ann = join(proxy, plugin);
     assertEquals(Network.Standing.LINKED, plugin.network().standing(ann.getUniqueId()));
     assertEquals("linked", proxy.status(TestProxy.HERE));
 
@@ -113,6 +111,25 @@ class CommandPrompterEnableTest {
     server.getPluginManager().callEvent(new PluginDisableEvent(plugin));
     server.getPluginManager().disablePlugin(plugin);
     assertEquals("switched off in its config.yml", proxy.status(TestProxy.HERE));
+  }
+
+  private TestPlayerMock join(TestProxy proxy, CommandPrompter plugin) {
+    var ann = new TestPlayerMock(server, "Ann");
+    server.addPlayer(ann);
+    ann.addAttachment(plugin, "promptpaper.use", true);
+    proxy.join(ann);
+    return ann;
+  }
+
+  @Test
+  void enablingTakesTheLinesThatTheProxyHandsOver() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    proxy.command("alert");
+
+    assertTrue(proxy.type(ann, "alert <Say what?>"));
+    assertTrue(plugin.getScreenManager().hasActiveScreen(ann));
   }
 
   private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {
