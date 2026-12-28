@@ -6,8 +6,10 @@ import dev.cyr1en.promptcore.logic.transform.RenderResult;
 import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.coordinator.PreDispatchGateCallback;
@@ -25,6 +27,8 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
+import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.SelfApprovalPolicy;
@@ -44,7 +48,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
+import java.util.function.LongFunction;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -64,12 +72,16 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
         Player initiatorPlayer, long delayTicks, Runnable onTimeout, Runnable onRetired);
   }
 
+  /**
+   * @param anywhere whether the approver may be asked on another server
+   */
   public record BoundGate(
       int gateIndex,
       String gateId,
       ApprovalGateDefinition definition,
       UUID targetUuid,
-      String targetName) {}
+      String targetName,
+      boolean anywhere) {}
 
   public static final class BoundApprovalPlan {
     private final ExecutionId executionId;
@@ -121,12 +133,21 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
   }
 
+  /**
+   * @param candidatePlayer null if they have to be looked for on other servers
+   */
   private record CandidateGate(
       int gateIndex,
       String gateId,
       ApprovalGateDefinition definition,
       String targetStr,
-      Player candidatePlayer) {}
+      Player candidatePlayer,
+      boolean anywhere) {
+
+    CandidateGate elsewhere() {
+      return new CandidateGate(gateIndex, gateId, definition, targetStr, null, anywhere);
+    }
+  }
 
   private record PendingApproval(
       ExecutionId executionId,
@@ -138,7 +159,58 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       AtomicReference<CancellableTask> timeoutTaskRef,
       BoundApprovalPlan boundPlan,
       int gateIndex,
-      AtomicBoolean presented) {}
+      AtomicBoolean presented,
+      Player initiatorPlayer,
+      String message,
+      Instant askedAt) {
+
+    BoundGate gate() {
+      return boundPlan.boundGates().get(gateIndex);
+    }
+  }
+
+  /**
+   * A question that the proxy has, because its approver is on another server. Whoever takes it out
+   * of {@link #askedElsewhere} decides what becomes of the gate.
+   */
+  private static final class AskedElsewhere {
+    final Player initiator;
+    final BoundApprovalPlan plan;
+    final BoundGate gate;
+    final String message;
+    final PreDispatchGateCallback callback;
+
+    /** The number of the request, or 0 while it has not been sent. */
+    private volatile long request;
+
+    private volatile boolean withdrawn;
+
+    AskedElsewhere(
+        Player initiator,
+        BoundApprovalPlan plan,
+        BoundGate gate,
+        String message,
+        PreDispatchGateCallback callback) {
+      this.initiator = initiator;
+      this.plan = plan;
+      this.gate = gate;
+      this.message = ChatApprovalPresenter.sanitize(message);
+      this.callback = callback;
+    }
+
+    /** What to send. The link may wait for the proxy first, and nobody may need it by then. */
+    Message question(long id, int seconds, boolean justLeft) {
+      request = id;
+      return withdrawn
+          ? new Message.AskCancel(id)
+          : new Message.Ask(id, gate.targetUuid().toString(), message, seconds, justLeft);
+    }
+
+    void withdraw(Network network) {
+      withdrawn = true;
+      if (request != 0) network.tell(initiator, new Message.AskCancel(request));
+    }
+  }
 
   private final CommandPrompter plugin;
   private final ExecutionRegistry executionRegistry;
@@ -155,6 +227,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   private final Map<UUID, PendingApproval> pendingByTarget = new ConcurrentHashMap<>();
   private final Map<ExecutionId, BoundApprovalPlan> boundPlansByExecution =
       new ConcurrentHashMap<>();
+  private final Map<ExecutionId, AskedElsewhere> askedElsewhere = new ConcurrentHashMap<>();
+  private final QuestionsFromElsewhere fromElsewhere;
 
   public ApprovalCoordinator(
       CommandPrompter plugin,
@@ -232,6 +306,24 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             : (p, delay, run, ret) -> defaultScheduleTimeout(p, delay, run, ret);
     this.targetResolver =
         targetResolver != null ? targetResolver : ApprovalCoordinator::defaultResolveTarget;
+    this.fromElsewhere =
+        new QuestionsFromElsewhere(
+            plugin,
+            this.capabilityRegistry,
+            this.leaseRegistry,
+            this.presenter,
+            this.timeoutScheduler,
+            player -> occupation(player, null).isPresent());
+  }
+
+  /** Shows a question from someone on another server. The proxy sends it with its own number. */
+  public void onAskedFromElsewhere(Player target, Message.AskTarget question) {
+    fromElsewhere.ask(target, question);
+  }
+
+  /** Nobody waits any more for the answer to a question from another server. */
+  public void onQuestionCancelled(Player target, Message.AskCancel cancel) {
+    fromElsewhere.cancel(target, cancel.number());
   }
 
   public ApprovalCapabilityRegistry getCapabilityRegistry() {
@@ -352,19 +444,14 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       }
 
       String targetStr = targetResult.renderedText().trim();
-      Optional<Player> resolvedCandidateOpt = targetResolver.resolveTarget(targetStr);
-      if (resolvedCandidateOpt.isEmpty()) {
-        callback.onResult(
-            PreDispatchGateResult.error(
-                "Target approver '"
-                    + targetStr
-                    + "' for gate '"
-                    + gId
-                    + "' is offline or ambiguous"));
+      boolean anywhere = mayAskElsewhere(initiatorPlayer, completion, gDef, targetStr);
+      Player candidate = targetResolver.resolveTarget(targetStr).orElse(null);
+      if (candidate == null && !anywhere) {
+        callback.onResult(notFound(targetStr, gId));
         return;
       }
 
-      candidates.add(new CandidateGate(i, gId, gDef, targetStr, resolvedCandidateOpt.get()));
+      candidates.add(new CandidateGate(i, gId, gDef, targetStr, candidate, anywhere));
     }
 
     bindCandidateGatesChain(
@@ -379,6 +466,50 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
         gateIndex,
         new ArrayList<>(),
         new ArrayList<>());
+  }
+
+  private static PreDispatchGateResult notFound(String target, String gateId) {
+    return PreDispatchGateResult.error(
+        "Target approver '" + target + "' for gate '" + gateId + "' is offline or ambiguous");
+  }
+
+  /** Whether a gate that finds nobody here goes on to look on the other servers. */
+  private boolean mayAskElsewhere(
+      Player initiator, InputCompletion completion, ApprovalGateDefinition gate, String target) {
+    if (initiator == null || !linked(initiator)) {
+      return false;
+    }
+    if (gate.network() || completion.origin() == CommandOrigin.PROXY) {
+      return true;
+    }
+    var here = plugin.network().greeting(initiator.getUniqueId()).map(Message.Hello::server);
+    return pick(completion, target)
+        .map(PickedPlayer::server)
+        .filter(server -> !server.isEmpty() && !server.equals(here.orElse("")))
+        .isPresent();
+  }
+
+  private boolean linked(Player initiator) {
+    return plugin != null
+        && plugin.network() != null
+        && plugin.network().standing(initiator.getUniqueId()) != Network.Standing.ABSENT;
+  }
+
+  /** The player picked in PlayerUI whom the target of a gate names. */
+  private static Optional<PickedPlayer> pick(InputCompletion completion, String target) {
+    return completion.pickedPlayers().values().stream()
+        .filter(p -> p.name().equals(target) || p.id().toString().equalsIgnoreCase(target))
+        .findFirst();
+  }
+
+  /**
+   * Whether a gate that looks on other servers has to treat this player as someone who is offline.
+   * The proxy then gives the same answer for both. Call this on the player's scheduler.
+   */
+  private boolean isHidden(Player player, UUID initiatorUuid) {
+    return !player.getUniqueId().equals(initiatorUuid)
+        && plugin.hooks() != null
+        && plugin.hooks().vanish().isVanished(player);
   }
 
   private void bindCandidateGatesChain(
@@ -421,8 +552,58 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       return;
     }
 
+    IntConsumer bind =
+        next ->
+            bindCandidateGatesChain(
+                next,
+                candidates,
+                instance,
+                initiatorPlayer,
+                initiatorUuid,
+                expectedIncarnation,
+                completion,
+                callback,
+                gateIndexToExecute,
+                boundGatesSoFar,
+                provisionalClaimsSoFar);
+
     CandidateGate candidate = candidates.get(index);
     Player candidatePlayer = candidate.candidatePlayer();
+    if (candidatePlayer == null) {
+      // Everyone a gate needs is found before the first is asked, on this server and elsewhere.
+      String target = candidate.targetStr();
+      String wanted = pick(completion, target).map(p -> p.id().toString()).orElse(target);
+      askProxy(
+          initiatorPlayer,
+          Network.REPLY,
+          Message.ConfirmResult.class,
+          id -> new Message.Confirm(id, wanted, List.of(), ""),
+          callback,
+          reply -> {
+            var found = reply.map(Message.ConfirmResult::found).orElse(null);
+            if (found == null) {
+              rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
+              callback.onResult(
+                  reply.isPresent()
+                      ? notFound(target, candidate.gateId())
+                      : PreDispatchGateResult.error(
+                          "The proxy did not answer in time, so target approver '"
+                              + target
+                              + "' could not be found"));
+              return;
+            }
+            boundGatesSoFar.add(
+                new BoundGate(
+                    candidate.gateIndex(),
+                    candidate.gateId(),
+                    candidate.definition(),
+                    found.id(),
+                    found.name(),
+                    true));
+            bind.accept(index + 1);
+          });
+      return;
+    }
     PlayerExecutor candidateExecutor = playerExecutorFactory.apply(candidatePlayer);
 
     candidateExecutor.execute(
@@ -441,6 +622,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             return;
           }
 
+          if (candidate.anywhere() && isHidden(candidatePlayer, initiatorUuid)) {
+            candidates.set(index, candidate.elsewhere());
+            bind.accept(index);
+            return;
+          }
+
           UUID targetUuid = candidatePlayer.getUniqueId();
           String targetName = candidatePlayer.getName();
 
@@ -456,38 +643,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           }
 
           // Busy policy checks on target owner thread
-          if (screenManager != null && screenManager.hasActiveScreen(candidatePlayer)) {
+          Optional<String> occupation = occupation(candidatePlayer, executionId);
+          if (occupation.isPresent()) {
             rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
             callback.onResult(
                 PreDispatchGateResult.error(
-                    "Target approver " + targetName + " has an active screen"));
-            return;
-          }
-
-          if (engine != null && engine.hasActiveSession(candidatePlayer)) {
-            rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
-            callback.onResult(
-                PreDispatchGateResult.error(
-                    "Target approver " + targetName + " has an active prompt session"));
-            return;
-          }
-
-          if (executionRegistry != null) {
-            Optional<ExecutionPlanInstance> active = executionRegistry.getByInitiator(targetUuid);
-            if (active.isPresent() && !active.get().getExecutionId().equals(executionId)) {
-              rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
-              callback.onResult(
-                  PreDispatchGateResult.error(
-                      "Target approver " + targetName + " has an active command execution"));
-              return;
-            }
-          }
-
-          if (capabilityRegistry.isTargetBusy(targetUuid)) {
-            rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
-            callback.onResult(
-                PreDispatchGateResult.error(
-                    "Target approver " + targetName + " already has a pending approval request"));
+                    "Target approver " + targetName + " " + occupation.get()));
             return;
           }
 
@@ -520,20 +681,10 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                   candidate.gateId(),
                   candidate.definition(),
                   targetUuid,
-                  targetName));
+                  targetName,
+                  candidate.anywhere()));
 
-          bindCandidateGatesChain(
-              index + 1,
-              candidates,
-              instance,
-              initiatorPlayer,
-              initiatorUuid,
-              expectedIncarnation,
-              completion,
-              callback,
-              gateIndexToExecute,
-              boundGatesSoFar,
-              provisionalClaimsSoFar);
+          bind.accept(index + 1);
         },
         () -> {
           rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
@@ -547,6 +698,132 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       for (UUID targetUuid : provisionalClaims) {
         leaseRegistry.releaseIfExact(targetUuid, executionId);
       }
+    }
+  }
+
+  /**
+   * What keeps a player from being asked now, or empty. Call this on the player's scheduler.
+   *
+   * @param own the execution that asks, which does not count
+   */
+  private Optional<String> occupation(Player player, ExecutionId own) {
+    if (screenManager != null && screenManager.hasActiveScreen(player)) {
+      return Optional.of("has an active screen");
+    }
+    if (engine != null && engine.hasActiveSession(player)) {
+      return Optional.of("has an active prompt session");
+    }
+    UUID uuid = player.getUniqueId();
+    if (executionRegistry != null
+        && executionRegistry
+            .getByInitiator(uuid)
+            .filter(active -> !active.getExecutionId().equals(own))
+            .isPresent()) {
+      return Optional.of("has an active command execution");
+    }
+    return capabilityRegistry.isTargetBusy(uuid)
+        ? Optional.of("already has a pending approval request")
+        : Optional.empty();
+  }
+
+  /** Asks the proxy, and ends the gate with an error if handling its answer fails. */
+  private <R extends Message.Reply> void askProxy(
+      Player initiator,
+      Duration limit,
+      Class<R> answer,
+      LongFunction<Message> question,
+      PreDispatchGateCallback callback,
+      Consumer<Optional<R>> then) {
+    plugin
+        .network()
+        .ask(initiator, limit, answer, question)
+        .thenAccept(then)
+        .exceptionally(
+            error -> {
+              plugin
+                  .getLogger()
+                  .log(Level.SEVERE, "Could not handle an answer of the proxy to a gate", error);
+              callback.onResult(PreDispatchGateResult.error("gate evaluation error"));
+              return null;
+            });
+  }
+
+  /** Asks an approver who is not on this server. The question follows them from there. */
+  private void askElsewhere(
+      BoundApprovalPlan plan,
+      BoundGate gate,
+      ExecutionPlanInstance instance,
+      Player initiator,
+      InputCompletion completion,
+      PreDispatchGateCallback callback) {
+    var message = approvalMessage(plan, gate.definition(), initiator, completion, callback);
+    if (message.isEmpty()) {
+      return;
+    }
+    var asked = new AskedElsewhere(initiator, plan, gate, message.get(), callback);
+    boolean justLeft;
+    synchronized (this) {
+      if (instance.isTerminal() || instance.getStage() != ExecutionStage.PRE_DISPATCH_GATES) {
+        return;
+      }
+      // Reserved here for this gate, so they were here a moment ago.
+      justLeft = leaseRegistry.releaseIfExact(gate.targetUuid(), plan.executionId());
+      askedElsewhere.put(plan.executionId(), asked);
+    }
+    send(asked, gate.definition().timeout(), justLeft);
+  }
+
+  private void send(AskedElsewhere asked, int seconds, boolean justLeft) {
+    askProxy(
+        asked.initiator,
+        Duration.ofSeconds(seconds),
+        Message.AskResult.class,
+        id -> asked.question(id, seconds, justLeft),
+        asked.callback,
+        reply -> decidedElsewhere(asked, reply.map(Message.AskResult::decision)));
+  }
+
+  /**
+   * @param decision empty if the proxy said nothing until the time was up
+   */
+  private void decidedElsewhere(AskedElsewhere asked, Optional<Message.Decision> decision) {
+    BoundGate gate = asked.gate;
+    var onDeny = gate.definition().onDenyAction();
+    PreDispatchGateResult result =
+        switch (decision.orElse(Message.Decision.TIMED_OUT)) {
+          case YES -> PreDispatchGateResult.approved();
+          case NO -> PreDispatchGateResult.denied(onDeny);
+          case BUSY ->
+              PreDispatchGateResult.error("Target approver " + gate.targetName() + " is busy");
+          case NOT_THERE -> PreDispatchGateResult.targetDisconnected(onDeny);
+          case TIMED_OUT -> PreDispatchGateResult.timedOut(onDeny);
+        };
+    synchronized (this) {
+      if (!askedElsewhere.remove(asked.plan.executionId(), asked)) {
+        return;
+      }
+      logTerminalDecision(
+          asked.initiator.getUniqueId(), gate.targetUuid(), gate.gateId(), result.status().name());
+      if (result.status().isApproved()) {
+        passGate(asked.plan, gate.gateIndex());
+      } else {
+        cleanupExecution(asked.plan.executionId(), asked.plan);
+      }
+      if (decision.isEmpty()) {
+        asked.withdraw(plugin.network());
+      }
+    }
+    asked.callback.onResult(result);
+  }
+
+  /** Gives up what the gate needed, unless a later gate of the same command needs it too. */
+  private void passGate(BoundApprovalPlan plan, int gateIndex) {
+    UUID target = plan.boundGates().get(gateIndex).targetUuid();
+    if (plan.decrementRemaining(target) <= 0) {
+      leaseRegistry.releaseIfExact(target, plan.executionId());
+    }
+    if (gateIndex == plan.boundGates().size() - 1) {
+      removeBoundPlanIfExact(plan.executionId(), plan);
     }
   }
 
@@ -585,13 +862,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                       + initiatorUuid
                       + ")");
         }
-        int remaining = plan.decrementRemaining(targetUuid);
-        if (remaining <= 0) {
-          leaseRegistry.releaseIfExact(targetUuid, executionId);
-        }
-        if (gateIndex == plan.boundGates().size() - 1) {
-          removeBoundPlanIfExact(executionId, plan);
-        }
+        passGate(plan, gateIndex);
         callback.onResult(PreDispatchGateResult.approved());
         return;
       }
@@ -602,13 +873,21 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       targetOpt = targetResolver.resolveTarget(currentGate.targetName());
     }
     Player targetPlayer = targetOpt.orElseGet(() -> Bukkit.getPlayer(targetUuid));
+    Runnable notHere =
+        () -> {
+          if (currentGate.anywhere() && !targetUuid.equals(initiatorUuid)) {
+            askElsewhere(plan, currentGate, instance, initiatorPlayer, completion, callback);
+            return;
+          }
+          cleanupExecution(executionId, plan);
+          if (targetUuid.equals(initiatorUuid)) {
+            callback.onResult(PreDispatchGateResult.initiatorDisconnected());
+          } else {
+            callback.onResult(PreDispatchGateResult.targetDisconnected(gate.onDenyAction()));
+          }
+        };
     if (targetPlayer == null) {
-      cleanupExecution(executionId, plan);
-      if (targetUuid.equals(initiatorUuid)) {
-        callback.onResult(PreDispatchGateResult.initiatorDisconnected());
-      } else {
-        callback.onResult(PreDispatchGateResult.targetDisconnected(gate.onDenyAction()));
-      }
+      notHere.run();
       return;
     }
 
@@ -623,67 +902,37 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           }
 
           if (!targetPlayer.isOnline() || !targetPlayer.getUniqueId().equals(targetUuid)) {
-            cleanupExecution(executionId, plan);
-            if (targetUuid.equals(initiatorUuid)) {
-              callback.onResult(PreDispatchGateResult.initiatorDisconnected());
-            } else {
-              callback.onResult(PreDispatchGateResult.targetDisconnected(gate.onDenyAction()));
-            }
+            notHere.run();
             return;
           }
 
-          if (screenManager != null && screenManager.hasActiveScreen(targetPlayer)) {
-            cleanupExecution(executionId, plan);
-            callback.onResult(
-                PreDispatchGateResult.error(
-                    "Target approver " + targetPlayer.getName() + " has an active screen"));
+          if (currentGate.anywhere() && isHidden(targetPlayer, initiatorUuid)) {
+            // Not every vanish plugin has an event, so the proxy may not know yet.
+            plugin.network().refresh(targetPlayer);
+            notHere.run();
             return;
           }
 
-          if (engine != null && engine.hasActiveSession(targetPlayer)) {
+          Optional<String> occupation = occupation(targetPlayer, executionId);
+          if (occupation.isPresent()) {
             cleanupExecution(executionId, plan);
             callback.onResult(
                 PreDispatchGateResult.error(
-                    "Target approver " + targetPlayer.getName() + " has an active prompt session"));
+                    "Target approver " + targetPlayer.getName() + " " + occupation.get()));
             return;
           }
 
-          if (executionRegistry != null) {
-            Optional<ExecutionPlanInstance> active = executionRegistry.getByInitiator(targetUuid);
-            if (active.isPresent() && !active.get().getExecutionId().equals(executionId)) {
-              cleanupExecution(executionId, plan);
-              callback.onResult(
-                  PreDispatchGateResult.error(
-                      "Target approver "
-                          + targetPlayer.getName()
-                          + " has an active command execution"));
-              return;
-            }
-          }
-
-          if (capabilityRegistry.isTargetBusy(targetUuid)) {
-            cleanupExecution(executionId, plan);
-            callback.onResult(
-                PreDispatchGateResult.error(
-                    "Target approver "
-                        + targetPlayer.getName()
-                        + " already has a pending approval request"));
+          Optional<String> message =
+              approvalMessage(plan, gate, initiatorPlayer, completion, callback);
+          if (message.isEmpty()) {
             return;
           }
+          String renderedMsg = message.get();
 
-          var msgResult = renderApprovalMessage(gate, initiatorPlayer, completion.sessionAnswers());
-          if (msgResult.isFailure() || msgResult.renderedText().isBlank()) {
-            cleanupExecution(executionId, plan);
-            callback.onResult(
-                PreDispatchGateResult.error(
-                    "Failed to render approval message for gate '"
-                        + gate.id()
-                        + "': "
-                        + (msgResult.isFailure() ? msgResult.error().code() : "blank message")));
-            return;
+          // Someone who was elsewhere when the gates were bound could not be reserved then.
+          if (currentGate.anywhere()) {
+            leaseRegistry.acquire(targetUuid, executionId, null);
           }
-          String renderedMsg = msgResult.renderedText();
-
           if (leaseRegistry
               .getLease(targetUuid)
               .filter(lease -> executionId.equals(lease.executionId()))
@@ -727,7 +976,10 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                   timeoutRef,
                   plan,
                   gateIndex,
-                  new AtomicBoolean(false));
+                  new AtomicBoolean(false),
+                  initiatorPlayer,
+                  renderedMsg,
+                  capabilityRegistry.now());
 
           pendingByExecution.put(executionId, pending);
           pendingByTarget.put(targetUuid, pending);
@@ -784,14 +1036,28 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           pending.presented().set(true);
           presenter.present(targetPlayer, capability, renderedMsg, typedAnswerHint(targetPlayer));
         },
-        () -> {
-          cleanupExecution(executionId, plan);
-          if (targetUuid.equals(initiatorUuid)) {
-            callback.onResult(PreDispatchGateResult.initiatorDisconnected());
-          } else {
-            callback.onResult(PreDispatchGateResult.targetDisconnected(gate.onDenyAction()));
-          }
-        });
+        notHere);
+  }
+
+  /** The finished message of a gate. Without one it ends the execution and reports why. */
+  private Optional<String> approvalMessage(
+      BoundApprovalPlan plan,
+      ApprovalGateDefinition gate,
+      Player initiator,
+      InputCompletion completion,
+      PreDispatchGateCallback callback) {
+    var result = renderApprovalMessage(gate, initiator, completion.sessionAnswers());
+    if (!result.isFailure() && !result.renderedText().isBlank()) {
+      return Optional.of(result.renderedText());
+    }
+    cleanupExecution(plan.executionId(), plan);
+    callback.onResult(
+        PreDispatchGateResult.error(
+            "Failed to render approval message for gate '"
+                + gate.id()
+                + "': "
+                + (result.isFailure() ? result.error().code() : "blank message")));
+    return Optional.empty();
   }
 
   private ActionTemplateResult renderApprovalMessage(
@@ -896,6 +1162,10 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
 
     ApprovalCapability capability = consumedOpt.get();
+    if (fromElsewhere.has(capability)) {
+      return () ->
+          fromElsewhere.answer(responder, capability, decision == ApprovalDecision.APPROVED);
+    }
     ApprovalOutcome outcome = ApprovalOutcome.of(capability, decision, Instant.now());
     return decideOutcome(outcome);
   }
@@ -955,17 +1225,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       PreDispatchGateCallback callback = pending.callback();
       return switch (decision) {
         case APPROVED -> {
-          int remaining =
-              pending.boundPlan() != null
-                  ? pending.boundPlan().decrementRemaining(capability.target())
-                  : 0;
-          if (remaining <= 0) {
-            leaseRegistry.releaseIfExact(capability.target(), executionId);
-          }
-          if (pending.boundPlan() != null
-              && pending.gateIndex() == pending.boundPlan().boundGates().size() - 1) {
-            removeBoundPlanIfExact(executionId, pending.boundPlan());
-          }
+          passGate(pending.boundPlan(), pending.gateIndex());
           yield () -> callback.onResult(PreDispatchGateResult.approved());
         }
         case DENIED -> {
@@ -999,7 +1259,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   }
 
   /**
-   * Handles target player disconnection.
+   * Handles target player disconnection. If the gate looks on other servers, the proxy asks the
+   * target again where they arrive, with the time that is left.
    *
    * @param targetUuid target player UUID
    */
@@ -1007,6 +1268,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     if (targetUuid == null) {
       return;
     }
+    fromElsewhere.quit(targetUuid);
     Runnable deferred = null;
     synchronized (this) {
       PendingApproval pending = pendingByTarget.get(targetUuid);
@@ -1033,6 +1295,46 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       }
       return null;
     }
+    BoundGate gate = pending.gate();
+    if (!gate.anywhere() || !linked(pending.initiatorPlayer())) {
+      return decideTargetGone(pending);
+    }
+    if (pending.outcomeReported().compareAndSet(false, true)) {
+      endLocally(pending);
+      var asked =
+          new AskedElsewhere(
+              pending.initiatorPlayer(), pending.boundPlan(), gate, pending.message(), callback);
+      askedElsewhere.put(pending.executionId(), asked);
+      return () -> send(asked, secondsLeft(pending), true);
+    }
+    return null;
+  }
+
+  /**
+   * Ends the request to a player here who has just vanished, if its gate looks on other servers. If
+   * it stayed open, the asker could tell that the player has not left. The proxy does the same for
+   * questions to players on other servers. Call this on the player's scheduler.
+   */
+  public void onTargetVanished(Player target) {
+    UUID uuid = target.getUniqueId();
+    PendingApproval pending;
+    Runnable deferred;
+    synchronized (this) {
+      pending = pendingByTarget.get(uuid);
+      if (pending == null
+          || !pending.gate().anywhere()
+          || pending.capability().initiator().equals(uuid)) {
+        return;
+      }
+      deferred = decideTargetGone(pending);
+    }
+    if (deferred != null) {
+      fromElsewhere.sayClosed(target, pending.initiatorPlayer().getName());
+      deferred.run();
+    }
+  }
+
+  private Runnable decideTargetGone(PendingApproval pending) {
     if (pending.outcomeReported().compareAndSet(false, true)) {
       logTerminalDecision(
           pending.capability().initiator(),
@@ -1042,9 +1344,27 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       cleanupExecution(pending.executionId(), pending.boundPlan());
       PreDispatchGateResult result =
           PreDispatchGateResult.targetDisconnected(pending.gateDefinition().onDenyAction());
-      return () -> callback.onResult(result);
+      return () -> pending.callback().onResult(result);
     }
     return null;
+  }
+
+  /** Ends a request here without an outcome for its gate, which goes on elsewhere. */
+  private void endLocally(PendingApproval pending) {
+    pendingByExecution.remove(pending.executionId(), pending);
+    pendingByTarget.remove(pending.capability().target(), pending);
+    var timeout = pending.timeoutTaskRef().get();
+    if (timeout != null) {
+      timeout.cancel();
+    }
+    capabilityRegistry.invalidateExecution(pending.executionId());
+    leaseRegistry.releaseIfExact(pending.capability().target(), pending.executionId());
+  }
+
+  private int secondsLeft(PendingApproval pending) {
+    int timeout = pending.gateDefinition().timeout();
+    long passed = Duration.between(pending.askedAt(), capabilityRegistry.now()).toSeconds();
+    return Math.clamp(timeout - passed, 1, timeout);
   }
 
   /**
@@ -1058,21 +1378,21 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
     List<Runnable> deferred = new ArrayList<>();
     synchronized (this) {
-      List<ApprovalCapability> caps = capabilityRegistry.invalidateInitiator(initiatorUuid);
-      for (ApprovalCapability cap : caps) {
-        PendingApproval pending = pendingByExecution.get(cap.executionId());
-        if (pending != null && pending.capability().equals(cap)) {
-          if (pending.outcomeReported().compareAndSet(false, true)) {
-            logTerminalDecision(
-                pending.capability().initiator(),
-                pending.capability().target(),
-                pending.capability().gateId(),
-                ApprovalDecision.INITIATOR_DISCONNECTED.name());
-            cleanupExecution(cap.executionId(), pending.boundPlan());
-            PreDispatchGateCallback callback = pending.callback();
-            deferred.add(() -> callback.onResult(PreDispatchGateResult.initiatorDisconnected()));
-          }
+      // Not everything they asked: a question from the server they went to can be here already.
+      for (PendingApproval pending : List.copyOf(pendingByExecution.values())) {
+        ApprovalCapability cap = pending.capability();
+        if (!cap.initiator().equals(initiatorUuid)
+            || !pending.outcomeReported().compareAndSet(false, true)) {
+          continue;
         }
+        logTerminalDecision(
+            cap.initiator(),
+            cap.target(),
+            cap.gateId(),
+            ApprovalDecision.INITIATOR_DISCONNECTED.name());
+        cleanupExecution(cap.executionId(), pending.boundPlan());
+        PreDispatchGateCallback callback = pending.callback();
+        deferred.add(() -> callback.onResult(PreDispatchGateResult.initiatorDisconnected()));
       }
     }
     deferred.forEach(ApprovalCoordinator::runDeferred);
@@ -1132,6 +1452,12 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       if (pending.boundPlan() != null) {
         removeBoundPlanIfExact(executionId, pending.boundPlan());
       }
+    }
+    AskedElsewhere asked = askedElsewhere.remove(executionId);
+    if (asked != null) {
+      logTerminalDecision(
+          asked.initiator.getUniqueId(), asked.gate.targetUuid(), asked.gate.gateId(), "WITHDRAWN");
+      asked.withdraw(plugin.network());
     }
     capabilityRegistry.invalidateExecution(executionId);
     leaseRegistry.releaseAllForExecution(executionId);
@@ -1198,14 +1524,18 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     return Optional.ofNullable(Bukkit.getPlayerExact(targetNameOrUuid));
   }
 
-  /** Pending requests only, excluding reservations for future gates. */
+  /**
+   * Pending requests only, excluding reservations for future gates. Counts questions to players on
+   * other servers and questions from there as well.
+   */
   public int pendingApprovalCount() {
-    return pendingByTarget.size();
+    return pendingByTarget.size() + askedElsewhere.size() + fromElsewhere.count();
   }
 
   /**
-   * The players who currently hold an approval request to answer. A snapshot only: callers notify
-   * them outside this coordinator's monitor.
+   * The players who currently hold an approval request of this server to answer. A question from
+   * another server is not among them, because a reload here leaves it open. A snapshot only:
+   * callers notify them outside this coordinator's monitor.
    */
   public Set<UUID> pendingApprovalTargets() {
     return Set.copyOf(pendingByTarget.keySet());
@@ -1225,7 +1555,10 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       return Optional.empty();
     }
     PendingApproval pending = pendingByTarget.get(responder);
-    if (pending == null || !pending.presented().get()) {
+    if (pending == null) {
+      return fromElsewhere.nonce(responder);
+    }
+    if (!pending.presented().get()) {
       return Optional.empty();
     }
     return capabilityRegistry
@@ -1252,6 +1585,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
         .flatMap(lease -> executionRegistry.getByExecutionId(lease.executionId()))
         .map(ExecutionPlanInstance::getInitiatorUuid)
         .filter(initiatorUuid -> !initiatorUuid.equals(approver));
+  }
+
+  /** The name of someone on another server whose question {@code approver} has to answer. */
+  public Optional<String> askerElsewhere(UUID approver) {
+    return fromElsewhere.asker(approver);
   }
 
   /**
@@ -1339,6 +1677,8 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     pendingByExecution.clear();
     pendingByTarget.clear();
     boundPlansByExecution.clear();
+    askedElsewhere.clear();
+    fromElsewhere.clear();
   }
 
   /** Shuts down the approval coordinator. */

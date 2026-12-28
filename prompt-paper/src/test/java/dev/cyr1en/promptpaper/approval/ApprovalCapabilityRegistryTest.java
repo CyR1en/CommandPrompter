@@ -283,49 +283,6 @@ class ApprovalCapabilityRegistryTest {
   }
 
   @Test
-  @DisplayName("invalidateInitiator removes all capabilities for initiator across incarnations")
-  void testInvalidateInitiator() {
-    UUID initiator = UUID.randomUUID();
-    UUID target1 = UUID.randomUUID();
-    UUID target2 = UUID.randomUUID();
-
-    registry.register(
-        ExecutionId.create(), "gate1", initiator, 1L, target1, Duration.ofSeconds(30));
-    registry.register(
-        ExecutionId.create(), "gate2", initiator, 2L, target2, Duration.ofSeconds(30));
-    assertEquals(2, registry.size());
-
-    List<ApprovalCapability> removed = registry.invalidateInitiator(initiator);
-    assertEquals(2, removed.size());
-    assertEquals(0, registry.size());
-  }
-
-  @Test
-  @DisplayName("invalidateInitiator with incarnation removes only matching incarnation")
-  void testInvalidateInitiatorIncarnation() {
-    UUID initiator = UUID.randomUUID();
-    UUID target1 = UUID.randomUUID();
-    UUID target2 = UUID.randomUUID();
-
-    ApprovalCapability cap1 =
-        registry
-            .register(ExecutionId.create(), "gate1", initiator, 1L, target1, Duration.ofSeconds(30))
-            .orElseThrow();
-    ApprovalCapability cap2 =
-        registry
-            .register(ExecutionId.create(), "gate2", initiator, 2L, target2, Duration.ofSeconds(30))
-            .orElseThrow();
-    assertEquals(2, registry.size());
-
-    List<ApprovalCapability> removed = registry.invalidateInitiator(initiator, 1L);
-    assertEquals(1, removed.size());
-    assertEquals(cap1, removed.get(0));
-
-    assertEquals(1, registry.size());
-    assertEquals(Optional.of(cap2), registry.getByTarget(target2));
-  }
-
-  @Test
   @DisplayName("cleanExpired prunes only expired capabilities")
   void testCleanExpired() {
     UUID target1 = UUID.randomUUID();

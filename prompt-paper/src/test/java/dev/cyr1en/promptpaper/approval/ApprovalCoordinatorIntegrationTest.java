@@ -2084,9 +2084,9 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
             null);
 
     ApprovalCoordinator.BoundGate boundGate1 =
-        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Bob");
+        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Bob", false);
     ApprovalCoordinator.BoundGate boundGate2 =
-        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Charlie");
+        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Charlie", false);
 
     ApprovalCoordinator.BoundApprovalPlan stalePlan =
         new ApprovalCoordinator.BoundApprovalPlan(execId, List.of(boundGate1));

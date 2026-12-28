@@ -268,6 +268,22 @@ class CommandPrompterEnableTest {
     server.getScheduler().performTicks(2);
   }
 
+  @Test
+  void enablingTakesQuestionsFromOtherServersAndTheirEnd() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    var bob = proxy.join("Bob", "factions");
+    var approvals = plugin.getApprovalCoordinator();
+
+    var factions = proxy.server("factions");
+    factions.say(bob, new Message.Ask(1, "Ann", "Trade?", 30, false));
+    assertTrue(approvals.presentedNonce(ann.getUniqueId()).isPresent());
+
+    factions.say(bob, new Message.AskCancel(1));
+    assertTrue(approvals.presentedNonce(ann.getUniqueId()).isEmpty());
+  }
+
   /** Until a handler is registered, nobody passes a filter. */
   @Test
   void enablingAnswersFiltersForPlayersOfOtherServers() throws Exception {

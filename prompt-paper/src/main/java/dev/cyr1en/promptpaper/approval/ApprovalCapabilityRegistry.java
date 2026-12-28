@@ -8,21 +8,19 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
 /**
  * Thread-safe cryptographic approval capability registry.
  *
  * <p>Generates command-safe nonces namespaced with prefix {@code a_} and at least 128 bits of
- * entropy (16 bytes encoded as URL-safe Base64 without padding). Tracks capabilities across four
- * thread-safe indexes (nonce, initiator, target, execution). Enforces a busy-fail-closed policy of
- * at most one pending capability per target approver.
+ * entropy (16 bytes encoded as URL-safe Base64 without padding). Tracks capabilities across three
+ * thread-safe indexes (nonce, target, execution). Enforces a busy-fail-closed policy of at most one
+ * pending capability per target approver.
  */
 public final class ApprovalCapabilityRegistry {
 
@@ -34,7 +32,6 @@ public final class ApprovalCapabilityRegistry {
   private final Clock clock;
 
   private final Map<String, ApprovalCapability> byNonce = new HashMap<>();
-  private final Map<UUID, Set<String>> byInitiator = new HashMap<>();
   private final Map<UUID, String> byTarget = new HashMap<>();
   private final Map<ExecutionId, String> byExecution = new HashMap<>();
 
@@ -49,6 +46,11 @@ public final class ApprovalCapabilityRegistry {
   public ApprovalCapabilityRegistry(SecureRandom secureRandom, Clock clock) {
     this.secureRandom = Objects.requireNonNull(secureRandom, "secureRandom must not be null");
     this.clock = Objects.requireNonNull(clock, "clock must not be null");
+  }
+
+  /** The time by which capabilities expire. */
+  Instant now() {
+    return clock.instant();
   }
 
   /**
@@ -168,9 +170,6 @@ public final class ApprovalCapabilityRegistry {
               nonce, executionId, gateId, initiator, initiatorIncarnation, target, expiresAt);
 
       if (byNonce.putIfAbsent(nonce, capability) == null) {
-        byInitiator
-            .computeIfAbsent(capability.initiator(), k -> new HashSet<>())
-            .add(capability.nonce());
         byTarget.put(capability.target(), capability.nonce());
         byExecution.put(capability.executionId(), capability.nonce());
         return Optional.of(capability);
@@ -233,9 +232,6 @@ public final class ApprovalCapabilityRegistry {
       return false;
     }
 
-    byInitiator
-        .computeIfAbsent(capability.initiator(), k -> new HashSet<>())
-        .add(capability.nonce());
     byTarget.put(capability.target(), capability.nonce());
     byExecution.put(capability.executionId(), capability.nonce());
     return true;
@@ -243,14 +239,6 @@ public final class ApprovalCapabilityRegistry {
 
   private void removeCapability(ApprovalCapability capability) {
     byNonce.remove(capability.nonce());
-
-    Set<String> initSet = byInitiator.get(capability.initiator());
-    if (initSet != null) {
-      initSet.remove(capability.nonce());
-      if (initSet.isEmpty()) {
-        byInitiator.remove(capability.initiator());
-      }
-    }
 
     String currentTargetNonce = byTarget.get(capability.target());
     if (Objects.equals(currentTargetNonce, capability.nonce())) {
@@ -403,58 +391,6 @@ public final class ApprovalCapabilityRegistry {
   }
 
   /**
-   * Invalidates all capabilities initiated by the given initiator.
-   *
-   * @param initiator initiator UUID
-   * @return list of invalidated capabilities
-   */
-  public synchronized List<ApprovalCapability> invalidateInitiator(UUID initiator) {
-    if (initiator == null) {
-      return List.of();
-    }
-    Set<String> nonces = byInitiator.get(initiator);
-    if (nonces == null || nonces.isEmpty()) {
-      return List.of();
-    }
-    List<ApprovalCapability> removed = new ArrayList<>();
-    for (String nonce : new HashSet<>(nonces)) {
-      ApprovalCapability cap = byNonce.get(nonce);
-      if (cap != null) {
-        removeCapability(cap);
-        removed.add(cap);
-      }
-    }
-    return List.copyOf(removed);
-  }
-
-  /**
-   * Invalidates all capabilities initiated by the given initiator and session incarnation.
-   *
-   * @param initiator initiator UUID
-   * @param incarnation initiator incarnation
-   * @return list of invalidated capabilities
-   */
-  public synchronized List<ApprovalCapability> invalidateInitiator(
-      UUID initiator, long incarnation) {
-    if (initiator == null) {
-      return List.of();
-    }
-    Set<String> nonces = byInitiator.get(initiator);
-    if (nonces == null || nonces.isEmpty()) {
-      return List.of();
-    }
-    List<ApprovalCapability> removed = new ArrayList<>();
-    for (String nonce : new HashSet<>(nonces)) {
-      ApprovalCapability cap = byNonce.get(nonce);
-      if (cap != null && cap.initiatorIncarnation() == incarnation) {
-        removeCapability(cap);
-        removed.add(cap);
-      }
-    }
-    return List.copyOf(removed);
-  }
-
-  /**
    * Prunes all expired capabilities from all indexes.
    *
    * @return number of expired capabilities removed
@@ -476,7 +412,6 @@ public final class ApprovalCapabilityRegistry {
   /** Clears all capabilities from all indexes. */
   public synchronized void clear() {
     byNonce.clear();
-    byInitiator.clear();
     byTarget.clear();
     byExecution.clear();
   }

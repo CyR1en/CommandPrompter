@@ -184,8 +184,16 @@ public final class ChatApprovalPresenter {
    */
   public void present(
       Audience audience, ApprovalCapability capability, String rawPrompt, Component typedHint) {
+    String text = sanitize(rawPrompt);
+    present(
+        audience, capability, text.isEmpty() ? Component.empty() : Component.text(text), typedHint);
+  }
+
+  /** The same for a prompt that is a component already. */
+  void present(
+      Audience audience, ApprovalCapability capability, Component prompt, Component typedHint) {
     Objects.requireNonNull(audience, "audience must not be null");
-    Component message = render(capability, rawPrompt);
+    Component message = render(capability, prompt);
     if (typedHint != null && !typedHint.equals(Component.empty())) {
       message = message.append(Component.newline()).append(typedHint);
     }

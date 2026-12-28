@@ -468,6 +468,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     }
     linkedBefore = true;
     keepFresh(c);
+    reported(c.player, state);
     handle(c.player, c.hello);
   }
 
@@ -551,6 +552,13 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
       send(c, state);
       c.said = state;
     }
+    reported(c.player, state);
+  }
+
+  /** What the proxy hides from now on must not show here either. Call this without the lock. */
+  private void reported(Player player, Message.State state) {
+    var approvals = plugin.getApprovalCoordinator();
+    if (!state.shown() && approvals != null) approvals.onTargetVanished(player);
   }
 
   private Message.State look(Player player) {
