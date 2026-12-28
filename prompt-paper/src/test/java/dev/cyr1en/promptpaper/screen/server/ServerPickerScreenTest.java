@@ -8,8 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -573,12 +573,29 @@ class ServerPickerScreenTest extends ServerPromptTest {
 
     assertNotNull(item(NEXT));
     assertEquals("Back", name(NEXT));
-    verify(log)
-        .warn(
-            contains("The server picker does not show"),
-            eq("next_button"),
-            eq("previous_button"),
-            eq(6));
+    verify(log).warn(contains("next_column uses slot 6 already taken by previous_button"));
+  }
+
+  @Test
+  void thePageIsWrittenBelowTheButtonsThatTurnIt() {
+    var log = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(log);
+    when(promptConfig.pageLine()).thenReturn("%page% of %pages%");
+    preset(
+        """
+        {"type": "server_ui", "id": "where", "prompt_text": "Pick one",
+         "previous_button": {"show": true, "slot": 6, "button_text": "Back",
+                             "button_icon": "ARROW", "button_hover_text": "Turn back",
+                             "custom_model_data": 0}}
+        """);
+    proxyHas(servers(46));
+    screens.startSession(player, "go <@where>");
+    assertEquals(List.of("Turn back", "1 of 2"), lore(NEXT));
+
+    click(NEXT);
+    assertEquals(List.of("Turn back", "2 of 2"), lore(NEXT));
+    assertEquals("s45", name(0));
+    verify(log, times(1)).warn(contains("give the control buttons different slots"));
   }
 
   @Test

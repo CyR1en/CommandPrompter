@@ -3,14 +3,15 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.sub.ControlItem;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.network.PicksPlayer;
-import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.BedrockFormInputScreen;
 import dev.cyr1en.promptpaper.screen.BedrockFormText;
+import dev.cyr1en.promptpaper.screen.ControlRow;
 import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
@@ -25,11 +26,8 @@ import dev.cyr1en.promptui.gui.GuiItem;
 import dev.cyr1en.promptui.gui.Slot;
 import dev.cyr1en.promptui.pane.StaticPane;
 import dev.cyr1en.promptui.util.BedrockUtil;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
@@ -41,8 +39,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
-import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
@@ -50,7 +46,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 
 /**
  * Prompt screen that displays players as clickable heads in a paginated chest GUI, with search and
@@ -100,10 +95,8 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
   /** Set while clicks on heads and page buttons are ignored, to a new object each time. */
   private Object clickPause;
 
-  /** The buttons of the control row by slot. Empty until the first page is shown. */
-  private final Map<Integer, Control> controls = new HashMap<>();
-
-  private Control clearSearch;
+  /** Null until the first page is shown. */
+  private ControlRow controls;
 
   private boolean open;
 
@@ -420,201 +413,70 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
     return picked;
   }
 
-  private int validateSlot(int slot, String buttonName) {
-    if (slot < 0 || slot > 8) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI slot for "
-                  + buttonName
-                  + " out of bounds (0-8): "
-                  + slot
-                  + ", clamping to range");
-      return Math.max(0, Math.min(8, slot));
-    }
-    return slot;
-  }
-
-  /**
-   * A control button that has its slot.
-   *
-   * @param explicit whether a preset set it explicitly
-   * @param item builds what the button looks like on the current page
-   */
-  private record Control(int slot, String name, boolean explicit, Supplier<GuiItem> item) {}
-
-  /**
-   * Gives a control button its slot. A pane slot holds one item, so when two buttons share a slot
-   * one of them is dropped, and that is logged so a preset or config with clashing slots is
-   * visible. A button set explicitly in a preset wins over one from the config defaults (including
-   * search); among buttons of the same origin the later one wins.
-   */
-  private void addControl(Control control) {
-    var existing = controls.get(control.slot());
-    if (existing != null) {
-      boolean keepExisting = existing.explicit() && !control.explicit();
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI "
-                  + control.name()
-                  + " uses slot "
-                  + control.slot()
-                  + (keepExisting ? " already taken by " : " and replaces ")
-                  + existing.name()
-                  + (keepExisting ? ", so it is not shown" : "")
-                  + "; give the control buttons different slots");
-      if (keepExisting) {
-        return;
-      }
-    }
-    controls.put(control.slot(), control);
-  }
-
-  /** Builds the control row for the current page. */
   private StaticPane buildControlPane(PromptConfig cfg) {
-    if (controls.isEmpty()) placeControls(cfg);
-    var pane = new StaticPane(9, 1);
-    controls.values().forEach(control -> pane.addItem(control.item().get(), control.slot(), 0));
-    if (searchQuery != null) pane.addItem(clearSearch.item().get(), clearSearch.slot(), 0);
-    return pane;
+    if (controls == null) controls = controls(cfg);
+    return controls.pane(pageIndex + 1, page == null ? 1 : pageCount());
   }
 
-  /**
-   * Works out the slots and texts of the control row. This happens once, not for every page: it
-   * logs what is wrong with the settings, and a player could fill the log by clicking.
-   */
-  private void placeControls(PromptConfig cfg) {
-    boolean isPreset = puiPrompt != null && !puiPrompt.inline();
-    placeButton(
+  private ControlRow controls(PromptConfig cfg) {
+    var preset = puiPrompt != null && !puiPrompt.inline() ? puiPrompt : null;
+    var row = new ControlRow(plugin, player);
+    row.add(
         "previous",
-        isPreset ? puiPrompt.previousButton() : null,
-        () ->
-            configButton(
-                "previous_column",
-                cfg.previousColumn(),
-                cfg.previousItem(),
-                cfg.previousCustomModelData(),
-                cfg.previousItemModel(),
-                cfg.previousText()),
+        preset == null ? null : preset.previousButton(),
+        new ControlItem(
+            cfg.previousItem(),
+            cfg.previousCustomModelData(),
+            cfg.previousColumn(),
+            cfg.previousText(),
+            cfg.previousItemModel()),
         true,
         event -> turnPage(event, -1));
-    placeButton(
+    row.add(
         "next",
-        isPreset ? puiPrompt.nextButton() : null,
-        () ->
-            configButton(
-                "next_column",
-                cfg.nextColumn(),
-                cfg.nextItem(),
-                cfg.nextCustomModelData(),
-                cfg.nextItemModel(),
-                cfg.nextText()),
+        preset == null ? null : preset.nextButton(),
+        new ControlItem(
+            cfg.nextItem(),
+            cfg.nextCustomModelData(),
+            cfg.nextColumn(),
+            cfg.nextText(),
+            cfg.nextItemModel()),
         true,
         event -> turnPage(event, 1));
-    placeButton(
+    row.add(
         "cancel",
-        isPreset ? puiPrompt.cancelButton() : null,
-        () ->
-            configButton(
-                "cancel_column",
-                cfg.cancelColumn(),
-                cfg.cancelItem(),
-                cfg.cancelCustomModelData(),
-                cfg.cancelItemModel(),
-                cfg.cancelText()),
+        preset == null ? null : preset.cancelButton(),
+        new ControlItem(
+            cfg.cancelItem(),
+            cfg.cancelCustomModelData(),
+            cfg.cancelColumn(),
+            cfg.cancelText(),
+            cfg.cancelItemModel()),
         false,
         event -> {
           close();
           if (callback != null) callback.accept(ScreenResult.manualCancel());
         });
-    placeButton(
+    row.add(
         "search",
         null,
-        () ->
-            configButton(
-                "search_column",
-                cfg.searchColumn(),
-                cfg.searchItem(),
-                cfg.searchCustomModelData(),
-                cfg.searchItemModel(),
-                cfg.searchText()),
+        new ControlItem(
+            cfg.searchItem(),
+            cfg.searchCustomModelData(),
+            cfg.searchColumn(),
+            cfg.searchText(),
+            cfg.searchItemModel()),
         false,
         event -> startSearch());
-
-    var clear =
-        configButton(
-            "search_clear_column",
-            cfg.searchClearColumn(),
-            cfg.searchClearItem(),
-            0,
-            null,
-            cfg.searchClearText());
-    // A preset can put its own buttons anywhere in the row, and a search must stay removable.
-    int slot =
-        IntStream.range(0, 9)
-            .filter(free -> !controls.containsKey(free))
-            .boxed()
-            .min(Comparator.comparingInt(free -> Math.abs(free - clear.slot())))
-            .orElseThrow();
-    clearSearch =
-        new Control(
-            slot,
-            "search_clear_column",
-            false,
-            () ->
-                buildItem(
-                    clear,
-                    null,
-                    event -> {
-                      search(null);
-                      showPage(0, DOUBLE_CLICK_TICKS);
-                    }));
-  }
-
-  /** The button that the config describes, with its texts expanded for the viewer. */
-  private UIButton configButton(
-      String name, int column, String item, int customModelData, String itemModel, String text) {
-    return new UIButton(
-        true,
-        validateSlot(column - 1, name),
-        PapiTextUtil.expandForPlayer(plugin, player, text),
-        item,
-        "",
-        customModelData,
-        itemModel);
-  }
-
-  /**
-   * Places the button of a preset, or the one from the config if the preset leaves it out.
-   *
-   * @param numbered whether the page is written below it
-   */
-  private void placeButton(
-      String name,
-      UIButton fromPreset,
-      Supplier<UIButton> fromConfig,
-      boolean numbered,
-      Consumer<InventoryClickEvent> action) {
-    boolean explicit = fromPreset != null;
-    var button = explicit ? fromPreset : fromConfig.get();
-    if (!button.show()) return;
-    addControl(
-        new Control(
-            button.slot(),
-            name + (explicit ? "_button" : "_column"),
-            explicit,
-            () -> buildItem(button, numbered ? pageLine() : null, action)));
-  }
-
-  /** The line under Previous and Next, or null when there is none. */
-  private Component pageLine() {
-    var line = plugin.getConfigLoader().getPromptConfig().pageLine();
-    if (page == null || line == null || line.isBlank()) return null;
-    var numbered =
-        line.replace("%page%", String.valueOf(pageIndex + 1))
-            .replace("%pages%", String.valueOf(pageCount()));
-    return ComponentUtil.mini("<!italic>" + PapiTextUtil.expandForPlayer(plugin, player, numbered));
+    row.addOptional(
+        "search_clear",
+        new ControlItem(cfg.searchClearItem(), 0, cfg.searchClearColumn(), cfg.searchClearText()),
+        () -> searchQuery != null,
+        event -> {
+          search(null);
+          showPage(0, DOUBLE_CLICK_TICKS);
+        });
+    return row;
   }
 
   /**
@@ -921,43 +783,6 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
           .getPluginLogger()
           .debug("PlayerUI search screen cleanup failed: " + failure.getMessage());
     }
-  }
-
-  @SuppressWarnings("deprecation")
-  private void applyCustomModelData(ItemMeta meta, int cmd) {
-    try {
-      var comp = meta.getCustomModelDataComponent();
-      comp.setFloats(List.of((float) cmd));
-      meta.setCustomModelDataComponent(comp);
-    } catch (NoSuchMethodError e) {
-      meta.setCustomModelData(cmd);
-    }
-  }
-
-  /**
-   * @param lastLine a line below the hover text, or null
-   */
-  private GuiItem buildItem(
-      UIButton button, Component lastLine, Consumer<InventoryClickEvent> action) {
-    var mat = Material.matchMaterial(button.buttonIcon());
-    if (mat == null) mat = Material.PAPER;
-    var item = new ItemStack(mat);
-    var meta = item.getItemMeta();
-    if (meta != null) {
-      meta.displayName(ComponentUtil.mini("<!italic>" + button.buttonText()));
-      var lore = new ArrayList<Component>();
-      if (!button.buttonHoverText().isBlank()) {
-        for (var line : button.buttonHoverText().split("\\{br\\}|\\r?\\n|\\\\n")) {
-          lore.add(ComponentUtil.mini("<!italic>" + line));
-        }
-      }
-      if (lastLine != null) lore.add(lastLine);
-      if (!lore.isEmpty()) meta.lore(lore);
-      if (button.customModelData() != 0) applyCustomModelData(meta, button.customModelData());
-      ItemModelUtil.apply(meta, button.itemModel(), null, null);
-      item.setItemMeta(meta);
-    }
-    return new GuiItem(item, action);
   }
 
   private static String validItemModelOrEmpty(String raw) {

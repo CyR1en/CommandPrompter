@@ -2,24 +2,18 @@ package dev.cyr1en.promptpaper.screen.server;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
-import dev.cyr1en.promptpaper.config.sub.ControlItem;
 import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
-import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.AwaitsProxy;
+import dev.cyr1en.promptpaper.screen.ControlRow;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.InputScreen;
-import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.gui.ChestGui;
 import dev.cyr1en.promptui.gui.Gui;
 import dev.cyr1en.promptui.gui.GuiItem;
 import dev.cyr1en.promptui.gui.Slot;
 import dev.cyr1en.promptui.pane.OutlinePane;
-import dev.cyr1en.promptui.pane.StaticPane;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
@@ -38,6 +32,7 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
   private final int rows;
   private final int pageSize;
   private final OutlinePane items;
+  private final ControlRow controls;
   private Consumer<ScreenResult> callback;
   private Consumer<Throwable> openFailureCallback;
   private ChestGui gui;
@@ -59,6 +54,7 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
     this.rows = config.playerUi().size() / 9;
     this.pageSize = 9 * (rows - 1);
     this.items = new OutlinePane(9, rows - 1);
+    this.controls = controls();
   }
 
   @Override
@@ -83,8 +79,20 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
     for (var server : page.servers()) {
       items.addItem(new GuiItem(itemFor(server), event -> pick(server.name())));
     }
-    if (gui == null) openMenu();
-    else gui.update();
+    if (gui == null) {
+      openMenu();
+      return;
+    }
+    gui.getGuiComponent().clearPanes();
+    fill(gui);
+    gui.update();
+  }
+
+  /** Puts the servers of the page into the menu, and the buttons below them. */
+  private void fill(ChestGui menu) {
+    int pages = Math.max(1, Math.ceilDiv(total, pageSize));
+    menu.addPane(Slot.of(0, 0), items);
+    menu.addPane(Slot.of(0, rows - 1), controls.pane(offset / pageSize + 1, pages));
   }
 
   private void openMenu() {
@@ -92,8 +100,7 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
     gui = opening;
     opening.setTitle(ComponentUtil.mini(prompt.promptText()));
     opening.setOnTopClick(event -> event.setCancelled(true));
-    opening.addPane(Slot.of(0, 0), items);
-    opening.addPane(Slot.of(0, rows - 1), controls());
+    fill(opening);
     opening.setOnClose(
         event -> {
           if (gui != opening || !open) return;
@@ -149,31 +156,20 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
                     ? ui.playersLine().replace("%players%", Integer.toString(server.players()))
                     : ui.offlineLine())
             .filter(line -> !line.isBlank())
-            .map(line -> ComponentUtil.mini(expand(line)))
+            .map(line -> upright(ComponentUtil.mini(expand(line))))
             .toList();
-    return item(material, server.title(), lines, 0, null);
+    var item = new ItemStack(material);
+    item.editMeta(
+        meta -> {
+          meta.displayName(upright(server.title()));
+          meta.lore(lines);
+        });
+    return item;
   }
 
   private static Material material(String name, Material fallback) {
     var material = Material.matchMaterial(name);
     return material != null && material.isItem() && !material.isAir() ? material : fallback;
-  }
-
-  private static ItemStack item(
-      Material material, Component name, List<Component> lines, int modelData, String itemModel) {
-    var item = new ItemStack(material);
-    item.editMeta(
-        meta -> {
-          meta.displayName(upright(name));
-          meta.lore(lines.stream().map(ServerPickerScreen::upright).toList());
-          if (modelData != 0) {
-            var data = meta.getCustomModelDataComponent();
-            data.setFloats(List.of((float) modelData));
-            meta.setCustomModelDataComponent(data);
-          }
-          ItemModelUtil.apply(meta, itemModel, null, null);
-        });
-    return item;
   }
 
   /** Minecraft shows names and lore in italics unless told otherwise. */
@@ -185,73 +181,13 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
     return PapiTextUtil.expandForPlayer(plugin, player, text);
   }
 
-  /**
-   * @param preset whether the preset set this button, rather than the {@code PlayerUI} settings
-   */
-  private record Control(String name, UIButton button, boolean preset, Runnable action) {}
-
-  /**
-   * The row of buttons. If two share a slot, one that the preset set stays, else the later one, as
-   * in PlayerUI.
-   */
-  private StaticPane controls() {
+  private ControlRow controls() {
     var ui = config.playerUi();
-    var placed = new HashMap<Integer, Control>();
-    for (var control :
-        List.of(
-            control("previous_button", prompt.previousButton(), ui.previous(), () -> turn(-1)),
-            control("next_button", prompt.nextButton(), ui.next(), () -> turn(1)),
-            control("cancel_button", prompt.cancelButton(), ui.cancel(), this::cancel))) {
-      if (!control.button().show()) continue;
-      int slot = control.button().slot();
-      var other = placed.get(slot);
-      boolean otherStays = other != null && other.preset() && !control.preset();
-      if (other != null) {
-        plugin
-            .getPluginLogger()
-            .warn(
-                "The server picker does not show %s: %s has the same slot (%d)",
-                otherStays ? control.name() : other.name(),
-                otherStays ? other.name() : control.name(),
-                slot);
-      }
-      if (!otherStays) placed.put(slot, control);
-    }
-    var pane = new StaticPane(9, 1);
-    placed.forEach(
-        (slot, control) ->
-            pane.addItem(
-                new GuiItem(itemFor(control.button()), event -> control.action().run()), slot, 0));
-    return pane;
-  }
-
-  private Control control(String name, UIButton preset, ControlItem configured, Runnable action) {
-    if (preset != null) return new Control(name, preset, true, action);
-    var button =
-        new UIButton(
-            true,
-            Math.clamp(configured.column() - 1, 0, 8),
-            expand(configured.text()),
-            configured.item(),
-            "",
-            configured.customModelData(),
-            configured.itemModel());
-    return new Control(name, button, false, action);
-  }
-
-  private static ItemStack itemFor(UIButton button) {
-    var hover = new ArrayList<Component>();
-    if (!button.buttonHoverText().isBlank()) {
-      for (var line : button.buttonHoverText().split("\\{br}|\\r?\\n|\\\\n")) {
-        hover.add(ComponentUtil.mini(line));
-      }
-    }
-    return item(
-        material(button.buttonIcon(), Material.PAPER),
-        ComponentUtil.mini(button.buttonText()),
-        hover,
-        button.customModelData(),
-        button.itemModel());
+    var row = new ControlRow(plugin, player);
+    row.add("previous", prompt.previousButton(), ui.previous(), true, event -> turn(-1));
+    row.add("next", prompt.nextButton(), ui.next(), true, event -> turn(1));
+    row.add("cancel", prompt.cancelButton(), ui.cancel(), false, event -> cancel());
+    return row;
   }
 
   @Override
