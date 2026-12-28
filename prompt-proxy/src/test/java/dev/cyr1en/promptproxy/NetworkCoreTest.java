@@ -179,9 +179,9 @@ class NetworkCoreTest {
           new Message.Actions(
               i, new Message.Orders(ann.greeting.presets(), List.of(CommandsTest.order("slow")))));
     }
-    assertEquals(200, proxy.waiting(), "one timer for each that is open");
+    assertEquals(200 + 50, proxy.waiting(), "one timer for each that is open or was a search");
     assertTrue(bob.inbox.size() < 500);
-    assertTrue(proxy.log.stream().anyMatch(l -> l.contains("Too many requests")));
+    assertEquals(5, proxy.log.size(), "logged, but not every one");
     proxy.advance(3_600_000);
     assertEquals(0, proxy.waiting());
     proxy.servers.get("pvp").answers = true;
@@ -201,6 +201,7 @@ class NetworkCoreTest {
       ann.act(CommandsTest.order("tell", "x"));
       ann.say(new Message.AskCancel(1));
       proxy.slow.put("send", CompletableFuture.failedFuture(new IllegalStateException()));
+      proxy.advance(40); // or there would be too many searches within a second
     }
     assertEquals(2_000, proxy.ran.size());
   }

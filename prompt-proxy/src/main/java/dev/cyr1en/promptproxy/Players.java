@@ -24,6 +24,12 @@ import java.util.stream.Collectors;
 final class Players<P> {
   private static final long MATCHES_NANOS = TimeUnit.SECONDS.toNanos(5);
 
+  /**
+   * How often one connection may do so within a second. Other servers go through all of their
+   * players each time, on the thread that runs their game.
+   */
+  private static final int SEARCHES = 50;
+
   /** A question sent over one connection. Only that connection may answer it, once. */
   private record Question(
       Seat carrier, Class<? extends Message> kind, CompletableFuture<Optional<Message>> answer) {}
@@ -71,21 +77,21 @@ final class Players<P> {
       return Seats.DONE;
     }
     var asked = seats.all().filter(candidate).map(s -> s.server).collect(Collectors.toSet());
-    return matching(seat, wanted.who(), asked, wanted.fresh())
-        .thenAccept(m -> page(seat, wanted, candidate.and(m::has), m.silent()));
+    var last = seat.matches;
+    boolean reuse =
+        !wanted.fresh()
+            && last != null
+            && last.who().equals(wanted.who())
+            && last.servers().equals(asked)
+            && seats.proxy.nanoTime() - last.at() < MATCHES_NANOS;
+    if (!reuse && tooOften(seat)) return Seats.DONE;
+    var matches =
+        reuse ? CompletableFuture.completedFuture(last) : matching(seat, wanted.who(), asked);
+    return matches.thenAccept(m -> page(seat, wanted, candidate.and(m::has), m.silent()));
   }
 
   /** Asks each server which of its own players pass the filter. Pages reuse the answer briefly. */
-  private CompletionStage<Matches> matching(
-      Seat viewer, String who, Set<String> servers, boolean fresh) {
-    var last = viewer.matches;
-    if (!fresh
-        && last != null
-        && last.who().equals(who)
-        && last.servers().equals(servers)
-        && seats.proxy.nanoTime() - last.at() < MATCHES_NANOS) {
-      return CompletableFuture.completedFuture(last);
-    }
+  private CompletableFuture<Matches> matching(Seat viewer, String who, Set<String> servers) {
     var replies = new ConcurrentHashMap<String, Set<UUID>>();
     var all = servers.stream().map(server -> matchingOn(server, viewer, who, replies));
     return CompletableFuture.allOf(all.toArray(CompletableFuture[]::new))
@@ -151,6 +157,7 @@ final class Players<P> {
       confirmed(seat, asked, asked.who().isEmpty() ? target : null);
       return Seats.DONE;
     }
+    if (tooOften(seat)) return Seats.DONE;
     return ask(
             seat,
             target,
@@ -185,6 +192,16 @@ final class Players<P> {
     if (who.length() <= SharedPresets.LONGEST_COMMAND) return false;
     seats.complain(by, "Dropped a request with a filter that is too long");
     return true;
+  }
+
+  private boolean tooOften(Seat by) {
+    if (by.searches.incrementAndGet() > SEARCHES) {
+      by.searches.decrementAndGet();
+      seats.complain(by, "Dropped a request because this server asks others too often");
+      return true;
+    }
+    seats.after(1_000, by.searches::decrementAndGet);
+    return false;
   }
 
   /** Completes with the answer, or with nothing when the time is up. */

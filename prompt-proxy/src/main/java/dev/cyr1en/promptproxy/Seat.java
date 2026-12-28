@@ -61,6 +61,10 @@ final class Seat {
   final AtomicInteger open = new AtomicInteger();
 
   final AtomicInteger presetTransfers = new AtomicInteger();
+
+  /** How often this server made others go through their players within the last second. */
+  final AtomicInteger searches = new AtomicInteger();
+
   final AtomicInteger complaints = new AtomicInteger();
 
   Seat(

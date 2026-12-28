@@ -193,6 +193,26 @@ class PlayersTest {
   }
 
   @Test
+  void aServerThatMakesTheOthersSearchAllTheTimeGetsNoAnswerForAWhile() {
+    for (int i = 0; i < 25; i++) {
+      ann.names("tt");
+      ann.confirm("Bob", "");
+    }
+    ann.say(new ListPlayers(1, "", 0, 45, true, true, List.of(), "tt"));
+    ann.say(new Message.Confirm(2, "Bob", List.of(), ""));
+    assertEquals(50, server("pvp").asked.size());
+    assertEquals(List.of(), ann.inbox, "none is better than a wrong one");
+    assertTrue(proxy.log.get(0).contains("asks others too often (Ann on lobby)"));
+    ann.list("b", 0, 45, false, "tt");
+    ann.names("");
+    assertEquals(50, server("pvp").asked.size(), "these need no other server");
+    proxy.join("Dan", "lobby").names("tt");
+    proxy.advance(1_000);
+    ann.names("tt");
+    assertEquals("pvp", ann.confirm("Bob", ""));
+  }
+
+  @Test
   void aServerThatStaysSilentIsLeftOutAndNamedAfter750Millis() {
     proxy.join("Cleo", "games");
     server("pvp").passing.put(VIP, Set.of("Bob"));
