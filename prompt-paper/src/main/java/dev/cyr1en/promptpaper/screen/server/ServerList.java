@@ -117,9 +117,9 @@ public final class ServerList {
             row ->
                 new Server(
                     row.name(),
-                    row.title().isBlank() || row.title().equals(row.name())
+                    row.title().equals(row.name())
                         ? Component.text(row.name())
-                        : RemoteText.format(row.title()),
+                        : RemoteText.format(row.title(), row.name()),
                     row.icon(),
                     row.up(),
                     row.players(),
