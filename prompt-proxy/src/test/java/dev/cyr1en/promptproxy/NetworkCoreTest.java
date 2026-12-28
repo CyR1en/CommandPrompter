@@ -179,7 +179,7 @@ class NetworkCoreTest {
           new Message.Actions(
               i, new Message.Orders(ann.greeting.presets(), List.of(CommandsTest.order("slow")))));
     }
-    assertEquals(200 + 50, proxy.waiting(), "one timer for each that is open or was a search");
+    assertEquals(200 + 50 + 50, proxy.waiting(), "the open ones, the searches and the commands");
     assertTrue(bob.inbox.size() < 500);
     assertEquals(5, proxy.log.size(), "logged, but not every one");
     proxy.advance(3_600_000);

@@ -8,6 +8,7 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Order;
 import dev.cyr1en.promptnetwork.Message.Outcome;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
@@ -199,6 +200,34 @@ class CommandsTest {
   }
 
   // ---- Orders -------------------------------------------------------------------------------
+
+  @Test
+  void aCommandCountsTogetherWithItsOrders() {
+    var most = Collections.nCopies(49, order("tell", "x"));
+    assertEquals(Outcome.ACCEPTED, ann.run("send Bob", most.toArray(Order[]::new)).outcome());
+    refused("more than 50 commands", "send Bob");
+    proxy.advance(1_000);
+    var tooMany = Collections.nCopies(50, order("tell", "x"));
+    refused("more than 50 commands", "send Bob", tooMany.toArray(Order[]::new));
+  }
+
+  @Test
+  void aServerThatStartsCommandsAllTheTimeIsRefusedForAWhile() {
+    var some = Collections.nCopies(20, order("tell", "x")).toArray(Order[]::new);
+    assertEquals(Outcome.ACCEPTED, ann.act(some).outcome());
+    assertEquals(Outcome.ACCEPTED, ann.act(some).outcome());
+    var result = ann.act(some);
+    assertEquals(Outcome.REFUSED, result.outcome());
+    assertTrue(result.reason().contains("more than 50 commands within a second"));
+    assertEquals(40, proxy.ran.size(), "all or nothing");
+    for (int i = 0; i < 10; i++) assertEquals(Outcome.ACCEPTED, ann.run("send Bob").outcome());
+    ann.player.types("server <Where?>");
+    refused("more than 50 commands", "server pvp");
+    assertTrue(proxy.log.get(0).contains("more than 50 commands within a second (Ann on lobby)"));
+    assertEquals(Outcome.ACCEPTED, proxy.join("Dan", "lobby").act(some).outcome());
+    proxy.advance(1_000);
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp").outcome(), "the typed line still counts");
+  }
 
   @Test
   void ordersRunAfterTheCommandEvenWhenItMovedThePlayer() {

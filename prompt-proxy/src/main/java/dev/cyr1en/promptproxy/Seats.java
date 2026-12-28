@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -153,6 +154,19 @@ final class Seats<P> {
           seat.open.decrementAndGet();
           if (error != null) complain(seat, "Could not finish a request: " + error);
         });
+  }
+
+  /**
+   * Counts what a server may do only so often within a second. Returns false if this is too much.
+   * Then it does not count.
+   */
+  boolean within(int most, AtomicInteger used, int more) {
+    if (used.addAndGet(more) > most) {
+      used.addAndGet(-more);
+      return false;
+    }
+    after(1_000, () -> used.addAndGet(-more));
+    return true;
   }
 
   CompletionStage<Void> after(long millis, Runnable task) {

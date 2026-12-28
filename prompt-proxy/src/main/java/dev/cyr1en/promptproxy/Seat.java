@@ -65,6 +65,9 @@ final class Seat {
   /** How often this server made others go through their players within the last second. */
   final AtomicInteger searches = new AtomicInteger();
 
+  /** How many commands this server started elsewhere within the last second. */
+  final AtomicInteger commands = new AtomicInteger();
+
   final AtomicInteger complaints = new AtomicInteger();
 
   Seat(

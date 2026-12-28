@@ -9,6 +9,12 @@ import java.util.concurrent.CompletionStage;
 
 /** Typed lines that go to a server's prompts, and finished commands and orders that come back. */
 final class Commands<P> {
+  /**
+   * How many commands one connection may start within a second, on the proxy and on other servers.
+   * No player gets near it, and without it one server could keep the consoles of all others busy.
+   */
+  private static final int STARTS = 50;
+
   private final Seats<P> seats;
 
   Commands(Seats<P> seats) {
@@ -48,6 +54,7 @@ final class Commands<P> {
   CompletionStage<?> actions(Seat seat, Message.Actions asked) {
     var presets = seats.settings().presets();
     var problem = presets.problem(asked.orders());
+    if (problem == null) problem = tooMany(seat, asked.orders().list().size());
     seats.send(seat, new Message.ActionsResult(asked.request(), outcome(problem), text(problem)));
     return problem == null ? perform(seat, presets, asked.orders().list()) : Seats.DONE;
   }
@@ -80,8 +87,16 @@ final class Commands<P> {
     }
     if (line.length() > SharedPresets.LONGEST_COMMAND) return "the command is too long";
     var problem = presets.problem(orders);
+    if (problem == null) problem = tooMany(seat, 1 + orders.list().size());
     if (problem != null || allowed(seat, line)) return problem;
     return "the player did not type this, and " + Typed.label(line) + " is not on menu-commands";
+  }
+
+  private String tooMany(Seat seat, int more) {
+    if (seats.within(STARTS, seat.commands, more)) return null;
+    var problem = "the server started more than " + STARTS + " commands within a second";
+    seats.complain(seat, "Refused a command because " + problem);
+    return problem;
   }
 
   /** A server may only finish what the player typed, or what the owner lets menus start. */

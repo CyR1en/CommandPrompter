@@ -195,13 +195,9 @@ final class Players<P> {
   }
 
   private boolean tooOften(Seat by) {
-    if (by.searches.incrementAndGet() > SEARCHES) {
-      by.searches.decrementAndGet();
-      seats.complain(by, "Dropped a request because this server asks others too often");
-      return true;
-    }
-    seats.after(1_000, by.searches::decrementAndGet);
-    return false;
+    if (seats.within(SEARCHES, by.searches, 1)) return false;
+    seats.complain(by, "Dropped a request because this server asks others too often");
+    return true;
   }
 
   /** Completes with the answer, or with nothing when the time is up. */

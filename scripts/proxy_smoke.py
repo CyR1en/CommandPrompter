@@ -1306,7 +1306,7 @@ async def secrecy(proxy):
         expect(await alice.servers(), (servers, len(servers)))
 
 
-@checks(12)
+@checks(13)
 async def actions(proxy):
     """Shared post-commands that run on the proxy or on the picked player's server."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1339,6 +1339,14 @@ async def actions(proxy):
         expect_refused(await here.act(("post_commands/named", [hostile])))
         expect(await here.act(("post_commands/named", ["Bob"])), (ACCEPTED, ""))
         await proxy.at("Bob", "minigames")
+    with proxy.check("one server cannot start commands all the time"):
+        half = [("post_commands/note", ["Hi"], "Cleo")] * 26
+        await here.act(*half)
+        expect_refused(await here.act(*half), "more than 50 commands within a second")
+        await proxy.eventually(lambda: here.act(*half), (ACCEPTED, ""))
+        for _ in half * 2:
+            await cleo.next(ACTIONS_HERE)
+        await cleo.quiet()
     with proxy.check("runs the commands of conditions and denied approvals"):
         await here.act(("conditional_post_commands/either/if_true", ["Bob"]))
         await proxy.at("Bob", "lobby")
