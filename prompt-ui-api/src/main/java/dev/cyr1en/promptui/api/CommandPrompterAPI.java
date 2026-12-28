@@ -4,7 +4,8 @@ import org.bukkit.plugin.Plugin;
 
 /**
  * Public service interface for registering custom interactive prompt screen providers with
- * CommandPrompter at runtime.
+ * CommandPrompter at runtime, and for finding players on the other servers behind the same proxy
+ * ({@link #network()}).
  *
  * <p>Third-party plugin developers can implement custom prompt screens (such as custom item
  * pickers, guild selectors, or specialized GUI menus) and register them under unique alphanumeric
@@ -96,4 +97,20 @@ public interface CommandPrompterAPI {
    * @throws NullPointerException if {@code plugin} is null
    */
   void unregisterScreens(Plugin plugin);
+
+  /**
+   * The players of all servers behind the same proxy.
+   *
+   * <p>This is never null, also without a proxy. The object is always the same one, so it can be
+   * kept.
+   *
+   * <p>Only CommandPrompter implements this interface for real. The method is not abstract so that
+   * a class that stands in for it, as in the tests of another plugin, still compiles.
+   *
+   * @throws UnsupportedOperationException only in such a class
+   * @since 3.5.0
+   */
+  default PromptNetwork network() {
+    throw new UnsupportedOperationException("This CommandPrompterAPI does not have a network");
+  }
 }

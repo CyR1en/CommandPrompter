@@ -13,6 +13,7 @@ import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -42,7 +43,8 @@ final class NetworkPlayerSource implements PlayerSource {
    * @param withoutViewer whether the viewer is left out
    * @param who the part of the filter that each server checks for its own players
    */
-  record Scope(List<String> servers, boolean withoutViewer, String who) {}
+  record Scope(List<String> servers, boolean withoutViewer, String who)
+      implements PromptPlayerSource.Choice {}
 
   /**
    * @param prompt what the console calls the prompt with this filter, or null for a typed tag. A
@@ -58,6 +60,30 @@ final class NetworkPlayerSource implements PlayerSource {
   @Override
   public CompletionStage<Answer> page(String search, int offset, int limit) {
     boolean asksAgain = fresh;
+    return list(plugin, viewer, scope, search, offset, limit, asksAgain)
+        .thenApply(
+            reply -> {
+              if (reply.isEmpty()) return noPage("player_ui.no_answer");
+              if (asksAgain) fresh = false;
+              return answer(reply.get());
+            });
+  }
+
+  /**
+   * Asks the proxy for a part of a list.
+   *
+   * @param search what the viewer searches for, or null
+   * @param fresh whether the servers have to check the filter again
+   * @return empty if the proxy does not answer
+   */
+  static CompletableFuture<Optional<ListResult>> list(
+      CommandPrompter plugin,
+      Player viewer,
+      Scope scope,
+      String search,
+      int offset,
+      int limit,
+      boolean fresh) {
     return plugin
         .network()
         .ask(
@@ -71,15 +97,9 @@ final class NetworkPlayerSource implements PlayerSource {
                     offset,
                     limit,
                     scope.withoutViewer(),
-                    asksAgain,
+                    fresh,
                     scope.servers(),
-                    scope.who()))
-        .thenApply(
-            reply -> {
-              if (reply.isEmpty()) return noPage("player_ui.no_answer");
-              if (asksAgain) fresh = false;
-              return answer(reply.get());
-            });
+                    scope.who()));
   }
 
   private Answer answer(ListResult result) {

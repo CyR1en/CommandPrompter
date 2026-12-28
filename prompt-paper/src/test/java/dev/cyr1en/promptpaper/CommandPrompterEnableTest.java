@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
@@ -17,16 +18,19 @@ import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.SharedPresets;
+import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
+import dev.cyr1en.promptui.api.PromptNetworkException;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -334,6 +338,39 @@ class CommandPrompterEnableTest {
 
     factions.say(bob, new Message.AskCancel(1));
     assertTrue(approvals.presentedNonce(ann.getUniqueId()).isEmpty());
+  }
+
+  @Test
+  void anotherPluginGetsThePlayersOfTheNetworkFromTheService() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var players = server.getServicesManager().load(CommandPrompterAPI.class).network();
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    proxy.join("Bob", "survival");
+
+    var bob = players.find(ann, "Bob").toCompletableFuture().join().orElseThrow();
+    assertEquals("survival", bob.server());
+
+    reload(plugin);
+    assertSame(players, server.getServicesManager().load(CommandPrompterAPI.class).network());
+    assertTrue(players.find(ann, "Bob").toCompletableFuture().join().isPresent());
+  }
+
+  @Test
+  void disablingEndsTheQuestionsOfOtherPlugins() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var players = server.getServicesManager().load(CommandPrompterAPI.class).network();
+    var ann = new QueuedPlayerMock(server, "Ann");
+    server.addPlayer(ann);
+    var found = new ArrayList<CompletableFuture<?>>();
+    var asking = new Thread(() -> found.add(players.find(ann, "Ann").toCompletableFuture()));
+    asking.start();
+    asking.join();
+    assertFalse(found.getFirst().isDone());
+
+    server.getPluginManager().disablePlugin(plugin);
+
+    assertInstanceOf(PromptNetworkException.class, found.getFirst().exceptionNow());
   }
 
   /** Until a handler is registered, nobody passes a filter. */

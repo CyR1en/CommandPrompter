@@ -161,12 +161,11 @@ public class HeadCache implements Listener {
         continue;
       }
       if (part.filter() instanceof UnavailableHookFilter) {
-        plugin
-            .getPluginLogger()
-            .warn(
-                "PlayerUI filter '"
-                    + part.text()
-                    + "' needs a plugin that is not installed or not hooked; it matches no players");
+        warnOnce(
+            "missing " + part.text(),
+            "PlayerUI filter '"
+                + part.text()
+                + "' needs a plugin that is not installed or not hooked; it matches no players");
       }
       result.add(part.filter());
     }

@@ -2,6 +2,8 @@
 
 CommandPrompter allows third-party plugin developers to register custom interactive prompt screens at runtime using the `CommandPrompterAPI`. This allows seamless integration for custom GUI engines, item frameworks, player selectors, or confirmation workflows directly in command prompts (e.g. `<ecoitem:Pick weapon -glow>`, `<region:Select region>`).
 
+The same API also finds players on the other servers of a network. See [section 9](#9-players-on-other-servers).
+
 ---
 
 ## 1. Adding the Dependency
@@ -403,3 +405,99 @@ CommandPrompter enforces a strict **fail-closed** policy:
 | `ServicesManager.getRegistration(CommandPrompterAPI.class)` returns `null` | Plugin loaded before CommandPrompter. | Add `depend: [CommandPrompterPaper]` in `plugin.yml` or `dependencies.server.CommandPrompterPaper: { load: BEFORE }` in `paper-plugin.yml`. |
 | Prompt tag aborted with fail-closed warning | Key not registered when command was executed, or duplicate/malformed flags used. | Ensure provider is registered before command execution and verify flag syntax. |
 | `ClassCastException` or class loading errors | API classes shaded into provider jar. | Set `compileOnly` on `prompt-ui-api` in `build.gradle.kts` / `pom.xml`. |
+
+---
+
+## 9. Players on Other Servers
+
+`api.network()` lists and finds players on every server behind the same Velocity or BungeeCord proxy, with the rules of CommandPrompter's own player menu. `api` is the `CommandPrompterAPI` from [section 3](#3-retrieving-commandprompterapi--registering-screens). It needs a CommandPrompter version after 3.4.0. On an older one `api.network()` throws `NoSuchMethodError`. If your plugin supports those too, keep everything that uses `PromptNetwork` in a class of its own, like the one below, and create it only after `api.network()` has worked. Bukkit inspects your listeners and your main class by reflection, and a method with a missing class in its signature already fails there.
+
+| Method | Answer |
+| --- | --- |
+| `linked(viewer)` | Whether the proxy answers for this player |
+| `players(viewer, query)` | One page of players, with the total and the servers that did not answer in time |
+| `find(viewer, nameOrId)` | One player by full name or UUID, or empty |
+
+```java
+package com.example.plugin;
+
+import dev.cyr1en.promptui.api.PromptNetwork;
+import dev.cyr1en.promptui.api.PromptNetwork.NetworkPlayer;
+import dev.cyr1en.promptui.api.PromptNetwork.Query;
+import dev.cyr1en.promptui.api.PromptNetworkException;
+import java.util.stream.Collectors;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+
+/** /duel lists who can be challenged, /duel Bob says where Bob is. */
+public final class DuelCommand implements CommandExecutor {
+  private final PromptNetwork network;
+
+  /** Create it with {@code new DuelCommand(api.network())}. */
+  public DuelCommand(PromptNetwork network) {
+    this.network = network;
+  }
+
+  @Override
+  public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+    if (!(sender instanceof Player player)) return false;
+    if (args.length == 0) list(player);
+    else locate(player, args[0]);
+    return true;
+  }
+
+  private void list(Player player) {
+    // Everyone on the network who may join duels, without the player who asks.
+    var firstPage = new Query("", "permduels.join;s", 0, Query.MAX_LIMIT);
+    network
+        .players(player, firstPage)
+        .whenComplete(
+            (page, failure) -> {
+              if (failure != null) {
+                explain(player, failure);
+                return;
+              }
+              var names =
+                  page.players().stream()
+                      .map(NetworkPlayer::name)
+                      .collect(Collectors.joining(", "));
+              player.sendMessage(page.total() + " can duel: " + names);
+            });
+  }
+
+  private void locate(Player player, String name) {
+    network
+        .find(player, name)
+        .whenComplete(
+            (found, failure) -> {
+              if (failure != null) explain(player, failure);
+              else if (found.isEmpty()) player.sendMessage(name + " is not online.");
+              else if (found.get().server().isEmpty()) player.sendMessage(name + " is here.");
+              else player.sendMessage(name + " is on " + found.get().server() + ".");
+            });
+  }
+
+  private static void explain(Player player, Throwable failure) {
+    if (failure instanceof PromptNetworkException e) {
+      player.sendMessage(
+          switch (e.reason()) {
+            case NO_ANSWER -> "The network did not answer. Try again.";
+            case NO_PROXY -> "This only works on a network.";
+            case UNKNOWN_SERVER -> "That server does not exist.";
+            default -> "That did not work.";
+          });
+    } else {
+      player.sendMessage("That did not work.");
+    }
+  }
+}
+```
+
+- **The viewer** is a player on your server, and the one who will see the answer. Servers can only talk to the proxy over the connection of a player who is online, and the proxy leaves out whoever this player may not know about, such as vanished players and hidden servers. So do not show one player's answer to another.
+- **The filter** is the one from a tag: `srvpvp;s` in `<p:srvpvp;s:Who?>`. Everything that works in a preset works here, including `perm…;`. An empty filter means the whole network, and `srv;` means only your server.
+- **Without a proxy** the same code answers for your server alone, and `server()` is empty. Only a filter that names a server fails, with `NO_PROXY`.
+- **When a player joins**, wait about a second before you ask. The link needs a moment, and until then the first player after a restart gets the answers of a server without a proxy.
+- **Threads:** call it on the viewer's scheduler, as in a command or most events of that player. What you attach to the answer right away then runs there too, also on Folia. `AsyncChatEvent` is an exception, because it runs on another thread. The Javadoc of `PromptNetwork` says what to do there. Never call `join()` or `get()` on a server thread. The answer needs that thread, so the server would hang.
+- **Errors:** a mistake in the arguments throws `NullPointerException` or `IllegalArgumentException` at once. Later failures arrive as `PromptNetworkException` with a `reason()`. If you add a step such as `thenApply` first, Java wraps it in a `CompletionException`, so look at its cause.

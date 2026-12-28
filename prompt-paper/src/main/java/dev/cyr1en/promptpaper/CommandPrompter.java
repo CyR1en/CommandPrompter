@@ -40,6 +40,7 @@ import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerAnswers;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerLookup;
 import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -89,6 +90,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private ScreenKeyResolver screenKeyResolver;
   private ExecutionRegistry executionRegistry;
   private ProxyLink proxyLink;
+  private PlayerLookup playerLookup;
   private Following primaryCommandDispatcher;
   private PaperImmediateActionDispatcher immediateActionDispatcher;
   private ApprovalCoordinator approvalCoordinator;
@@ -283,9 +285,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   }
 
   private void registerServices() {
+    playerLookup = new PlayerLookup(this);
     var apiFacade =
         new CommandPrompterAPIFacade(
-            customScreenRegistry, screenManager.getProviderLifecycleCoordinator());
+            customScreenRegistry, screenManager.getProviderLifecycleCoordinator(), playerLookup);
     getServer()
         .getServicesManager()
         .register(CommandPrompterAPI.class, apiFacade, this, ServicePriority.Normal);
@@ -437,6 +440,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       screens.teardownBuiltInScreens();
     }
     if (proxyLink != null) proxyLink.stop();
+    if (playerLookup != null) playerLookup.stop();
     // Backstop for framework GUIs no screen tracks any more: Bukkit unregisters the GUI listener
     // after this method returns, and an open GUI without it lets players take its items.
     try {
