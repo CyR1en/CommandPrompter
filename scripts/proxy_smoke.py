@@ -313,10 +313,10 @@ class Client:
         self.joins, self.chat, self.leaked, self.leaving = 0, [], [], False
         self.wire = None
 
-    async def connect(self, server):
-        packets = self.proxy.packets
-        self.wire = Wire(*await asyncio.open_connection(HOST, self.proxy.port))
-        address = string(f"{server}.example.com") + struct.pack(">H", self.proxy.port)
+    async def connect(self, server, port=None):
+        packets, port = self.proxy.packets, port or self.proxy.port
+        self.wire = Wire(*await asyncio.open_connection(HOST, port))
+        address = string(f"{server}.example.com") + struct.pack(">H", port)
         await self.wire.send(0, varint(packets.protocol) + address + varint(2))
         await self.wire.send(0, string(self.name) + uuid.uuid4().bytes)
         packet, body = await self.wire.receive()
@@ -791,7 +791,57 @@ def free_port():
                 return port
 
 
-class Proxy:
+class Console:
+    """A program that this script started, with what it prints and what can be typed into it.
+
+    Whoever inherits from this has until() and simulate(), and the event changed.
+    """
+
+    process, output, stopping = None, b"", False
+
+    def text(self, start=0):
+        return ANSI.sub(b"", self.output[start:]).decode(errors="replace")
+
+    async def console(self, line, ready):
+        """Types a line and returns what is printed up to ready."""
+        start = len(self.output)
+        self.process.stdin.write(line.encode() + b"\n")
+        return await self.until(
+            lambda: ready(text := self.text(start)) and text, f"expected reply to {line!r}")
+
+    async def launch(self, java, options, root, log):
+        """Starts a Java program in this directory."""
+        # Whoever is killed leaves behind the libraries that it has unpacked.
+        temp = root / "tmp"
+        temp.mkdir(exist_ok=True)
+        self.process = await asyncio.create_subprocess_exec(
+            java, f"-Djava.io.tmpdir={temp}", *options, cwd=root,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        self.reading = asyncio.create_task(self.simulate(self.read_console(log)))
+
+    async def read_console(self, log):
+        with log.open("ab") as file:
+            while chunk := await self.process.stdout.read(65536):
+                file.write(chunk)
+                file.flush()
+                self.output += chunk
+                self.changed.set()
+        code = await self.process.wait()
+        if not self.stopping:
+            raise SmokeFailure(f"{self} exited with {code}")
+
+    async def kill(self):
+        """Ends exactly the process that launch() started."""
+        if self.process:
+            self.stopping = True
+            with contextlib.suppress(ProcessLookupError):
+                self.process.kill()
+            await self.process.wait()
+            await self.reading
+
+
+class Proxy(Console):
     """A running proxy, the servers behind it and the players on it."""
 
     def __init__(self, kind, version, setup):
@@ -801,8 +851,10 @@ class Proxy:
         self.servers = {name: Server(self, name) for name in SERVERS}
         self.clients, self.seats, self.visits = {}, {}, {}
         self.changed, self.fault, self.passed = asyncio.Event(), None, []
-        self.process, self.output = None, b""
         self.greets = True  # not after a start with a broken file, until a reload
+
+    def __str__(self):
+        return "the proxy"
 
     # What a case uses.
 
@@ -862,13 +914,6 @@ class Proxy:
             await seat.sync()
         return seat
 
-    async def console(self, line, ready):
-        """Types a line into the proxy's console and returns what it prints up to ready."""
-        start = len(self.output)
-        self.process.stdin.write(line.encode() + b"\n")
-        return await self.until(
-            lambda: ready(text := self.text(start)) and text, f"expected reply to {line!r}")
-
     async def expect_status(self, **wanted):
         """Waits until /cmdpproxy status shows these servers like this. Values are patterns."""
         line = re.compile(rf"\b({'|'.join(SERVERS)}): (.+)\n")
@@ -925,9 +970,6 @@ class Proxy:
 
     # Starting and stopping.
 
-    def text(self, start=0):
-        return ANSI.sub(b"", self.output[start:]).decode(errors="replace")
-
     def write(self, config, presets):
         if config is not None:
             (self.data / "config.yml").write_text(config)
@@ -949,23 +991,11 @@ class Proxy:
         if self.setup.key:
             (self.data / "network.key").write_text(self.setup.key + "\n")
         # Compiling with C1 only halves the processor time of a proxy that lives for seconds.
-        self.process = await asyncio.create_subprocess_exec(
-            java, "-Xmx256M", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1",
-            "-Dterminal.jline=false", "-Dterminal.ansi=false", "-jar", str(jar),
-            cwd=root, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT, start_new_session=True)
-        self.reading = asyncio.create_task(self.simulate(self.read_console(log)))
+        await self.launch(java, (
+            "-Xmx256M", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1",
+            "-Dterminal.jline=false", "-Dterminal.ansi=false", "-jar", str(jar)), root, log)
         await self.until(lambda: f"Listening on /{HOST}:" in self.text(), "open port", STARTUP)
         self.key = link_key(self.shared_secret(root))
-
-    async def read_console(self, log):
-        with log.open("wb") as file:
-            while chunk := await self.process.stdout.read(65536):
-                file.write(chunk)
-                file.flush()
-                self.output += chunk
-                self.changed.set()
-        raise SmokeFailure(f"the proxy exited with {await self.process.wait()}")
 
     def shared_secret(self, root):
         """What the owner has to share with the servers, if anything."""
@@ -990,12 +1020,8 @@ class Proxy:
         for server in self.servers.values():
             if hasattr(server, "listener"):
                 server.listener.close()
-        if self.process:
-            # Nothing it would save is kept, and BungeeCord takes three seconds to shut down.
-            with contextlib.suppress(ProcessLookupError):
-                self.process.kill()
-            await self.process.wait()
-            await self.reading
+        # Nothing it would save is kept, and BungeeCord takes three seconds to shut down.
+        await self.kill()
 
 
 # ---- The cases -------------------------------------------------------------------------------
@@ -1929,6 +1955,7 @@ def log_file(options, kind, version, case):
 async def run_case(options, jars, plugin, kind, version, case):
     """Runs one case on a proxy of its own and returns the number of checks that passed."""
     parts, setup = CASES[case]
+    log_file(options, kind, version, case).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="commandprompter-proxy-") as temp:
         proxy = Proxy(kind, version, setup)
         try:
@@ -1990,14 +2017,13 @@ def download(url, attempts=3):
             time.sleep(attempt * 2)
 
 
-def proxy_jar(kind, cache, offline):
-    """The pinned jar from the cache. Downloads it if it is missing or damaged."""
-    pin = PROXIES[kind]
+def pinned_jar(pin, cache, offline):
+    """The jar from the cache. Downloads it if it is missing or damaged."""
     path = cache / pin.file
     if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin.sha256:
         return path
     if offline:
-        raise SmokeFailure(f"Missing or invalid proxy jar {path}. Retry without --offline")
+        raise SmokeFailure(f"Missing or invalid jar {path}. Retry without --offline")
     jar = download(pin.url)
     actual = hashlib.sha256(jar).hexdigest()
     if actual != pin.sha256:
@@ -2027,16 +2053,21 @@ def selected(words):
     return found
 
 
+def stop_on_signals():
+    """Lets a cancelled CI job or a closed terminal stop everything as a failed check does."""
+    with contextlib.suppress(AttributeError, NotImplementedError):  # Windows has no such signals
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) is not signal.SIG_IGN:  # which is what nohup wants
+                asyncio.get_running_loop().add_signal_handler(number, asyncio.current_task().cancel)
+
+
 async def run_proxies(options):
     """Returns whether every case passed."""
-    # Let cancellation from CI stop the proxies as a failed check does. Windows has no such signal.
-    with contextlib.suppress(NotImplementedError):
-        asyncio.get_running_loop().add_signal_handler(
-            signal.SIGTERM, asyncio.current_task().cancel)
+    stop_on_signals()
     check_plugin(options.plugin)
     cases = selected(options.only)
     options.logs.mkdir(parents=True, exist_ok=True)
-    jars = {kind: proxy_jar(kind, options.cache, options.offline).resolve()
+    jars = {kind: pinned_jar(PROXIES[kind], options.cache, options.offline).resolve()
             for kind in dict.fromkeys(kind for kind, _, _ in cases)}
     plugin = options.plugin.resolve()
     print(f"Testing {plugin.name}: {len(cases)} proxies, {options.at_once} at once", flush=True)

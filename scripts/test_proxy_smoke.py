@@ -4,7 +4,9 @@ import asyncio
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import os
 from pathlib import Path
+import signal
 import struct
 import sys
 import tempfile
@@ -205,6 +207,19 @@ class HelperTest(unittest.TestCase):
             with smoke.at_most(0):
                 pass
 
+    def test_unpacked_libraries_stay_in_the_directory_of_the_case(self):
+        async def run(root):
+            proxy = smoke.Proxy("bungee", "26.2", smoke.Setup())
+            proxy.stopping = True
+            await proxy.launch("echo", ("-jar", "proxy.jar"), root, root / "proxy.log")
+            await proxy.reading
+            return proxy.text()
+
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(f"-Djava.io.tmpdir={temp}/tmp -jar proxy.jar\n",
+                             asyncio.run(run(Path(temp))))
+            self.assertTrue(Path(temp, "tmp").is_dir())
+
     def test_generated_keys_have_to_differ(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(smoke, "GENERATED_KEYS", set()):
             proxy = smoke.Proxy("bungee", "26.2", smoke.Setup())
@@ -233,7 +248,7 @@ class RunTest(unittest.TestCase):
         printed = io.StringIO()
         code = 0
         with patch.object(sys, "argv", argv), patch.object(smoke, "run_case", run_case), \
-                patch.object(smoke, "proxy_jar", lambda kind, *_: self.root / kind), \
+                patch.object(smoke, "pinned_jar", lambda pin, *_: self.root / pin.file), \
                 redirect_stdout(printed), redirect_stderr(printed):
             try:
                 smoke.main()
@@ -279,6 +294,29 @@ class RunTest(unittest.TestCase):
         self.assertIn("velocity on Minecraft 26.2, owner\n  did not finish within the 1 s", printed)
         self.assertIn("1 of 2 passed", printed)
 
+    def test_a_closed_terminal_stops_every_case_unless_nohup_is_used(self):
+        started, stopped = [], []
+
+        async def run_case(options, jars, plugin, probe, *case):
+            started.append(case)
+            try:
+                if len(started) == 2:
+                    os.kill(os.getpid(), signal.SIGHUP)
+                await asyncio.sleep(wait)
+            finally:
+                stopped.append(case)
+
+        before = signal.getsignal(signal.SIGHUP)
+        self.addCleanup(signal.signal, signal.SIGHUP, before)
+        wait = 30
+        code, printed = self.run_main(run_case, "26.2", "owner")
+        self.assertEqual((1, 2), (code, len(stopped)))
+        self.assertIn("was cancelled", printed)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        started.clear()
+        wait = 0
+        self.assertEqual(0, self.run_main(run_case, "26.2", "owner")[0])
+
     def test_only_a_few_proxies_at_once(self):
         running, most = 0, 0
 
@@ -304,19 +342,20 @@ class RunTest(unittest.TestCase):
         self.assertIn("No case matches velocity 26.9", printed)
 
 
-class ProxyJarTest(unittest.TestCase):
+class PinnedJarTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.cache = Path(temporary.name) / "cache"
-        pin = smoke.Pin("proxy.jar", hashlib.sha256(b"good").hexdigest(), "https://example.com/")
-        for change in (patch.dict(smoke.PROXIES, velocity=pin), redirect_stdout(io.StringIO())):
-            change.__enter__()
-            self.addCleanup(change.__exit__, None, None, None)
+        self.pin = smoke.Pin(
+            "proxy.jar", hashlib.sha256(b"good").hexdigest(), "https://example.com/")
+        quiet = redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
     def fetch(self, served, offline=False):
         with patch("urllib.request.urlopen", return_value=io.BytesIO(served)) as opened:
-            return smoke.proxy_jar("velocity", self.cache, offline), opened.called
+            return smoke.pinned_jar(self.pin, self.cache, offline), opened.called
 
     def test_downloads_once_and_replaces_a_damaged_jar(self):
         path = self.cache / "proxy.jar"
@@ -334,9 +373,9 @@ class ProxyJarTest(unittest.TestCase):
                 if answers[-1] is lost:
                     (self.cache / "proxy.jar").unlink()
                     with self.assertRaisesRegex(smoke.SmokeFailure, "Could not.*connection lost"):
-                        smoke.proxy_jar("velocity", self.cache, False)
+                        smoke.pinned_jar(self.pin, self.cache, False)
                 else:
-                    smoke.proxy_jar("velocity", self.cache, False)
+                    smoke.pinned_jar(self.pin, self.cache, False)
                 self.assertEqual(calls, opened.call_count)
 
     def test_wrong_checksum_is_refused_and_not_kept(self):
@@ -345,7 +384,7 @@ class ProxyJarTest(unittest.TestCase):
         self.assertFalse(self.cache.exists())
 
     def test_offline_never_downloads(self):
-        with self.assertRaisesRegex(smoke.SmokeFailure, "Missing or invalid proxy jar"):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "Missing or invalid jar"):
             self.fetch(b"good", offline=True)
 
 

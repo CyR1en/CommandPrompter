@@ -46,7 +46,7 @@ Everything listens on `127.0.0.1` only, and both proxies run in offline mode wit
 
 A proxy has 90 seconds to start, anything else that has to happen 20 seconds, and the whole run 10 minutes (`--limit`). The script waits for conditions, so a slow machine only makes it slower. It sleeps where time itself is the point, and for 0.3 seconds where nothing may happen.
 
-A failed check, Ctrl+C and a cancelled CI job all stop the proxies. `kill -9` on the script cannot, and leaves the ones that were running behind.
+A failed check, Ctrl+C, a closed terminal and a cancelled CI job all stop the proxies. `kill -9` on the script cannot, and leaves the ones that were running behind.
 
 A failure names the proxy, the Minecraft version, the case and the check, followed by the last 30 console lines:
 
