@@ -335,7 +335,7 @@ CommandPrompter reads these flags on every key, custom ones included. They are r
 
 - **Key Format**: Registration strictly requires lowercase grammar matching `^[a-z][a-z0-9_]{0,31}$` (starts with lowercase letter, lowercase alphanumeric or underscore, maximum 32 characters).
 - **Reserved Keys**: Third-party plugins cannot register built-in keys:
-  `""` (chat), `a`, `anvil`, `s`, `sign`, `p`, `player`, `d`, `dialog`, `c`, `confirm`, `confirmation`, `i`, `item`, `srv`, or `@` (presets).
+  `""` (chat), `a`, `anvil`, `s`, `sign`, `p`, `player`, `d`, `dialog`, `c`, `confirm`, `confirmation`, `i`, `item`, `srv`, or `@` (presets). Registering one throws `IllegalArgumentException`. Only `srv` does not, because it was free before the server picker: CommandPrompter logs a warning and ignores that screen. Register it under another key and change the tags in your commands.
 - **Flag Limits**: Maximum 16 custom flags per tag; maximum 32 characters per flag name; maximum 512 characters per flag value; maximum 1024 characters total across all flag values.
 
 ---
@@ -399,6 +399,7 @@ CommandPrompter enforces a strict **fail-closed** policy:
 | `IllegalArgumentException: Screen key '...' must be lowercase` | Key does not match `^[a-z][a-z0-9_]{0,31}$` or contains uppercase letters/symbols. | Use a valid lowercase identifier (e.g. `"ecoitem"`, `"my_prompt"`). |
 | `IllegalArgumentException: Key '...' is reserved` | Key collides with a built-in prompt type (e.g. `"anvil"`, `"dialog"`, `"confirm"`). | Choose a distinct custom key prefix. |
 | `IllegalArgumentException: Key already registered` | Another plugin has already registered the same key. | Use a unique namespace or coordinate with the other plugin. |
+| Console: `Custom screen 'srv' of the plugin ... was not registered` | `<srv:...>` is the server picker now. | Register the screen under another key and change the tags in your commands. |
 | `ServicesManager.getRegistration(CommandPrompterAPI.class)` returns `null` | Plugin loaded before CommandPrompter. | Add `depend: [CommandPrompterPaper]` in `plugin.yml` or `dependencies.server.CommandPrompterPaper: { load: BEFORE }` in `paper-plugin.yml`. |
 | Prompt tag aborted with fail-closed warning | Key not registered when command was executed, or duplicate/malformed flags used. | Ensure provider is registered before command execution and verify flag syntax. |
 | `ClassCastException` or class loading errors | API classes shaded into provider jar. | Set `compileOnly` on `prompt-ui-api` in `build.gradle.kts` / `pom.xml`. |

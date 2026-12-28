@@ -46,7 +46,8 @@ import org.bukkit.plugin.Plugin;
  *   <li>Built-in keys (e.g. {@code ""}, {@code "a"}, {@code "anvil"}, {@code "s"}, {@code "sign"},
  *       {@code "p"}, {@code "player"}, {@code "d"}, {@code "dialog"}, {@code "c"}, {@code
  *       "confirm"}, {@code "i"}, {@code "item"}, {@code "srv"}, and {@code "@"} presets) are
- *       reserved and cannot be registered.
+ *       reserved and cannot be registered. {@code "srv"} was free before the server picker, so
+ *       registering it logs a warning and does nothing else. The other keys throw.
  *   <li>Keys are globally unique while registered. Attempting to register an existing active key
  *       will throw {@link IllegalArgumentException}.
  * </ul>
@@ -78,7 +79,8 @@ public interface CommandPrompterAPI {
    * @param factory the factory responsible for instantiating the screen (must be non-null)
    * @throws NullPointerException if {@code plugin}, {@code key}, or {@code factory} is null
    * @throws IllegalArgumentException if {@code key} is invalid, reserved, collides with configured
-   *     mappings, or is already registered by an active provider
+   *     mappings, or is already registered by an active provider. The reserved key {@code "srv"} is
+   *     the exception: it is ignored with a warning in the console.
    * @throws IllegalStateException if {@code plugin} is not enabled, CommandPrompter is shutting
    *     down, or the registry is frozen
    */

@@ -4,13 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
 
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
+import dev.cyr1en.promptui.api.CommandPrompterAPI;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +28,7 @@ import java.util.logging.LogRecord;
 import org.bstats.bukkit.Metrics;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.PluginDescriptionFile;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -145,5 +151,34 @@ class CommandPrompterEnableTest {
               @Override
               public void close() {}
             });
+  }
+
+  @Test
+  void aPluginWithACustomScreenNamedLikeTheServerPickerStaysEnabled() throws Exception {
+    try (var logger = mockConstruction(PluginLogger.class)) {
+      enable("", new ArrayList<>());
+      var provider =
+          server.getPluginManager().loadPlugin(ScreenProviderPlugin.class, new Object[0]);
+      server.getPluginManager().enablePlugin(provider);
+
+      assertTrue(provider.isEnabled());
+      verify(logger.constructed().getFirst())
+          .warn(
+              contains("was not registered"),
+              eq("srv"),
+              eq(provider.getName()),
+              contains("server picker"));
+    }
+  }
+
+  /** Registers its screen while it starts, as the documentation shows. */
+  public static class ScreenProviderPlugin extends JavaPlugin {
+    @Override
+    public void onEnable() {
+      getServer()
+          .getServicesManager()
+          .load(CommandPrompterAPI.class)
+          .registerScreen(this, "srv", (player, context) -> null);
+    }
   }
 }

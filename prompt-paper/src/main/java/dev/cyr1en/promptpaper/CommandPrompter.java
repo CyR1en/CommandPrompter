@@ -6,6 +6,7 @@ import dev.cyr1en.promptpaper.command.CommandRegistrar;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.custom.CommandPrompterAPIFacade;
+import dev.cyr1en.promptpaper.custom.CustomScreenAuditEvent;
 import dev.cyr1en.promptpaper.custom.CustomScreenAuditLogger;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
@@ -168,7 +169,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initCustomScreenRegistryAndResolver() {
     this.customScreenAuditLogger =
         event -> {
-          if (pluginLogger != null) {
+          if (pluginLogger == null) return;
+          if (event.type() == CustomScreenAuditEvent.Type.REJECTED) {
+            pluginLogger.warn(
+                "Custom screen '%s' of the plugin %s was not registered: %s",
+                event.key(), event.ownerName(), event.detail());
+          } else {
             pluginLogger.info(
                 "[CustomScreenAudit] "
                     + event.type()

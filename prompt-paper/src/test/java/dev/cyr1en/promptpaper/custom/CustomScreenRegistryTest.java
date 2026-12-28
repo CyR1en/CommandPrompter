@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -286,6 +287,20 @@ class CustomScreenRegistryTest {
             ex.getMessage().contains("reserved") || ex.getMessage().contains("match"),
             "Message for " + key + ": " + ex.getMessage());
       }
+    }
+
+    @Test
+    @DisplayName("The server picker's key is skipped with a reason and without an exception")
+    void testServerPickerKeyIsSkipped() {
+      assertDoesNotThrow(() -> registry.registerScreen(testPlugin, "srv", dummyFactory));
+      registry.registerScreen(testPlugin, "region", dummyFactory);
+
+      assertEquals(Set.of("region"), registry.getRegisteredKeys());
+      var rejected = auditLog.getFirst();
+      assertEquals(CustomScreenAuditEvent.Type.REJECTED, rejected.type());
+      assertEquals("srv", rejected.key());
+      assertEquals("TestProviderPlugin", rejected.ownerName());
+      assertTrue(rejected.detail().contains("under another key"), rejected.detail());
     }
 
     @Test
