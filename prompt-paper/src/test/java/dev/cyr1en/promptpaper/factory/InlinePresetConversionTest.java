@@ -74,6 +74,15 @@ class InlinePresetConversionTest {
   }
 
   @Test
+  void aSavedPlayerPromptStillFollows() {
+    var saved = assertInstanceOf(PlayerUiPrompt.class, convert("<p:Who? -follow>"));
+    assertTrue(saved.follow());
+    assertEquals("Who?", saved.promptText());
+    assertNull(saved.behavior(), "it has a field of its own");
+    assertFalse(((PlayerUiPrompt) convert("<p:Who? -allowargs>")).follow());
+  }
+
+  @Test
   void everyBuiltInTypeRoundTripsThroughJson() {
     for (var entry :
         Map.of(

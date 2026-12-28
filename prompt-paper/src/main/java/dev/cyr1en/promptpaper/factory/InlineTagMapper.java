@@ -154,6 +154,7 @@ public final class InlineTagMapper {
               sanitize,
               title,
               behavior,
+              tag.follows(),
               inline);
       case DIALOG -> toDialogPrompt(tag, id, sanitize, dialogDefaults, inline);
       case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, inline);

@@ -105,7 +105,18 @@ class NetworkPlayersTest extends MockBukkitTest {
   private PlayerSource source(String filter, CommandOrigin origin, boolean typed, boolean allowed) {
     var prompt =
         new PlayerUiPrompt(
-            "player_ui", "target", "Who?", filter, null, null, null, true, null, null, typed);
+            "player_ui",
+            "target",
+            "Who?",
+            filter,
+            null,
+            null,
+            null,
+            true,
+            null,
+            null,
+            false,
+            typed);
     return new PromptPlayerSource(plugin, ann, prompt, origin, typed, allowed);
   }
 

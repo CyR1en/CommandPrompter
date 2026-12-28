@@ -23,6 +23,8 @@ import java.util.Objects;
  *     default from {@code prompt-config.yml}, and {@code "show": false} hides the button
  * @param sanitize whether to strip color codes from the player's input
  * @param titleDisplay optional title-wrapper config; {@code null} when not requested
+ * @param follow whether the player first goes to the server of the player they pick, where the
+ *     command then runs
  */
 public record PlayerUiPrompt(
     String type,
@@ -35,6 +37,7 @@ public record PlayerUiPrompt(
     boolean sanitize,
     @SerializedName("title_display") TitleConfig titleDisplay,
     PromptBehavior behavior,
+    boolean follow,
     boolean inline)
     implements PromptDefinition {
   /** A definition from {@code presets.json} or another trusted source, not from an inline tag. */
@@ -60,6 +63,7 @@ public record PlayerUiPrompt(
         sanitize,
         titleDisplay,
         behavior,
+        false,
         false);
   }
 

@@ -61,6 +61,20 @@ class PresetSchemaTest {
   }
 
   @Test
+  void onlyAPlayerPromptAcceptsFollow() throws Exception {
+    var defs =
+        JsonParser.parseString(readResourceSchema()).getAsJsonObject().getAsJsonObject("$defs");
+    var having =
+        defs.entrySet().stream()
+            .filter(def -> def.getValue().getAsJsonObject().has("properties"))
+            .filter(
+                def -> def.getValue().getAsJsonObject().getAsJsonObject("properties").has("follow"))
+            .map(java.util.Map.Entry::getKey)
+            .toList();
+    assertEquals(List.of("playerUiPrompt"), having);
+  }
+
+  @Test
   void onlyActionEntriesAcceptAReturnValueInBothCopies() throws Exception {
     for (String content : List.of(readRootSchema(), readResourceSchema())) {
       var defs = JsonParser.parseString(content).getAsJsonObject().getAsJsonObject("$defs");

@@ -91,6 +91,29 @@ class PromptDefinitionDeserializerTest {
   }
 
   @Test
+  void followMustBeABooleanInAPlayerPrompt() {
+    var prompt =
+        """
+        {"type":"%s","id":"who","prompt_text":"Who?","follow":%s}
+        """;
+    for (var value : List.of("\"true\"", "1", "null", "{}")) {
+      var error =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> gson.fromJson(prompt.formatted("player_ui", value), PromptDefinition.class),
+              value);
+      assertTrue(error.getMessage().contains("follow"), value);
+    }
+    var loaded = gson.fromJson(prompt.formatted("player_ui", true), PromptDefinition.class);
+    assertTrue(((PlayerUiPrompt) loaded).follow());
+    var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> gson.fromJson(prompt.formatted("sign", true), PromptDefinition.class));
+    assertTrue(error.getMessage().contains("player_ui"));
+  }
+
+  @Test
   void sanitizeMustBeABoolean() {
     for (String value :
         List.of("\"yes\"", "\"on\"", "\"1\"", "\"true \"", "\"TRUE\"", "1", "null")) {

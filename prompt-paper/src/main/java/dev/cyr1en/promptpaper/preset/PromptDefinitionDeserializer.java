@@ -55,6 +55,12 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
     }
     String type = obj.get("type").getAsString();
     validateBehavior(obj);
+    if (obj.has("follow")) {
+      if (!type.equals("player_ui")) {
+        throw new IllegalArgumentException("follow only works in a player_ui prompt");
+      }
+      PresetGson.readBoolean(obj.get("follow"), "follow");
+    }
     if (obj.has("dialog_type") && obj.get("dialog_type").isJsonObject()) {
       var dt = obj.getAsJsonObject("dialog_type");
       if (dt.has("max_buttons")) PresetGson.readInteger(dt.get("max_buttons"), "max_buttons");

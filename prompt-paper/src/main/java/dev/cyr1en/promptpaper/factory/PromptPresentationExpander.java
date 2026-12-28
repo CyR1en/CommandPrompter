@@ -337,6 +337,7 @@ final class PromptPresentationExpander {
         pui.sanitize(),
         expandTitle(player, pui.titleDisplay()),
         pui.behavior(),
+        pui.follow(),
         pui.inline());
   }
 

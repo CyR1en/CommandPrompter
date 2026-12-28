@@ -1175,7 +1175,18 @@ class PlayerUIScreenTest extends MockBukkitTest {
     when(promptConfig.playerUICustomTitle()).thenReturn("&6Pick (%player_name%)");
     var inlinePrompt =
         new PlayerUiPrompt(
-            "player_ui", "inline-1", "Choose", null, null, null, null, true, null, null, true);
+            "player_ui",
+            "inline-1",
+            "Choose",
+            null,
+            null,
+            null,
+            null,
+            true,
+            null,
+            null,
+            false,
+            true);
     var inlineScreen = picker(player, tag, inlinePrompt, List.of());
     inlineScreen.open();
     var renderedInlineTitle = capturedTitles.getLast();

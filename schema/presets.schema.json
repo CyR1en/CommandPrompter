@@ -182,7 +182,12 @@
         "filter": { "type": "string" },
         "cancel_button": { "$ref": "#/$defs/uiButton" },
         "previous_button": { "$ref": "#/$defs/uiButton" },
-        "next_button": { "$ref": "#/$defs/uiButton" }
+        "next_button": { "$ref": "#/$defs/uiButton" },
+        "follow": {
+          "type": "boolean",
+          "default": false,
+          "description": "First moves the player to the server of the player they pick, and runs the command there. Without a proxy, or on the same server, the command simply runs."
+        }
       }
     },
     "serverUiPrompt": {
