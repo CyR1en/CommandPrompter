@@ -168,6 +168,12 @@ class LegacyPromptMigratorTest {
   }
 
   @Test
+  void dashedPlayerLabelsRemainDisplayTextRatherThanBecomingFilters() {
+    var result = migrator.migrate("<-p Co-op;PvP:pick one>");
+    assertEquals("<p::Co-op;PvP:pick one>", result.content());
+  }
+
+  @Test
   void serializedDelimitersStayEncoded() {
     String source =
         "<command>say &lt;-a Name&gt;</command>\n{\"command\":\"say \\u003c-a Name\\u003e\"}";

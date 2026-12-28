@@ -68,6 +68,15 @@ public class CommandLineParser {
   private static final Pattern GATE_EXECUTOR_PREFIX =
       Pattern.compile("@(?:console|player)\\s+", Pattern.CASE_INSENSITIVE);
 
+  /**
+   * A player filter that takes a name, such as {@code lpg<group>;} or {@code wgrm<region>;s}, with
+   * the {@code :} after it. A name comes after its filter's key and ends in {@code ;}, so a dash
+   * inside it cannot start a flag. Brackets are left out because a {@code :} inside them does not
+   * end the filter.
+   */
+  private static final Pattern NAMED_PLAYER_FILTER =
+      Pattern.compile("(?:[^:;\\[\"\\s-][^:;\\[\"\\s]*+;)++[^:;\\[\"\\s-]*+:");
+
   private final ParserConfig config;
   private final TagFilter tagFilter;
   private final Function<String, Optional<BuiltInPromptType>> keyResolver;
@@ -875,15 +884,34 @@ public class CommandLineParser {
 
     var key = prefix.trim();
     var rest = content.substring(firstColon + 1);
-    if (isGrammarType(resolvePromptType(key))) {
+    var type = resolvePromptType(key);
+    if (isGrammarType(type)) {
       return new TagContent(key, null, rest);
     }
-    var filterEnd = findFilterSeparator(rest);
+    // A compound row is a dialog field whatever its key, so it never has a player filter.
+    var playerPrompt = !compoundRow && type.orElse(null) == BuiltInPromptType.PLAYER;
+    var filterEnd = findFilterSeparator(rest, playerPrompt ? namedFilterEnd(rest) : 0);
     if (filterEnd < 0) return new TagContent(key, null, rest);
     return new TagContent(key, rest.substring(0, filterEnd).trim(), rest.substring(filterEnd + 1));
   }
 
-  private int findFilterSeparator(String content) {
+  /**
+   * The end of the {@link #NAMED_PLAYER_FILTER} that {@code content} starts with, or 0 without one.
+   * An escape that starts in it also gives 0, which leaves every dash its usual meaning.
+   */
+  private int namedFilterEnd(String content) {
+    var filter = NAMED_PLAYER_FILTER.matcher(content);
+    return filter.lookingAt() && content.lastIndexOf(config.escape(), filter.end() - 1) < 0
+        ? filter.end()
+        : 0;
+  }
+
+  /**
+   * The index of the {@code :} after the filter that {@code content} starts with, or -1 without
+   * one. A dash outside brackets means that the content is text or a flag, except before {@code
+   * namesEnd}, where it is part of a name.
+   */
+  private int findFilterSeparator(String content, int namesEnd) {
     int depth = 0;
     boolean inQuotes = false;
     for (int i = 0; i < content.length(); i++) {
@@ -895,7 +923,7 @@ public class CommandLineParser {
       char c = content.charAt(i);
       if (depth == 0) {
         if (c == ':') return i;
-        if (c == '"' || c == '-' || Character.isWhitespace(c)) return -1;
+        if (c == '"' || (c == '-' && i >= namesEnd) || Character.isWhitespace(c)) return -1;
       }
       if (c == '"') inQuotes = !inQuotes;
       if (inQuotes) continue;

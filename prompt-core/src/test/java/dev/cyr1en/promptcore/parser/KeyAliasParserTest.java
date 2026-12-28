@@ -63,6 +63,7 @@ class KeyAliasParserTest {
         pair(
             "/x <p:Who? -breakIf:{0} == \"Steve\" -allowargs>",
             "/x <alias_player:Who? -breakIf:{0} == \"Steve\" -allowargs>"),
+        pair("/x <p:lpgsenior-mod;s:Who?>", "/x <alias_player:lpgsenior-mod;s:Who?>"),
         pair(
             "/x <d:num[0,10]:Amount? -int -breakIf:{0} == 5 -allowargs>",
             "/x <alias_dialog:num[0,10]:Amount? -int -breakIf:{0} == 5 -allowargs>"),
