@@ -58,5 +58,6 @@ public interface ProxyPlatform<P> {
     return System.nanoTime();
   }
 
-  void log(String message);
+  /** Tells the owner, on the console, about something that needs their attention. */
+  void warn(String message);
 }

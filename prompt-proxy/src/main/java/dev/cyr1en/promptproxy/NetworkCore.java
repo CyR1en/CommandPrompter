@@ -100,13 +100,13 @@ public final class NetworkCore<P> {
         problem = "Prompts across servers are off until this is fixed and reloaded: ";
       }
       problem += e.getMessage();
-      seats.log(problem);
+      seats.warn(problem);
     }
   }
 
   /** Call this once the proxy knows its servers. */
   public void started() {
-    seats.settings().mistakes(proxy.servers()).forEach(seats::log);
+    seats.settings().mistakes(proxy.servers()).forEach(seats::warn);
   }
 
   private void use(Settings settings) {
@@ -115,7 +115,7 @@ public final class NetworkCore<P> {
     try {
       settings.keep(folder);
     } catch (IOException e) {
-      seats.log("Could not keep a copy of presets.json: " + e);
+      seats.warn("Could not keep a copy of presets.json: " + e);
     }
   }
 
@@ -125,14 +125,14 @@ public final class NetworkCore<P> {
       var random = new byte[32];
       new SecureRandom().nextBytes(random);
       writeSecret(file, HexFormat.of().formatHex(random));
-      seats.log(
+      seats.warn(
           "Copy "
               + file
               + " to plugins/CommandPrompterPaper/ on every server and run /cmdp reload there."
               + " Until then they cannot talk to this proxy. Keep the file secret: whoever has it"
               + " can pretend to be one of your servers.");
     } else if (forwardingSecret != null) {
-      seats.log(
+      seats.warn(
           "Using "
               + file
               + " instead of the forwarding secret. Unless every server has the same file, delete it"
@@ -162,7 +162,7 @@ public final class NetworkCore<P> {
     try (var example = NetworkCore.class.getResourceAsStream("config.yml")) {
       Files.copy(example, file);
     } catch (IOException e) {
-      seats.log("Could not write an example " + file + ": " + e);
+      seats.warn("Could not write an example " + file + ": " + e);
     }
   }
 

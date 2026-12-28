@@ -197,8 +197,8 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   }
 
   @Override
-  public void log(String message) {
-    getLogger().info(message);
+  public void warn(String message) {
+    getLogger().warning(message);
   }
 
   private final class AdminCommand extends Command implements TabExecutor {

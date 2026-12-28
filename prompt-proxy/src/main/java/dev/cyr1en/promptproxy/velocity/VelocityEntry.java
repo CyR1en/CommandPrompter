@@ -207,8 +207,8 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   }
 
   @Override
-  public void log(String message) {
-    logger.info(message);
+  public void warn(String message) {
+    logger.warn(message);
   }
 
   /** Modern forwarding already gives every server a secret. Read it where Velocity does. */

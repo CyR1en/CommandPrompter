@@ -197,15 +197,15 @@ final class Seats<P> {
     return done;
   }
 
-  void log(String text) {
-    proxy.log(plain(text));
+  void warn(String text) {
+    proxy.warn(plain(text));
   }
 
   /** Logs what went wrong with one connection, but not so often that it could fill the console. */
   void complain(Seat about, String problem) {
     int count = about.complaints.incrementAndGet();
     if (count > COMPLAINT_LIMIT) return;
-    log(
+    warn(
         problem
             + " ("
             + about.name

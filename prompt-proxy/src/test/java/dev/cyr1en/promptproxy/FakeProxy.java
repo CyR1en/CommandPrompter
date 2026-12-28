@@ -447,7 +447,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   }
 
   @Override
-  public void log(String message) {
+  public void warn(String message) {
     log.add(message);
   }
 }

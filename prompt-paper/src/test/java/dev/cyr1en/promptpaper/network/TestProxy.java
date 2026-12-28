@@ -497,7 +497,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   }
 
   @Override
-  public void log(String message) {
+  public void warn(String message) {
     log.add(message);
   }
 }
