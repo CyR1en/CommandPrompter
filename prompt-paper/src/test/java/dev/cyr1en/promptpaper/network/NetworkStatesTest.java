@@ -289,7 +289,7 @@ class NetworkStatesTest extends MockBukkitTest {
             Message.RunHere.class,
             (player, run) -> {
               lines.add(player.getName() + ": " + run.line());
-              proxy.link().tell(player, new Message.RanHere(true));
+              proxy.link().tell(player, new Message.RanHere(1, true));
             });
     return lines;
   }

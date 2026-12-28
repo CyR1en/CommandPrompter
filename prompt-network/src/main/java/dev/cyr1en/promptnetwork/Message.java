@@ -634,9 +634,10 @@ public sealed interface Message {
   /**
    * From the proxy: the player followed someone here to run this. Sent once.
    *
+   * @param number the proxy's own, for the {@link RanHere}
    * @param sensitive as in {@link Follow}
    */
-  record RunHere(String line, boolean sensitive) implements Message {
+  record RunHere(long number, String line, boolean sensitive) implements Message {
     @Override
     public byte type() {
       return RUN_HERE;
@@ -644,6 +645,7 @@ public sealed interface Message {
 
     @Override
     public void write(DataOutputStream out) throws IOException {
+      out.writeLong(number);
       out.writeUTF(line);
       out.writeBoolean(sensitive);
     }
@@ -671,8 +673,8 @@ public sealed interface Message {
     }
   }
 
-  /** From the server: whether the line of a {@link RunHere} succeeded. */
-  record RanHere(boolean succeeded) implements Message {
+  /** From the server: whether the line of the {@link RunHere} with this number succeeded. */
+  record RanHere(long number, boolean succeeded) implements Message {
     @Override
     public byte type() {
       return RAN_HERE;
@@ -680,6 +682,7 @@ public sealed interface Message {
 
     @Override
     public void write(DataOutputStream out) throws IOException {
+      out.writeLong(number);
       out.writeBoolean(succeeded);
     }
   }
@@ -997,13 +1000,13 @@ public sealed interface Message {
           case ACTIONS_HERE -> new ActionsHere(hash(in), in.readUTF(), in.readUTF(), texts(in));
           case FOLLOW ->
               new Follow(in.readLong(), id(in), in.readUTF(), in.readBoolean(), Orders.read(in));
-          case RUN_HERE -> new RunHere(in.readUTF(), in.readBoolean());
+          case RUN_HERE -> new RunHere(in.readLong(), in.readUTF(), in.readBoolean());
           case FOLLOW_RESULT ->
               new FollowResult(
                   in.readLong(),
                   one(FollowResult.Stayed.values(), in.readByte() - 1),
                   in.readUTF());
-          case RAN_HERE -> new RanHere(in.readBoolean());
+          case RAN_HERE -> new RanHere(in.readLong(), in.readBoolean());
           case ASK ->
               new Ask(in.readLong(), in.readUTF(), in.readUTF(), in.readInt(), in.readBoolean());
           case ASK_TARGET ->

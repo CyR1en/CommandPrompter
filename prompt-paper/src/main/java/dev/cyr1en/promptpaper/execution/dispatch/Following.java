@@ -200,7 +200,7 @@ public final class Following implements PrimaryCommandDispatcher {
         command.line(),
         canDispatch,
         outcome -> {
-          plugin.network().tell(player, new Message.RanHere(outcome.isSuccess()));
+          plugin.network().tell(player, new Message.RanHere(command.number(), outcome.isSuccess()));
           then.onComplete(outcome);
         });
   }

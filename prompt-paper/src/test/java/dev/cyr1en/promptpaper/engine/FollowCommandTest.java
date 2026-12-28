@@ -198,7 +198,7 @@ class FollowCommandTest extends MockBukkitTest {
 
     assertEquals("survival", proxy.person(ann).server());
     assertEquals(
-        List.of(new RunHere(first ? "swap Bob Carl" : "swap Carl Bob", false)),
+        List.of(new RunHere(1, first ? "swap Bob Carl" : "swap Carl Bob", false)),
         survival.heard(RunHere.class));
   }
 
@@ -210,7 +210,7 @@ class FollowCommandTest extends MockBukkitTest {
     answer(pick(bob));
 
     assertGone();
-    assertEquals(List.of(new RunHere("tpa Bob", false)), survival.heard(RunHere.class));
+    assertEquals(List.of(new RunHere(1, "tpa Bob", false)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -218,7 +218,7 @@ class FollowCommandTest extends MockBukkitTest {
     type("tpa <p:Who? -follow -sensitive>");
     answer(pick(bob));
 
-    assertEquals(List.of(new RunHere("tpa Bob", true)), survival.heard(RunHere.class));
+    assertEquals(List.of(new RunHere(1, "tpa Bob", true)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -398,22 +398,22 @@ class FollowCommandTest extends MockBukkitTest {
   void aCommandThatAReloadCancelledDoesNotRunWhenItComesBack() {
     waitForTheProxy();
     plugin.getExecutionCoordinator().cancelAll();
-    network.receive(ann, new RunHere("tpa Bob", false));
+    network.receive(ann, new RunHere(7, "tpa Bob", false));
     performTicks(400);
 
     assertEquals(List.of(), ran);
-    assertEquals(List.of(new RanHere(false)), network.sent(RanHere.class));
+    assertEquals(List.of(new RanHere(7, false)), network.sent(RanHere.class));
   }
 
   @Test
   void theCommandThatBroughtThePlayerHereIsNotTakenForTheNextOne() {
     waitForTheProxy();
-    network.receive(ann, new RunHere("note arrived", false));
+    network.receive(ann, new RunHere(1, "note arrived", false));
     assertEquals(List.of(), ran, "it waits for the delay");
     performTicks(10);
     assertEquals(List.of("Ann: note arrived"), ran);
 
-    network.receive(ann, new RunHere("tpa Bob", false));
+    network.receive(ann, new RunHere(1, "tpa Bob", false));
     assertEquals(List.of("Ann: note arrived", "Ann: tpa Bob"), ran, "the next one still waited");
   }
 
@@ -496,7 +496,7 @@ class FollowCommandTest extends MockBukkitTest {
   @ValueSource(booleans = {true, false})
   void ordersRunOnceTheCommandSucceededThere(boolean succeeds) throws Exception {
     share();
-    survival.answer(RunHere.class, command -> new RanHere(succeeds));
+    survival.answer(RunHere.class, command -> new RanHere(command.number(), succeeds));
     type("tpa <p:Who? -follow> <!@log>");
     answer(pick(bob));
 

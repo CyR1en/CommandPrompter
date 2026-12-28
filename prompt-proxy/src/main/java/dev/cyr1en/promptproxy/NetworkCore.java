@@ -350,7 +350,7 @@ public final class NetworkCore<P> {
     if (message instanceof Message.Run m) return commands.run(carrier, seat, m);
     if (message instanceof Message.Actions m) return commands.actions(seat, m);
     if (message instanceof Message.Follow m) return following.follow(carrier, seat, m);
-    if (message instanceof Message.RanHere m) return following.ran(seat, m.succeeded());
+    if (message instanceof Message.RanHere m) return following.ran(seat, m);
     if (message instanceof Message.Ask m) return approvals.ask(carrier, seat, m);
     if (message instanceof Message.Presets) return sendPresets(seat);
     if (message instanceof Message.CheckResult m) players.answered(seat, m.question(), m);

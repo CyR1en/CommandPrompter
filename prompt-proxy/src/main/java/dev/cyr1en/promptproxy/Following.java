@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Moves a player to where someone else is and has their command run there. */
 final class Following<P> {
@@ -31,7 +32,14 @@ final class Following<P> {
 
   private final Seats<P> seats;
   private final Commands<P> commands;
+
+  /** The players who are on their way. */
   private final Map<UUID, Arrival> arrivals = new ConcurrentHashMap<>();
+
+  /** Commands that a server was told to run, by their number, until it says how they went. */
+  private final Map<Long, Arrival> running = new ConcurrentHashMap<>();
+
+  private final AtomicLong numbers = new AtomicLong();
 
   Following(Seats<P> seats, Commands<P> commands) {
     this.seats = seats;
@@ -63,7 +71,7 @@ final class Following<P> {
             seat,
             asked.request(),
             target.server,
-            new Message.RunHere(asked.line(), asked.sensitive()),
+            new Message.RunHere(numbers.incrementAndGet(), asked.line(), asked.sensitive()),
             presets,
             asked.orders().list(),
             new AtomicBoolean());
@@ -118,10 +126,16 @@ final class Following<P> {
   /** The player is on a new server. If it is not the one they followed someone to, that is over. */
   void moved(Seat to) {
     arrivals.computeIfPresent(to.player, (id, a) -> a.server().equals(to.server) ? a : null);
+    running.values().removeIf(a -> isFor(a, to.player) && !a.server().equals(to.server));
   }
 
   void quit(Seat seat) {
     arrivals.remove(seat.player);
+    running.values().removeIf(a -> isFor(a, seat.player));
+  }
+
+  private static boolean isFor(Arrival arrival, UUID player) {
+    return arrival.from().player.equals(player);
   }
 
   /** The player's server has answered the greeting, so it can be told to run the command. */
@@ -133,15 +147,23 @@ final class Following<P> {
   /** Sent once. A reload greets the server again, and the command must not run twice. */
   private void runHere(Seat seat, Arrival arrival) {
     if (!arrival.decided().compareAndSet(false, true)) return;
-    seats.after(ARRIVAL_MILLIS, () -> arrivals.remove(seat.player, arrival));
+    long number = arrival.command().number();
+    running.put(number, arrival);
+    arrivals.remove(seat.player, arrival);
+    seats.after(ARRIVAL_MILLIS, () -> running.remove(number));
     seats.send(seat, arrival.command());
   }
 
-  /** The command ran, or failed, on the server the player followed someone to. */
-  CompletionStage<?> ran(Seat seat, boolean succeeded) {
-    var arrival = arrivals.get(seat.player);
-    if (arrival == null || !arrival.server().equals(seat.server)) return Seats.DONE;
-    if (!arrivals.remove(seat.player, arrival) || !succeeded) return Seats.DONE;
+  /**
+   * The command ran, or failed, on the server the player followed someone to. Only that server can
+   * say so, over the connection of that player.
+   */
+  CompletionStage<?> ran(Seat seat, Message.RanHere report) {
+    var arrival = running.get(report.number());
+    if (arrival == null || !isFor(arrival, seat.player) || !arrival.server().equals(seat.server)) {
+      return Seats.DONE;
+    }
+    if (!running.remove(report.number(), arrival) || !report.succeeded()) return Seats.DONE;
     return commands.perform(seat, arrival.presets(), arrival.orders());
   }
 }

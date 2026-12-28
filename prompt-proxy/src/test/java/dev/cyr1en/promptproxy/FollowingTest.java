@@ -30,6 +30,13 @@ class FollowingTest {
     ann.player.types("tpa <p:n:Who? -follow>");
   }
 
+  /** The server reports how the command went that it was told to run. */
+  private static RanHere ran(FakeProxy.Connection there, boolean succeeded) {
+    var report = new RanHere(there.next(RunHere.class).number(), succeeded);
+    there.say(report);
+    return report;
+  }
+
   private FollowResult stayed(Stayed why) {
     var result = ann.next(FollowResult.class);
     assertEquals(why, result.why());
@@ -52,7 +59,7 @@ class FollowingTest {
   @Test
   void theOtherServerLearnsThatTheLineIsSensitive() {
     ann.say(new Message.Follow(5, bob.player.id, "tpa Bob", true, Message.Orders.NONE));
-    assertEquals(new RunHere("tpa Bob", true), ann.player.at.next(RunHere.class));
+    assertEquals(new RunHere(1, "tpa Bob", true), ann.player.at.next(RunHere.class));
   }
 
   @Test
@@ -207,16 +214,15 @@ class FollowingTest {
     ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
     var there = ann.player.at;
     assertEquals(List.of(), proxy.ran);
-    there.say(new RanHere(true));
-    there.say(new RanHere(true));
-    assertEquals(List.of("console: alert Ann"), proxy.ran);
+    there.say(ran(there, true));
+    assertEquals(List.of("console: alert Ann"), proxy.ran, "only once");
   }
 
   @Test
   void ordersAreSkippedWhenItFailed() {
     ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
-    ann.player.at.say(new RanHere(false));
-    ann.player.at.say(new RanHere(true));
+    var report = ran(ann.player.at, false);
+    ann.player.at.say(new RanHere(report.number(), true));
     assertEquals(List.of(), proxy.ran);
   }
 
@@ -227,7 +233,7 @@ class FollowingTest {
     proxy.advance(9_900);
     var there = ann.player.moveTo("pvp");
     proxy.advance(500);
-    there.say(new RanHere(true));
+    ran(there, true);
     assertEquals(List.of("console: alert Ann"), proxy.ran);
   }
 
@@ -235,19 +241,60 @@ class FollowingTest {
   void onlyTheServerTheyWentToCanSayThatItRan() {
     proxy.hanging.add("pvp");
     ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
-    ann.say(new RanHere(true));
-    bob.say(new RanHere(true));
+    ann.say(new RanHere(1, true));
+    var there = ann.player.moveTo("pvp");
+    long number = there.next(RunHere.class).number();
+    assertEquals(1, number);
+    bob.say(new RanHere(number, true));
+    there.say(new RanHere(number + 1, true));
     assertEquals(List.of(), proxy.ran);
-    ann.player.moveTo("pvp").say(new RanHere(true));
+    there.say(new RanHere(number, true));
     assertEquals(List.of("console: alert Ann"), proxy.ran);
   }
 
   @Test
+  void aSecondFollowLeavesTheOrdersOfTheFirstAlone() {
+    ann.follow("Bob", "tpa Bob", order("tell", "first"));
+    var there = ann.player.at;
+    var first = there.next(RunHere.class);
+    ann.player.types("tpa <p:n:Who? -follow>");
+    there.follow("Bob", "tpa Bob", order("tell", "second"));
+    var second = there.next(RunHere.class);
+    there.say(new RanHere(first.number(), true));
+    assertEquals(List.of("console: alert first"), proxy.ran);
+    there.say(new RanHere(second.number(), true));
+    assertEquals(List.of("console: alert first", "console: alert second"), proxy.ran);
+  }
+
+  @Test
+  void aSecondFollowThatFailsDoesNotTakeOrdersAlong() {
+    ann.follow("Bob", "tpa Bob", order("tell", "first"));
+    var there = ann.player.at;
+    var first = there.next(RunHere.class);
+    ann.player.types("tpa <p:n:Who? -follow>");
+    proxy.join("Dan", "games");
+    proxy.hanging.add("games");
+    there.follow("Dan", "tpa Dan", order("tell", "second"));
+    there.say(new RanHere(first.number(), true));
+    assertEquals(List.of("console: alert first"), proxy.ran);
+    assertFalse(there.heard(FollowResult.class), "the second is still on its way");
+  }
+
+  @Test
+  void aServerTheyHaveLeftSinceCannotSayThatItRan() {
+    ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
+    long number = ann.player.at.next(RunHere.class).number();
+    ann.player.moveTo("lobby").say(new RanHere(number, true));
+    ann.player.moveTo("pvp").say(new RanHere(number, true));
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  @Test
   void nothingIsLeftBehind() {
-    ann.follow("Bob", "tpa Bob");
+    ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
     proxy.advance(20_000);
     assertEquals(0, proxy.waiting());
-    ann.player.at.say(new RanHere(true));
+    ran(ann.player.at, true);
     assertEquals(List.of(), proxy.ran);
   }
 
@@ -319,7 +366,7 @@ class FollowingTest {
     ann.follow("Bob", "tpa Bob", order("tell", "Ann"));
     proxy.write("presets.json", CommandsTest.PRESETS.replace("alert", "msg"));
     proxy.reload();
-    ann.player.at.say(new RanHere(true));
+    ran(ann.player.at, true);
     assertEquals(List.of("console: alert Ann"), proxy.ran);
   }
 

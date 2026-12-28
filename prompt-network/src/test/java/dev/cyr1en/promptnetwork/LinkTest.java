@@ -57,9 +57,9 @@ class LinkTest {
 
   @Test
   void aRepeatedFrameIsDropped() throws IOException {
-    var first = frame(proxy, new Message.RunHere("one", false));
-    var second = frame(proxy, new Message.RunHere("two", false));
-    assertEquals(new Message.RunHere("two", false), server.open(second));
+    var first = frame(proxy, new Message.RunHere(1, "one", false));
+    var second = frame(proxy, new Message.RunHere(1, "two", false));
+    assertEquals(new Message.RunHere(1, "two", false), server.open(second));
     assertNull(server.open(second));
     assertNull(server.open(first), "an older one has been overtaken");
   }
@@ -75,13 +75,13 @@ class LinkTest {
   void aFrameFromAnotherConversationIsDropped() throws IOException {
     var other = Link.fromProxy(KEY);
     var there = readable(Link.greeted(KEY, other.hello(HELLO), null)).link();
-    assertNull(server.open(frame(other, new Message.RunHere("stop", false))));
+    assertNull(server.open(frame(other, new Message.RunHere(1, "stop", false))));
     assertNull(proxy.open(frame(there, new Message.Presets())));
   }
 
   @Test
   void aFrameWithAnyByteChangedIsDropped() throws IOException {
-    var frame = frame(proxy, new Message.RunHere("tpa Bob", false));
+    var frame = frame(proxy, new Message.RunHere(1, "tpa Bob", false));
     for (int i = 0; i < frame.length; i++) {
       var changed = frame.clone();
       changed[i] ^= 1;
@@ -91,7 +91,7 @@ class LinkTest {
       assertNull(server.open(Arrays.copyOf(frame, length)));
     }
     assertEquals(
-        new Message.RunHere("tpa Bob", false), server.open(frame), "the real one still counts");
+        new Message.RunHere(1, "tpa Bob", false), server.open(frame), "the real one still counts");
   }
 
   @Test
@@ -139,8 +139,8 @@ class LinkTest {
   void answeringTheSameGreetingAgainGoesOnCounting() throws IOException {
     var before = frame(server, new Message.Presets());
     assertEquals(new Message.Presets(), proxy.open(before));
-    var heard = frame(proxy, new Message.RunHere("once", false));
-    assertEquals(new Message.RunHere("once", false), server.open(heard));
+    var heard = frame(proxy, new Message.RunHere(1, "once", false));
+    assertEquals(new Message.RunHere(1, "once", false), server.open(heard));
 
     var again = readable(Link.greeted(KEY, greeting, server)).link();
     assertNull(again.open(heard), "the numbers it has seen still count");
@@ -155,15 +155,15 @@ class LinkTest {
   @Test
   void whatIsTooLargeIsNotSentAndTakesNoNumber() throws IOException {
     var sent = new ArrayList<byte[]>();
-    assertFalse(proxy.send(new Message.RunHere("x".repeat(Link.TO_SERVER), false), sent::add));
-    assertFalse(proxy.send(new Message.RunHere("日".repeat(30_000), false), sent::add));
+    assertFalse(proxy.send(new Message.RunHere(1, "x".repeat(Link.TO_SERVER), false), sent::add));
+    assertFalse(proxy.send(new Message.RunHere(1, "日".repeat(30_000), false), sent::add));
     assertTrue(server.send(new Message.QueryResult(1, ids(2_100)), sent::add), "over 32,767");
     assertFalse(server.send(new Message.QueryResult(1, ids(65_600)), sent::add));
     assertEquals(1, sent.size());
 
-    var frame = frame(proxy, new Message.RunHere("fits", false));
+    var frame = frame(proxy, new Message.RunHere(1, "fits", false));
     assertArrayEquals(ByteBuffer.allocate(8).putLong(1).array(), Arrays.copyOfRange(frame, 1, 9));
-    assertEquals(new Message.RunHere("fits", false), server.open(frame));
+    assertEquals(new Message.RunHere(1, "fits", false), server.open(frame));
   }
 
   private static List<UUID> ids(int count) {
@@ -172,7 +172,7 @@ class LinkTest {
 
   @Test
   void aSignedMessageThatMakesNoSenseIsReported() throws Exception {
-    var good = frame(proxy, new Message.RanHere(true));
+    var good = frame(proxy, new Message.RanHere(1, true));
     // The right key and session, but a kind that does not exist.
     var bad = Arrays.copyOf(good, good.length);
     bad[0] = 99;
