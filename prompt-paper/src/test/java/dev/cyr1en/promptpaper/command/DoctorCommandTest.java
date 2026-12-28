@@ -19,6 +19,7 @@ import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
@@ -51,6 +52,8 @@ import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.yaml.snakeyaml.Yaml;
 
@@ -367,6 +370,28 @@ class DoctorCommandTest extends MockBukkitTest {
     assertEquals(DoctorReport.BedrockForms.FALLBACK, DoctorReport.capture(plugin).bedrockForms());
     manager.deactivate("placeholderapi");
     assertFalse(DoctorReport.capture(plugin).placeholderApi());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "LINKED, Network linked",
+    "SILENT, install this plugin on the proxy",
+    "WRONG_KEY, Copy network.key",
+    "OTHER_VERSION, Update the older side",
+    "OTHER_ID, player forwarding is off",
+    "SWITCHED_OFF, set Network.Enabled to true",
+    "NOBODY, nobody is online",
+  })
+  void saysHowTheServerStandsWithTheProxy(ProxyLink.Contact contact, String expected)
+      throws Exception {
+    load("{}", "{}", "all", "private_unknown");
+    var link = mock(ProxyLink.class);
+    when(link.contact()).thenReturn(contact);
+    when(plugin.getProxyLink()).thenReturn(link);
+    command.execute(sender, true);
+    assertTrue(messages(sender, 2).contains(expected));
+    var json = JsonParser.parseString(Files.readString(exports().getFirst())).getAsJsonObject();
+    assertEquals(contact.name(), json.get("network").getAsString());
   }
 
   @Test

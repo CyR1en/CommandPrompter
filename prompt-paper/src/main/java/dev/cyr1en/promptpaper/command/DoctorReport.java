@@ -9,6 +9,7 @@ import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.ServerBuildInfo;
@@ -34,6 +35,7 @@ record DoctorReport(
     BedrockForms bedrockForms,
     Integer activeSessions,
     Integer pendingApprovals,
+    ProxyLink.Contact network,
     PresetCounts presets,
     Validation validation,
     Configuration activeConfiguration) {
@@ -97,6 +99,7 @@ record DoctorReport(
     var loader = plugin.getConfigLoader();
     var settings = read(loader::snapshot);
     var config = settings == null ? null : settings.config();
+    var link = plugin.getProxyLink();
     var registry = plugin.getPresetRegistry();
     var catalogs = plugin.getItemCatalogRegistry();
     var presets = registry == null ? null : read(registry::getSnapshot);
@@ -128,6 +131,7 @@ record DoctorReport(
         config == null ? null : read(() -> bedrockStatus(config, hooks)),
         engine == null ? null : read(engine::activeSessionCount),
         approvals == null ? null : read(approvals::pendingApprovalCount),
+        link == null ? null : read(link::contact),
         presets == null
             ? null
             : new PresetCounts(
