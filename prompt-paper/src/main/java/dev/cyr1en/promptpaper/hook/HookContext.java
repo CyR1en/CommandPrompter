@@ -130,15 +130,17 @@ public final class HookContext {
   }
 
   /**
-   * Updates {@code HeadCache} when a player's vanish visibility state changes (safe no-op if the
-   * cache is unavailable).
+   * Updates {@code HeadCache} (if it is available) and the proxy when a player's vanish visibility
+   * state changes.
    */
   public void vanishStateChanged(Player player, boolean goingInvisible) {
     if (player == null || plugin == null) return;
     var cache = plugin.getHeadCache();
-    if (cache == null) return;
-    if (goingInvisible) cache.invalidate(player);
-    else cache.getHeadFor(player);
+    if (cache != null) {
+      if (goingInvisible) cache.invalidate(player);
+      else cache.getHeadFor(player);
+    }
+    plugin.network().refresh(player);
   }
 
   /**

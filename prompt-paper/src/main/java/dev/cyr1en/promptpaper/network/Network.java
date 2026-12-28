@@ -47,7 +47,8 @@ public interface Network {
    * @param question makes the message from the number that the answer will carry
    * @return the answer, or empty if there is none: not linked, too large to send, no answer within
    *     the limit, greeted again meanwhile, or the player left. It never fails. When the player
-   *     left, it completes on the thread that noticed.
+   *     left, it completes on the thread that noticed, after the plugin has cleaned up their
+   *     session and their running command.
    */
   <R extends Message.Reply> CompletableFuture<Optional<R>> ask(
       Player player, Duration limit, Class<R> answer, LongFunction<? extends Message> question);

@@ -2,9 +2,11 @@ package dev.cyr1en.promptpaper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockConstruction;
 
+import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import java.nio.file.Files;
@@ -69,6 +71,19 @@ class CommandPrompterEnableTest {
             .filter(listener -> listener.getPlugin() == plugin)
             .toList();
     assertEquals(1, listeners.size());
+  }
+
+  @Test
+  void theChannelToTheProxyIsOpenWhileThePluginIsEnabled() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var messenger = server.getMessenger();
+    assertTrue(messenger.isIncomingChannelRegistered(plugin, Link.CHANNEL));
+    assertTrue(messenger.isOutgoingChannelRegistered(plugin, Link.CHANNEL));
+    assertSame(plugin.getProxyLink(), plugin.network());
+
+    server.getPluginManager().disablePlugin(plugin);
+    assertFalse(messenger.isIncomingChannelRegistered(plugin, Link.CHANNEL));
+    assertFalse(messenger.isOutgoingChannelRegistered(plugin, Link.CHANNEL));
   }
 
   private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {

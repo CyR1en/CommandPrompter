@@ -15,12 +15,15 @@ import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.hook.hooks.SuperVanishSupport;
 import dev.cyr1en.promptpaper.hook.hooks.TownyHook;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
+import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.Server;
 import org.bukkit.entity.Player;
@@ -72,6 +75,24 @@ class HookManagerTest {
     assertTrue(manager.placeholders().isAvailable());
     assertEquals(2, manager.filters().activeFilters().size());
     assertFalse(manager.filters().reservedPatterns().isEmpty());
+  }
+
+  @Test
+  void aVanishHookAlsoTellsTheProxyWithOrWithoutAHeadCache() {
+    var network = new FakeNetwork();
+    when(plugin.network()).thenReturn(network);
+    var contexts = new ArrayList<HookContext>();
+    var hook = HookDescriptor.standalone("vanish").activate(contexts::add).build();
+    new HookManager(plugin, List.of(hook), name -> true, (l, p) -> {}, l -> {}).enableAll();
+    var player = mock(Player.class);
+    when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+
+    contexts.getFirst().vanishStateChanged(player, true);
+    var cache = mock(HeadCache.class);
+    when(plugin.getHeadCache()).thenReturn(cache);
+    contexts.getFirst().vanishStateChanged(player, true);
+    verify(cache).invalidate(player);
+    assertEquals(List.of(player.getUniqueId(), player.getUniqueId()), network.refreshed);
   }
 
   @Test

@@ -35,6 +35,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -101,6 +102,8 @@ public abstract class MockBukkitTest {
         .thenReturn(dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT);
     when(config.ignoreMiniMessage()).thenReturn(false);
     when(config.geyserAnvilForms()).thenReturn(false);
+    when(config.networkEnabled()).thenReturn(true);
+    when(config.networkFollowDelay()).thenReturn(10);
 
     configLoader = mock(PaperConfigLoader.class);
     when(configLoader.getConfig()).thenReturn(config);
@@ -265,6 +268,7 @@ public abstract class MockBukkitTest {
   void tearDown() {
     dev.cyr1en.promptui.ItemModelUtil.reset();
     unregisterPromptHandlers();
+    HandlerList.unregisterAll((Plugin) plugin);
     MockBukkit.unmock();
   }
 

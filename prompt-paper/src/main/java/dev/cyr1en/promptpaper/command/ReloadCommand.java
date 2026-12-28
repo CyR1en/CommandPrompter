@@ -265,6 +265,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
             });
 
         plugin.refreshChatListenerPriority();
+        if (plugin.getProxyLink() != null) plugin.getProxyLink().reload();
 
         try {
           plugin.getPluginLogger().reload(preparedConfig.config());

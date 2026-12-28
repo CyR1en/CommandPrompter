@@ -357,7 +357,7 @@ public class HeadCache implements Listener {
   }
 
   /** Substitutes the owner name and escaped percents while preserving PlaceholderAPI tokens. */
-  static String formatName(String format, String name) {
+  public static String formatName(String format, String name) {
     var result = new StringBuilder(format.length());
     for (int i = 0; i < format.length(); i++) {
       char current = format.charAt(i);

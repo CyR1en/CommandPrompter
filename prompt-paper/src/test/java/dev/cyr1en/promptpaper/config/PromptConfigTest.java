@@ -555,19 +555,19 @@ class PromptConfigTest {
     var cfg0 =
         new CommandPrompterConfig(
             sections, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(0, cfg0.promptTimeout());
 
     var cfg1 =
         new CommandPrompterConfig(
             sections, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(1, cfg1.promptTimeout());
 
     var cfg3600 =
         new CommandPrompterConfig(
             sections, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(3600, cfg3600.promptTimeout());
 
     // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns

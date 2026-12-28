@@ -4,12 +4,16 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.cyr1en.promptcore.config.RecordConfigLoader;
 import dev.cyr1en.promptcore.config.YamlDocument;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -87,6 +91,24 @@ class CommandPrompterConfigTest {
     assertEquals(")", cfg.parserConfig().closing());
     assertFalse(cfg.isUsingDeprecatedArgumentRegex());
     assertTrue(cfg.hasArgumentRegexDisagreement());
+  }
+
+  @Test
+  void theNetworkIsOnUnlessTheFileSaysOtherwise(@TempDir Path folder) throws Exception {
+    var loader = new RecordConfigLoader(folder.toFile());
+    var defaults =
+        loader.getConfig(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read);
+    assertTrue(defaults.networkEnabled());
+    assertEquals(10, defaults.networkFollowDelay());
+    var written = Files.readString(folder.resolve("config.yml"));
+    assertTrue(written.contains("Network:"), written);
+
+    Files.writeString(
+        folder.resolve("config.yml"), "Network: {Enabled: false, Follow-Delay: 9000}");
+    var changed =
+        loader.getConfig(CommandPrompterConfig.class, CommandPrompterConfig.Sections::read);
+    assertFalse(changed.networkEnabled());
+    assertEquals(100, changed.networkFollowDelay());
   }
 
   static Stream<Arguments> invalidSyntaxCases() {
@@ -185,7 +207,9 @@ class CommandPrompterConfigTest {
           true,
           1,
           "en_US",
-          false);
+          false,
+          true,
+          10);
     }
   }
 }

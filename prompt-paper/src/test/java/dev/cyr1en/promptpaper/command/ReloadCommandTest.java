@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -27,6 +28,7 @@ import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogException;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -117,6 +119,25 @@ class ReloadCommandTest extends MockBukkitTest {
     when(engine.beginReload()).thenReturn(true);
 
     cmd = new ReloadCommand(plugin);
+  }
+
+  @Test
+  void theLinkToTheProxyIsReloadedOnceTheNewConfigIsActive() {
+    var link = mock(ProxyLink.class);
+    when(plugin.getProxyLink()).thenReturn(link);
+    cmd.executeReload(mock(CommandSender.class));
+    var order = inOrder(loader, link);
+    order.verify(loader).publishReload(same(preparedConfig), any(Runnable.class));
+    order.verify(link).reload();
+  }
+
+  @Test
+  void aRejectedReloadLeavesTheLinkAlone() {
+    var link = mock(ProxyLink.class);
+    when(plugin.getProxyLink()).thenReturn(link);
+    when(loader.prepareReload()).thenThrow(new IllegalArgumentException("broken"));
+    cmd.executeReload(mock(CommandSender.class));
+    verify(link, never()).reload();
   }
 
   @Test

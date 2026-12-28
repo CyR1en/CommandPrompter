@@ -28,6 +28,7 @@ import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
@@ -81,7 +82,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private CustomScreenRegistry customScreenRegistry;
   private ScreenKeyResolver screenKeyResolver;
   private ExecutionRegistry executionRegistry;
-  private Network network = Network.ABSENT;
+  private ProxyLink proxyLink;
   private PaperPrimaryCommandDispatcher primaryCommandDispatcher;
   private PaperImmediateActionDispatcher immediateActionDispatcher;
   private ApprovalCoordinator approvalCoordinator;
@@ -110,12 +111,15 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
       this.hookManager = new HookManager(this, BuiltInHooks.all());
       initLoggerAndConfig();
+      // Before everything that registers a handler for messages from the proxy.
+      this.proxyLink = new ProxyLink(this);
       initPresets();
       initItemCatalogs();
       initCustomScreenRegistryAndResolver();
       initCoreSubsystems();
       initListeners();
       initHooks();
+      proxyLink.start();
       initCommands();
 
       // Providers can register synchronously when the service becomes available.
@@ -408,6 +412,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (screens != null) {
       screens.teardownBuiltInScreens();
     }
+    if (proxyLink != null) proxyLink.stop();
     // Backstop for framework GUIs no screen tracks any more: Bukkit unregisters the GUI listener
     // after this method returns, and an open GUI without it lets players take its items.
     try {
@@ -462,9 +467,16 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     return executionRegistry;
   }
 
-  /** The link to the proxy. On a server without one, {@link Network#ABSENT}. */
+  /**
+   * The link to the proxy, never null. Without a proxy it does what {@link Network#ABSENT} does.
+   */
   public Network network() {
-    return network;
+    return proxyLink != null ? proxyLink : Network.ABSENT;
+  }
+
+  /** The same link, for those who reload or inspect it. */
+  public ProxyLink getProxyLink() {
+    return proxyLink;
   }
 
   public PrimaryCommandDispatcher getPrimaryCommandDispatcher() {
