@@ -202,11 +202,6 @@ final class ScreenAnswerValidator {
   /**
    * Evaluate breakIf against accepted and candidate answers, failing closed on resolution errors.
    */
-  Optional<CancelReason> breakReason(Player player, PromptTag tag, List<String> candidateAnswers) {
-    return breakReason(player, tag, candidateAnswers, Map.of());
-  }
-
-  /** As above, for a session in which players were picked. */
   Optional<CancelReason> breakReason(
       Player player,
       PromptTag tag,

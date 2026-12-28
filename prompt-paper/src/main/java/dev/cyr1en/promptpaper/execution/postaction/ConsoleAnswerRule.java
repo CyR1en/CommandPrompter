@@ -16,10 +16,8 @@ import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * The single-argument rule for answers that a command run as console receives.
@@ -59,25 +57,11 @@ public final class ConsoleAnswerRule {
   }
 
   /**
-   * The answer indices ({@code {N}}, {@code {input:N}}) that the rule protects in a session: those
-   * referenced by a preset post-command, a conditional post-command branch or an approval gate's
-   * on-deny action that runs as console without {@code allow_args}. Unknown presets and templates
-   * that do not compile are skipped; they fail on their own before anything is dispatched.
-   */
-  public static Set<Integer> guardedAnswerIndices(
-      PresetSnapshot snapshot,
-      List<PostCommandMeta> postCommands,
-      List<PreDispatchGateSpec> gates,
-      TemplateSyntax syntax) {
-    return guardedReferences(snapshot, postCommands, gates, syntax).stream()
-        .filter(ref -> ref.part() == AnswerRef.Part.ANSWER)
-        .map(AnswerRef::index)
-        .collect(Collectors.toUnmodifiableSet());
-  }
-
-  /**
-   * Everything the rule protects in a session: the answers of {@link #guardedAnswerIndices}, and
-   * what the same actions reference about picked players, such as {@code {N.server}}.
+   * What the rule protects in a session: the answers ({@code {N}}, {@code {input:N}}), and what is
+   * known about picked players ({@code {N.uuid}}, {@code {N.server}}), that are referenced by a
+   * preset post-command, a conditional post-command branch or an approval gate's on-deny action
+   * that runs as console without {@code allow_args}. Unknown presets and templates that do not
+   * compile are skipped; they fail on their own before anything is dispatched.
    */
   public static Set<AnswerRef> guardedReferences(
       PresetSnapshot snapshot,
@@ -154,12 +138,6 @@ public final class ConsoleAnswerRule {
       }
     }
     return references;
-  }
-
-  /** As {@link #firstUnsafeAnswer(CompiledActionTemplate, SessionAnswers)}, without any picks. */
-  public static OptionalInt firstUnsafeAnswer(
-      CompiledActionTemplate template, List<String> answers) {
-    return firstUnsafeAnswer(template, new SessionAnswers(answers, Map.of()));
   }
 
   /**

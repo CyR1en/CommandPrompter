@@ -9,6 +9,7 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
@@ -53,12 +54,14 @@ class ScreenAnswerValidatorTest extends MockBukkitTest {
     var session = engine.getSession(player).orElseThrow();
     var tag = session.currentPrompt().orElseThrow();
 
-    assertEquals(Optional.empty(), validator.breakReason(player, tag, List.of("same", "other")));
+    assertEquals(
+        Optional.empty(), validator.breakReason(player, tag, List.of("same", "other"), Map.of()));
     assertEquals(
         Optional.of(CancelReason.MANUAL),
-        validator.breakReason(player, tag, List.of("other", "same")));
+        validator.breakReason(player, tag, List.of("other", "same"), Map.of()));
     assertEquals(
-        Optional.of(CancelReason.ERROR), validator.breakReason(player, tag, List.of("missing")));
+        Optional.of(CancelReason.ERROR),
+        validator.breakReason(player, tag, List.of("missing"), Map.of()));
     assertSame(session, engine.getSession(player).orElseThrow());
     assertEquals(List.of("same"), session.answers());
   }
