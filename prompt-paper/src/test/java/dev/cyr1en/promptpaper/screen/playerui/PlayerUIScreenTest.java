@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.TitleConfig;
+import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
@@ -1381,6 +1382,24 @@ class PlayerUIScreenTest extends MockBukkitTest {
         skullNames.contains("TestPlayer"), "Zed-only custom filter must drop the prompting player");
     assertFalse(skullNames.contains("Other"), "Zed-only custom filter must drop Other");
     assertEquals(1, skullNames.size(), "exactly one head must survive the intersection");
+  }
+
+  /**
+   * Regression: a dash in a typed filter name dropped the whole filter, so the picker listed every
+   * player.
+   */
+  @Test
+  void typedFilterNameWithADashReachesTheFilterInFull() throws Exception {
+    stubRealCacheWithBuiltins().registerFilter(new NameMatchFilter());
+    createPlayer("Senior-Mod");
+    createPlayer("Senior");
+    createPlayer("Mod");
+    var typed =
+        new CommandLineParser().parse("/msg <p:zzSenior-Mod;s:Choose>").promptTags().getFirst();
+
+    var skullNames = skullNames(new PlayerUIScreen(plugin, player, typed, null, List.of()));
+
+    assertEquals(List.of("Senior-Mod"), skullNames);
   }
 
   /**

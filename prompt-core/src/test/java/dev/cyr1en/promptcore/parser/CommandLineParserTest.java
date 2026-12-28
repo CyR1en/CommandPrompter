@@ -76,6 +76,86 @@ class CommandLineParserTest {
     assertEquals("Who?", tag.displayText());
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "lpgsenior-mod;",
+        "wgrmspawn-area;",
+        "wgrmspawn-area;s",
+        "r10wgrmspawn-area;lpgsenior-mod-eu;s"
+      })
+  void playerFilterKeepsTheDashesInItsNames(String filter) {
+    var tag = parser.parse("/x <p:" + filter + ":Who?>").promptTags().getFirst();
+    assertEquals("p", tag.key());
+    assertEquals(filter, tag.filter());
+    assertEquals("Who?", tag.displayText());
+  }
+
+  @Test
+  void flagsStillParseAfterAPlayerFilterWithDashes() {
+    var tag =
+        parser
+            .parse(
+                "/x <p:wgrmspawn-area;s:Who is on-duty? -ds -iv:in-game -timeout:30"
+                    + " -breakIf:{0} == \"no-one\">")
+            .promptTags()
+            .getFirst();
+    assertEquals("wgrmspawn-area;s", tag.filter());
+    assertEquals("Who is on-duty?", tag.displayText());
+    assertFalse(tag.sanitize());
+    assertEquals("in-game", tag.validatorAlias());
+    assertEquals(30, tag.timeout());
+    assertTrue(tag.hasBreakIf());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // No ";" ends the name.
+        "a:e-mail: your address",
+        "p:e-mail: your address",
+        "p:lpgsenior-mod:Who?",
+        // Only a player prompt has filters that take a name.
+        "a:e-mail;phone: your contact",
+        "d:co-op[duo;trio]:Mode?",
+        // No filter key comes before the dash.
+        "p:-ds;staff:Who?",
+        // Quoted or escaped text.
+        "p:\"co-op;pvp: now\"",
+        "p:co-op\\;pvp:Mode?",
+        "p:co-op;pvp\\;duo:Mode?"
+      })
+  void dashOutsideAPlayerFilterNameLeavesTheContentAsText(String content) {
+    var tag = parser.parse("/x <" + content + ">").promptTags().getFirst();
+    assertNull(tag.filter());
+    assertEquals(content.substring(2), tag.displayText());
+  }
+
+  @Test
+  void flagAtTheStartOfAPlayerPromptIsNotReadAsAFilter() {
+    var tag = parser.parse("/x <p:-iv:in-game;staff Who?>").promptTags().getFirst();
+    assertNull(tag.filter());
+    assertEquals("in-game;staff", tag.validatorAlias());
+    assertEquals("Who?", tag.displayText());
+
+    // A malformed flag is still reported.
+    assertThrows(IllegalArgumentException.class, () -> parser.parse("/x <p:-timeout;10:Who?>"));
+  }
+
+  @Test
+  void compoundRowWithADashIsNotReadAsAPlayerFilter() {
+    var rows =
+        parser
+            .parse("/x <d:text:Reason && d:e-mail;phone:Contact && p:lpgsenior-mod;:Who?>")
+            .promptTags()
+            .getFirst()
+            .subTags();
+    assertNull(rows.get(1).filter());
+    assertEquals("e-mail;phone:Contact", rows.get(1).displayText());
+    assertNull(rows.get(2).filter());
+    assertEquals("lpgsenior-mod;:Who?", rows.get(2).displayText());
+  }
+
   @Test
   void multiplePrompts() {
     var result = parser.parse("/kick <> <a:Why?>");
