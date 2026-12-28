@@ -3,6 +3,11 @@ plugins {
     `java-library`
 }
 
+java {
+    // The rules of the API are in its Javadoc, which an IDE shows only if it has the sources.
+    withSourcesJar()
+}
+
 repositories {
     mavenCentral()
 }
