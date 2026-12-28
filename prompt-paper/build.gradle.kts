@@ -137,6 +137,67 @@ tasks.named<Jar>("jar") {
     enabled = false
 }
 
+// A mistake in the packaged jar builds without an error, and neither a development build nor a release
+// runs a smoke test before it is published.
+val checkPluginJar by tasks.registering {
+    group = "verification"
+    description = "Check that the plugin jar has everything once and the right descriptors."
+    val archive = tasks.shadowJar.flatMap { it.archiveFile }
+    val version = project.version.toString()
+    inputs.file(archive)
+    inputs.property("version", version)
+    doLast {
+        val problems = mutableListOf<String>()
+        JarFile(archive.get().asFile).use { jar ->
+            val files = jar.entries().asSequence().filter { !it.isDirectory }.toList()
+            val names = files.map { it.name }.toSet()
+            files.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach { problems += "$it is there twice" }
+
+            for (descriptor in listOf("paper-plugin.yml", "velocity-plugin.json", "bungee.yml")) {
+                val entry = jar.getEntry(descriptor)
+                if (entry == null) {
+                    problems += "$descriptor is missing"
+                    continue
+                }
+                val text = jar.getInputStream(entry).reader().readText()
+                fun value(key: String) =
+                    Regex("""(?m)^\s*"?$key"?\s*:\s*['"]?([^'",\s]+)""").find(text)?.groupValues?.get(1)
+                if (value("version") != version) problems += "$descriptor has the version ${value("version")}"
+                if (value("main") == null) problems += "$descriptor names no main class"
+                listOf("main", "bootstrapper", "loader").mapNotNull { value(it) }
+                    .filter { "${it.replace('.', '/')}.class" !in names }
+                    .forEach { problems += "$descriptor names $it, which is missing" }
+            }
+            // Without its provider an anvil prompt opens in chat, and only a debug line says so.
+            val service = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
+            val providers = jar.getEntry(service)?.let { jar.getInputStream(it).reader().readLines() }.orEmpty()
+                .map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+            if (providers.isEmpty()) problems += "$service is missing or names no class"
+            providers.filter { "${it.replace('.', '/')}.class" !in names }
+                .forEach { problems += "$service names $it, which is missing" }
+            // The proxy part copies its settings file from here on the first start.
+            val proxyConfig = "dev/cyr1en/promptproxy/config.yml"
+            if (proxyConfig !in names) problems += "$proxyConfig is missing"
+
+            // Spigot would load a plugin.yml, and Java a class from META-INF/versions or a signature.
+            names.filter { it == "plugin.yml" || it.startsWith("META-INF/versions/") || it.endsWith(".SF") }
+                .forEach { problems += "$it does not belong in the jar" }
+            // A library under its own name can clash with the server's copy or another plugin's.
+            names.filter { it.endsWith(".class") && !it.startsWith("dev/cyr1en/") }
+                .forEach { problems += "$it is not relocated" }
+            // Bytes 6 and 7 of a class file are its version. BungeeCord still runs on Java 17, which is 61.
+            files.filter { it.name.matches(Regex("dev/cyr1en/prompt(proxy|network)/.*\\.class")) }
+                .filter { entry -> jar.getInputStream(entry).use { it.readNBytes(8) }[7] > 61 }
+                .forEach { problems += "${it.name} needs a newer Java than 17" }
+        }
+        check(problems.isEmpty()) { "${archive.get().asFile.name}:\n  ${problems.joinToString("\n  ")}" }
+    }
+}
+
+tasks.check {
+    dependsOn(checkPluginJar)
+}
+
 tasks.build {
     dependsOn(tasks.shadowJar)
 }
