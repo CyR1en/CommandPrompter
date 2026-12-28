@@ -72,6 +72,7 @@ dependencies {
     compileOnly("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     compileOnly("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
     testImplementation("net.luckperms:api:5.4")
+    testRuntimeOnly("com.github.LeonMangler:SuperVanish:6.2.18-3") { isTransitive = false }
     testImplementation("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
     testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")

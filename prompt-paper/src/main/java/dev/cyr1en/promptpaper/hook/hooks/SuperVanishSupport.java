@@ -33,6 +33,16 @@ public final class SuperVanishSupport {
   private SuperVanishSupport() {}
 
   private static boolean activate(HookContext ctx) {
+    if (!hasApi()) {
+      var logger = ctx.logger();
+      if (logger != null) {
+        logger.warn(
+            "Your SuperVanish is another plugin with the same name as the one CommandPrompter knows."
+                + " Players it hides are still listed, unless it gives them the metadata"
+                + " \"vanished\".");
+      }
+      return false;
+    }
     ctx.provide(VanishProvider.class, player -> VanishAPI.isInvisible(player));
     ctx.registerListener(
         new Listener() {
@@ -44,5 +54,19 @@ public final class SuperVanishSupport {
           }
         });
     return true;
+  }
+
+  /**
+   * Another plugin is called SuperVanish too. Without this check the hook would seem to work, and
+   * then fail for every player, who would all count as vanished.
+   */
+  private static boolean hasApi() {
+    try {
+      Class.forName(
+          "de.myzelyam.api.vanish.VanishAPI", false, SuperVanishSupport.class.getClassLoader());
+      return true;
+    } catch (ClassNotFoundException | LinkageError e) {
+      return false;
+    }
   }
 }

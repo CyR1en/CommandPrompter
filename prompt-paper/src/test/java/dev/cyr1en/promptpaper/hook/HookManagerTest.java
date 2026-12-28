@@ -19,6 +19,7 @@ import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
@@ -112,6 +113,42 @@ class HookManagerTest {
     assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
     assertEquals(1, registeredListeners.size());
     assertEquals(1, manager.providers(VanishProvider.class).size());
+  }
+
+  /** The hook would otherwise fail for every player, and nobody would be listed any more. */
+  @Test
+  void anotherPluginNamedSuperVanishIsNotHooked() throws ReflectiveOperationException {
+    var support = SuperVanishSupport.class.getName();
+    var withoutApi =
+        new ClassLoader(getClass().getClassLoader()) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.startsWith("de.myzelyam.")) throw new ClassNotFoundException(name);
+            if (!name.startsWith(support)) return super.loadClass(name, resolve);
+            var file = name.replace('.', '/') + ".class";
+            try (var in = getParent().getResourceAsStream(file)) {
+              var bytes = in.readAllBytes();
+              return defineClass(name, bytes, 0, bytes.length);
+            } catch (IOException e) {
+              throw new ClassNotFoundException(name, e);
+            }
+          }
+        };
+    var hook = (HookDescriptor) withoutApi.loadClass(support).getField("SUPER").get(null);
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(hook),
+            "SuperVanish"::equals,
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+
+    assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
+    assertTrue(registeredListeners.isEmpty());
+    assertFalse(manager.vanish().isVanished(mock(Player.class)));
+    verify(logger).warn(contains("another plugin with the same name"));
   }
 
   @Test
