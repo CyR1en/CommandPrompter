@@ -209,7 +209,8 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     }
     return switch (answer.get().outcome()) {
       case ACCEPTED -> DispatchOutcome.successElsewhere(mayLeave);
-      // Another plugin on the proxy did, which counts as much as one on this server.
+      // Another plugin on the proxy did, which counts as much as one on this server. Or the player
+      // may not use the command there, and the proxy has told them so.
       case CANCELLED -> DispatchOutcome.cancelledByListener();
       case REFUSED ->
           DispatchOutcome.failure(
@@ -218,7 +219,8 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
       case NOT_MINE ->
           DispatchOutcome.failure(
               DispatchErrorKind.PROXY_REFUSED,
-              "another plugin on the proxy changed the command to one that the proxy does not have");
+              "another plugin on the proxy changed the command to one that the proxy does not have,"
+                  + " or passed it on to this server");
     };
   }
 

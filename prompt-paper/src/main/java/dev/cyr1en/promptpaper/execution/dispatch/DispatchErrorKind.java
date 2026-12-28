@@ -16,7 +16,10 @@ public enum DispatchErrorKind {
   EXCEPTION_THROWN,
   /** Target or initiator player entity scheduler was retired or unavailable. */
   SCHEDULER_RETIRED,
-  /** A plugin, on this server or on the proxy, cancelled the finished command. It never ran. */
+  /**
+   * A plugin, on this server or on the proxy, cancelled the finished command, or the player may not
+   * use it on the proxy. It never ran.
+   */
   CANCELLED_BY_LISTENER,
   /** The execution ended before the scheduled command could be dispatched. */
   EXECUTION_CANCELLED,

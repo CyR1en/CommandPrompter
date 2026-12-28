@@ -1555,7 +1555,7 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(7, bungee=-4)
+@checks(8, bungee=-4)
 async def other_plugins(proxy):
     """What other plugins say to commands and moves."""
     alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
@@ -1568,6 +1568,11 @@ async def other_plugins(proxy):
         expect(await alice.go(run), (CANCELLED, ""))
         await alice.quiet()
         expect(proxy.seats["Eve"].server.name, "minigames", "server of Eve")
+    with proxy.check("a command that another plugin leaves to the server is not called cancelled"):
+        run, outcome = await alice.finish("server factions now", ("post_commands/away", ["Eve"]))
+        expect(outcome, (ACCEPTED, ""))
+        expect(await alice.go(run), (NOT_MINE, ""))
+        await alice.quiet()
     with proxy.check("a command that another plugin changes runs as that one wants"):
         expect(await here.run("server anywhere"), (ACCEPTED, ""))
         here = await proxy.at("Zoe", "factions")
@@ -2015,7 +2020,7 @@ permissions:
   games: [probe.server, net.games, bungeecord.server.minigames]
 """,
         velocity_rights="Alice=net.games\nBob=-velocity.command.server\n",
-        others="cancels=server factions please\n"
+        others="cancels=server factions please\npasses=server factions now\n"
                "changes=server anywhere -> server factions\n"
                "denies=Zoe minigames\nredirects=factions\n")),
     "actions": ([leaving, actions], Setup(secret_in_environment=True)),
