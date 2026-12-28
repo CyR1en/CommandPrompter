@@ -1,0 +1,5 @@
+name: CommandPrompter
+version: '${version}'
+main: dev.cyr1en.promptproxy.bungee.BungeeEntry
+author: CyR1en
+description: Prompts across every server on the proxy.

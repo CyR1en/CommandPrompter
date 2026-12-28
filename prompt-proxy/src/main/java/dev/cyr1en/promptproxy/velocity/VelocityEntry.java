@@ -1,0 +1,212 @@
+package dev.cyr1en.promptproxy.velocity;
+
+import com.google.inject.Inject;
+import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.command.CommandExecuteEvent;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptproxy.NetworkCore;
+import dev.cyr1en.promptproxy.ProxyPlatform;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import net.kyori.adventure.text.Component;
+import org.slf4j.Logger;
+
+public final class VelocityEntry implements ProxyPlatform<Player> {
+  private static final MinecraftChannelIdentifier CHANNEL =
+      MinecraftChannelIdentifier.from(Link.CHANNEL);
+
+  private final ProxyServer server;
+  private final Logger logger;
+  private final NetworkCore<Player> core;
+
+  @Inject
+  public VelocityEntry(ProxyServer server, Logger logger, @DataDirectory Path data)
+      throws IOException {
+    this.server = server;
+    this.logger = logger;
+    this.core = new NetworkCore<>(this, data, forwardingSecret());
+  }
+
+  @Subscribe
+  public void onStart(ProxyInitializeEvent event) {
+    server.getChannelRegistrar().register(CHANNEL);
+    var commands = server.getCommandManager();
+    commands.register(commands.metaBuilder("cmdpproxy").plugin(this).build(), new AdminCommand());
+    logger.info("CommandPrompter network prototype enabled on Velocity");
+  }
+
+  @Subscribe
+  public void onServer(ServerPostConnectEvent event) {
+    event
+        .getPlayer()
+        .getCurrentServer()
+        .ifPresent(
+            s ->
+                core.joined(
+                    event.getPlayer(),
+                    s.getServerInfo().getName(),
+                    frame -> s.sendPluginMessage(CHANNEL, frame)));
+  }
+
+  @Subscribe
+  public void onQuit(DisconnectEvent event) {
+    core.quit(event.getPlayer());
+  }
+
+  @Subscribe
+  public void onCommand(CommandExecuteEvent event) {
+    if (event.getInvocationInfo().source() != CommandExecuteEvent.Source.PLAYER) return;
+    if (event.getCommandSource() instanceof Player player
+        && core.wantsPrompt(player, event.getCommand())) {
+      // Velocity disconnects a player whose signed command is denied, so pass that one on as is.
+      if (event.getInvocationInfo().signedState()
+          == CommandExecuteEvent.SignedState.SIGNED_WITH_ARGS) {
+        event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+        return;
+      }
+      event.setResult(CommandExecuteEvent.CommandResult.denied());
+      core.prompt(player, event.getCommand());
+    }
+  }
+
+  @Subscribe
+  public void onMessage(PluginMessageEvent event) {
+    if (!event.getIdentifier().equals(CHANNEL)) return;
+    // Never pass this channel through, in either direction.
+    event.setResult(PluginMessageEvent.ForwardResult.handled());
+    if (event.getSource() instanceof ServerConnection connection) {
+      core.received(connection.getPlayer(), event.getData());
+    } else {
+      logger.warn("Dropped a network message sent by a client");
+    }
+  }
+
+  @Override
+  public UUID id(Player player) {
+    return player.getUniqueId();
+  }
+
+  @Override
+  public String name(Player player) {
+    return player.getUsername();
+  }
+
+  @Override
+  public Player byId(UUID id) {
+    return server.getPlayer(id).orElse(null);
+  }
+
+  @Override
+  public boolean allowed(Player player, String permission) {
+    return player.hasPermission(permission);
+  }
+
+  @Override
+  public Collection<String> servers() {
+    return server.getAllServers().stream().map(s -> s.getServerInfo().getName()).toList();
+  }
+
+  @Override
+  public Collection<String> servers(Player player) {
+    return servers();
+  }
+
+  @Override
+  public CompletionStage<Boolean> ping(String name) {
+    return server
+        .getServer(name)
+        .map(s -> s.ping().thenApply(p -> true))
+        .orElseGet(() -> CompletableFuture.completedFuture(false));
+  }
+
+  @Override
+  public CompletionStage<List<String>> complete(Player player, String line) {
+    return server.getCommandManager().offerSuggestions(player, line).exceptionally(e -> List.of());
+  }
+
+  @Override
+  public boolean owns(Player player, String label) {
+    return server.getCommandManager().hasCommand(label, player);
+  }
+
+  @Override
+  public CompletionStage<Boolean> run(Player player, String line) {
+    return server.getCommandManager().executeAsync(player, line);
+  }
+
+  @Override
+  public void runAsConsole(String line) {
+    server.getCommandManager().executeAsync(server.getConsoleCommandSource(), line);
+  }
+
+  @Override
+  public CompletionStage<Boolean> connect(Player player, String name) {
+    return server
+        .getServer(name)
+        // A refused connection arrives as an exception, not as an unsuccessful result.
+        .map(
+            s ->
+                player
+                    .createConnectionRequest(s)
+                    .connect()
+                    .handle((r, error) -> error == null && r.isSuccessful()))
+        .orElseGet(() -> CompletableFuture.completedFuture(false));
+  }
+
+  @Override
+  public void later(Runnable task, long millis) {
+    server.getScheduler().buildTask(this, task).delay(millis, TimeUnit.MILLISECONDS).schedule();
+  }
+
+  @Override
+  public void log(String message) {
+    logger.info(message);
+  }
+
+  /** Modern forwarding already gives every server a secret. Read it where Velocity does. */
+  private static String forwardingSecret() throws IOException {
+    var toml = Files.readString(Path.of("velocity.toml"));
+    if (!setting(toml, "player-info-forwarding-mode", "none").equalsIgnoreCase("modern"))
+      return null;
+    var fromEnvironment = System.getenv("VELOCITY_FORWARDING_SECRET");
+    if (fromEnvironment != null && !fromEnvironment.isBlank()) return fromEnvironment;
+    var file = Path.of(setting(toml, "forwarding-secret-file", "forwarding.secret"));
+    return Files.exists(file) ? String.join("", Files.readAllLines(file)) : null;
+  }
+
+  private static String setting(String toml, String key, String otherwise) {
+    var found = Pattern.compile("(?m)^\\s*" + key + "\\s*=\\s*[\"']([^\"']*)").matcher(toml);
+    return found.find() ? found.group(1) : otherwise;
+  }
+
+  private final class AdminCommand implements SimpleCommand {
+    @Override
+    public void execute(Invocation invocation) {
+      core.admin(invocation.arguments())
+          .forEach(line -> invocation.source().sendMessage(Component.text(line)));
+    }
+
+    @Override
+    public boolean hasPermission(Invocation invocation) {
+      return invocation.source().hasPermission(NetworkCore.ADMIN);
+    }
+  }
+}

@@ -49,6 +49,7 @@ repositories {
 dependencies {
     implementation(project(":prompt-core"))
     implementation(project(":prompt-ui-api"))
+    implementation(project(":prompt-network"))
     compileOnly("io.papermc.paper:paper-api:26.1.2.build.74-stable")
     compileOnly("net.kyori:adventure-text-minimessage:4.26.1")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.26.1")
@@ -82,6 +83,8 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     // The provider that ships in the plugin jar, without the server classes its screens need.
     testRuntimeOnly(project(":prompt-ui-26.1"))
+    // The real proxy logic, so tests can link the plugin to it without a proxy.
+    testImplementation(project(":prompt-proxy"))
 }
 
 tasks.withType<JavaCompile> {
@@ -112,6 +115,9 @@ tasks.shadowJar {
     from(nms26_1.map { zipTree(it.archiveFile) }) {
         exclude(screenProviderService)
     }
+
+    // The same file goes on the proxy: Velocity reads velocity-plugin.json, BungeeCord bungee.yml.
+    from(project(":prompt-proxy").tasks.named("jar", Jar::class).map { zipTree(it.archiveFile) })
 
     // Paper supplies Adventure. Keep those API/serializer classes out of the plugin jar and
     // isolate bStats from other plugins that may ship a different bStats version.
