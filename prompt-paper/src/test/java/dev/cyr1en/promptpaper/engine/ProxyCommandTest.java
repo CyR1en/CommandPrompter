@@ -20,6 +20,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,10 +47,12 @@ class ProxyCommandTest extends MockBukkitTest implements Listener {
   private PromptEngine engine;
   private ScreenManager screens;
   private PlayerMock player;
+  private DialogCompletionContext completionContext;
 
   @BeforeEach
   void setUpPlugin() {
-    when(promptConfig.getScreenMappings()).thenReturn(Map.of("", ScreenType.CHAT));
+    when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("", ScreenType.CHAT, "d", ScreenType.DIALOG));
     when(config.ignoreMiniMessage()).thenReturn(true);
     when(config.allowedWhileInPrompt()).thenReturn(List.of());
     message("network.command.no_answer", "No answer.");
@@ -68,7 +71,10 @@ class ProxyCommandTest extends MockBukkitTest implements Listener {
             engine,
             null,
             scheduler,
-            (p, tag, context) -> new CallbackScreen(),
+            (p, tag, context) -> {
+              completionContext = context;
+              return new CallbackScreen();
+            },
             p -> (task, retired) -> task.run(),
             null,
             new ExecutionCoordinator(
@@ -157,6 +163,13 @@ class ProxyCommandTest extends MockBukkitTest implements Listener {
 
     assertEquals(List.of("server pvp"), sentToTheProxy());
     assertEquals(List.of("note went pvp"), ranHere);
+  }
+
+  @Test
+  void aDialogKnowsThatTheProxyCompletesTheLine() {
+    handOver("server <d:tab:Where to?>");
+    assertEquals(
+        new DialogCompletionContext(player, "server ", CommandOrigin.PROXY), completionContext);
   }
 
   // ---- Lines that go back -------------------------------------------------------------------

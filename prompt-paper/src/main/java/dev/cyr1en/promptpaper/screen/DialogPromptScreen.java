@@ -7,6 +7,7 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
+import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.factory.MaterialMapper;
 import dev.cyr1en.promptpaper.preset.ActionButtonConfig;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
@@ -89,7 +91,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
    * The number of answers this dialog submits when confirmed, decided and cached at {@link #open()}
    * time (the concrete flow is only known then — e.g. a tab-completion fallback injects an extra
    * input). Used by {@link dev.cyr1en.promptpaper.screen.ScreenManager} to decode the result
-   * payload with the correct arity. {@code -1} until {@link #open()}.
+   * payload with the correct arity. {@code -1} until the dialog is shown.
    */
   private int effectiveAnswerCount = -1;
 
@@ -236,6 +238,10 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
     return DialogInputKind.TEXT;
   }
 
+  /**
+   * Shows the dialog. One that offers servers, or completions in a command that belongs to the
+   * proxy, waits for them first, and {@link #isOpen()} is false until then.
+   */
   @Override
   public void open() {
     if (!offersServers()) {
@@ -262,6 +268,20 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
     lifecycle.beginRender();
     clearTabActions();
     manualTabEntry = false;
+    if (kind != DialogInputKind.TAB) {
+      show(List.of());
+      return;
+    }
+    lifecycle.showWhenReady(
+        tabCompletions(),
+        task -> PlayerExecutor.forPlayer(plugin, player).execute(task),
+        this::show,
+        error -> {
+          if (openFailureCallback != null) openFailureCallback.accept(error);
+        });
+  }
+
+  private void show(List<String> completions) {
     if (dialogPrompt != null) {
       // Decide the concrete fallback/completion flow once, from a single
       // completion lookup, before anything is rendered or counted. All
@@ -272,7 +292,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
               dialogPrompt.dialogType().maxButtons() != null
                   ? dialogPrompt.dialogType().maxButtons()
                   : dialogConfig.tab().maxButtons(),
-              this::tabCompletions);
+              () -> completions);
       effectiveAnswerCount = computePresetAnswerCount();
       if (tabFlowState.searchable()) {
         showTabPage(tabFlowState.search(""));
@@ -281,7 +301,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
       }
     } else if (kind == DialogInputKind.TAB) {
       effectiveAnswerCount = 1;
-      openTab();
+      openTab(completions);
     } else {
       effectiveAnswerCount = computeInlineAnswerCount();
       openStandard();
@@ -352,9 +372,9 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
     lifecycle.opened();
   }
 
-  private void openTab() {
+  private void openTab(List<String> completions) {
     int maxButtons = DialogConstraints.from(rows.get(0).filter(), dialogConfig).maxButtons();
-    tabFlowState = TabFlowState.resolveOnce(maxButtons, this::tabCompletions);
+    tabFlowState = TabFlowState.resolveOnce(maxButtons, () -> completions);
     if (tabFlowState.searchable()) {
       showTabPage(tabFlowState.search(""));
       return;
@@ -1067,13 +1087,13 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
    * #open()} time and every downstream preset method reads that snapshot instead of calling back
    * here.
    */
-  private List<String> tabCompletions() {
+  private CompletableFuture<List<String>> tabCompletions() {
     if (context == null
         || !context.hasCompletions()
         || !DialogLifecycle.isOwner(player, context.player())) {
-      return List.of();
+      return CompletableFuture.completedFuture(List.of());
     }
-    return tabCompletionService.complete(player, context.partialCommand());
+    return tabCompletionService.complete(plugin.network(), context);
   }
 
   /**
@@ -1168,6 +1188,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   @Override
   public void stopWaiting() {
     serverList.cancel();
+    lifecycle.beginRender();
   }
 
   @Override

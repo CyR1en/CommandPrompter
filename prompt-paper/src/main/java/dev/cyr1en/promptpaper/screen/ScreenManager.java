@@ -690,7 +690,7 @@ public class ScreenManager {
             var session = engine.getSession(player).orElse(null);
             if (session == null) return null;
             var partial = session.buildPartialCommand();
-            return new DialogCompletionContext(player, partial);
+            return new DialogCompletionContext(player, partial, originOf(player));
           }
         }
       }
@@ -704,7 +704,15 @@ public class ScreenManager {
     var session = engine.getSession(player).orElse(null);
     if (session == null) return null;
     var partial = session.buildPartialCommand();
-    return new DialogCompletionContext(player, partial);
+    return new DialogCompletionContext(player, partial, originOf(player));
+  }
+
+  /** Who wrote the command line that the player is answering prompts for. */
+  private CommandOrigin originOf(Player player) {
+    return engine
+        .getInceptionArtifacts(player.getUniqueId())
+        .map(artifacts -> artifacts.origin())
+        .orElse(CommandOrigin.SERVER);
   }
 
   /** Routes chat on the player's executor, retaining the attempt that received the message. */
