@@ -123,7 +123,9 @@ class CommandLineParserTest {
         // Quoted or escaped text.
         "p:\"co-op;pvp: now\"",
         "p:co-op\\;pvp:Mode?",
-        "p:co-op;pvp\\;duo:Mode?"
+        "p:co-op;pvp\\;duo:Mode?",
+        // The first ":" is inside brackets, so it does not end a filter.
+        "p:lpgsenior-mod;[x:\"a b\"]:Who?"
       })
   void dashOutsideAPlayerFilterNameLeavesTheContentAsText(String content) {
     var tag = parser.parse("/x <" + content + ">").promptTags().getFirst();
@@ -140,6 +142,22 @@ class CommandLineParserTest {
 
     // A malformed flag is still reported.
     assertThrows(IllegalArgumentException.class, () -> parser.parse("/x <p:-timeout;10:Who?>"));
+  }
+
+  @Test
+  void bracketsAfterADashedNameDoNotHideAFlag() {
+    var tag =
+        parser.parse("/x <p:lpgsenior-mod;[info: -timeout:15 ]:Who?>").promptTags().getFirst();
+    assertNull(tag.filter());
+    assertEquals(15, tag.timeout());
+  }
+
+  @Test
+  void escapeTokenWithAColonDoesNotEndADashedName() {
+    var customParser = new CommandLineParser(new ParserConfig("<", ">", ";::"));
+    var tag = customParser.parse("/x <p:co-op;::pvp:Mode?>").promptTags().getFirst();
+    assertNull(tag.filter());
+    assertEquals("co-op;::pvp:Mode?", tag.displayText());
   }
 
   @Test

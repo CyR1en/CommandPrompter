@@ -71,10 +71,11 @@ public class CommandLineParser {
   /**
    * A player filter that takes a name, such as {@code lpg<group>;} or {@code wgrm<region>;s}, with
    * the {@code :} after it. A name comes after its filter's key and ends in {@code ;}, so a dash
-   * inside it cannot start a flag.
+   * inside it cannot start a flag. Brackets are left out because a {@code :} inside them does not
+   * end the filter.
    */
   private static final Pattern NAMED_PLAYER_FILTER =
-      Pattern.compile("(?:[^:;\"\\s-][^:;\"\\s]*+;)++[^:;\"\\s-]*+:");
+      Pattern.compile("(?:[^:;\\[\"\\s-][^:;\\[\"\\s]*+;)++[^:;\\[\"\\s-]*+:");
 
   private final ParserConfig config;
   private final TagFilter tagFilter;
@@ -896,17 +897,19 @@ public class CommandLineParser {
 
   /**
    * The end of the {@link #NAMED_PLAYER_FILTER} that {@code content} starts with, or 0 without one.
-   * An escape before the {@code :} means that the content is text.
+   * An escape that starts in it also gives 0, which leaves every dash its usual meaning.
    */
   private int namedFilterEnd(String content) {
     var filter = NAMED_PLAYER_FILTER.matcher(content);
-    return filter.lookingAt() && !filter.group().contains(config.escape()) ? filter.end() : 0;
+    return filter.lookingAt() && content.lastIndexOf(config.escape(), filter.end() - 1) < 0
+        ? filter.end()
+        : 0;
   }
 
   /**
    * The index of the {@code :} after the filter that {@code content} starts with, or -1 without
-   * one. A dash means that the content is text or a flag, except before {@code namesEnd}, where it
-   * is part of a name.
+   * one. A dash outside brackets means that the content is text or a flag, except before {@code
+   * namesEnd}, where it is part of a name.
    */
   private int findFilterSeparator(String content, int namesEnd) {
     int depth = 0;
