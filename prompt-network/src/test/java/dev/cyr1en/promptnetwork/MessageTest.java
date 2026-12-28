@@ -47,7 +47,7 @@ class MessageTest {
           new Message.Confirm(4, "Bob", List.of("survival"), "tt"),
           new Message.ConfirmResult(5, new Message.ConfirmResult.Found(BOB, "Bob", "survival")),
           new Message.ConfirmResult(6, null),
-          new Message.Check(7, ANN, "Ann", "lpgvip;"),
+          new Message.Check(7, BOB, ANN, "Ann", "lpgvip;"),
           new Message.CheckResult(8, true),
           new Message.Query(9, ANN, "Ann", "tn"),
           new Message.QueryResult(10, List.of(ANN, BOB)),

@@ -382,6 +382,7 @@ class Seat:
         self.proxy, self.server, self.player, self.wire = proxy, server, player, wire
         self.visit = visit  # how many servers this player has been on
         self.channel_known = False
+        self.muted = False  # whether the client keeps what the server says from getting through
         self.greeting = self.session = None
         self.linked, self.sent, self.requests = False, 0, 0
         self.typed, self.inbox = [], []
@@ -400,7 +401,8 @@ class Seat:
     async def raw(self, frame):
         if self.proxy.seats.get(self.player) not in (self, None):
             raise SmokeFailure(f"{self} has moved to another server")
-        await self.wire.send(self.proxy.packets.plugin, string(CHANNEL) + frame)
+        if not self.muted:
+            await self.wire.send(self.proxy.packets.plugin, string(CHANNEL) + frame)
 
     async def next(self, kind, starts=b""):
         """Waits for a message of this type and returns what follows starts in its body."""
@@ -670,12 +672,16 @@ class Server:
         await seat.sync()
 
     async def vouch(self, seat, kind, body):
-        question, viewer, name, who = unpack("qUSS", body)
+        question, *picked, viewer, name, who = unpack(
+            "qUUSS" if kind == CHECK else "qUSS", body)
         expect(viewer, id_of(name), "UUID of the viewer")
         self.asked.append((kind, name, who))
         passing = self.who.get(who, ())
         if kind == CHECK:
-            passes = seat.player not in self.hidden and (not who or seat.player in passing)
+            passes = any(
+                at.server is self and [id_of(player)] == picked and player not in self.hidden
+                and (not who or player in passing)
+                for player, at in self.proxy.seats.items())
             await seat.send(CHECK_RESULT, pack("q?", question, passes))
         else:
             ids = b"".join(id_of(name).bytes for name in passing)
@@ -1031,7 +1037,7 @@ async def clicks(proxy):
         expect(await alice.confirm(str(id_of("Bob"))), ("Bob", "factions"))
         expect(await alice.confirm("cleo"), ("Cleo", "minigames"))
         expect(minigames.asked, [(CHECK, "Alice", "")])
-    with proxy.check("only that player's connection can answer the check"):
+    with proxy.check("only the connection that was asked can answer the check"):
         minigames.answers = False
         request = await alice.request(CONFIRM, "STS", "Cleo", [], "")
         question = unpack("qR", await cleo.next(CHECK))[0]
@@ -1200,7 +1206,7 @@ async def following(proxy):
         expect([c.name for c in proxy.clients.values() if c.leaked], [], "clients that got one")
 
 
-@checks(12, bungee=1)
+@checks(13, bungee=1)
 async def filters(proxy):
     """Which players a filter lists, and who answers for them."""
     _, alice = await proxy.join("Alice", "lobby")
@@ -1244,6 +1250,14 @@ async def filters(proxy):
         for server, found in (("factions", dan), ("Games", dan), ("minigames", None),
                               ("nowhere", None)):
             expect(await alice.confirm("Dan", vip, [server]), found, f"click for {server}")
+    with proxy.check("a client that keeps its server from answering cannot silence it"):
+        client, mallory = await proxy.join("Mallory", "minigames")
+        mallory.muted = True
+        for _ in range(3):
+            page = await alice.page(who=vip, fresh=True)
+            expect(([row.name for row in page.rows], page.silent), (["Dan", "Eve"], []))
+            expect(await alice.confirm("Mallory"), ("Mallory", "minigames"))
+        client.leave()
     with proxy.check("a silent server is left out and named"):
         minigames.answers = False
         with at_most(SILENCE):

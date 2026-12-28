@@ -28,6 +28,13 @@ final class Seat {
     }
   }
 
+  /** What became of the last question asked over a connection. The best comes first. */
+  enum Answer {
+    CAME,
+    NOT_ASKED,
+    MISSING
+  }
+
   private static final Message.State UNKNOWN = new Message.State(false, "", "", "<", ">");
 
   /** The proxy's player object. The same account on a new connection is another one. */
@@ -53,6 +60,12 @@ final class Seat {
   volatile Message.State look = UNKNOWN;
 
   final TypedLines typed = new TypedLines();
+
+  /** If a client stops reading, the proxy stops reading what its server says to it. */
+  volatile Answer lastAnswer = Answer.NOT_ASKED;
+
+  /** The number of the last question asked over this connection. Later ones are higher. */
+  volatile long lastQuestion;
 
   /** Who passed the filter this player looked at last. */
   volatile Players.Matches matches;

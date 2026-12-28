@@ -152,7 +152,8 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     on(
         Message.Check.class,
         (player, check) -> {
-          boolean passes = check.who().isEmpty() && shown(player);
+          var asked = Bukkit.getPlayer(check.player());
+          boolean passes = asked != null && check.who().isEmpty() && shown(asked);
           tell(player, new Message.CheckResult(check.question(), passes));
         });
     on(

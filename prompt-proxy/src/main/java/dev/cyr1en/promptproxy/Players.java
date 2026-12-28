@@ -30,6 +30,16 @@ final class Players<P> {
    */
   private static final int SEARCHES = 50;
 
+  /**
+   * Whose connection to ask a server over. Any of its players would do, but one whose client has
+   * stopped reading keeps every answer from getting through. So connections that are known to work
+   * come first, and they take turns: after a moment in which nobody answered, all of them look the
+   * same.
+   */
+  private static final Comparator<Seat> BEST_CARRIER =
+      Comparator.comparing((Seat seat) -> seat.lastAnswer)
+          .thenComparingLong(seat -> seat.lastQuestion);
+
   /** A question sent over one connection. Only that connection may answer it, once. */
   private record Question(
       Seat carrier, Class<? extends Message> kind, CompletableFuture<Optional<Message>> answer) {}
@@ -105,7 +115,7 @@ final class Players<P> {
 
   private CompletableFuture<Void> matchingOn(
       String server, Seat viewer, String who, Map<String, Set<UUID>> replies) {
-    var carrier = seats.on(server).filter(Seat::linked).findAny();
+    var carrier = carrier(server);
     if (carrier.isEmpty()) return CompletableFuture.completedFuture(null);
     return ask(
             viewer,
@@ -113,6 +123,10 @@ final class Players<P> {
             Message.QueryResult.class,
             id -> new Message.Query(id, viewer.player, viewer.name, who))
         .thenAccept(reply -> reply.ifPresent(r -> replies.put(server, Set.copyOf(r.passing()))));
+  }
+
+  private Optional<Seat> carrier(String server) {
+    return seats.on(server).filter(Seat::linked).min(BEST_CARRIER);
   }
 
   private void page(
@@ -158,17 +172,23 @@ final class Players<P> {
       return Seats.DONE;
     }
     if (tooOften(seat)) return Seats.DONE;
+    // Not simply over the target's connection: their client could keep them from being picked.
     return ask(
             seat,
-            target,
+            carrier(target.server).orElse(target),
             Message.CheckResult.class,
-            id -> new Message.Check(id, seat.player, seat.name, asked.who()))
+            id -> new Message.Check(id, target.player, seat.player, seat.name, asked.who()))
         .thenAccept(
             reply -> {
-              // They may have vanished while their server was answering.
+              // They may have vanished or left while their server was answering.
+              var now = seats.get(target.player);
               boolean stands =
-                  reply.isPresent() && reply.get().passes() && seats.visible(known, target);
-              confirmed(seat, asked, stands ? target : null);
+                  reply.isPresent()
+                      && reply.get().passes()
+                      && now != null
+                      && seats.visible(known, now)
+                      && now.server.equals(target.server);
+              confirmed(seat, asked, stands ? now : null);
             });
   }
 
@@ -204,12 +224,15 @@ final class Players<P> {
   private <M extends Message> CompletableFuture<Optional<M>> ask(
       Seat by, Seat carrier, Class<M> kind, LongFunction<Message> question) {
     long id = ids.incrementAndGet();
+    carrier.lastQuestion = id;
     var answer = new CompletableFuture<Optional<Message>>();
     questions.put(id, new Question(carrier, kind, answer));
     seats.after(
         Seats.REPLY_MILLIS,
         () -> {
-          if (questions.remove(id) != null) answer.complete(Optional.empty());
+          if (questions.remove(id) == null) return;
+          carrier.lastAnswer = Seat.Answer.MISSING;
+          answer.complete(Optional.empty());
         });
     seats.send(carrier, question.apply(id), by);
     return answer.thenApply(reply -> reply.map(kind::cast));
@@ -220,6 +243,8 @@ final class Players<P> {
     if (question == null || question.carrier() != seat || !question.kind().isInstance(answer)) {
       return;
     }
-    if (questions.remove(id, question)) question.answer().complete(Optional.of(answer));
+    if (!questions.remove(id, question)) return;
+    seat.lastAnswer = Seat.Answer.CAME;
+    question.answer().complete(Optional.of(answer));
   }
 }

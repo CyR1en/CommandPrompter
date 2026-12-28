@@ -109,6 +109,9 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     Message.Hello greeting;
     Link link;
 
+    /** Whether the client has stopped reading, which keeps every answer from getting through. */
+    boolean muted;
+
     private Connection(Player player, Server server) {
       this.player = player;
       this.server = server;
@@ -124,10 +127,11 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
       try {
         var message = link.open(frame);
         assertTrue(message != null, "the server could not read a message");
-        if (server.answers && message instanceof Message.Check check) {
+        boolean answers = server.answers && !muted;
+        if (answers && message instanceof Message.Check check) {
           server.asked.add(check.who());
-          say(new Message.CheckResult(check.question(), passes(check.who())));
-        } else if (server.answers && message instanceof Message.Query query) {
+          say(new Message.CheckResult(check.question(), passes(check.player(), check.who())));
+        } else if (answers && message instanceof Message.Query query) {
           server.asked.add(query.who());
           var passing = server.passing.getOrDefault(query.who(), Set.of());
           var ids = passing.stream().map(FakeProxy::idOf).toList();
@@ -138,9 +142,12 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
       }
     }
 
-    private boolean passes(String who) {
-      return !server.vanished.contains(player.name)
-          && (who.isEmpty() || server.passing.getOrDefault(who, Set.of()).contains(player.name));
+    private boolean passes(UUID id, String who) {
+      var asked = players.get(id);
+      return asked != null
+          && asked.at.server == server
+          && !server.vanished.contains(asked.name)
+          && (who.isEmpty() || server.passing.getOrDefault(who, Set.of()).contains(asked.name));
     }
 
     /** Answers a greeting, as /cmdp reload does again with the last one. */

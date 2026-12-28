@@ -12,6 +12,7 @@ import dev.cyr1en.promptnetwork.Message.ListResult;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -227,6 +228,32 @@ class PlayersTest {
   }
 
   @Test
+  void clientsThatKeepTheirServerFromAnsweringDoNotSilenceItForLong() {
+    server("pvp").passing.put(VIP, Set.of("Bob"));
+    for (int i = 0; i < 5; i++) proxy.join("Early" + i, "pvp").muted = true;
+    int silent = 0;
+    while (silent <= 5 && isSilent()) silent++;
+    assertTrue(silent <= 5, "each of them once at most");
+    for (int i = 0; i < 5; i++) proxy.join("Late" + i, "pvp").muted = true;
+    for (int i = 0; i < 5; i++) assertFalse(isSilent(), "Bob's connection is known to work");
+    server("pvp").answers = false;
+    for (int i = 0; i < 3; i++) assertTrue(isSilent());
+    server("pvp").answers = true;
+    silent = 0;
+    while (silent <= 10 && isSilent()) silent++;
+    assertTrue(silent <= 10, "each of them once at most, although Bob's went unanswered as well");
+    for (int i = 0; i < 5; i++) assertFalse(isSilent(), "and Bob's is known to work again");
+  }
+
+  private boolean isSilent() {
+    ann.say(new ListPlayers(1, "", 0, 45, true, true, List.of("pvp"), VIP));
+    proxy.advance(750);
+    var result = ann.next(ListResult.class);
+    assertEquals(result.silent().isEmpty() ? 1 : 0, result.total());
+    return !result.silent().isEmpty();
+  }
+
+  @Test
   void aPickIsCheckedOnThePlayersOwnServer() {
     server("pvp").passing.put(VIP, Set.of("Bob"));
     assertEquals("pvp", ann.confirm("bob", VIP));
@@ -270,8 +297,45 @@ class PlayersTest {
     assertNull(ann.next(Message.ConfirmResult.class).found());
   }
 
+  /** The answer can come over the connection of somebody else, who is still there. */
   @Test
-  void onlyThePlayersOwnConnectionMayAnswerAndOnlyWhatWasAsked() {
+  void aPlayerWhoHasLeftWhenTheirServerSaysYesIsRefused() {
+    proxy.write("config.yml", "servers: { games: { hidden: true } }");
+    assertEquals("pvp", ann.confirm("Bob", ""), "and from now on Bob's connection is asked");
+    server("pvp").answers = false;
+    List<Consumer<FakeProxy.Player>> ways =
+        List.of(who -> who.moveTo("lobby"), who -> who.moveTo("games"), FakeProxy.Player::quit);
+    for (int i = 0; i < ways.size(); i++) {
+      var picked = proxy.join("Eve" + i, "pvp").player;
+      ann.say(new Message.Confirm(1, picked.name, List.of(), ""));
+      long question = bob.next(Message.Check.class).question();
+      ways.get(i).accept(picked);
+      bob.say(new Message.CheckResult(question, true));
+      assertEquals(
+          new Message.ConfirmResult(1, null), ann.next(Message.ConfirmResult.class), picked.name);
+    }
+  }
+
+  @Test
+  void aClientThatStopsReadingCannotKeepItsPlayerFromBeingPicked() {
+    for (var muted : List.of(bob, proxy.join("Dan", "pvp"))) {
+      for (int i = 0; i < 5; i++) proxy.join(muted.player.name + i, "pvp");
+      muted.muted = true;
+      int unanswered = 0;
+      for (int i = 0; i < 20; i++) if (!stands(muted.player.name)) unanswered++;
+      assertTrue(unanswered <= 1, unanswered + " clicks on " + muted.player.name);
+    }
+  }
+
+  private boolean stands(String target) {
+    ann.say(new Message.Confirm(1, target, List.of(), ""));
+    proxy.advance(750);
+    return ann.next(Message.ConfirmResult.class).found() != null;
+  }
+
+  @Test
+  void onlyTheConnectionThatWasAskedMayAnswerAndOnlyWhatWasAsked() {
+    assertEquals("pvp", ann.confirm("Bob", ""));
     server("pvp").answers = false;
     var dan = proxy.join("Dan", "pvp");
     ann.say(new Message.Confirm(1, "Bob", List.of(), ""));

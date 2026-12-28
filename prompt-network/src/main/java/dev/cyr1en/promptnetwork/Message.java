@@ -298,8 +298,9 @@ public sealed interface Message {
     public record Found(UUID id, String name, String server) {}
   }
 
-  /** From the proxy, over the target's own connection: does this player pass the filter? */
-  record Check(long question, UUID viewer, String viewerName, String who) implements Message {
+  /** From the proxy: does this one of your players pass the filter for that viewer? */
+  record Check(long question, UUID player, UUID viewer, String viewerName, String who)
+      implements Message {
     @Override
     public byte type() {
       return CHECK;
@@ -308,6 +309,7 @@ public sealed interface Message {
     @Override
     public void write(DataOutputStream out) throws IOException {
       out.writeLong(question);
+      id(out, player);
       id(out, viewer);
       out.writeUTF(viewerName);
       out.writeUTF(who);
@@ -899,7 +901,7 @@ public sealed interface Message {
           case LIST_RESULT -> ListResult.read(in);
           case CONFIRM -> new Confirm(in.readLong(), in.readUTF(), texts(in), in.readUTF());
           case CONFIRM_RESULT -> ConfirmResult.read(in);
-          case CHECK -> new Check(in.readLong(), id(in), in.readUTF(), in.readUTF());
+          case CHECK -> new Check(in.readLong(), id(in), id(in), in.readUTF(), in.readUTF());
           case CHECK_RESULT -> new CheckResult(in.readLong(), in.readBoolean());
           case QUERY -> new Query(in.readLong(), id(in), in.readUTF(), in.readUTF());
           case QUERY_RESULT -> QueryResult.read(in);

@@ -846,11 +846,11 @@ class ProxyLinkTest extends MockBukkitTest {
     var ann = linked("Ann");
     var bob = linked("Bob");
     var viewer = UUID.randomUUID();
-    ann.say(new Message.Check(1, viewer, "Cleo", ""));
-    ann.say(new Message.Check(2, viewer, "Cleo", "lpgvip;"));
+    ann.say(new Message.Check(1, ann.player.getUniqueId(), viewer, "Cleo", ""));
+    ann.say(new Message.Check(2, ann.player.getUniqueId(), viewer, "Cleo", "lpgvip;"));
     ann.say(new Message.Query(3, viewer, "Cleo", "lpgvip;"));
     vanished.add(ann.player);
-    ann.say(new Message.Check(4, viewer, "Cleo", ""));
+    ann.say(new Message.Check(4, ann.player.getUniqueId(), viewer, "Cleo", ""));
     ann.say(new Message.Query(5, viewer, "Cleo", ""));
     assertEquals(
         List.of(
