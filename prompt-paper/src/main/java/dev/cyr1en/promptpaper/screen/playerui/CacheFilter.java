@@ -130,4 +130,32 @@ public abstract class CacheFilter {
       return new SelfFilter();
     }
   }
+
+  /** Players who hold a permission: {@code permduels.join;}. */
+  public static class PermissionFilter extends CacheFilter {
+    private final String permission;
+
+    public PermissionFilter() {
+      this("");
+    }
+
+    private PermissionFilter(String permission) {
+      super(Pattern.compile("perm([^;]+);"), "Permission", 1);
+      this.permission = permission;
+    }
+
+    @Override
+    public List<Player> filter(Player p) {
+      return Bukkit.getOnlinePlayers().stream()
+          .<Player>map(o -> o)
+          .filter(o -> o.hasPermission(permission))
+          .toList();
+    }
+
+    @Override
+    public CacheFilter reConstruct(String s) {
+      var m = getRegexKey().matcher(s);
+      return new PermissionFilter(m.find() ? m.group(1).trim() : "");
+    }
+  }
 }

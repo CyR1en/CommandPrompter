@@ -193,6 +193,11 @@ public record PromptConfig(
         String nextItemModel,
     @ConfigNode @NodeName("PlayerUI.Next.Column") @NodeDefault("7") int nextColumn,
     @ConfigNode @NodeName("PlayerUI.Next.Text") @NodeDefault("Next ▶▶") String nextText,
+    @ConfigNode
+        @NodeName("PlayerUI.Page-Line")
+        @NodeDefault("&8%page%/%pages%")
+        @NodeComment({"The line under Previous and Next; leave empty to hide it"})
+        String pageLine,
     @ConfigNode @NodeName("PlayerUI.Cancel.Item") @NodeDefault("Barrier") String cancelItem,
     @ConfigNode @NodeName("PlayerUI.Cancel.Custom-Model-Data") @NodeDefault("0")
         int cancelCustomModelData,
@@ -219,6 +224,17 @@ public record PromptConfig(
         String searchItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.Column") @NodeDefault("9") int searchColumn,
     @ConfigNode @NodeName("PlayerUI.Search.Text") @NodeDefault("&6Search ⌕") String searchText,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.Clear.Item")
+        @NodeDefault("Barrier")
+        @NodeComment({
+          "The button that ends a search. It is there only while searching, and moves aside",
+          "if another button has its column."
+        })
+        String searchClearItem,
+    @ConfigNode @NodeName("PlayerUI.Search.Clear.Column") @NodeDefault("8") int searchClearColumn,
+    @ConfigNode @NodeName("PlayerUI.Search.Clear.Text") @NodeDefault("&7Clear search")
+        String searchClearText,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Title") @NodeDefault("&6&lPlayer Search")
         String searchAnvilItemTitle,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Material") @NodeDefault("PAPER")

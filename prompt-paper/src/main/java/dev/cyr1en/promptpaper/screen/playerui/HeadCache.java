@@ -93,13 +93,15 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Registers the built-in player-list filters (world, radial, self). Hook-contributed filters and
-   * reserved unavailable-hook patterns are resolved dynamically from {@code plugin.hooks()}.
+   * Registers the built-in player-list filters (world, radial, self, permission). Hook-contributed
+   * filters and reserved unavailable-hook patterns are resolved dynamically from {@code
+   * plugin.hooks()}.
    */
   public void registerBuiltInFilters() {
     registerFilter(new CacheFilter.WorldFilter());
     registerFilter(new CacheFilter.RadialFilter());
     registerFilter(new CacheFilter.SelfFilter());
+    registerFilter(new CacheFilter.PermissionFilter());
   }
 
   public void registerFilter(CacheFilter filter) {
@@ -265,6 +267,15 @@ public class HeadCache implements Listener {
       }
     }
     return Optional.of(head);
+  }
+
+  /**
+   * Returns the text that {@link #getHeadFor(Player, String)} would name the head with, without
+   * building a head.
+   */
+  public String shownName(Player player, String format) {
+    return PlainTextComponentSerializer.plainText()
+        .serialize(displayName(player, formatName(format, player.getName())));
   }
 
   /** Returns the player's cache entry, built on a miss, or null if they are vanished or offline. */

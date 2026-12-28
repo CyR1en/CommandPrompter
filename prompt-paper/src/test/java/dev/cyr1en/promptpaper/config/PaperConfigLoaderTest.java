@@ -144,6 +144,18 @@ class PaperConfigLoaderTest {
   }
 
   @Test
+  void thePickerTellsPagesAndOffersToClearASearchByDefault() {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+
+    var prompts = new PaperConfigLoader(plugin).getPromptConfig();
+
+    assertEquals("&8%page%/%pages%", prompts.pageLine());
+    assertEquals("Barrier", prompts.searchClearItem());
+    assertEquals(8, prompts.searchClearColumn());
+    assertEquals("&7Clear search", prompts.searchClearText());
+  }
+
+  @Test
   void outOfRangeConfirmationSlotIsClampedAndWarned() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var warnings = captureWarnings();

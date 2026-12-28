@@ -26,6 +26,7 @@ import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationScreenFactory;
 import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
+import dev.cyr1en.promptpaper.screen.playerui.LocalPlayerSource;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
@@ -176,7 +177,7 @@ public class PromptFactory {
                 + def.type()
                 + " id="
                 + def.id());
-    return createExpanded(player, presentationExpander.expand(player, def), context);
+    return createExpanded(player, presentationExpander.expand(player, def), context, false);
   }
 
   /**
@@ -189,22 +190,27 @@ public class PromptFactory {
         .getPluginLogger()
         .debug("PromptFactory.createInline: player=" + player.getName() + " type=" + def.type());
     return createExpanded(
-        player, presentationExpander.expandInline(player, def, trustedOrigin), context);
+        player,
+        presentationExpander.expandInline(player, def, trustedOrigin),
+        context,
+        !trustedOrigin);
   }
 
   /**
    * Builds the screen from an already-expanded definition. Never expands again — the public {@link
    * #create(Player, PromptDefinition, DialogCompletionContext)} is the only entry point allowed to
    * materialize placeholders.
+   *
+   * @param typed whether a player typed the tag that the definition comes from
    */
   private InputScreen createExpanded(
-      Player player, PromptDefinition def, DialogCompletionContext context) {
+      Player player, PromptDefinition def, DialogCompletionContext context, boolean typed) {
     var screen =
         switch (def) {
           case ChatPrompt chat -> createChat(player, chat);
           case AnvilPrompt anvil -> createAnvil(player, anvil);
           case SignPrompt sign -> createSign(player, sign);
-          case PlayerUiPrompt pui -> createPlayerUi(player, pui);
+          case PlayerUiPrompt pui -> createPlayerUi(player, pui, typed);
           case DialogPrompt dialog -> createDialog(player, dialog, context);
           case ConfirmationPrompt confirmation -> createConfirmation(player, confirmation);
           case ItemPrompt item -> createItem(player, item);
@@ -321,7 +327,7 @@ public class PromptFactory {
     return new SignPromptScreen(plugin, player, sign);
   }
 
-  private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui) {
+  private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui, boolean typed) {
     var tag =
         new PromptTag(
             "<p:" + pui.promptText() + ">",
@@ -334,7 +340,13 @@ public class PromptFactory {
     resolveUiButton(pui.cancelButton(), pui.id(), "cancel_button");
     resolveUiButton(pui.previousButton(), pui.id(), "previous_button");
     resolveUiButton(pui.nextButton(), pui.id(), "next_button");
-    return new PlayerUIScreen(plugin, player, tag, pui, providers);
+    return new PlayerUIScreen(
+        plugin,
+        player,
+        tag,
+        pui,
+        providers,
+        new LocalPlayerSource(plugin, player, pui.filter(), typed));
   }
 
   /**

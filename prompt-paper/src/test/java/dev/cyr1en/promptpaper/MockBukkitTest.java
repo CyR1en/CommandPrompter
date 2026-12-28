@@ -118,6 +118,10 @@ public abstract class MockBukkitTest {
                 "<red>Cancel</red>",
                 "Cancel this action"));
 
+    when(promptConfig.searchClearItem()).thenReturn("Barrier");
+    when(promptConfig.searchClearColumn()).thenReturn(8);
+    when(promptConfig.searchClearText()).thenReturn("&7Clear search");
+
     when(configLoader.getPromptConfig()).thenReturn(promptConfig);
     validators = mock(ValidatorSet.class);
     // Follows whatever a test makes the single getters return.
@@ -228,6 +232,10 @@ public abstract class MockBukkitTest {
         .thenReturn(Component.text("Configuration reloaded."));
     when(i18n.get(eq("player_ui.search_instruction"), any(Player.class)))
         .thenReturn(Component.text("Type your search term in chat."));
+    when(i18n.get(eq("player_ui.no_answer"), any(Player.class)))
+        .thenReturn(Component.text("The list of players did not load."));
+    when(i18n.get(eq("player_ui.permission_filter"), any(Player.class)))
+        .thenReturn(Component.text("A typed filter cannot use perm."));
     when(i18n.get(eq("command.reload.failed"), any(Player.class), any(Placeholder[].class)))
         .thenReturn(Component.text("Failed to reload."));
 

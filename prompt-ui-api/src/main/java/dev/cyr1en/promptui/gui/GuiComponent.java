@@ -68,6 +68,11 @@ public final class GuiComponent {
     addPane(Slot.of(0, 0), pane);
   }
 
+  /** Removes every pane, so that an open GUI can be filled anew without opening it again. */
+  public void clearPanes() {
+    panes.clear();
+  }
+
   @NotNull
   public List<Pane> getPanes() {
     return panes.stream().map(PositionedPane::pane).toList();
