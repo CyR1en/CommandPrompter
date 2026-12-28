@@ -3,8 +3,18 @@ package dev.cyr1en.promptpaper.execution.dispatch;
 import java.util.Objects;
 import java.util.Optional;
 
-/** Immutable result of a command dispatch invocation. */
-public record DispatchOutcome(boolean isSuccess, DispatchError error, String rewrittenCommand) {
+/**
+ * Immutable result of a command dispatch invocation.
+ *
+ * @param elsewhere the proxy took the command, and its {@link PrimaryDispatchRequest#orders()} with
+ *     it, so nothing is left to send
+ */
+public record DispatchOutcome(
+    boolean isSuccess, DispatchError error, String rewrittenCommand, boolean elsewhere) {
+  public DispatchOutcome(boolean isSuccess, DispatchError error, String rewrittenCommand) {
+    this(isSuccess, error, rewrittenCommand, false);
+  }
+
   public DispatchOutcome {
     if (!isSuccess && error == null) {
       error = DispatchError.of(DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch failed");
@@ -18,6 +28,11 @@ public record DispatchOutcome(boolean isSuccess, DispatchError error, String rew
   /** Success for a command that a listener replaced; carries the command that actually ran. */
   public static DispatchOutcome success(String rewrittenCommand) {
     return new DispatchOutcome(true, null, rewrittenCommand);
+  }
+
+  /** Success for a command that the proxy took, together with its orders. */
+  public static DispatchOutcome successElsewhere() {
+    return new DispatchOutcome(true, null, null, true);
   }
 
   public static DispatchOutcome cancelledByListener() {

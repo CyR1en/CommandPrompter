@@ -487,6 +487,18 @@ public class PromptEngine {
    *     {@code promptpaper.use} is not checked. Every other rejection still applies.
    */
   public InterceptResult interceptResult(Player player, String commandLine, boolean delegated) {
+    return interceptResult(
+        player, commandLine, delegated ? CommandOrigin.DELEGATE : CommandOrigin.SERVER);
+  }
+
+  /**
+   * Like {@link #interceptResult(Player, String)}.
+   *
+   * @param origin who wrote the command line. The session keeps it, see {@link
+   *     SessionInceptionArtifacts#origin()}. A {@link CommandOrigin#DELEGATE} skips the target's
+   *     {@code promptpaper.use} check, because the console wrote the line.
+   */
+  public InterceptResult interceptResult(Player player, String commandLine, CommandOrigin origin) {
     if (rejectIfReloading(player) || (plugin != null && !plugin.isPluginActive())) {
       return recordLastResult(
           player,
@@ -496,7 +508,7 @@ public class PromptEngine {
         plugin != null && plugin.getConfigLoader() != null
             ? plugin.getConfigLoader().getConfig()
             : null;
-    if (!delegated
+    if (origin != CommandOrigin.DELEGATE
         && config != null
         && config.enablePermission()
         && !player.hasPermission("promptpaper.use")) {
@@ -639,7 +651,8 @@ public class PromptEngine {
                       0L,
                       planDefinition,
                       presetSnapshot != null ? presetSnapshot : PresetSnapshot.empty(),
-                      List.copyOf(effectiveParsed.postCmds())));
+                      List.copyOf(effectiveParsed.postCmds()),
+                      origin));
               return PromptSession.start(uuid.toString(), effectiveParsed, candidateIncarnation);
             });
       }

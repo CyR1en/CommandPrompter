@@ -23,6 +23,8 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
+import dev.cyr1en.promptpaper.network.PicksPlayer;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
@@ -109,6 +111,11 @@ public class ScreenManager {
   private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
 
   private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
+
+  /** Who a session's player picked in PlayerUI, by answer index. */
+  private record PlayerPicks(long incarnation, Map<Integer, PickedPlayer> byAnswerIndex) {}
+
+  private final Map<UUID, PlayerPicks> playerPicks = new ConcurrentHashMap<>();
   private final PromptTimeoutWarnings timeoutWarnings = new PromptTimeoutWarnings();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
@@ -830,6 +837,7 @@ public class ScreenManager {
     }
 
     recordItemSelection(player, screen, answerIndex);
+    recordPick(player, screen, answerIndex);
     var submitted = engine.submit(player, cleanAnswer);
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
@@ -917,6 +925,7 @@ public class ScreenManager {
           }
         }
         itemSelections.remove(uuid);
+        playerPicks.remove(uuid);
         return;
       }
 
@@ -931,7 +940,9 @@ public class ScreenManager {
                   artifacts.presetSnapshot(),
                   dispatchSnapshot,
                   artifacts.originalPostCommands())
-              .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()));
+              .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()))
+              .withPickedPlayers(takePicks(uuid, artifacts.incarnation()))
+              .withOrigin(artifacts.origin());
 
       executionCoordinator.coordinate(player, completion, sessionResult);
     } else {
@@ -1087,6 +1098,30 @@ public class ScreenManager {
         : Map.of();
   }
 
+  /** Keeps who was picked in PlayerUI, because the answer is only a name. */
+  private void recordPick(Player player, InputScreen screen, int answerIndex) {
+    if (!(ScreenResultRouter.unwrap(screen) instanceof PicksPlayer picker)) return;
+    var picked = picker.picked();
+    var session = engine.getSession(player).orElse(null);
+    if (picked == null || session == null) return;
+    playerPicks.compute(
+        player.getUniqueId(),
+        (uuid, existing) -> {
+          var picks =
+              existing != null && existing.incarnation() == session.incarnation()
+                  ? new java.util.HashMap<>(existing.byAnswerIndex())
+                  : new java.util.HashMap<Integer, PickedPlayer>();
+          picks.put(answerIndex, picked);
+          return new PlayerPicks(session.incarnation(), Map.copyOf(picks));
+        });
+  }
+
+  /** The players picked in the session with this incarnation, removing them. */
+  private Map<Integer, PickedPlayer> takePicks(UUID uuid, long incarnation) {
+    var picks = playerPicks.remove(uuid);
+    return picks != null && picks.incarnation() == incarnation ? picks.byAnswerIndex() : Map.of();
+  }
+
   /** The index the session's next answer gets, as {@code {N}} in a template refers to it. */
   private int nextAnswerIndex(Player player) {
     return engine.getSession(player).map(session -> session.answers().size()).orElse(0);
@@ -1202,6 +1237,7 @@ public class ScreenManager {
   private void releaseDerivedResources(UUID uuid) {
     lifecycle.clearRetries(uuid);
     itemSelections.remove(uuid);
+    playerPicks.remove(uuid);
     timeoutWarnings.cancel(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);

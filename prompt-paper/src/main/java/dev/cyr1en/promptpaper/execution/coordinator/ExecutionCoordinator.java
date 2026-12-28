@@ -8,6 +8,7 @@ import dev.cyr1en.promptcore.logic.transform.TemplateBindings;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
@@ -1072,7 +1073,9 @@ public class ExecutionCoordinator {
                 return false;
               }
               return true;
-            });
+            },
+            completion.origin(),
+            Message.Orders.NONE);
 
     long expectedIncarnation = completion.incarnation();
 

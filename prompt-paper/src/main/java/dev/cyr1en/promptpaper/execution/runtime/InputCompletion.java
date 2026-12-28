@@ -3,7 +3,9 @@ package dev.cyr1en.promptpaper.execution.runtime;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +35,8 @@ import java.util.UUID;
  * @param postCommands immutable full PCM source list
  * @param itemSelections the verified snapshots of slot-format item answers picked from the player's
  *     own inventory, by answer index; re-checked right before the primary command runs
+ * @param pickedPlayers who was picked in PlayerUI, by answer index
+ * @param origin who wrote the command line
  */
 public record InputCompletion(
     UUID initiatorUuid,
@@ -44,7 +48,9 @@ public record InputCompletion(
     PresetSnapshot capturedPresetSnapshot,
     DispatchContextSnapshot dispatchContext,
     List<PostCommandMeta> postCommands,
-    Map<Integer, ItemSnapshot> itemSelections) {
+    Map<Integer, ItemSnapshot> itemSelections,
+    Map<Integer, PickedPlayer> pickedPlayers,
+    CommandOrigin origin) {
 
   public InputCompletion {
     Objects.requireNonNull(initiatorUuid, "initiatorUuid must not be null");
@@ -54,6 +60,8 @@ public record InputCompletion(
     answers = List.copyOf(answers);
     postCommands = postCommands != null ? List.copyOf(postCommands) : List.of();
     itemSelections = itemSelections != null ? Map.copyOf(itemSelections) : Map.of();
+    pickedPlayers = pickedPlayers != null ? Map.copyOf(pickedPlayers) : Map.of();
+    Objects.requireNonNull(origin, "origin must not be null");
 
     if (assembledCommand == null && compiledPlan == null) {
       throw new IllegalArgumentException("assembledCommand and compiledPlan cannot both be null");
@@ -80,7 +88,9 @@ public record InputCompletion(
         capturedPresetSnapshot,
         dispatchContext,
         postCommands,
-        Map.of());
+        Map.of(),
+        Map.of(),
+        CommandOrigin.SERVER);
   }
 
   /** This completion with the given item selections. */
@@ -95,7 +105,43 @@ public record InputCompletion(
         capturedPresetSnapshot,
         dispatchContext,
         postCommands,
-        itemSelections);
+        itemSelections,
+        pickedPlayers,
+        origin);
+  }
+
+  /** This completion with the players picked in PlayerUI. */
+  public InputCompletion withPickedPlayers(Map<Integer, PickedPlayer> pickedPlayers) {
+    return new InputCompletion(
+        initiatorUuid,
+        incarnation,
+        finalGeneration,
+        answers,
+        assembledCommand,
+        compiledPlan,
+        capturedPresetSnapshot,
+        dispatchContext,
+        postCommands,
+        itemSelections,
+        pickedPlayers,
+        origin);
+  }
+
+  /** This completion for a command line from the given origin. */
+  public InputCompletion withOrigin(CommandOrigin origin) {
+    return new InputCompletion(
+        initiatorUuid,
+        incarnation,
+        finalGeneration,
+        answers,
+        assembledCommand,
+        compiledPlan,
+        capturedPresetSnapshot,
+        dispatchContext,
+        postCommands,
+        itemSelections,
+        pickedPlayers,
+        origin);
   }
 
   public InputCompletion(

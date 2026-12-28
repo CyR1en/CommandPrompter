@@ -27,6 +27,7 @@ import dev.cyr1en.promptpaper.listener.CommandSendListener;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
@@ -80,6 +81,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private CustomScreenRegistry customScreenRegistry;
   private ScreenKeyResolver screenKeyResolver;
   private ExecutionRegistry executionRegistry;
+  private Network network = Network.ABSENT;
   private PaperPrimaryCommandDispatcher primaryCommandDispatcher;
   private PaperImmediateActionDispatcher immediateActionDispatcher;
   private ApprovalCoordinator approvalCoordinator;
@@ -458,6 +460,11 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   public ExecutionRegistry getExecutionRegistry() {
     return executionRegistry;
+  }
+
+  /** The link to the proxy. On a server without one, {@link Network#ABSENT}. */
+  public Network network() {
+    return network;
   }
 
   public PrimaryCommandDispatcher getPrimaryCommandDispatcher() {

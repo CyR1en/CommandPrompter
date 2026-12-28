@@ -20,6 +20,7 @@ import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
@@ -52,6 +53,10 @@ public abstract class MockBukkitTest {
   protected ValidatorSet validators;
   protected PaperI18n i18n;
   protected HookManager.TestHookManager hooks;
+
+  /** A server on its own, until a test links a player. */
+  protected FakeNetwork network;
+
   private PromptInputListener promptInputListener;
 
   protected PlaceholderProvider mockPlaceholders() {
@@ -245,6 +250,9 @@ public abstract class MockBukkitTest {
 
     scheduler = new MockScheduler(plugin);
     when(plugin.getScheduler()).thenReturn(scheduler);
+
+    network = new FakeNetwork();
+    when(plugin.network()).thenReturn(network);
 
     var nonceRegistry = new dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry();
     when(plugin.getNonceRegistry()).thenReturn(nonceRegistry);

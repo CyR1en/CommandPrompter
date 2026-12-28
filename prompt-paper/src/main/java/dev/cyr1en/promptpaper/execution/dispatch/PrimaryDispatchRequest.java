@@ -1,6 +1,8 @@
 package dev.cyr1en.promptpaper.execution.dispatch;
 
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import org.bukkit.entity.Player;
@@ -12,6 +14,9 @@ import org.bukkit.entity.Player;
  *     queued when the request is made, so the dispatcher asks this inside that task, immediately
  *     before the command, and does not run the command on {@code false}. A command run as the
  *     player is dispatched without asking.
+ * @param origin who wrote the command line, which decides where it runs
+ * @param orders the {@code run_on} commands that belong to this one. They travel with a command
+ *     that runs somewhere else.
  */
 public record PrimaryDispatchRequest(
     Player player,
@@ -20,7 +25,29 @@ public record PrimaryDispatchRequest(
     PermissionAttachmentContext attachmentContext,
     PlayerExecutor initiatorExecutor,
     String sourceId,
-    BooleanSupplier canDispatch) {
+    BooleanSupplier canDispatch,
+    CommandOrigin origin,
+    Message.Orders orders) {
+  public PrimaryDispatchRequest(
+      Player player,
+      String command,
+      DispatchMode mode,
+      PermissionAttachmentContext attachmentContext,
+      PlayerExecutor initiatorExecutor,
+      String sourceId,
+      BooleanSupplier canDispatch) {
+    this(
+        player,
+        command,
+        mode,
+        attachmentContext,
+        initiatorExecutor,
+        sourceId,
+        canDispatch,
+        CommandOrigin.SERVER,
+        Message.Orders.NONE);
+  }
+
   public PrimaryDispatchRequest(
       Player player,
       String command,
@@ -35,6 +62,8 @@ public record PrimaryDispatchRequest(
     Objects.requireNonNull(player, "player must not be null");
     Objects.requireNonNull(command, "command must not be null");
     Objects.requireNonNull(canDispatch, "canDispatch must not be null");
+    Objects.requireNonNull(origin, "origin must not be null");
+    Objects.requireNonNull(orders, "orders must not be null");
     if (mode == null) {
       mode = DispatchMode.PLAYER;
     }
