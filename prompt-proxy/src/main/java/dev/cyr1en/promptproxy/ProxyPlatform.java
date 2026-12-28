@@ -39,8 +39,8 @@ public interface ProxyPlatform<P> {
 
   /**
    * Asks the other plugins on the proxy whether the player may run this line. Completes with the
-   * line to run, which they may have changed, or with null if one of them cancelled it. Never
-   * fails.
+   * line to run, which they may have changed, with an empty one if they leave it to the player's
+   * server, or with null if it must not run and the player has been told why. Never fails.
    */
   CompletionStage<String> vet(P player, String line);
 

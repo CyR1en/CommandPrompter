@@ -455,7 +455,8 @@ public sealed interface Message {
   enum Outcome {
     /**
      * The proxy has no such command. The server may run it itself, unless it has said {@link Go}.
-     * Then another plugin on the proxy has made the command into one that is not there.
+     * Then another plugin on the proxy has made the command into one that is not there, or left it
+     * to the server.
      */
     NOT_MINE,
     /**
@@ -463,7 +464,9 @@ public sealed interface Message {
      */
     ACCEPTED,
     REFUSED,
-    /** The proxy would have run the command, but another plugin there does not let it. */
+    /**
+     * Another plugin on the proxy does not let the command run, or the player may not use it there.
+     */
     CANCELLED
   }
 

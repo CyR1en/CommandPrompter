@@ -475,6 +475,13 @@ class CommandsTest {
   }
 
   @Test
+  void anotherPluginOnTheProxyMayLeaveAnOrderAsThePlayerToTheServer() {
+    proxy.others = line -> CompletableFuture.completedFuture("");
+    ann.act(order("tell", "1"), order("self", "pvp"), order("tell", "2"));
+    assertEquals(List.of("console: alert 1", "console: alert 2"), proxy.ran);
+  }
+
+  @Test
   void anOrderAsThePlayerIsSkippedOnceTheyLeft() {
     ann.act(order("slow"), order("self", "pvp"), order("tell", "bye"));
     ann.player.quit();

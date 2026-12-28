@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -128,7 +129,8 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
         || !event.isCommand()
         || !(event.getSender() instanceof ProxiedPlayer player)) return;
     var line = event.getMessage().substring(1);
-    if (core.prompt(player, line)) event.setCancelled(true);
+    // BungeeCord tells them so itself. They should not have to answer anything before that.
+    if (!forbidden(player, line) && core.prompt(player, line)) event.setCancelled(true);
   }
 
   @EventHandler
@@ -210,7 +212,20 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   /** BungeeCord asks its plugins only about what a player types. */
   @Override
   public CompletionStage<String> vet(ProxiedPlayer player, String line) {
-    return CompletableFuture.completedFuture(line);
+    if (!forbidden(player, line)) return CompletableFuture.completedFuture(line);
+    run(player, line); // which only tells them
+    return CompletableFuture.completedFuture(null);
+  }
+
+  /**
+   * Whether the player may not use this command of the proxy. BungeeCord then only tells them so,
+   * but says that it has run the command.
+   */
+  private boolean forbidden(ProxiedPlayer player, String line) {
+    var label = line.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+    return owns(player, label)
+        && getProxy().getPluginManager().getCommands().stream()
+            .anyMatch(c -> c.getKey().equals(label) && !c.getValue().hasPermission(player));
   }
 
   @Override

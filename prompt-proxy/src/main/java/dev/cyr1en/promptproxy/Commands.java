@@ -100,7 +100,7 @@ final class Commands<P> {
             answer(seat, said, Outcome.CANCELLED, "");
             return NOT_RUN;
           }
-          if (!seats.proxy.owns(player, Typed.label(allowed))) {
+          if (allowed.isEmpty() || !seats.proxy.owns(player, Typed.label(allowed))) {
             answer(seat, said, Outcome.NOT_MINE, "");
             return NOT_RUN;
           }
@@ -213,7 +213,9 @@ final class Commands<P> {
     return seats
         .proxy
         .vet(player, line)
-        .thenCompose(allowed -> allowed == null ? NOT_RUN : seats.proxy.run(player, allowed));
+        .thenCompose(
+            allowed ->
+                allowed == null || allowed.isEmpty() ? NOT_RUN : seats.proxy.run(player, allowed));
   }
 
   /** Hands a command to the server where the picked player is now. */

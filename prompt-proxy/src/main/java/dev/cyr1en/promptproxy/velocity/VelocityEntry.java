@@ -236,7 +236,9 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
         .thenApply(
             event -> {
               var result = event.getResult();
-              if (!result.isAllowed() || result.isForwardToServer()) return null;
+              // It counts as not allowed too, but nobody has told the player anything.
+              if (result.isForwardToServer()) return "";
+              if (!result.isAllowed()) return null;
               return result.getCommand().orElse(line);
             });
   }
