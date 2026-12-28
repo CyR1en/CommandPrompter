@@ -8,7 +8,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Immutable snapshot of all preset definitions loaded from {@code presets.json}.
+ * Immutable snapshot of all preset definitions: the server's own {@code presets.json}, and the
+ * presets of the network's file that it does not define itself.
  *
  * <p>Contains insertion-ordered, deeply immutable maps for prompts, legacy post-commands, approval
  * gates, and conditional post-commands, along with a monotonic generation number.
@@ -19,14 +20,16 @@ import java.util.Set;
  * @param postCommands immutable map of post-command definitions keyed by id
  * @param approvalGates immutable map of approval gate definitions keyed by id
  * @param conditionalPostCommands immutable map of conditional post-command definitions keyed by id
- * @param generation monotonic generation number for this snapshot
+ * @param generation monotonic generation number of the server's own file
+ * @param sharedHash the hash of the network's file that is part of this snapshot, or empty
  */
 public record PresetSnapshot(
     Map<String, PromptDefinition> prompts,
     Map<String, PostCommand> postCommands,
     Map<String, ApprovalGateDefinition> approvalGates,
     Map<String, ConditionalPostCommandDefinition> conditionalPostCommands,
-    long generation) {
+    long generation,
+    String sharedHash) {
 
   public static final PresetSnapshot EMPTY =
       new PresetSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), 0L);
@@ -50,6 +53,53 @@ public record PresetSnapshot(
     approvalGates = Collections.unmodifiableMap(new LinkedHashMap<>(approvalGates));
     conditionalPostCommands =
         Collections.unmodifiableMap(new LinkedHashMap<>(conditionalPostCommands));
+    Objects.requireNonNull(sharedHash, "sharedHash must not be null");
+  }
+
+  /** A snapshot without anything from the network. */
+  public PresetSnapshot(
+      Map<String, PromptDefinition> prompts,
+      Map<String, PostCommand> postCommands,
+      Map<String, ApprovalGateDefinition> approvalGates,
+      Map<String, ConditionalPostCommandDefinition> conditionalPostCommands,
+      long generation) {
+    this(prompts, postCommands, approvalGates, conditionalPostCommands, generation, "");
+  }
+
+  /** This snapshot and the shared presets whose id it does not use for anything itself. */
+  PresetSnapshot with(SharedPresets shared) {
+    return new PresetSnapshot(
+        merged(prompts, shared.presets().prompts()),
+        merged(postCommands, shared.presets().postCommands()),
+        merged(approvalGates, shared.presets().approvalGates()),
+        merged(conditionalPostCommands, shared.presets().conditionalPostCommands()),
+        generation,
+        shared.hash());
+  }
+
+  private <T> Map<String, T> merged(Map<String, T> own, Map<String, T> shared) {
+    var all = new LinkedHashMap<>(own);
+    shared.forEach(
+        (id, preset) -> {
+          if (!has(id)) all.put(id, preset);
+        });
+    return all;
+  }
+
+  /** Whether this post-command has a {@code run_on}, in one of its branches at least. */
+  public boolean runsElsewhere(String id) {
+    var post = postCommands.get(id);
+    if (post != null) return post.runOn() != null;
+    var conditional = conditionalPostCommands.get(id);
+    return conditional != null && conditional.runsElsewhere();
+  }
+
+  /** Whether a preset of any kind has this id. */
+  boolean has(String id) {
+    return prompts.containsKey(id)
+        || postCommands.containsKey(id)
+        || approvalGates.containsKey(id)
+        || conditionalPostCommands.containsKey(id);
   }
 
   /** Convenience 4-argument constructor with generation = 0. */

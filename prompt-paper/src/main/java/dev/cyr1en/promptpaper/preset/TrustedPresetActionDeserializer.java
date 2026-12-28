@@ -92,8 +92,11 @@ public class TrustedPresetActionDeserializer
       allowArgs = PresetGson.readBoolean(obj.get("allow_args"), "Action allow_args");
     }
 
+    RunOn runOn = context.deserialize(obj.get("run_on"), RunOn.class);
+
     return TrustedPresetAction.of(commandSource, executeAs, delayTicks, syntax)
-        .withAllowArgs(allowArgs);
+        .withAllowArgs(allowArgs)
+        .withRunOn(runOn);
   }
 
   @Override
@@ -105,6 +108,7 @@ public class TrustedPresetActionDeserializer
     obj.addProperty("execute_as", src.executeAs().name().toLowerCase(Locale.ROOT));
     obj.addProperty("delay_ticks", src.delayTicks());
     if (src.allowArgs()) obj.addProperty("allow_args", true);
+    if (src.runOn() != null) obj.addProperty("run_on", src.runOn().toString());
     return obj;
   }
 }

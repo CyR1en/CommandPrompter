@@ -44,7 +44,7 @@ public final class PresetCommand extends PromptCommand {
       if (edit != PresetRegistry.Edit.ADD) {
         id.suggests(
             (ctx, builder) -> {
-              plugin.getPresetRegistry().getPromptIds().stream()
+              plugin.getPresetRegistry().ownPresets().getPromptIds().stream()
                   .map(StringArgumentType::escapeIfRequired)
                   .filter(
                       value ->

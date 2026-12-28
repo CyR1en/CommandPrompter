@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.approval.ApprovalCoordinator;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
@@ -23,6 +24,8 @@ import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedFile;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import io.papermc.paper.ServerBuildInfo;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -492,6 +495,51 @@ class DoctorCommandTest extends MockBukkitTest {
     try (var files = Files.list(target)) {
       assertTrue(files.findAny().isEmpty());
     }
+  }
+
+  @Test
+  void saysWhetherTheNetworksPresetsAreUsed() throws Exception {
+    load("{}", "{}", "all", "private_number");
+    var registry = plugin.getPresetRegistry();
+    assertFalse(doctorText().contains("proxy"));
+
+    var post =
+        "{\"id\":\"shared\",\"command\":\"say hi\",\"execution_policy\":\"on_complete\","
+            + "\"execute_as\":\"player\"}";
+    registry.useShared(("{\"post_commands\":[" + post + "]}").getBytes(StandardCharsets.UTF_8));
+    registry.offerShared(registry.shared().hash());
+    var text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("Shared presets from the proxy are in use"), text);
+
+    var broken = "{\"post_commands\":[{\"id\":\"private_id\"}]}".getBytes(StandardCharsets.UTF_8);
+    assertThrows(PresetRegistry.PresetLoadException.class, () -> registry.useShared(broken));
+    registry.offerShared(
+        java.util.HexFormat.of()
+            .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(broken)));
+    assertEquals(SharedPresets.Status.REFUSED, DoctorReport.capture(plugin).presets().shared());
+    text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("has a mistake"), text);
+    assertFalse(text.contains("private_id"), text);
+  }
+
+  /** The network's file is written in the default syntax. */
+  @Test
+  void saysThatAServerWithItsOwnTemplateSyntaxDoesNotUseThem() throws Exception {
+    load("{}", "{}", "all", "private_number");
+    var syntax = new TemplateSyntax("[", "]", ":", "\\");
+    var registry = new PresetRegistry(data.resolve("presets.json").toFile(), null, () -> syntax);
+    registry.reload();
+    when(plugin.getPresetRegistry()).thenReturn(registry);
+    SharedFile.use(registry, "{}");
+    var text = doctorText();
+    assertTrue(text.contains("They need the default Syntax.Template"), text);
+  }
+
+  private String doctorText() {
+    var i18n = plugin.getConfigLoader().getI18n();
+    return plain(DoctorCommand.render(i18n, DoctorReport.capture(plugin)));
   }
 
   @Test

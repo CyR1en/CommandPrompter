@@ -12,6 +12,7 @@ import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import io.papermc.paper.ServerBuildInfo;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -54,8 +55,13 @@ record DoctorReport(
     INCOMPLETE
   }
 
+  /** What is active, with the presets of the network, and whether those can be used. */
   record PresetCounts(
-      int prompts, int postCommands, int approvalGates, int conditionalPostCommands) {}
+      int prompts,
+      int postCommands,
+      int approvalGates,
+      int conditionalPostCommands,
+      SharedPresets.Status shared) {}
 
   record Configuration(
       boolean syntaxWarning,
@@ -135,8 +141,11 @@ record DoctorReport(
         presets == null
             ? null
             : new PresetCounts(
-                presets.promptCount(), presets.postCommandCount(),
-                presets.approvalGateCount(), presets.conditionalPostCommandCount()),
+                presets.promptCount(),
+                presets.postCommandCount(),
+                presets.approvalGateCount(),
+                presets.conditionalPostCommandCount(),
+                read(registry::sharedStatus)),
         checks == null ? Validation.INCOMPLETE : checks.status(),
         checks);
   }

@@ -124,6 +124,12 @@ public final class PresetGson {
             ItemOutputFormat.class,
             (JsonSerializer<ItemOutputFormat>)
                 (src, typeOfSrc, context) -> new JsonPrimitive(src.name().toLowerCase(Locale.ROOT)))
+        .registerTypeAdapter(
+            RunOn.class,
+            (JsonDeserializer<RunOn>) (json, typeOfT, context) -> RunOn.parse(json.getAsString()))
+        .registerTypeAdapter(
+            RunOn.class,
+            (JsonSerializer<RunOn>) (src, typeOfSrc, context) -> new JsonPrimitive(src.toString()))
         .registerTypeAdapter(SelfApprovalPolicy.class, new SelfApprovalPolicyDeserializer())
         .registerTypeAdapter(
             TrustedPresetAction.class, new TrustedPresetActionDeserializer(effectiveSyntax))

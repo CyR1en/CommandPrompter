@@ -13,12 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -52,7 +49,7 @@ final class SharedPresets {
 
   private final byte[] file;
 
-  /** SHA-256 of the file in hex. Without a file, {@link Message#NO_PRESETS}. */
+  /** The {@link Message#presetsHash} of the file. Without one, {@link Message#NO_PRESETS}. */
   final String hash;
 
   /** How many presets of all kinds are in the file. */
@@ -67,7 +64,7 @@ final class SharedPresets {
   SharedPresets(byte[] file) {
     if (file.length > LIMIT) throw new IllegalArgumentException("the file is over 1 MiB");
     this.file = file;
-    this.hash = sha256(file);
+    this.hash = Message.presetsHash(file);
     var root = root(new String(file, StandardCharsets.UTF_8));
     int count = array(root, "prompts").size();
     for (var kind : List.of("post_commands", "conditional_post_commands", "approval_gates")) {
@@ -242,13 +239,5 @@ final class SharedPresets {
     return !value.isEmpty()
         && !value.startsWith("@")
         && value.chars().noneMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c));
-  }
-
-  private static String sha256(byte[] data) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
   }
 }

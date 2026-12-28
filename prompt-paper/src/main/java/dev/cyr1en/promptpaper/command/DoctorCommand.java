@@ -137,6 +137,13 @@ public final class DoctorCommand extends PromptCommand {
             value("posts", presets == null ? null : presets.postCommands()),
             value("gates", presets == null ? null : presets.approvalGates()),
             value("conditional", presets == null ? null : presets.conditionalPostCommands())));
+    switch (presets == null ? null : presets.shared()) {
+      case USED -> lines.add(i18n.get("command.doctor.shared.used"));
+      case OWN_SYNTAX -> lines.add(i18n.get("command.doctor.shared.syntax"));
+      case REFUSED -> lines.add(i18n.get("command.doctor.shared.refused"));
+      case NONE -> {}
+      case null -> {}
+    }
     lines.add(
         i18n.get(
             "command.doctor.activity",

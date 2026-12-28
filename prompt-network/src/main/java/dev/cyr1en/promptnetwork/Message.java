@@ -3,6 +3,8 @@ package dev.cyr1en.promptnetwork;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
@@ -55,10 +57,21 @@ public sealed interface Message {
   byte PRESETS_RESULT = 82;
 
   /** The hash of a {@code presets.json} that is empty, which means the network shares none. */
-  String NO_PRESETS = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  String NO_PRESETS = presetsHash(new byte[0]);
 
   /** At most this many players or servers fit on one page. */
   int PAGE = 45;
+
+  /**
+   * What both sides call this content of the network's {@code presets.json}: its SHA-256 in hex.
+   */
+  static String presetsHash(byte[] file) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
+  }
 
   /** The number of the kind, which is the first byte of the message. */
   byte type();

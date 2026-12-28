@@ -32,6 +32,7 @@ import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.SharedPresetsDownload;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
@@ -122,6 +123,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
       initCoreSubsystems();
       initListeners();
       initHooks();
+      initNetworkHandlers();
       proxyLink.start();
       initCommands();
 
@@ -312,6 +314,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     hookManager.enableAll();
     this.chatInputRouter = new ChatInputRouter(this, screenManager);
     this.chatInputRouter.attach(hookManager);
+  }
+
+  private void initNetworkHandlers() {
+    new SharedPresetsDownload(this).register();
   }
 
   private void initCommands() {

@@ -191,6 +191,15 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void sharedPresetsAreCheckedAgainstTheSettingsThatWereJustLoaded() {
+    cmd.executeReload(mock(CommandSender.class));
+
+    var order = org.mockito.Mockito.inOrder(loader, registry);
+    order.verify(loader).publishReload(same(preparedConfig), any(Runnable.class));
+    order.verify(registry).reloadShared();
+  }
+
+  @Test
   void reloadCancelsActiveSessionsBeforeReloading() {
     var player = createPlayer("OnlinePlayer");
 
