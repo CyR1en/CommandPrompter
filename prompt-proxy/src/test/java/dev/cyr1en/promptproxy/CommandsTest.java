@@ -199,6 +199,49 @@ class CommandsTest {
     assertEquals(proxy.suggestions.subList(0, 100), result.suggestions());
   }
 
+  @Test
+  void suggestionsDoNotNameWhatThePlayerMayNotKnow() {
+    var bob = proxy.join("Bob", "pvp");
+    proxy.join("Cleo", "games");
+    proxy.join("Dan", "lobby");
+    proxy.write("config.yml", "servers: { games: { hidden: true } }");
+    proxy.reload();
+    proxy.servers.get("pvp").vanished.add("Bob");
+    bob.report();
+    proxy.suggestions = List.of("lobby", "Games", "pvp", "all", "Ann", "bob", "Cleo", "Dan");
+    ann.say(new Message.Complete(8, "send "));
+    assertEquals(
+        List.of("lobby", "pvp", "all", "Ann", "Dan"),
+        ann.next(Message.CompleteResult.class).suggestions());
+  }
+
+  @Test
+  void suggestionsDoNotNameSomeoneWhoIsStillConnecting() {
+    var eve = proxy.login("Eve");
+    proxy.suggestions = List.of("Ann", "Eve");
+    assertEquals(List.of("Ann"), suggestions());
+    eve.moveTo("pvp");
+    assertEquals(List.of("Ann", "Eve"), suggestions());
+  }
+
+  @Test
+  void aHiddenPlayerWithTheNameOfAServerDoesNotHideTheServer() {
+    proxy.servers.get("games").vanished.add("PVP");
+    proxy.join("PVP", "games");
+    proxy.login("lobby");
+    proxy.suggestions = List.of("lobby", "pvp", "games");
+    assertEquals(proxy.suggestions, suggestions());
+    proxy.write("config.yml", "servers: { pvp: { hidden: true } }");
+    proxy.reload();
+    proxy.join("Pvp", "lobby");
+    assertEquals(List.of("lobby", "games"), suggestions(), "a player does not reveal it either");
+  }
+
+  private List<String> suggestions() {
+    ann.say(new Message.Complete(8, "send "));
+    return ann.next(Message.CompleteResult.class).suggestions();
+  }
+
   // ---- Orders -------------------------------------------------------------------------------
 
   @Test

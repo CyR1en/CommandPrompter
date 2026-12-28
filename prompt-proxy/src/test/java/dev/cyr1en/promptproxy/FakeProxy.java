@@ -309,9 +309,14 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   }
 
   Connection join(String name, String server) {
+    return login(name).moveTo(server);
+  }
+
+  /** The player is on the proxy, but on no server yet. */
+  Player login(String name) {
     var player = new Player(name);
     players.put(player.id, player);
-    return player.moveTo(server);
+    return player;
   }
 
   List<String> admin(String... args) {
@@ -351,6 +356,11 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
   @Override
   public Player byId(UUID id) {
     return players.get(id);
+  }
+
+  @Override
+  public Collection<String> players() {
+    return players.values().stream().map(player -> player.name).toList();
   }
 
   @Override

@@ -424,6 +424,11 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   }
 
   @Override
+  public Collection<String> players() {
+    return people.values().stream().map(person -> person.name).toList();
+  }
+
+  @Override
   public boolean online(Person person) {
     return people.get(person.id) == person;
   }

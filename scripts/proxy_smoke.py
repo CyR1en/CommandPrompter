@@ -1273,7 +1273,7 @@ async def filters(proxy):
         await proxy.eventually(lambda: alice.names(text=crowd[47]), [])
 
 
-@checks(5)
+@checks(6)
 async def secrecy(proxy):
     """Hidden servers and servers behind a permission. Follows filters."""
     alice, bob = proxy.seats["Alice"], proxy.seats["Bob"]
@@ -1304,6 +1304,9 @@ async def secrecy(proxy):
         if member:
             servers["minigames"] = "minigames", "", True, 2
         expect(await alice.servers(), (servers, len(servers)))
+    with proxy.check("completions name only those servers too"):
+        offered = await alice.complete("server ")
+        expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
 @checks(13)

@@ -4,6 +4,7 @@ import dev.cyr1en.promptnetwork.Message;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -107,6 +108,19 @@ final class Seats<P> {
     if (!known.contains(target.server)) return false;
     if (target.linked()) return target.look.shown();
     return settings.config().showUnreported() && !joining(target);
+  }
+
+  /** Names of servers and players that this viewer may not learn. Case does not matter in it. */
+  Set<String> secrets(P viewer, Seat from) {
+    var known = known(viewer, from);
+    var seen = all().filter(seat -> visible(known, seat)).map(seat -> seat.name).toList();
+    var names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    // Not only those with a seat: whoever is on no server yet may be about to join one vanished.
+    proxy.players().stream().filter(name -> !seen.contains(name)).forEach(names::add);
+    // Without this server in a list, one could tell that someone hidden has its name.
+    known.forEach(names::remove);
+    proxy.servers().stream().filter(name -> !known.contains(name)).forEach(names::add);
+    return names;
   }
 
   /** Whether the server may still answer the greeting. */

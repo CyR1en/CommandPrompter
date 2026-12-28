@@ -17,6 +17,9 @@ public interface ProxyPlatform<P> {
 
   P byId(UUID id);
 
+  /** Names of everyone on the proxy, also of those who are on no server yet. */
+  Collection<String> players();
+
   /** Whether this connection is still open. False before the event that says the player left. */
   boolean online(P player);
 

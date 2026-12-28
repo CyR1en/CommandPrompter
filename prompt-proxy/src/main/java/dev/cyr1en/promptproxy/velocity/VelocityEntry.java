@@ -135,6 +135,11 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   }
 
   @Override
+  public Collection<String> players() {
+    return server.getAllPlayers().stream().map(Player::getUsername).toList();
+  }
+
+  @Override
   public boolean online(Player player) {
     return player.isActive();
   }

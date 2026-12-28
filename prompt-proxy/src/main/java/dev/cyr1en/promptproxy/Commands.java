@@ -64,12 +64,15 @@ final class Commands<P> {
         .proxy
         .complete(player, asked.line())
         .thenAccept(
-            found ->
-                seats.send(
-                    seat,
-                    new Message.CompleteResult(
-                        asked.request(),
-                        found.stream().limit(Message.CompleteResult.LIMIT).toList())));
+            found -> {
+              // Velocity's own /server offers every server there is.
+              var secrets = seats.secrets(player, seat);
+              var shown = found.stream().filter(text -> !secrets.contains(text));
+              seats.send(
+                  seat,
+                  new Message.CompleteResult(
+                      asked.request(), shown.limit(Message.CompleteResult.LIMIT).toList()));
+            });
   }
 
   private static Outcome outcome(String problem) {

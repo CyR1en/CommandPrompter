@@ -120,6 +120,11 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   }
 
   @Override
+  public Collection<String> players() {
+    return getProxy().getPlayers().stream().map(ProxiedPlayer::getName).toList();
+  }
+
+  @Override
   public boolean online(ProxiedPlayer player) {
     return player.isConnected();
   }
