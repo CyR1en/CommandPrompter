@@ -11,8 +11,12 @@ import static org.mockito.Mockito.verify;
 
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptpaper.command.ReloadCommand;
+import dev.cyr1en.promptpaper.execution.dispatch.ActionProvenance;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.TestProxy;
+import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
@@ -27,6 +31,9 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import org.bstats.bukkit.Metrics;
+import org.bukkit.Material;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -131,6 +138,134 @@ class CommandPrompterEnableTest {
 
     assertTrue(proxy.type(ann, "alert <Say what?>"));
     assertTrue(plugin.getScreenManager().hasActiveScreen(ann));
+  }
+
+  private static final String SHARED =
+      """
+      {
+        "prompts": [
+          {"type": "chat", "id": "why", "prompt_text": "Why?",
+           "cancel": {"message": "Never mind", "hover_message": "Cancel"}}
+        ],
+        "post_commands": [
+          {"id": "log", "command": "log {0} because {1}", "execution_policy": "on_complete",
+           "execute_as": "console", "run_on": "proxy", "allow_args": true},
+          {"id": "sorry", "command": "note {0} {0.server}", "execution_policy": "on_cancel",
+           "execute_as": "console", "run_on": "{0.server}"}
+        ]
+      }
+      """;
+
+  /** Ann on a server that has fetched the shared presets, and may run commands as console. */
+  private TestPlayerMock shared(TestProxy proxy, CommandPrompter plugin) throws Exception {
+    assertEquals(List.of(), proxy.log);
+    proxy.write("presets.json", SHARED);
+    var ann = join(proxy, plugin);
+    ann.addAttachment(plugin, ActionProvenance.CONSOLE_PERMISSION, true);
+    server.getScheduler().waitAsyncTasksFinished();
+    assertTrue(knowsWhy(plugin));
+    assertEquals("linked", proxy.status(TestProxy.HERE));
+    return ann;
+  }
+
+  /** Gives the server a command, and returns who runs it with what from now on. */
+  private List<String> command(String name) {
+    var ran = new ArrayList<String>();
+    server
+        .getCommandMap()
+        .register(
+            "test",
+            new Command(name) {
+              @Override
+              public boolean execute(CommandSender sender, String label, String[] args) {
+                return ran.add(sender.getName() + ": " + String.join(" ", args));
+              }
+            });
+    return ran;
+  }
+
+  private static boolean knowsWhy(CommandPrompter plugin) {
+    return plugin.getPresetRegistry().getPrompt("why").isPresent();
+  }
+
+  @Test
+  void enablingFetchesTheSharedPresetsAndTheirCommandsRunOnTheProxy() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = shared(proxy, plugin);
+    var praised = command("praise");
+
+    plugin.getScreenManager().startSession(ann, "praise <Who?> <@why> <!@log>");
+    plugin.getScreenManager().handleChatInput(ann, "Bob");
+    plugin.getScreenManager().handleChatInput(ann, "he asked");
+
+    assertEquals(List.of("Ann: Bob he asked"), praised);
+    assertEquals(List.of("log Bob because he asked"), proxy.console);
+  }
+
+  @Test
+  void theCommandsOfSharedPresetsFollowACommandThatTheProxyRuns() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = shared(proxy, plugin);
+    var order = new ArrayList<String>();
+    proxy.command("praise", (person, line) -> order.addAll(proxy.console));
+
+    assertTrue(proxy.type(ann, "praise <Who?> <@why> <!@log>"));
+    plugin.getScreenManager().handleChatInput(ann, "Bob");
+    plugin.getScreenManager().handleChatInput(ann, "he asked");
+    server.getScheduler().performTicks(40);
+
+    assertEquals(List.of("Ann: praise Bob he asked"), proxy.ran);
+    assertEquals(List.of(), order, "the command itself comes first");
+    assertEquals(List.of("log Bob because he asked"), proxy.console);
+  }
+
+  @Test
+  void aCancelledPromptStillReachesTheServerOfThePlayerWhoWasPicked() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = shared(proxy, plugin);
+    var noted = command("note");
+
+    plugin.getScreenManager().startSession(ann, "praise <p:Who?> <@why> <!@sorry>");
+    var menu = ann.getOpenInventory().getTopInventory();
+    ann.simulateInventoryClick(ann.getOpenInventory(), menu.first(Material.PLAYER_HEAD));
+    assertTrue(plugin.getScreenManager().hasChatScreen(ann));
+    plugin.getScreenManager().handleChatInput(ann, "cancel");
+
+    server.getScheduler().performTicks(1);
+
+    assertFalse(plugin.getScreenManager().hasActiveScreen(ann));
+    assertEquals(List.of("CONSOLE: Ann here"), noted);
+  }
+
+  @Test
+  void aServerThatLeavesTheNetworkStopsUsingItsPresets() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    shared(new TestProxy(plugin, folder), plugin);
+    var config = plugin.getDataFolder().toPath().resolve("config.yml");
+    var linked = Files.readString(config);
+
+    Files.writeString(config, linked.replaceFirst("(?s)(Network:.*?Enabled: )true", "$1false"));
+    reload(plugin);
+    assertFalse(knowsWhy(plugin));
+    assertEquals(SharedPresets.Status.NONE, plugin.getPresetRegistry().sharedStatus());
+
+    // The copy stays on the disk, and a restart leaves it alone too.
+    assertTrue(Files.exists(config.resolveSibling(PresetRegistry.SHARED_FILE_NAME)));
+    var restarted = new PresetRegistry(plugin);
+    restarted.reload();
+    assertTrue(restarted.getPrompt("why").isEmpty());
+
+    Files.writeString(config, linked);
+    reload(plugin);
+    assertTrue(knowsWhy(plugin));
+  }
+
+  private void reload(CommandPrompter plugin) {
+    new ReloadCommand(plugin).executeReload(server.getConsoleSender());
+    server.getScheduler().performTicks(2);
   }
 
   /** Until a handler is registered, nobody passes a filter. */

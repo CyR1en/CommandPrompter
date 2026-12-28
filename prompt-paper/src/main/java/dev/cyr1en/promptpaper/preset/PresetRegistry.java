@@ -13,6 +13,7 @@ import com.google.gson.stream.MalformedJsonException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import java.io.File;
@@ -125,14 +126,10 @@ public class PresetRegistry {
   public PresetRegistry(JavaPlugin plugin) {
     this(
         plugin,
-        () -> {
-          if (plugin instanceof CommandPrompter cp
-              && cp.getConfigLoader() != null
-              && cp.getConfigLoader().getConfig() != null) {
-            return cp.getConfigLoader().getConfig().templateSyntax();
-          }
-          return TemplateSyntax.DEFAULT;
-        });
+        () ->
+            config(plugin)
+                .map(CommandPrompterConfig::templateSyntax)
+                .orElse(TemplateSyntax.DEFAULT));
   }
 
   public PresetRegistry(
@@ -423,7 +420,9 @@ public class PresetRegistry {
   /** What the network's file means to this server right now. */
   public SharedPresets.Status sharedStatus() {
     synchronized (sharing) {
-      if (offered.equals(SharedPresets.NONE.hash())) return SharedPresets.Status.NONE;
+      if (!networkEnabled() || offered.equals(SharedPresets.NONE.hash())) {
+        return SharedPresets.Status.NONE;
+      }
       if (!usesDefaultSyntax()) return SharedPresets.Status.OWN_SYNTAX;
       if (offered.equals(shared.hash())) return SharedPresets.Status.USED;
       return refused != null && offered.equals(refused.hash())
@@ -435,12 +434,23 @@ public class PresetRegistry {
   /** The network's file as this server uses it, which is as an empty one if it cannot. */
   public SharedPresets shared() {
     var current = shared;
-    return usesDefaultSyntax() ? current : SharedPresets.NONE;
+    return networkEnabled() && usesDefaultSyntax() ? current : SharedPresets.NONE;
   }
 
   private boolean usesDefaultSyntax() {
     var syntax = syntaxSupplier.get();
     return syntax == null || syntax.equals(TemplateSyntax.DEFAULT);
+  }
+
+  /** The stored copy would otherwise go on working on a server that has left the network. */
+  private boolean networkEnabled() {
+    return config(plugin).map(CommandPrompterConfig::networkEnabled).orElse(true);
+  }
+
+  private static Optional<CommandPrompterConfig> config(JavaPlugin plugin) {
+    return plugin instanceof CommandPrompter cp && cp.getConfigLoader() != null
+        ? Optional.ofNullable(cp.getConfigLoader().getConfig())
+        : Optional.empty();
   }
 
   /**
