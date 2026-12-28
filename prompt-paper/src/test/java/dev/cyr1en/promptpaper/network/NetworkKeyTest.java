@@ -1,16 +1,26 @@
 package dev.cyr1en.promptpaper.network;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptpaper.MockBukkitTest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import org.bukkit.Bukkit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class NetworkKeyTest {
+class NetworkKeyTest extends MockBukkitTest {
   @TempDir Path folder;
 
   private byte[] read(String environment) throws IOException {
@@ -37,5 +47,39 @@ class NetworkKeyTest {
     assertNull(read(null));
     Files.writeString(folder.resolve("network.key"), " \n");
     assertNull(read("from-environment"), "a file that is there is meant");
+  }
+
+  @Test
+  void aFileThatCannotBeReadIsNamedWithoutWhatIsInIt() throws IOException {
+    var logged = new ArrayList<String>();
+    var handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord entry) {
+            logged.add(entry.getMessage() + entry.getThrown());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    Bukkit.getLogger().addHandler(handler);
+    try {
+      Files.writeString(
+          folder.resolve("paper-global.yml"), "proxies: {velocity: {secret: \"TOPSECRET\"x}}");
+      var broken = assertThrows(IOException.class, () -> read(null));
+      assertTrue(broken.getMessage().contains("paper-global.yml"), broken::getMessage);
+      assertFalse(broken.getMessage().contains("TOPSECRET"), broken::getMessage);
+      assertNull(broken.getCause());
+      assertEquals(List.of(), logged);
+
+      Files.createDirectory(folder.resolve("network.key"));
+      var folderInstead = assertThrows(IOException.class, () -> read(null));
+      assertTrue(folderInstead.getMessage().contains("network.key"), folderInstead::getMessage);
+    } finally {
+      Bukkit.getLogger().removeHandler(handler);
+    }
   }
 }

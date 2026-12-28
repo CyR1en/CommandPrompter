@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.LongFunction;
+import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -34,6 +35,7 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 
 /**
@@ -195,7 +197,14 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
       onPlayer(
           c.player,
           () -> {
-            if (c.greeting != null) answer(c, true);
+            try {
+              if (c.greeting != null) answer(c, true);
+            } catch (RuntimeException e) {
+              // This may run in here at once, and the other players still need their answer.
+              plugin
+                  .getLogger()
+                  .log(Level.SEVERE, "Could not link " + c.player.getName() + " again", e);
+            }
           },
           () -> {});
     }
@@ -221,7 +230,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
           System.getenv("PAPER_VELOCITY_SECRET"),
           Path.of("config", "paper-global.yml"));
     } catch (IOException e) {
-      plugin.getPluginLogger().warn("Could not read network.key: " + e);
+      plugin.getPluginLogger().warn(e.getMessage());
       return null;
     }
   }
@@ -245,11 +254,31 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
    */
   @EventHandler(priority = EventPriority.MONITOR)
   public void onQuit(PlayerQuitEvent event) {
-    var c = connections.get(event.getPlayer().getUniqueId());
-    if (c != null && c.player == event.getPlayer()) {
+    var c = known(event.getPlayer());
+    if (c != null) {
       connections.remove(c.player.getUniqueId(), c);
       close(c);
     }
+  }
+
+  /**
+   * The proxy believes the last thing it was told, so it would go on showing players who vanish
+   * after this. {@link #stop} comes too late to tell it, because Bukkit refuses messages by then.
+   */
+  @EventHandler(priority = EventPriority.MONITOR)
+  public void onDisable(PluginDisableEvent event) {
+    if (!plugin.equals(event.getPlugin())) return;
+    for (var c : connections.values()) {
+      synchronized (c) {
+        if (c.hello != null) refuse(c, Refuse.Reason.SWITCHED_OFF);
+      }
+    }
+  }
+
+  /** Null for someone who has left, even if they are back already as another player object. */
+  private Connection known(Player player) {
+    var c = connections.get(player.getUniqueId());
+    return c != null && c.player == player ? c : null;
   }
 
   private Connection connection(Player player) {
@@ -309,7 +338,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   private void greeted(Connection c, byte[] frame) {
     if (Arrays.equals(frame, c.greeting)) return;
-    if (c.hello != null && read(c, frame) instanceof Greeting.Unreadable) {
+    if (c.hello != null && read(c, key, frame) instanceof Greeting.Unreadable) {
       dropped(c.player);
       return;
     }
@@ -317,9 +346,8 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     answer(c, false);
   }
 
-  private Greeting read(Connection c, byte[] frame) {
-    var known = key;
-    return known == null ? new Greeting.Unreadable() : Link.greeted(known, frame, c.link);
+  private static Greeting read(Connection c, byte[] key, byte[] frame) {
+    return key == null ? new Greeting.Unreadable() : Link.greeted(key, frame, c.link);
   }
 
   /**
@@ -329,11 +357,21 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
    *     still answer what it was asked.
    */
   private void answer(Connection c, boolean again) {
-    var state = look(c.player);
+    // A reload on another thread may change either one meanwhile.
+    var key = this.key;
+    boolean on = enabled();
+    // Only for a greeting that will be linked. A client can send any number of others, and this
+    // runs other plugins' placeholders, which is also why it does not happen with the lock.
+    var state =
+        on
+                && read(c, key, c.greeting) instanceof Greeting.Readable(var link, var hello)
+                && hello.player().equals(c.player.getUniqueId())
+            ? look(c.player)
+            : null;
     var unanswered = new ArrayList<Question<?>>();
     synchronized (c) {
       // Numbers are taken over from the earlier link here, so nothing may be sent meanwhile.
-      switch (read(c, c.greeting)) {
+      switch (read(c, key, c.greeting)) {
         case Greeting.Unreadable unreadable -> {
           // The proxy believes the last signed word. This one makes it forget the player, who
           // could otherwise vanish without the proxy hearing of it.
@@ -349,18 +387,18 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
         }
         case Greeting.Readable(var link, var hello) -> {
           c.link = link;
-          if (!enabled()) {
+          if (!on) {
             refuse(c, Refuse.Reason.SWITCHED_OFF);
             c.contact = Contact.SWITCHED_OFF;
-          } else if (!hello.player().equals(c.player.getUniqueId())) {
+          } else if (state == null) {
             refuse(c, Refuse.Reason.OTHER_ID);
             c.contact = Contact.OTHER_ID;
           } else {
-            // The proxy ignores everything that comes before the state.
-            send(c, state);
-            c.said = state;
+            // The proxy ignores everything that comes before the state, and may reply to that.
             c.hello = hello;
             c.contact = Contact.LINKED;
+            c.said = state;
+            send(c, state);
           }
         }
       }
@@ -448,7 +486,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   @Override
   public void refresh(Player player) {
-    var c = connections.get(player.getUniqueId());
+    var c = known(player);
     if (c == null || c.hello == null) return;
     // SuperVanish announces a change before it makes it, and another plugin can still refuse it.
     c.player.getScheduler().runDelayed(plugin, task -> report(c), null, 1);
@@ -508,7 +546,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   @Override
   public boolean tell(Player player, Message message) {
-    var c = connections.get(player.getUniqueId());
+    var c = known(player);
     if (c == null) return false;
     synchronized (c) {
       return standing(c) == Standing.LINKED && send(c, message);
@@ -519,7 +557,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
   public <R extends Message.Reply> CompletableFuture<Optional<R>> ask(
       Player player, Duration limit, Class<R> answer, LongFunction<? extends Message> question) {
     var asked = new Question<>(numbers.incrementAndGet(), answer, question);
-    var c = connections.get(player.getUniqueId());
+    var c = known(player);
     boolean waiting = false;
     if (c != null) {
       synchronized (c) {

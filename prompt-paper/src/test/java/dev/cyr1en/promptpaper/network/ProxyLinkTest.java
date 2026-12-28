@@ -8,8 +8,10 @@ import static org.mockito.AdditionalMatchers.and;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -43,10 +45,15 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.PluginDisableEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 /** This server's half, spoken to by the bare other half of the conversation. */
 class ProxyLinkTest extends MockBukkitTest {
@@ -201,6 +208,22 @@ class ProxyLinkTest extends MockBukkitTest {
     assertEquals(Optional.empty(), now(run(ann, "server lobby")));
   }
 
+  /** By {@code onDisable} it is too late: Bukkit refuses the messages of the plugin then. */
+  @Test
+  void thePluginSaysGoodbyeWhenItIsDisabled() throws IOException {
+    var ann = linked("Ann");
+    var bob = connect("Bob");
+    var events = server.getPluginManager();
+    events.callEvent(new PluginDisableEvent(MockBukkit.createMockPlugin()));
+    assertTrue(ann.sent.isEmpty(), "another plugin");
+
+    events.callEvent(new PluginDisableEvent(plugin));
+    var off = new Message.Refuse(Link.VERSION, Message.Refuse.Reason.SWITCHED_OFF);
+    assertEquals(List.of(off), ann.heard());
+    assertTrue(bob.sent.isEmpty(), "never greeted");
+    assertEquals(Standing.ABSENT, link.standing(ann.player.getUniqueId()));
+  }
+
   // ---- The greeting -------------------------------------------------------------------------
 
   @Test
@@ -301,6 +324,24 @@ class ProxyLinkTest extends MockBukkitTest {
     assertEquals("Ann", ann.state().label(), "the real greeting is the one that is remembered");
   }
 
+  /** A client can send as many greetings as it likes, and placeholders can be slow. */
+  @Test
+  void onlyAGreetingThatWillBeLinkedReadsThePlayersName() throws IOException {
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), any())).thenAnswer(call -> call.getArgument(1));
+    var ann = connect("Ann");
+    ann.deliver(new byte[] {Message.HELLO});
+    ann.greet(Link.key("guessed"), ann.player.getUniqueId());
+    ann.greet(KEY, UUID.randomUUID());
+    when(config.networkEnabled()).thenReturn(false);
+    ann.greet();
+    verify(papi, never()).expand(any(), any());
+
+    when(config.networkEnabled()).thenReturn(true);
+    ann.greet();
+    verify(papi).expand(any(), any());
+  }
+
   // ---- Reload and greeting again ------------------------------------------------------------
 
   @Test
@@ -386,6 +427,20 @@ class ProxyLinkTest extends MockBukkitTest {
     when(config.networkEnabled()).thenReturn(false);
     link.reload();
     assertEquals(List.of("lobby", "lobby"), greeted);
+  }
+
+  @Test
+  void anErrorForOnePlayerDoesNotStopTheReloadForTheOthers() throws IOException {
+    var failed = new HashSet<Player>();
+    link.on(
+        Message.Hello.class,
+        (player, hello) -> {
+          if (failed.add(player)) return;
+          throw new IllegalStateException("broken");
+        });
+    var wires = List.of(linked("Ann"), linked("Bob"), linked("Cleo"));
+    link.reload();
+    for (var wire : wires) wire.state();
   }
 
   @Test
@@ -578,6 +633,32 @@ class ProxyLinkTest extends MockBukkitTest {
     assertEquals(List.of(new Message.Presets()), ann.heard(), "it took no number");
   }
 
+  /** The proxy may let the same account in again before this server notices that it left. */
+  @Test
+  void somebodyWhoIsBackHasNothingToDoWithTheirOldConnection() throws IOException {
+    var old = linked("Ann");
+    var id = old.player.getUniqueId();
+    var back = new Wire(new TestPlayerMock(server, "Ann", id));
+    server.getPluginManager().callEvent(new PlayerJoinEvent(back.player, (Component) null));
+    assertEquals(Optional.empty(), link.greeting(id), "a new conversation has to start");
+    back.greet();
+    back.state();
+
+    assertEquals(Optional.empty(), now(run(old, "server lobby")));
+    assertFalse(link.tell(old.player, new Message.Presets()));
+    vanished.add(old.player);
+    vanished.add(back.player);
+    link.refresh(old.player);
+    performTicks(1);
+    assertTrue(old.sent.isEmpty() && back.sent.isEmpty());
+
+    var asked = run(back, "server lobby");
+    var reason = PlayerQuitEvent.QuitReason.DISCONNECTED;
+    server.getPluginManager().callEvent(new PlayerQuitEvent(old.player, (Component) null, reason));
+    assertFalse(asked.isDone());
+    assertEquals(Standing.LINKED, link.standing(id));
+  }
+
   // ---- A player who has just joined ---------------------------------------------------------
 
   @Test
@@ -699,6 +780,18 @@ class ProxyLinkTest extends MockBukkitTest {
 
     performTicks(1_200);
     assertTrue(wires.stream().allMatch(w -> w.sent.isEmpty()), "unchanged names are not sent");
+  }
+
+  @Test
+  void aNameIsReadOnceAMinuteHoweverOftenTheProxyGreets() throws IOException {
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), any())).thenAnswer(call -> call.getArgument(1));
+    var ann = linked("Ann");
+    ann.greet();
+    link.reload();
+    clearInvocations(papi);
+    performTicks(1_200);
+    verify(papi, times(1)).expand(any(), any());
   }
 
   // ---- With nothing to offer ----------------------------------------------------------------
