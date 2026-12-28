@@ -85,7 +85,11 @@ import org.bukkit.Material;
         "The first server start with one downloads the JavaScript engine from Maven Central.",
         "The engine is loaded when the server starts with one in this file. On a server that",
         "started without one, a reload refuses a new one until a restart.",
-        "Without the engine, JS validators reject every answer. Everything else works."
+        "Without the engine, JS validators reject every answer. Everything else works.",
+        "",
+        "Online-Player: true accepts only the name of a player who is online. In a command that",
+        "belongs to the proxy, that is anyone on the network, otherwise anyone on this server.",
+        "Online-Player: network accepts anyone on the network in every command."
       }),
   @SectionComment(
       path = "Input-Validation.Integer-Sample.Alias",

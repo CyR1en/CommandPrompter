@@ -8,14 +8,17 @@ import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionEvaluationException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.session.PromptSession;
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateLimits;
 import dev.cyr1en.promptpaper.execution.postaction.template.PapiReferenceResolver;
 import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
+import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -25,7 +28,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /** Applies the current validation policy without advancing, retrying or cancelling a session. */
@@ -46,17 +53,93 @@ final class ScreenAnswerValidator {
     return C0_CONTROLS.matcher(value).replaceAll("");
   }
 
+  private static String clean(String rawAnswer) {
+    // A command has no line breaks: a multiline dialog row's breaks separate words, so they become
+    // spaces before the remaining control characters are stripped.
+    return stripControls(LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" "));
+  }
+
+  private static String normalize(String cleanAnswer, PromptTag tag) {
+    return tag.sanitize() ? PromptSession.sanitize(cleanAnswer) : cleanAnswer;
+  }
+
+  /**
+   * Whose name the proxy has to look up before {@link #validate} can check this answer: the answer
+   * itself, or nobody. A player on this server needs no question, unless they are vanished. An
+   * answer at once would then give them away, because the proxy takes a moment for everyone who is
+   * offline and may not answer at all.
+   *
+   * @param fieldAlias the validator of the dialog field the answer comes from, or null
+   */
+  Optional<String> nameToLookUp(
+      Player player, String rawAnswer, PromptTag tag, String fieldAlias, CommandOrigin origin) {
+    var snapshot = plugin.getConfigLoader().snapshot();
+    var validators = snapshot.validators();
+    if (!validators.checksNetwork(tag.validatorAlias(), origin)
+        && !validators.checksNetwork(fieldAlias, origin)) {
+      return Optional.empty();
+    }
+    var clean = clean(rawAnswer);
+    if (clean.length() > snapshot.config().maxAnswerLength()) return Optional.empty();
+    var name = normalize(clean, tag);
+    if (name.isBlank()) return Optional.empty();
+    var here = Bukkit.getPlayerExact(name);
+    return here == null || plugin.hooks().vanish().isVanished(here)
+        ? Optional.of(name)
+        : Optional.empty();
+  }
+
+  /**
+   * Finds out which of these names belong to players on other servers. The result is there at once
+   * if nobody has to be asked, and empty if the proxy did not answer. Without a proxy part, nobody
+   * is elsewhere.
+   */
+  CompletableFuture<Optional<Set<String>>> findElsewhere(Player player, Set<String> names) {
+    var network = plugin.network();
+    var elsewhere = ConcurrentHashMap.<String>newKeySet();
+    var silent = new AtomicBoolean();
+    var answers =
+        names.stream()
+            .map(
+                name ->
+                    network
+                        .ask(
+                            player,
+                            Network.REPLY,
+                            Message.ConfirmResult.class,
+                            n -> new Message.Confirm(n, name, List.of(), ""))
+                        .thenAccept(
+                            answer -> {
+                              if (answer.isEmpty()) silent.set(true);
+                              // The proxy also finds a player by UUID, which is not a name.
+                              else if (answer.get().found() != null
+                                  && answer.get().found().name().equalsIgnoreCase(name)) {
+                                elsewhere.add(name);
+                              }
+                            }))
+            .toArray(CompletableFuture[]::new);
+    return CompletableFuture.allOf(answers)
+        .thenApply(
+            done ->
+                silent.get() && network.standing(player.getUniqueId()) != Network.Standing.ABSENT
+                    ? Optional.empty()
+                    : Optional.of(Set.copyOf(elsewhere)));
+  }
+
   /**
    * Returns the normalized answer when valid, or null when rejected.
    *
    * @param answerIndex the index this answer gets in the session's answers
+   * @param names who the proxy found for the answers of this prompt
    */
   String validate(
-      Player player, String rawAnswer, PromptTag tag, int answerIndex, boolean delegated) {
-    // A command has no line breaks: a multiline dialog row's breaks separate words, so they become
-    // spaces before the remaining control characters are stripped.
-    var singleLine = LINE_BREAKS.matcher(rawAnswer != null ? rawAnswer : "").replaceAll(" ");
-    var cleanAnswer = stripControls(singleLine);
+      Player player,
+      String rawAnswer,
+      PromptTag tag,
+      int answerIndex,
+      boolean delegated,
+      NetworkNames names) {
+    var cleanAnswer = clean(rawAnswer);
     var snapshot = plugin.getConfigLoader().snapshot();
     var i18n = snapshot.i18n();
     var settings = snapshot.config();
@@ -85,7 +168,7 @@ final class ScreenAnswerValidator {
       player.sendMessage(i18n.get("validation.delegated_single_argument", player));
       return null;
     }
-    var answer = tag.sanitize() ? PromptSession.sanitize(cleanAnswer) : cleanAnswer;
+    var answer = normalize(cleanAnswer, tag);
     switch (tag.type()) {
       case INTEGER -> {
         try {
@@ -112,7 +195,7 @@ final class ScreenAnswerValidator {
     }
 
     if (tag.validatorAlias() != null && !tag.validatorAlias().isBlank()) {
-      var validator = snapshot.validators().bind(tag.validatorAlias(), player, plugin);
+      var validator = names.bind(snapshot.validators(), tag.validatorAlias(), player, plugin);
       var valid = validator.validate(answer);
       plugin
           .getPluginLogger()

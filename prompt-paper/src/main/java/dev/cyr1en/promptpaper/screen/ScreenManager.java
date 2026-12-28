@@ -40,8 +40,10 @@ import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -741,25 +743,7 @@ public class ScreenManager {
           .execute(
               () -> {
                 var current = lifecycle.currentSession(player, snapshot);
-                if (current == null) return;
-                if (isDisconnecting(player)) {
-                  discardDisconnecting(player);
-                  return;
-                }
-                try {
-                  callback.accept(current);
-                } catch (RuntimeException failure) {
-                  // Validation may have already consumed the handle. Drop only the failed session.
-                  if (engine.getSession(player).orElse(null) == current)
-                    discardState(snapshot.playerUuid());
-                  plugin
-                      .getPluginLogger()
-                      .debug(
-                          "Unable to process screen callback for "
-                              + snapshot.playerUuid()
-                              + ": "
-                              + safeMessage(failure));
-                }
+                if (current != null) runInSession(player, current, callback);
               },
               () -> discardAttempt(snapshot));
     } catch (Exception e) {
@@ -772,6 +756,36 @@ public class ScreenManager {
                   + safeMessage(e));
       discardAttempt(snapshot);
     }
+  }
+
+  /** Runs on the player's scheduler. A failure ends the session. */
+  private void runInSession(
+      Player player, PromptSession session, Consumer<PromptSession> callback) {
+    if (isDisconnecting(player)) {
+      discardDisconnecting(player);
+      return;
+    }
+    try {
+      callback.accept(session);
+    } catch (RuntimeException failure) {
+      // Validation may have already consumed the handle. Drop only the failed session.
+      discardIfCurrent(player, session);
+      plugin
+          .getPluginLogger()
+          .debug(
+              "Unable to process screen callback for "
+                  + player.getUniqueId()
+                  + ": "
+                  + safeMessage(failure));
+    }
+  }
+
+  private void discardIfCurrent(Player player, PromptSession session) {
+    if (isCurrent(player, session)) discardState(player.getUniqueId());
+  }
+
+  private boolean isCurrent(Player player, PromptSession session) {
+    return engine.getSession(player).orElse(null) == session;
   }
 
   private static String safeMessage(Throwable error) {
@@ -832,22 +846,95 @@ public class ScreenManager {
       }
       case ScreenResultRouter.Batch(var expected) ->
           handleBatchResult(
-              player, tag, result.answer(), expected, expectedIncarnation, expectedGeneration);
+              player,
+              session,
+              tag,
+              result.answer(),
+              expected,
+              expectedIncarnation,
+              expectedGeneration);
       case ScreenResultRouter.Single ignored ->
-          handleSingleResult(player, tag, screen, result, expectedIncarnation, expectedGeneration);
+          handleSingleResult(
+              player, session, tag, screen, result, expectedIncarnation, expectedGeneration);
     }
+  }
+
+  /**
+   * Finds out which players named in a prompt's answers are on other servers, then goes on. That is
+   * at once when there is nobody to ask about.
+   *
+   * <p>While the proxy is asked, the player has no screen and no timeout, because both ended with
+   * the answer, so another answer or a late timeout finds nothing to act on. A session that was
+   * cancelled or replaced meanwhile is left alone.
+   */
+  private void lookUpNames(
+      Player player,
+      PromptSession session,
+      PromptTag tag,
+      Set<String> names,
+      Consumer<NetworkNames> next) {
+    var origin = originOf(player);
+    Consumer<Optional<Set<String>>> goOn =
+        elsewhere -> {
+          if (elsewhere.isPresent()) {
+            next.accept(new NetworkNames(origin, elsewhere.get()));
+            return;
+          }
+          player.sendMessage(
+              plugin.getConfigLoader().getI18n().get("network.check.no_answer", player));
+          reshowAfterRejectedAnswer(player, tag);
+        };
+    var lookup = validator.findElsewhere(player, names);
+    if (lookup.isDone()) {
+      goOn.accept(lookup.join());
+      return;
+    }
+    lookup.thenAccept(
+        elsewhere ->
+            playerExecutorFactory
+                .apply(player)
+                .execute(
+                    () -> {
+                      if (!isCurrent(player, session)) return;
+                      runInSession(player, session, current -> goOn.accept(elsewhere));
+                    },
+                    () -> discardIfCurrent(player, session)));
   }
 
   private void handleSingleResult(
       Player player,
+      PromptSession session,
       PromptTag tag,
       InputScreen screen,
       ScreenResult result,
       long expectedIncarnation,
       long expectedGeneration) {
+    Consumer<NetworkNames> submit =
+        names ->
+            submitSingleAnswer(
+                player, tag, screen, result, names, expectedIncarnation, expectedGeneration);
+    var origin = originOf(player);
+    var name = validator.nameToLookUp(player, result.answer(), tag, null, origin);
+    var picked = pickedIn(screen);
+    if (picked != null && name.isPresent() && name.get().equals(picked.name())) {
+      // The proxy confirmed the pick a moment ago.
+      submit.accept(new NetworkNames(origin, Set.of(picked.name())));
+      return;
+    }
+    lookUpNames(player, session, tag, name.map(Set::of).orElseGet(Set::of), submit);
+  }
+
+  private void submitSingleAnswer(
+      Player player,
+      PromptTag tag,
+      InputScreen screen,
+      ScreenResult result,
+      NetworkNames names,
+      long expectedIncarnation,
+      long expectedGeneration) {
     int answerIndex = nextAnswerIndex(player);
     var picked = pickedIn(screen);
-    var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex);
+    var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex, names);
     if (cleanAnswer == null
         || (picked != null
             && !validator.acceptsPick(
@@ -1043,6 +1130,7 @@ public class ScreenManager {
   /** Validates all answer-bearing dialog rows before submitting the batch. */
   private void handleBatchResult(
       Player player,
+      PromptSession session,
       PromptTag tag,
       String rawPayload,
       int expected,
@@ -1056,11 +1144,36 @@ public class ScreenManager {
       reshowAfterRejectedAnswer(player, tag);
       return;
     }
-    var answers = new ArrayList<String>(expected);
+    var origin = originOf(player);
+    var toLookUp = new HashSet<String>();
+    for (int i = 0; i < rawAnswers.size(); i++) {
+      validator
+          .nameToLookUp(player, rawAnswers.get(i), tag, fields.alias(i), origin)
+          .ifPresent(toLookUp::add);
+    }
+    lookUpNames(
+        player,
+        session,
+        tag,
+        toLookUp,
+        names ->
+            submitBatch(
+                player, tag, rawAnswers, fields, names, expectedIncarnation, expectedGeneration));
+  }
+
+  private void submitBatch(
+      Player player,
+      PromptTag tag,
+      List<String> rawAnswers,
+      DialogFieldValidation fields,
+      NetworkNames names,
+      long expectedIncarnation,
+      long expectedGeneration) {
+    var answers = new ArrayList<String>(rawAnswers.size());
     int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
-      var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
-      if (!fields.validate(plugin, player, answers.size(), answer)) {
+      var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size(), names);
+      if (!fields.validate(plugin, player, answers.size(), answer, names)) {
         reshowAfterRejectedAnswer(player, tag);
         return;
       }
@@ -1068,7 +1181,7 @@ public class ScreenManager {
     }
     if (checkBreakIf(player, tag, answers)) return;
 
-    var submitted = engine.submitAnswers(player, answers, expected);
+    var submitted = engine.submitAnswers(player, answers, answers.size());
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
 
@@ -1128,6 +1241,7 @@ public class ScreenManager {
         : Map.of();
   }
 
+  /** Who was picked in PlayerUI, or null if this screen is another one or gave a typed answer. */
   private static PickedPlayer pickedIn(InputScreen screen) {
     return ScreenResultRouter.unwrap(screen) instanceof PicksPlayer picker ? picker.picked() : null;
   }
@@ -1176,9 +1290,15 @@ public class ScreenManager {
    *
    * @param answerIndex the index this answer gets in the session's answers
    */
-  private String validateAnswer(Player player, String rawAnswer, PromptTag tag, int answerIndex) {
+  private String validateAnswer(
+      Player player, String rawAnswer, PromptTag tag, int answerIndex, NetworkNames names) {
     return validator.validate(
-        player, rawAnswer, tag, answerIndex, dispatchModes.containsKey(player.getUniqueId()));
+        player,
+        rawAnswer,
+        tag,
+        answerIndex,
+        dispatchModes.containsKey(player.getUniqueId()),
+        names);
   }
 
   public boolean hasActiveScreen(Player player) {

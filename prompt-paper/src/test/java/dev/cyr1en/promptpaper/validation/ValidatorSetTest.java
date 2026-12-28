@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.SnakeYamlDocument;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -150,5 +151,29 @@ class ValidatorSetTest extends MockBukkitTest {
       threads.submit(validators::compileAll);
       for (var player : threads.invokeAll(players)) assertEquals(Set.of(), player.get());
     }
+  }
+
+  @Test
+  void onlinePlayerDecidesWhoseAnswersNeedTheProxy() throws Exception {
+    var validators =
+        read(
+            """
+            True: {Alias: follows, Online-Player: true}
+            Network: {Alias: network, Online-Player: Network}
+            False: {Alias: off, Online-Player: false, Regex: 'a'}
+            Unknown: {Alias: typo, Online-Player: netwrok}
+            """,
+            new JsRuntime());
+
+    for (var origin : CommandOrigin.values()) {
+      assertTrue(validators.checksNetwork("network", origin));
+      assertEquals(origin == CommandOrigin.PROXY, validators.checksNetwork("follows", origin));
+      assertFalse(validators.checksNetwork("off", origin));
+      assertFalse(validators.checksNetwork("typo", origin));
+      assertFalse(validators.checksNetwork(null, origin));
+    }
+    // What doctor counts.
+    assertEquals(Set.of("follows", "network", "off"), validators.usableAliases());
+    assertEquals(1, validators.unusableSections());
   }
 }
