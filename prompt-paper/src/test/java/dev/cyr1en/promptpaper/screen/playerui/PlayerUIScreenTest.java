@@ -2118,7 +2118,7 @@ class PlayerUIScreenTest extends MockBukkitTest {
     }
 
     @Override
-    public List<Player> filter(Player relative) {
+    public List<Player> filter(Viewer viewer) {
       return Bukkit.getOnlinePlayers().stream()
           .<Player>map(p -> p)
           .filter(p -> p.getName().equals(name))

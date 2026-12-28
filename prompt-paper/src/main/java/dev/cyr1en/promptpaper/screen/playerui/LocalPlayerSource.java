@@ -86,7 +86,7 @@ public final class LocalPlayerSource implements PlayerSource {
     var players =
         new ArrayList<Player>(
             Bukkit.getOnlinePlayers().stream().filter(p -> !heads.isVanished(p)).toList());
-    for (var each : filters()) players.retainAll(each.filter(viewer));
+    for (var each : filters()) players.retainAll(each.filter(Viewer.of(viewer)));
 
     // Sorting and searching go by the name on the head, with its placeholders as they are now.
     List<Player> found = players;
@@ -132,7 +132,7 @@ public final class LocalPlayerSource implements PlayerSource {
         target != null
             && target.isOnline()
             && !heads.isVanished(target)
-            && filters().stream().allMatch(each -> each.filter(viewer).contains(target));
+            && filters().stream().allMatch(each -> each.filter(Viewer.of(viewer)).contains(target));
     if (!valid) matching = null;
     return CompletableFuture.completedFuture(
         valid

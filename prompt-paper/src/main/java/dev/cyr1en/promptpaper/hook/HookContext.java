@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.hook;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
+import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,6 +14,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 
@@ -110,20 +112,37 @@ public final class HookContext {
     capabilities.computeIfAbsent(capabilityType, k -> new ArrayList<>()).add(implementation);
   }
 
-  /** Registers a fault-isolated parameterless player-list filter for {@code key}. */
-  public void provideFilter(FilterKey.Simple key, Function<Player, List<Player>> filterFn) {
+  /**
+   * Registers a fault-isolated parameterless player-list filter for {@code key}. The viewer may be
+   * on another server, and the filter may run on the thread of any player here.
+   */
+  public void provideFilter(FilterKey.Simple key, Function<Viewer, List<Player>> filterFn) {
+    provideFilter(key, filterFn, null);
+  }
+
+  /**
+   * As {@link #provideFilter(FilterKey.Simple, Function)}, for a filter that asks something about
+   * the viewer that only their own server knows.
+   *
+   * @param elsewhere writes the filter so that other servers can answer it for this viewer, or
+   *     returns null if there is no such way
+   */
+  public void provideFilter(
+      FilterKey.Simple key,
+      Function<Viewer, List<Player>> filterFn,
+      Function<Viewer, String> elsewhere) {
     Objects.requireNonNull(key, "key");
     Objects.requireNonNull(filterFn, "filterFn");
-    filters.add(new SimpleHookFilter(key, filterFn, hookId, this::logger));
+    filters.add(new SimpleHookFilter(key, filterFn, elsewhere, hookId, this::logger));
   }
 
   /**
    * Registers a fault-isolated parameterized player-list filter for {@code key}. Capture group 1 of
    * {@code key.pattern()} is extracted automatically and passed as the first argument to {@code
-   * filterFn}.
+   * filterFn}. The viewer may be on another server, as in the parameterless variant.
    */
   public void provideFilter(
-      FilterKey.Parameterized key, BiFunction<String, Player, List<Player>> filterFn) {
+      FilterKey.Parameterized key, BiFunction<String, Viewer, List<Player>> filterFn) {
     Objects.requireNonNull(key, "key");
     Objects.requireNonNull(filterFn, "filterFn");
     filters.add(new ParameterizedHookFilter(key, "", filterFn, hookId, this::logger));
@@ -161,17 +180,22 @@ public final class HookContext {
   }
 
   private static final class SimpleHookFilter extends CacheFilter {
-    private final Function<Player, List<Player>> delegate;
+    private final FilterKey.Simple key;
+    private final Function<Viewer, List<Player>> delegate;
+    private final Function<Viewer, String> elsewhere;
     private final String hookId;
-    private final java.util.function.Supplier<PluginLogger> loggerSupplier;
+    private final Supplier<PluginLogger> loggerSupplier;
 
     SimpleHookFilter(
         FilterKey.Simple key,
-        Function<Player, List<Player>> delegate,
+        Function<Viewer, List<Player>> delegate,
+        Function<Viewer, String> elsewhere,
         String hookId,
-        java.util.function.Supplier<PluginLogger> loggerSupplier) {
+        Supplier<PluginLogger> loggerSupplier) {
       super(key.pattern(), key.configKey());
+      this.key = key;
       this.delegate = delegate;
+      this.elsewhere = elsewhere;
       this.hookId = hookId;
       this.loggerSupplier = loggerSupplier;
     }
@@ -182,9 +206,26 @@ public final class HookContext {
     }
 
     @Override
-    public List<Player> filter(Player relativePlayer) {
+    public boolean onlyHere() {
+      return key.onlyHere();
+    }
+
+    @Override
+    public String elsewhere(String token, Viewer viewer) {
+      if (elsewhere == null) return token;
       try {
-        var matched = delegate.apply(relativePlayer);
+        var written = elsewhere.apply(viewer);
+        return written != null ? written : token;
+      } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+        logFilterFailure(loggerSupplier.get(), hookId, getConfigKey(), e);
+        return token;
+      }
+    }
+
+    @Override
+    public List<Player> filter(Viewer viewer) {
+      try {
+        var matched = delegate.apply(viewer);
         return matched != null ? matched : List.of();
       } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
         logFilterFailure(loggerSupplier.get(), hookId, getConfigKey(), e);
@@ -197,16 +238,16 @@ public final class HookContext {
   public static final class ParameterizedHookFilter extends CacheFilter {
     private final FilterKey.Parameterized key;
     private final String parameter;
-    private final BiFunction<String, Player, List<Player>> delegate;
+    private final BiFunction<String, Viewer, List<Player>> delegate;
     private final String hookId;
-    private final java.util.function.Supplier<PluginLogger> loggerSupplier;
+    private final Supplier<PluginLogger> loggerSupplier;
 
     ParameterizedHookFilter(
         FilterKey.Parameterized key,
         String parameter,
-        BiFunction<String, Player, List<Player>> delegate,
+        BiFunction<String, Viewer, List<Player>> delegate,
         String hookId,
-        java.util.function.Supplier<PluginLogger> loggerSupplier) {
+        Supplier<PluginLogger> loggerSupplier) {
       super(key.pattern(), key.configKey(), 1);
       this.key = key;
       this.parameter = parameter;
@@ -228,9 +269,9 @@ public final class HookContext {
     }
 
     @Override
-    public List<Player> filter(Player relativePlayer) {
+    public List<Player> filter(Viewer viewer) {
       try {
-        var matched = delegate.apply(parameter, relativePlayer);
+        var matched = delegate.apply(parameter, viewer);
         return matched != null ? matched : List.of();
       } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
         logFilterFailure(loggerSupplier.get(), hookId, getConfigKey(), e);

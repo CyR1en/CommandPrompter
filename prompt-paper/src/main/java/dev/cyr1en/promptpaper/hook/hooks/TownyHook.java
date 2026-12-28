@@ -5,6 +5,7 @@ import com.palmergames.bukkit.towny.object.Resident;
 import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import java.util.List;
 import java.util.Objects;
 import org.bukkit.entity.Player;
@@ -33,8 +34,9 @@ public final class TownyHook {
     return true;
   }
 
-  private static List<Player> sameTown(Player relative) {
-    var town = TownyAPI.getInstance().getTown(relative);
+  private static List<Player> sameTown(Viewer viewer) {
+    var resident = TownyAPI.getInstance().getResident(viewer.id());
+    var town = resident == null ? null : resident.getTownOrNull();
     if (town == null) return List.of();
     return town.getResidents().stream()
         .map(Resident::getPlayer)
@@ -43,8 +45,9 @@ public final class TownyHook {
         .toList();
   }
 
-  private static List<Player> sameNation(Player relative) {
-    var nation = TownyAPI.getInstance().getNation(relative);
+  private static List<Player> sameNation(Viewer viewer) {
+    var resident = TownyAPI.getInstance().getResident(viewer.id());
+    var nation = resident == null ? null : resident.getNationOrNull();
     if (nation == null) return List.of();
     return nation.getResidents().stream()
         .map(Resident::getPlayer)

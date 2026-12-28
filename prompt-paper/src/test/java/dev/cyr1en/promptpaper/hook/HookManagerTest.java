@@ -76,7 +76,7 @@ class HookManagerTest {
     assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
     assertTrue(manager.placeholders().isAvailable());
     assertEquals(2, manager.filters().activeFilters().size());
-    assertFalse(manager.filters().reservedPatterns().isEmpty());
+    assertFalse(manager.filters().reservedFilters().isEmpty());
   }
 
   @Test
@@ -520,7 +520,7 @@ class HookManagerTest {
     var manager = new HookManager(plugin, descriptors, name -> false, (l, p) -> {}, l -> {});
     assertDoesNotThrow(manager::enableAll);
     assertTrue(manager.activeHookIds().isEmpty());
-    assertFalse(manager.filters().reservedPatterns().isEmpty());
+    assertFalse(manager.filters().reservedFilters().isEmpty());
     manager.disableAll();
   }
 

@@ -47,22 +47,57 @@ public abstract class CacheFilter {
   /** Reconstructs this filter from a raw prompt-key string, extracting any embedded parameters. */
   public abstract CacheFilter reConstruct(String promptKey);
 
-  /** Returns online players matching this filter relative to the given player. */
-  public abstract List<Player> filter(Player relativePlayer);
+  /** Returns the online players here that match for a viewer, who may be on another server. */
+  public abstract List<Player> filter(Viewer viewer);
+
+  /** Whether this filter only makes sense for the players of the viewer's own server. */
+  public boolean onlyHere() {
+    return false;
+  }
+
+  /**
+   * Writes this filter for the other servers behind the proxy, which know nothing about the viewer
+   * but their name and UUID.
+   *
+   * @param token the filter as the viewer's prompt has it
+   */
+  public String elsewhere(String token, Viewer viewer) {
+    return token;
+  }
 
   @Override
   public String toString() {
     return getClass().getSimpleName();
   }
 
-  public static class WorldFilter extends CacheFilter {
-    public WorldFilter() {
-      super(Pattern.compile("w"), "World");
+  /** A filter that needs the player itself, so it matches nobody for a viewer elsewhere. */
+  private abstract static class NeedsPlayer extends CacheFilter {
+    private NeedsPlayer(Pattern regexKey, String configKey, int capGroupOffset) {
+      super(regexKey, configKey, capGroupOffset);
     }
 
     @Override
-    public List<Player> filter(Player p) {
+    public List<Player> filter(Viewer viewer) {
+      var here = Bukkit.getPlayer(viewer.id());
+      return here == null ? List.of() : filter(here);
+    }
+
+    abstract List<Player> filter(Player viewer);
+  }
+
+  public static class WorldFilter extends NeedsPlayer {
+    public WorldFilter() {
+      super(Pattern.compile("w"), "World", 0);
+    }
+
+    @Override
+    List<Player> filter(Player p) {
       return p.getWorld().getPlayers();
+    }
+
+    @Override
+    public boolean onlyHere() {
+      return true;
     }
 
     public CacheFilter reConstruct(String s) {
@@ -70,7 +105,7 @@ public abstract class CacheFilter {
     }
   }
 
-  public static class RadialFilter extends CacheFilter {
+  public static class RadialFilter extends NeedsPlayer {
     private final int radius;
 
     public RadialFilter(int radius) {
@@ -93,13 +128,18 @@ public abstract class CacheFilter {
       }
     }
 
+    @Override
+    public boolean onlyHere() {
+      return true;
+    }
+
     /**
      * On Folia other players tick on other region threads, so one may change worlds between {@code
      * getPlayers()} and {@code getLocation()}. Each location is read once and a player now in
      * another world is left out, instead of {@link org.bukkit.Location#distance} throwing.
      */
     @Override
-    public List<Player> filter(Player p) {
+    List<Player> filter(Player p) {
       var origin = p.getLocation();
       return p.getWorld().getPlayers().stream()
           .filter(
@@ -112,13 +152,13 @@ public abstract class CacheFilter {
     }
   }
 
-  public static class SelfFilter extends CacheFilter {
+  public static class SelfFilter extends NeedsPlayer {
     public SelfFilter() {
-      super(Pattern.compile("s"), "Self");
+      super(Pattern.compile("s"), "Self", 0);
     }
 
     @Override
-    public List<Player> filter(Player p) {
+    List<Player> filter(Player p) {
       return Bukkit.getOnlinePlayers().stream()
           .map(OfflinePlayer::getPlayer)
           .filter(Objects::nonNull)
@@ -145,7 +185,7 @@ public abstract class CacheFilter {
     }
 
     @Override
-    public List<Player> filter(Player p) {
+    public List<Player> filter(Viewer viewer) {
       return Bukkit.getOnlinePlayers().stream()
           .<Player>map(o -> o)
           .filter(o -> o.hasPermission(permission))

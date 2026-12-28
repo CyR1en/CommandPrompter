@@ -36,6 +36,7 @@ import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerAnswers;
 import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -261,6 +262,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     this.headCache = new HeadCache(this, scheduler);
     this.headCache.registerBuiltInFilters();
     registerEvents(headCache);
+    new PlayerAnswers(this).listen(proxyLink);
     pluginLogger.debug("HeadCache registered");
 
     var commandListener = new PlayerCommandListener(this, screenManager);

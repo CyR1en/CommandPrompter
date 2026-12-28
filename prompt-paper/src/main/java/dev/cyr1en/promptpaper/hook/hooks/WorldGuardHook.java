@@ -9,7 +9,9 @@ import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
+import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -25,7 +27,7 @@ public final class WorldGuardHook {
       FilterKey.parameterized("wgrm([^;\\s]+);", "WorldGuardRegionMembers");
   public static final FilterKey.Parameterized OWNERS =
       FilterKey.parameterized("wgro([^;\\s]+);", "WorldGuardRegionOwners");
-  public static final FilterKey.Simple REGION = FilterKey.simple("wgr", "WorldGuardRegion");
+  public static final FilterKey.Simple REGION = FilterKey.onlyHere("wgr", "WorldGuardRegion");
 
   public static final HookDescriptor DESCRIPTOR =
       HookDescriptor.builder(ID, "WorldGuard")
@@ -42,15 +44,15 @@ public final class WorldGuardHook {
     }
     ctx.provideFilter(REGION, WorldGuardHook::sameRegion);
     ctx.provideFilter(
-        MEMBERS,
-        (regionId, relative) -> filterDomain(relative, regionId, ProtectedRegion::getMembers));
+        MEMBERS, (regionId, viewer) -> filterDomain(viewer, regionId, ProtectedRegion::getMembers));
     ctx.provideFilter(
-        OWNERS,
-        (regionId, relative) -> filterDomain(relative, regionId, ProtectedRegion::getOwners));
+        OWNERS, (regionId, viewer) -> filterDomain(viewer, regionId, ProtectedRegion::getOwners));
     return true;
   }
 
-  private static List<Player> sameRegion(Player relative) {
+  private static List<Player> sameRegion(Viewer viewer) {
+    var relative = Bukkit.getPlayer(viewer.id());
+    if (relative == null) return List.of();
     var world = BukkitAdapter.adapt(relative.getWorld());
     var container = WorldGuard.getInstance().getPlatform().getRegionContainer();
     var regions = container.get(world);
@@ -70,19 +72,32 @@ public final class WorldGuardHook {
   /**
    * Extracts online players contained in a WorldGuard region's domain (members or owners). {@link
    * DefaultDomain#contains(LocalPlayer)} covers UUID, name, and group ({@code g:<group>}) entries.
+   *
+   * <p>For a viewer who is here, the region is the one in their world. For one on another server it
+   * may be in any world.
    */
   private static List<Player> filterDomain(
-      Player relative, String regionId, Function<ProtectedRegion, DefaultDomain> extract) {
+      Viewer viewer, String regionId, Function<ProtectedRegion, DefaultDomain> extract) {
     var container = WorldGuard.getInstance().getPlatform().getRegionContainer();
-    var regions = container.get(BukkitAdapter.adapt(relative.getWorld()));
-    if (regions == null) return List.of();
-    var region = regions.getRegion(regionId);
-    if (region == null) return List.of();
-    var domain = extract.apply(region);
+    var here = Bukkit.getPlayer(viewer.id());
+    var domains =
+        (here != null ? List.of(here.getWorld()) : Bukkit.getWorlds())
+            .stream()
+                .map(world -> container.get(BukkitAdapter.adapt(world)))
+                .filter(Objects::nonNull)
+                .map(regions -> regions.getRegion(regionId))
+                .filter(Objects::nonNull)
+                .map(extract)
+                .toList();
+    if (domains.isEmpty()) return List.of();
     var worldGuard = WorldGuardPlugin.inst();
     return Bukkit.getOnlinePlayers().stream()
         .<Player>map(p -> p)
-        .filter(p -> domain.contains(worldGuard.wrapPlayer(p)))
+        .filter(
+            p -> {
+              var member = worldGuard.wrapPlayer(p);
+              return domains.stream().anyMatch(domain -> domain.contains(member));
+            })
         .toList();
   }
 }

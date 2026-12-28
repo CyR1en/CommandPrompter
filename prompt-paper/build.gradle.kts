@@ -74,6 +74,11 @@ dependencies {
     testImplementation("net.luckperms:api:5.4")
     testRuntimeOnly("com.github.LeonMangler:SuperVanish:6.2.18-3") { isTransitive = false }
     testImplementation("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
+    testImplementation("com.palmergames.bukkit.towny:towny:0.100.3.0")
+    testImplementation("net.william278.husktowns:husktowns-common:3.0.5")
+    testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.1.0-SNAPSHOT") {
+        exclude("org.bstats") // A newer one, which would replace the one in the plugin jar.
+    }
     testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
 

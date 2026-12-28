@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import com.destroystokyo.paper.profile.PlayerProfile;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
@@ -43,6 +44,8 @@ import org.bukkit.persistence.PersistentDataType;
  * simply recomputed on the next access.
  */
 public class HeadCache implements Listener {
+
+  private static final Pattern SEPARATORS = Pattern.compile("[;\\s]*");
 
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
@@ -138,8 +141,42 @@ public class HeadCache implements Listener {
    * never returns null.
    */
   public List<CacheFilter> extractFilters(String filterKey) {
-    if (filterKey == null || filterKey.isBlank()) return List.of();
     var result = new ArrayList<CacheFilter>();
+    for (var part : readFilter(filterKey)) {
+      if (part.filter() == null) {
+        plugin
+            .getPluginLogger()
+            .debug("PlayerUI skipping unrecognized filter token: '" + part.text() + "'");
+        continue;
+      }
+      if (part.filter() instanceof UnavailableHookFilter) {
+        plugin
+            .getPluginLogger()
+            .warn(
+                "PlayerUI filter '"
+                    + part.text()
+                    + "' needs a plugin that is not installed or not hooked; it matches no players");
+      }
+      result.add(part.filter());
+    }
+    return result;
+  }
+
+  /**
+   * One part of a filter.
+   *
+   * @param text the part as written
+   * @param filter what it means, or null if nothing on this server knows it
+   */
+  record FilterPart(String text, CacheFilter filter) {}
+
+  /**
+   * Splits a filter as {@link #extractFilters} does, but logs nothing and keeps what is unknown. A
+   * {@code ;} or space that belongs to no part only separates them and is left out.
+   */
+  List<FilterPart> readFilter(String filterKey) {
+    if (filterKey == null || filterKey.isBlank()) return List.of();
+    var result = new ArrayList<FilterPart>();
     int cursor = 0;
     while (cursor < filterKey.length()) {
       var match = longestMatchAt(filterKey, cursor);
@@ -148,16 +185,12 @@ public class HeadCache implements Listener {
         do {
           cursor++;
         } while (cursor < filterKey.length() && longestMatchAt(filterKey, cursor) == null);
-        plugin
-            .getPluginLogger()
-            .debug(
-                "PlayerUI skipping unrecognized filter token: '"
-                    + filterKey.substring(skipStart, cursor)
-                    + "'");
+        var skipped = filterKey.substring(skipStart, cursor);
+        if (!SEPARATORS.matcher(skipped).matches()) result.add(new FilterPart(skipped, null));
         continue;
       }
       var token = filterKey.substring(cursor, match.end());
-      result.add(match.filter().reConstruct(token));
+      result.add(new FilterPart(token, match.filter().reConstruct(token)));
       cursor = match.end();
     }
     return result;
@@ -187,11 +220,11 @@ public class HeadCache implements Listener {
       }
     }
     // A registered filter wins over a reserved key of the same length.
-    for (Pattern reserved : reservedHookFilterPatterns()) {
-      var matcher = reserved.matcher(key);
+    for (var reserved : reservedHookFilters()) {
+      var matcher = reserved.pattern().matcher(key);
       matcher.region(pos, key.length());
       if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
-        best = new TokenMatch(new UnavailableHookFilter(reserved, plugin), matcher.end());
+        best = new TokenMatch(new UnavailableHookFilter(reserved), matcher.end());
       }
     }
     return best;
@@ -202,33 +235,32 @@ public class HeadCache implements Listener {
     return hooks != null ? hooks.filters().activeFilters() : List.of();
   }
 
-  private List<Pattern> reservedHookFilterPatterns() {
+  private List<FilterKey> reservedHookFilters() {
     var hooks = plugin.hooks();
-    return hooks != null ? hooks.filters().reservedPatterns() : List.of();
+    return hooks != null ? hooks.filters().reservedFilters() : List.of();
   }
 
   /** Stands in for a hook filter whose plugin is absent: it matches no player. */
   private static final class UnavailableHookFilter extends CacheFilter {
-    private final CommandPrompter plugin;
+    private final FilterKey key;
 
-    UnavailableHookFilter(Pattern key, CommandPrompter plugin) {
-      super(key, "UnavailableHook");
-      this.plugin = plugin;
+    UnavailableHookFilter(FilterKey key) {
+      super(key.pattern(), "UnavailableHook");
+      this.key = key;
     }
 
     @Override
     public CacheFilter reConstruct(String promptKey) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI filter '"
-                  + promptKey
-                  + "' needs a plugin that is not installed or not hooked; it matches no players");
       return this;
     }
 
     @Override
-    public List<Player> filter(Player relativePlayer) {
+    public boolean onlyHere() {
+      return key.onlyHere();
+    }
+
+    @Override
+    public List<Player> filter(Viewer viewer) {
       return List.of();
     }
   }
@@ -343,23 +375,27 @@ public class HeadCache implements Listener {
       } else if (player.getUniqueId().version() == 4) {
         meta.setOwningPlayer(player);
       }
-      meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, player.getName());
-      var cmData = promptConfig.skullCustomModelData();
-      var itemModel = promptConfig.skullItemModel();
-      meta.displayName(displayName(player, nameText));
-      if (cmData != 0) {
-        applyCustomModelData(meta, cmData);
-      }
-      ItemModelUtil.apply(
-          meta,
-          itemModel,
-          "PlayerUI.Skull-Item-Model",
-          msg -> {
-            if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
-          });
+      style(meta, player.getName(), displayName(player, nameText));
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures, nameText);
+  }
+
+  /** Gives a head its name, its owner and the looks from the settings. */
+  private void style(SkullMeta meta, String owner, Component shownName) {
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, owner);
+    meta.displayName(shownName);
+    if (promptConfig.skullCustomModelData() != 0) {
+      applyCustomModelData(meta, promptConfig.skullCustomModelData());
+    }
+    ItemModelUtil.apply(
+        meta,
+        promptConfig.skullItemModel(),
+        "PlayerUI.Skull-Item-Model",
+        msg -> {
+          if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
+        });
   }
 
   /** Expands the placeholders in a formatted name for the head's owner and parses the result. */

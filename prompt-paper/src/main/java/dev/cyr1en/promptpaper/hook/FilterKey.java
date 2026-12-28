@@ -14,10 +14,13 @@ public sealed interface FilterKey permits FilterKey.Simple, FilterKey.Parameteri
 
   String configKey();
 
+  /** Whether it depends on where the viewer stands, so it can only match players of this server. */
+  boolean onlyHere();
+
   /**
    * Parameterless filter key such as {@code tt}, {@code tn}, {@code ht}, {@code lpo}, {@code wgr}.
    */
-  record Simple(Pattern pattern, String configKey) implements FilterKey {
+  record Simple(Pattern pattern, String configKey, boolean onlyHere) implements FilterKey {
     public Simple {
       Objects.requireNonNull(pattern, "pattern");
       Objects.requireNonNull(configKey, "configKey");
@@ -33,10 +36,20 @@ public sealed interface FilterKey permits FilterKey.Simple, FilterKey.Parameteri
       Objects.requireNonNull(pattern, "pattern");
       Objects.requireNonNull(configKey, "configKey");
     }
+
+    @Override
+    public boolean onlyHere() {
+      return false;
+    }
   }
 
   static Simple simple(String regex, String configKey) {
-    return new Simple(Pattern.compile(regex), configKey);
+    return new Simple(Pattern.compile(regex), configKey, false);
+  }
+
+  /** A key that depends on where the viewer stands. */
+  static Simple onlyHere(String regex, String configKey) {
+    return new Simple(Pattern.compile(regex), configKey, true);
   }
 
   static Parameterized parameterized(String regex, String configKey) {

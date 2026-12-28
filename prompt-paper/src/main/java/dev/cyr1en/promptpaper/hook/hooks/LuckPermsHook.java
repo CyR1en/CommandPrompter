@@ -5,6 +5,7 @@ import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import java.util.List;
 import java.util.ServiceConfigurationError;
+import java.util.UUID;
 import net.luckperms.api.LuckPerms;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -35,11 +36,15 @@ public final class LuckPermsHook {
 
     ctx.provideFilter(
         OWN_GROUP,
-        relative -> {
-          var group = getPrimaryGroup(api, relative);
+        viewer -> {
+          var group = getPrimaryGroup(api, viewer.id());
           return group == null ? List.of() : getPlayersWithGroup(api, group);
+        },
+        viewer -> {
+          var group = getPrimaryGroup(api, viewer.id());
+          return group == null ? null : "lpg" + group + ";";
         });
-    ctx.provideFilter(GROUP, (groupName, relative) -> getPlayersWithGroup(api, groupName));
+    ctx.provideFilter(GROUP, (groupName, viewer) -> getPlayersWithGroup(api, groupName));
     return true;
   }
 
@@ -59,15 +64,14 @@ public final class LuckPermsHook {
     if (api.getUserManager() == null) return List.of();
     return Bukkit.getOnlinePlayers().stream()
         .<Player>map(p -> p)
-        .filter(p -> groupName.equals(getPrimaryGroup(api, p)))
+        .filter(p -> groupName.equals(getPrimaryGroup(api, p.getUniqueId())))
         .toList();
   }
 
-  private static String getPrimaryGroup(LuckPerms api, Player player) {
-    if (player == null) return null;
+  private static String getPrimaryGroup(LuckPerms api, UUID player) {
     var userManager = api.getUserManager();
     if (userManager == null) return null;
-    var user = userManager.getUser(player.getUniqueId());
+    var user = userManager.getUser(player);
     return user == null ? null : user.getPrimaryGroup();
   }
 }

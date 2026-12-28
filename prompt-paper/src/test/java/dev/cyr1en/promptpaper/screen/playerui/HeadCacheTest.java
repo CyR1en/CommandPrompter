@@ -452,7 +452,7 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Player relative) {
+          public List<Player> filter(Viewer viewer) {
             return List.of();
           }
         };
@@ -466,7 +466,7 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Player relative) {
+          public List<Player> filter(Viewer viewer) {
             return List.of();
           }
         };
@@ -511,7 +511,7 @@ class HeadCacheTest extends MockBukkitTest {
               || filters.get(0) instanceof CacheFilter.RadialFilter,
           key + " must not be reinterpreted as a built-in filter");
       assertTrue(
-          filters.get(0).filter(other).isEmpty(),
+          filters.get(0).filter(Viewer.of(other)).isEmpty(),
           key + " cannot be evaluated without its plugin, so it must match nobody");
     }
 
@@ -531,7 +531,7 @@ class HeadCacheTest extends MockBukkitTest {
     var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
 
     assertFilterClasses(filters, CacheFilter.RadialFilter.class);
-    assertTrue(filters.get(0).filter(viewer).contains(far));
+    assertTrue(filters.get(0).filter(Viewer.of(viewer)).contains(far));
   }
 
   /** On Folia a player listed in the viewer's world may already be in another one. */
@@ -607,7 +607,7 @@ class HeadCacheTest extends MockBukkitTest {
     }
 
     @Override
-    public List<Player> filter(Player relative) {
+    public List<Player> filter(Viewer viewer) {
       return List.of();
     }
 

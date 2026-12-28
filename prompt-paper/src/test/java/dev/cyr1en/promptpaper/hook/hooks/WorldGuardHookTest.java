@@ -10,6 +10,7 @@ import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +79,6 @@ class WorldGuardHookTest extends MockBukkitTest {
     var filters = cache.extractFilters("wgrmspawn;");
     assertEquals(1, filters.size());
     assertEquals("UnavailableHook", filters.getFirst().getConfigKey());
-    assertTrue(filters.getFirst().filter(createPlayer("Viewer")).isEmpty());
+    assertTrue(filters.getFirst().filter(Viewer.of(createPlayer("Viewer"))).isEmpty());
   }
 }

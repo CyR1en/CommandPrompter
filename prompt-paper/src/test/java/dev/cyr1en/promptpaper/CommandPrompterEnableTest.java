@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
 
 import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
@@ -130,6 +131,27 @@ class CommandPrompterEnableTest {
 
     assertTrue(proxy.type(ann, "alert <Say what?>"));
     assertTrue(plugin.getScreenManager().hasActiveScreen(ann));
+  }
+
+  /** Until a handler is registered, nobody passes a filter. */
+  @Test
+  void enablingAnswersFiltersForPlayersOfOtherServers() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    ann.addAttachment(plugin, "duels.join", true);
+    var bob = proxy.join("Bob", "survival");
+    var survival = proxy.server("survival");
+    var who = "permduels.join;";
+
+    survival.say(
+        bob, new Message.ListPlayers(1, "", 0, 45, false, true, List.of(TestProxy.HERE), who));
+    var listed = survival.heard(Message.ListResult.class).getLast().rows();
+    assertEquals(List.of("Ann"), listed.stream().map(Message.ListResult.Row::name).toList());
+
+    survival.say(bob, new Message.Confirm(2, "Ann", List.of(), who));
+    assertEquals(
+        ann.getUniqueId(), survival.heard(Message.ConfirmResult.class).getLast().found().id());
   }
 
   private CommandPrompter enable(String promptConfig, List<String> warnings) throws Exception {
