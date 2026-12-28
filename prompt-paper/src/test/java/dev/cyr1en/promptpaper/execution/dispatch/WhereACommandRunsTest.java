@@ -4,11 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,7 +73,17 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
     new PaperPrimaryCommandDispatcher(plugin, scheduler)
         .dispatch(
             new PrimaryDispatchRequest(
-                player, command, mode, permissions, null, null, stillWanted::get, origin, orders),
+                player,
+                command,
+                mode,
+                permissions,
+                null,
+                null,
+                stillWanted::get,
+                origin,
+                orders,
+                null,
+                false),
             outcomes::add);
     performOneTick();
   }
@@ -188,9 +196,7 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
     assertEquals("network.command.refused", outcome().error().kind().messageKey());
     assertEquals(List.of("send Bob pvp"), sentToTheProxy());
     assertEquals(List.of(), events);
-    verify(logger)
-        .warn(
-            contains("add %s to menu-commands"), eq("send"), eq("Ann"), eq("a reason"), eq("send"));
+    verify(logger).warn(contains("refused"), eq("send"), eq("Ann"), eq("a reason"));
   }
 
   // ---- What surrounds the table -------------------------------------------------------------
@@ -206,14 +212,13 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
   }
 
   @Test
-  void aTypedCommandTheProxyRefusesIsNotBlamedOnTheList() {
+  void aTypedCommandTheProxyRefusesIsReportedToo() {
     network.link(player, "lobby");
     proxySays(Outcome.REFUSED);
     typedOnTheProxy("server pvp");
 
     assertEquals(DispatchErrorKind.PROXY_REFUSED, outcome().error().kind());
     assertEquals(List.of(), ranHere);
-    verify(logger, never()).warn(contains("menu-commands"), any(), any(), any(), any());
     verify(logger).warn(contains("refused"), eq("server"), eq("Ann"), eq("a reason"));
   }
 

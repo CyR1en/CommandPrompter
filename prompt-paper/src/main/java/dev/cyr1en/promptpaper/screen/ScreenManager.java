@@ -117,7 +117,8 @@ public class ScreenManager {
   private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
 
   /** Who a session's player picked in PlayerUI, by answer index. */
-  private record PlayerPicks(long incarnation, Map<Integer, PickedPlayer> byAnswerIndex) {}
+  private record PlayerPicks(
+      long incarnation, Map<Integer, PickedPlayer> byAnswerIndex, PickedPlayer followed) {}
 
   private final Map<UUID, PlayerPicks> playerPicks = new ConcurrentHashMap<>();
 
@@ -957,7 +958,7 @@ public class ScreenManager {
     }
 
     // Before the break condition, which may ask about the player just picked.
-    recordPick(player, picked, answerIndex);
+    recordPick(player, tag, picked, answerIndex);
     if (checkBreakIf(player, tag, List.of(cleanAnswer))) {
       return;
     }
@@ -1055,6 +1056,7 @@ public class ScreenManager {
       }
 
       var artifacts = artifactsOpt.get();
+      var picks = takePicks(uuid, artifacts.incarnation());
       var completion =
           InputCompletion.of(
                   uuid,
@@ -1066,7 +1068,8 @@ public class ScreenManager {
                   dispatchSnapshot,
                   artifacts.originalPostCommands())
               .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()))
-              .withPickedPlayers(takePicks(uuid, artifacts.incarnation()))
+              .withPickedPlayers(picks.byAnswerIndex())
+              .withFollowed(picks.followed())
               .withOrigin(artifacts.origin());
 
       executionCoordinator.coordinate(player, completion, sessionResult);
@@ -1256,18 +1259,22 @@ public class ScreenManager {
   }
 
   /** Keeps who was picked in PlayerUI, because the answer is only a name. */
-  private void recordPick(Player player, PickedPlayer picked, int answerIndex) {
+  private void recordPick(Player player, PromptTag tag, PickedPlayer picked, int answerIndex) {
     var session = engine.getSession(player).orElse(null);
     if (picked == null || session == null) return;
     playerPicks.compute(
         player.getUniqueId(),
         (uuid, existing) -> {
-          var picks =
+          var earlier =
               existing != null && existing.incarnation() == session.incarnation()
-                  ? new java.util.HashMap<>(existing.byAnswerIndex())
-                  : new java.util.HashMap<Integer, PickedPlayer>();
+                  ? existing
+                  : new PlayerPicks(session.incarnation(), Map.of(), null);
+          var picks = new java.util.HashMap<>(earlier.byAnswerIndex());
           picks.put(answerIndex, picked);
-          return new PlayerPicks(session.incarnation(), Map.copyOf(picks));
+          return new PlayerPicks(
+              session.incarnation(),
+              Map.copyOf(picks),
+              tag.follows() ? picked : earlier.followed());
         });
   }
 
@@ -1284,9 +1291,11 @@ public class ScreenManager {
   }
 
   /** The players picked in the session with this incarnation, removing them. */
-  private Map<Integer, PickedPlayer> takePicks(UUID uuid, long incarnation) {
+  private PlayerPicks takePicks(UUID uuid, long incarnation) {
     var picks = playerPicks.remove(uuid);
-    return picks != null && picks.incarnation() == incarnation ? picks.byAnswerIndex() : Map.of();
+    return picks != null && picks.incarnation() == incarnation
+        ? picks
+        : new PlayerPicks(incarnation, Map.of(), null);
   }
 
   /** The index the session's next answer gets, as {@code {N}} in a template refers to it. */

@@ -171,6 +171,9 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   /** Servers that no player can join and no ping reaches. */
   public final Set<String> down = new HashSet<>();
 
+  /** Servers that never let anyone in and never say so. */
+  public final Set<String> hanging = new HashSet<>();
+
   /** What the other plugins say to a line before a player runs it. A null cancels it. */
   Function<String, CompletionStage<String>> others = CompletableFuture::completedFuture;
 
@@ -501,6 +504,7 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   @Override
   public CompletionStage<Boolean> connect(Person person, String server) {
     if (down.contains(server)) return CompletableFuture.completedFuture(false);
+    if (hanging.contains(server)) return new CompletableFuture<>();
     return done(() -> send(person, server));
   }
 

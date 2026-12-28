@@ -233,7 +233,7 @@ class CommandsTest {
 
   @Test
   void aServerCannotFinishWhatWasNotTyped() {
-    refused("server is not on menu-commands", "server pvp");
+    refused("add server to menu-commands in the proxy's config.yml", "server pvp");
     ann.player.types("server <Where?> now");
     refused("did not type", "server pvp");
     refused("did not type", "alert pvp now");

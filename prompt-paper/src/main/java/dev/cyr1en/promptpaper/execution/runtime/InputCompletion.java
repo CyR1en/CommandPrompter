@@ -37,6 +37,7 @@ import java.util.UUID;
  *     own inventory, by answer index; re-checked right before the primary command runs
  * @param pickedPlayers who was picked in PlayerUI, by answer index
  * @param origin who wrote the command line
+ * @param followed the picked player on whose server the command runs, or null
  */
 public record InputCompletion(
     UUID initiatorUuid,
@@ -50,7 +51,8 @@ public record InputCompletion(
     List<PostCommandMeta> postCommands,
     Map<Integer, ItemSnapshot> itemSelections,
     Map<Integer, PickedPlayer> pickedPlayers,
-    CommandOrigin origin) {
+    CommandOrigin origin,
+    PickedPlayer followed) {
 
   public InputCompletion {
     Objects.requireNonNull(initiatorUuid, "initiatorUuid must not be null");
@@ -90,7 +92,13 @@ public record InputCompletion(
         postCommands,
         Map.of(),
         Map.of(),
-        CommandOrigin.SERVER);
+        CommandOrigin.SERVER,
+        null);
+  }
+
+  /** Whether an answer must not be shown when the command has run. */
+  public boolean isSensitive() {
+    return compiledPlan != null && compiledPlan.hasSensitiveInput();
   }
 
   /** What the templates and conditions of this completion can refer to. */
@@ -100,40 +108,29 @@ public record InputCompletion(
 
   /** This completion with the given item selections. */
   public InputCompletion withItemSelections(Map<Integer, ItemSnapshot> itemSelections) {
-    return new InputCompletion(
-        initiatorUuid,
-        incarnation,
-        finalGeneration,
-        answers,
-        assembledCommand,
-        compiledPlan,
-        capturedPresetSnapshot,
-        dispatchContext,
-        postCommands,
-        itemSelections,
-        pickedPlayers,
-        origin);
+    return with(itemSelections, pickedPlayers, origin, followed);
   }
 
   /** This completion with the players picked in PlayerUI. */
   public InputCompletion withPickedPlayers(Map<Integer, PickedPlayer> pickedPlayers) {
-    return new InputCompletion(
-        initiatorUuid,
-        incarnation,
-        finalGeneration,
-        answers,
-        assembledCommand,
-        compiledPlan,
-        capturedPresetSnapshot,
-        dispatchContext,
-        postCommands,
-        itemSelections,
-        pickedPlayers,
-        origin);
+    return with(itemSelections, pickedPlayers, origin, followed);
   }
 
   /** This completion for a command line from the given origin. */
   public InputCompletion withOrigin(CommandOrigin origin) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  /** This completion with the player whose server the command runs on, or null. */
+  public InputCompletion withFollowed(PickedPlayer followed) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  private InputCompletion with(
+      Map<Integer, ItemSnapshot> itemSelections,
+      Map<Integer, PickedPlayer> pickedPlayers,
+      CommandOrigin origin,
+      PickedPlayer followed) {
     return new InputCompletion(
         initiatorUuid,
         incarnation,
@@ -146,7 +143,8 @@ public record InputCompletion(
         postCommands,
         itemSelections,
         pickedPlayers,
-        origin);
+        origin,
+        followed);
   }
 
   public InputCompletion(

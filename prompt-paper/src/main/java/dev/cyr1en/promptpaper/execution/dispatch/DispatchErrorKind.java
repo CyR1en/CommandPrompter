@@ -24,7 +24,16 @@ public enum DispatchErrorKind {
   PROXY_SILENT,
   /** The command belongs to the proxy, which did not run it. */
   PROXY_REFUSED,
-  /** The proxy had the word to run the command, and did not say what became of it. */
+  /** The player to follow is not on the network any more, or cannot be seen. */
+  FOLLOW_GONE,
+  /** The proxy does not let this command follow anyone. */
+  FOLLOW_REFUSED,
+  /** The other server did not let the player in. */
+  FOLLOW_CANNOT_JOIN,
+  /**
+   * The proxy had the word to run the command, or to take the player along first, and did not say
+   * what became of it.
+   */
   UNCONFIRMED;
 
   /**
@@ -41,6 +50,9 @@ public enum DispatchErrorKind {
       case PROXY_SILENT -> "network.command.no_answer";
       case PROXY_REFUSED -> "network.command.refused";
       case UNCONFIRMED -> "network.command.unconfirmed";
+      case FOLLOW_GONE -> "network.follow.gone";
+      case FOLLOW_REFUSED -> "network.follow.refused";
+      case FOLLOW_CANNOT_JOIN -> "network.follow.cannot_join";
       default -> null;
     };
   }

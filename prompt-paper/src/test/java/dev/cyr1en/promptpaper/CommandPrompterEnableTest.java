@@ -30,11 +30,13 @@ import java.util.List;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bstats.bukkit.Metrics;
 import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -238,6 +240,56 @@ class CommandPrompterEnableTest {
 
     assertFalse(plugin.getScreenManager().hasActiveScreen(ann));
     assertEquals(List.of("CONSOLE: Ann here"), noted);
+  }
+
+  @Test
+  void enablingRunsTheCommandsOfThoseWhoFollowSomeoneHere() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    var ran = command("tpa");
+    var bob = proxy.join("Bob", "survival");
+    proxy.write("config.yml", "menu-commands: [tpa]");
+
+    proxy
+        .server("survival")
+        .say(bob, new Message.Follow(1, ann.getUniqueId(), "tpa Ann", false, Message.Orders.NONE));
+    server.getScheduler().performTicks(10);
+    assertEquals(List.of("Bob: Ann"), ran);
+  }
+
+  private static String name(ItemStack head) {
+    return PlainTextComponentSerializer.plainText().serialize(head.displayName());
+  }
+
+  @Test
+  void aFinishedCommandTakesThePlayerAlong() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = join(proxy, plugin);
+    var ran = command("tpa");
+    var dan = new TestPlayerMock(server, "Dan");
+    server.addPlayer(dan);
+    var elsewhere = proxy.join(dan);
+
+    proxy.type(ann, "tpa <p:Who? -follow> <Why?>");
+    plugin.getScreenManager().startSession(ann, "tpa <p:Who? -follow> <Why?>");
+    var menu = ann.getOpenInventory().getTopInventory();
+    var heads = menu.all(Material.PLAYER_HEAD);
+    var head =
+        heads.entrySet().stream()
+            .filter(entry -> name(entry.getValue()).contains("Dan"))
+            .findFirst()
+            .orElseThrow();
+    ann.simulateInventoryClick(ann.getOpenInventory(), head.getKey());
+    proxy.move(elsewhere, "survival");
+    plugin.getScreenManager().handleChatInput(ann, "hello");
+
+    assertEquals("survival", proxy.person(ann).server());
+    assertEquals(
+        List.of(new Message.RunHere("tpa Dan hello", false)),
+        proxy.server("survival").heard(Message.RunHere.class));
+    assertEquals(List.of(), ran);
   }
 
   @Test

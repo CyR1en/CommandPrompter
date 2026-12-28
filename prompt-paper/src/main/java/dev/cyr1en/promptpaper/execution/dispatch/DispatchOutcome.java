@@ -6,8 +6,8 @@ import java.util.Optional;
 /**
  * Immutable result of a command dispatch invocation.
  *
- * @param elsewhere the proxy took the command, and its {@link PrimaryDispatchRequest#orders()} with
- *     it, so nothing is left to send
+ * @param elsewhere the proxy has the {@link PrimaryDispatchRequest#orders()} of the command, so
+ *     nothing is left to send
  * @param whenOver what to do when nothing that belongs to the command has to run at once any more.
  *     It may run more than once, on any thread.
  */
@@ -42,6 +42,11 @@ public record DispatchOutcome(
   /** Success for a command that the proxy took, together with its orders. */
   public static DispatchOutcome successElsewhere(Runnable whenOver) {
     return new DispatchOutcome(true, null, null, true, whenOver);
+  }
+
+  /** This outcome for a command whose orders the proxy has. */
+  public DispatchOutcome withOrdersElsewhere() {
+    return new DispatchOutcome(isSuccess, error, rewrittenCommand, true, whenOver);
   }
 
   public static DispatchOutcome cancelledByListener() {

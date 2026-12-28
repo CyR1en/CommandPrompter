@@ -6,7 +6,6 @@ import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.util.Scheduler;
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -105,27 +104,31 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     } else if (request.origin() == CommandOrigin.DELEGATE) {
       dispatchPlayer(initiator, player, command, () -> true, callback);
     } else if (network.standing(player.getUniqueId()) == Network.Standing.JOINING) {
-      // The greeting says which commands a menu may start on the proxy. Any question waits for it,
-      // and one about the player themself is harmless.
-      network
-          .ask(
-              player,
-              Network.REPLY,
-              Message.ConfirmResult.class,
-              n -> new Message.Confirm(n, player.getUniqueId().toString(), List.of(), ""))
-          .thenRun(
-              () -> {
-                if (request.canDispatch().getAsBoolean() && mayRunOnProxy(player, command)) {
-                  askProxy(request, initiator, command, callback);
-                } else {
-                  dispatchPlayer(initiator, player, command, request.canDispatch(), callback);
-                }
-              });
+      // The greeting says which commands a menu may start on the proxy.
+      network.onceGreeted(
+          player,
+          () -> {
+            if (request.canDispatch().getAsBoolean() && mayRunOnProxy(player, command)) {
+              askProxy(request, initiator, command, callback);
+            } else {
+              dispatchPlayer(initiator, player, command, request.canDispatch(), callback);
+            }
+          });
     } else if (mayRunOnProxy(player, command)) {
       askProxy(request, initiator, command, callback);
     } else {
       dispatchPlayer(initiator, player, command, () -> true, callback);
     }
+  }
+
+  /** Runs a command as the player here, without asking the proxy whether it is one of its own. */
+  void runHere(
+      Player player,
+      String command,
+      BooleanSupplier canDispatch,
+      PrimaryDispatchCallback callback) {
+    dispatchPlayer(
+        PlayerExecutor.forPlayer(plugin, player), player, command, canDispatch, callback);
   }
 
   /** Whether to ask the proxy about a command that a menu started and nobody typed. */
@@ -168,7 +171,13 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
                 case NOT_MINE ->
                     dispatchPlayer(initiator, player, command, request.canDispatch(), callback);
                 case REFUSED, CANCELLED -> {
-                  explainRefusal(request, label(command), answer.get().reason());
+                  plugin
+                      .getPluginLogger()
+                      .warn(
+                          "The proxy refused to run /%s for %s: %s",
+                          label(command),
+                          player.getName(),
+                          DispatchSanitizer.sanitizeDetail(answer.get().reason()));
                   callback.onComplete(
                       DispatchOutcome.failure(
                           DispatchErrorKind.PROXY_REFUSED, "the proxy refused the command"));
@@ -211,32 +220,6 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
               DispatchErrorKind.PROXY_REFUSED,
               "another plugin on the proxy changed the command to one that the proxy does not have");
     };
-  }
-
-  private void explainRefusal(PrimaryDispatchRequest request, String label, String reason) {
-    var player = request.player();
-    var listed =
-        plugin
-            .network()
-            .greeting(player.getUniqueId())
-            .map(hello -> hello.menuCommands().contains(label))
-            .orElse(false);
-    var refusal = "The proxy refused to run /%s for %s: %s";
-    var detail = DispatchSanitizer.sanitizeDetail(reason);
-    if (request.origin() == CommandOrigin.PROXY || listed) {
-      plugin.getPluginLogger().warn(refusal, label, player.getName(), detail);
-      return;
-    }
-    plugin
-        .getPluginLogger()
-        .warn(
-            refusal
-                + ". Menus can only start it if you add %s to menu-commands in the proxy's"
-                + " config.yml.",
-            label,
-            player.getName(),
-            detail,
-            label);
   }
 
   private void dispatchPlayer(

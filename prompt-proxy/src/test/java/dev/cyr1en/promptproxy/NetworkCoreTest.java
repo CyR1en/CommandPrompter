@@ -466,7 +466,7 @@ class NetworkCoreTest {
   void writesAnExampleConfigOnlyWhereThereIsNone() throws IOException {
     new NetworkCore<>(proxy, folder, "secret");
     var file = folder.resolve("config.yml");
-    assertTrue(Files.readString(file).contains("#menu-commands: [server]"));
+    assertTrue(Files.readString(file).contains("#menu-commands: [server, tpa]"));
     proxy.write("config.yml", "groups: {}");
     new NetworkCore<>(proxy, folder, "secret");
     assertEquals("groups: {}", Files.readString(file));

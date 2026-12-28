@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 class ProxyConfigTest {
   private static final String EXAMPLE =
       """
-      menu-commands: [server]
+      menu-commands: [server, tpa]
       show-unreported-players: false
       groups:
         survival: [survival-1, survival-2]

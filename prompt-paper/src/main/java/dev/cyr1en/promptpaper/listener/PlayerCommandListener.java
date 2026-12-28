@@ -166,7 +166,9 @@ public class PlayerCommandListener implements Listener {
                 null,
                 () -> true,
                 CommandOrigin.PROXY,
-                Message.Orders.NONE),
+                Message.Orders.NONE,
+                null,
+                false),
             outcome -> {
               var key = outcome.isFailure() ? outcome.error().kind().messageKey() : null;
               if (key != null) {

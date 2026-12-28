@@ -1091,7 +1091,9 @@ public class ExecutionCoordinator {
               return true;
             },
             completion.origin(),
-            decision.orders());
+            decision.orders(),
+            completion.followed(),
+            completion.isSensitive());
 
     long expectedIncarnation = completion.incarnation();
 
@@ -1446,11 +1448,7 @@ public class ExecutionCoordinator {
         return;
       }
 
-      // A listener may have rewritten the command. Redacting individual arguments is unreliable.
-      if (completion.compiledPlan() == null || !completion.compiledPlan().hasSensitiveInput()) {
-        sendCompletedCommand(
-            player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
-      }
+      report(player, executionId, command, completion.isSensitive(), outcome);
       if (!outcome.elsewhere()) runOnOrders.send(player, decision.orders());
 
       PostActionScheduler scheduler =
@@ -1480,27 +1478,17 @@ public class ExecutionCoordinator {
                 error != null && error.detail() != null ? error.detail() : "post-action failed");
           });
     } else {
-      // A listener cancelling the command is not an error, so the player gets no error message.
-      boolean cancelledByListener = outcome != null && outcome.isCancelledByListener();
+      var failure =
+          outcome != null
+              ? outcome
+              : DispatchOutcome.failure(
+                  DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch failed");
       ExecutionStage terminalStage =
-          cancelledByListener ? ExecutionStage.CANCELLED : ExecutionStage.ERROR;
-      if (!cancelledByListener) {
-        String detail =
-            outcome != null && outcome.error() != null
-                ? outcome.error().detail()
-                : "dispatch failed";
-        reportCommandFailure(
-            player,
-            executionId,
-            initiatorUuid,
-            detail,
-            outcome != null && outcome.error() != null
-                ? outcome.error().kind().messageKey()
-                : null);
-      }
+          failure.isCancelledByListener() ? ExecutionStage.CANCELLED : ExecutionStage.ERROR;
+      report(player, executionId, command, completion.isSensitive(), failure);
 
-      boolean mayHaveRun = outcome != null && outcome.error().kind().mayHaveRun();
-      if (mayHaveRun || !instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
+      if (failure.error().kind().mayHaveRun()
+          || !instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
         instance.tryTransitionTo(terminalStage);
         registry.removeIfExact(initiatorUuid, executionId);
         return;
@@ -1544,6 +1532,31 @@ public class ExecutionCoordinator {
       return PermissionAttachmentContext.empty();
     }
     return new PermissionAttachmentContext(context.permissionKey(), context.permissionSnapshot());
+  }
+
+  /**
+   * Tells the player how their command went.
+   *
+   * @param executionId what the log calls it, or null if it started on another server
+   */
+  public void report(
+      Player player,
+      ExecutionId executionId,
+      String command,
+      boolean sensitive,
+      DispatchOutcome outcome) {
+    if (outcome.isSuccess()) {
+      // A listener may have rewritten the command. Redacting individual arguments is unreliable.
+      if (!sensitive) {
+        sendCompletedCommand(
+            player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
+      }
+    } else if (!outcome.isCancelledByListener()) {
+      // A listener cancelling the command is not an error, so the player gets no error message.
+      var error = outcome.error();
+      reportCommandFailure(
+          player, executionId, player.getUniqueId(), error.detail(), error.kind().messageKey());
+    }
   }
 
   private void sendCompletedCommand(Player player, String command) {

@@ -26,12 +26,14 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
+import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
 import dev.cyr1en.promptpaper.util.MiniMessageTagFilter;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -590,6 +592,18 @@ public class PromptEngine {
       return recordLastResult(player, InterceptResult.NoPrompts.INSTANCE);
     }
 
+    var followProblem = FollowRules.check(parsed, presetSnapshot, screenKeyResolver, origin);
+    if (followProblem.isPresent()) {
+      var problem = followProblem.get();
+      plugin
+          .getPluginLogger()
+          .warn("Command from %s NOT executed: %s", player.getName(), problem.reason());
+      if (plugin.getConfigLoader() != null && plugin.getConfigLoader().getI18n() != null) {
+        player.sendMessage(plugin.getConfigLoader().getI18n().get(problem.messageKey(), player));
+      }
+      return recordLastResult(player, new InterceptResult.RejectedFailClosed(problem.reason()));
+    }
+
     if (hasActiveSession(player) || hasActiveExecution(player) || hasActiveApprovalLease(player)) {
       plugin
           .getPluginLogger()
@@ -720,17 +734,27 @@ public class PromptEngine {
                   var definition = presetDefinition(tag.displayText(), snapshot);
                   var sanitize = definition != null ? definition.sanitize() : tag.sanitize();
                   var timeout = definition != null ? definition.timeout() : null;
-                  return definition != null && definition.behavior() != null
-                      ? definition.behavior().apply(tag, sanitize, timeout)
-                      : withSanitizeAndTimeout(
-                          tag, sanitize, timeout != null ? timeout : tag.timeout());
+                  var adjusted =
+                      definition != null && definition.behavior() != null
+                          ? definition.behavior().apply(tag, sanitize, timeout)
+                          : withOptions(
+                              tag,
+                              sanitize,
+                              timeout != null ? timeout : tag.timeout(),
+                              tag.flags());
+                  if (!(definition instanceof PlayerUiPrompt picker) || !picker.follow()) {
+                    return adjusted;
+                  }
+                  var flags = new HashMap<>(adjusted.flags());
+                  flags.put(PromptTag.FOLLOW_FLAG, "true");
+                  return withOptions(adjusted, sanitize, adjusted.timeout(), flags);
                 })
             .toList();
     return withPromptTags(parsed, adjustedTags);
   }
 
-  private static PromptTag withSanitizeAndTimeout(
-      PromptTag tag, boolean sanitize, Integer timeout) {
+  private static PromptTag withOptions(
+      PromptTag tag, boolean sanitize, Integer timeout, Map<String, String> flags) {
     return new PromptTag(
         tag.rawTag(),
         tag.key(),
@@ -743,7 +767,7 @@ public class PromptEngine {
         tag.preset(),
         tag.title(),
         timeout,
-        tag.flags(),
+        flags,
         tag.breakIf());
   }
 

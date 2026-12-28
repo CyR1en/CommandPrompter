@@ -14,6 +14,7 @@ import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.engine.CancellationMode;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
+import dev.cyr1en.promptpaper.execution.dispatch.Following;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
@@ -88,7 +89,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private ScreenKeyResolver screenKeyResolver;
   private ExecutionRegistry executionRegistry;
   private ProxyLink proxyLink;
-  private PaperPrimaryCommandDispatcher primaryCommandDispatcher;
+  private Following primaryCommandDispatcher;
   private PaperImmediateActionDispatcher immediateActionDispatcher;
   private ApprovalCoordinator approvalCoordinator;
   private ExecutionCoordinator executionCoordinator;
@@ -223,7 +224,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
     this.executionRegistry = new ExecutionRegistry();
     this.engine.setExecutionRegistry(executionRegistry);
-    this.primaryCommandDispatcher = new PaperPrimaryCommandDispatcher(this, scheduler);
+    this.primaryCommandDispatcher =
+        new Following(this, new PaperPrimaryCommandDispatcher(this, scheduler));
     this.immediateActionDispatcher = new PaperImmediateActionDispatcher(this, scheduler);
 
     this.nonceResponseRegistry = new NonceResponseRegistry();
@@ -322,6 +324,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initNetworkHandlers() {
     new SharedPresetsDownload(this).register();
     new OrdersFromNetwork(this).register();
+    primaryCommandDispatcher.register();
   }
 
   private void initCommands() {

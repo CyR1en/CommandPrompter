@@ -170,7 +170,9 @@ final class Commands<P> {
     var problem = presets.problem(orders);
     if (problem == null) problem = tooMany(seat, 1 + orders.list().size());
     if (problem != null || allowed(seat, line)) return problem;
-    return "the player did not type this, and " + Typed.label(line) + " is not on menu-commands";
+    return "the player did not type this, and menus can only start it if you add "
+        + Typed.label(line)
+        + " to menu-commands in the proxy's config.yml";
   }
 
   private String tooMany(Seat seat, int more) {

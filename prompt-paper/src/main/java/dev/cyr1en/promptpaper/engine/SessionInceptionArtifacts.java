@@ -35,23 +35,8 @@ public record SessionInceptionArtifacts(
       long incarnation,
       long generation,
       ExecutionPlanDefinition planDefinition,
-      PresetSnapshot presetSnapshot,
-      List<PostCommandMeta> originalPostCommands) {
-    this(
-        incarnation,
-        generation,
-        planDefinition,
-        presetSnapshot,
-        originalPostCommands,
-        CommandOrigin.SERVER);
-  }
-
-  public SessionInceptionArtifacts(
-      long incarnation,
-      long generation,
-      ExecutionPlanDefinition planDefinition,
       PresetSnapshot presetSnapshot) {
-    this(incarnation, generation, planDefinition, presetSnapshot, List.of());
+    this(incarnation, generation, planDefinition, presetSnapshot, List.of(), CommandOrigin.SERVER);
   }
 
   public SessionInceptionArtifacts withGeneration(long nextGeneration) {

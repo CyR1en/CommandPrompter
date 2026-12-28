@@ -84,7 +84,10 @@ class FollowingTest {
   @Test
   void onlyWhatWasTypedOrMayStartFromAMenuIsCarriedOver() {
     ann.follow("Bob", "op Ann");
-    assertTrue(stayed(Stayed.REFUSED).reason().contains("op is not on menu-commands"));
+    assertTrue(
+        stayed(Stayed.REFUSED)
+            .reason()
+            .contains("add op to menu-commands in the proxy's config.yml"));
     ann.follow("Bob", "home Bob\nop Ann");
     assertTrue(stayed(Stayed.REFUSED).reason().contains("control characters"));
     ann.follow("Bob", "tpa Bob", order("tell"));

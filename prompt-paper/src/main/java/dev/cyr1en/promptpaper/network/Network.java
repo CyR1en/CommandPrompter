@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.network;
 
 import dev.cyr1en.promptnetwork.Message;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -29,6 +30,9 @@ public interface Network {
    * here never runs later.
    */
   Duration GO = Duration.ofSeconds(5);
+
+  /** The proxy says within ten seconds that a player who follows someone stays here. */
+  Duration FOLLOW = Duration.ofSeconds(12);
 
   /** How the connection of one player stands. */
   enum Standing {
@@ -59,6 +63,24 @@ public interface Network {
    */
   <R extends Message.Reply> CompletableFuture<Optional<R>> ask(
       Player player, Duration limit, Class<R> answer, LongFunction<? extends Message> question);
+
+  /**
+   * Goes on once it is clear whether this player is linked: at once, unless they are {@link
+   * Standing#JOINING}.
+   */
+  default void onceGreeted(Player player, Runnable next) {
+    if (standing(player.getUniqueId()) != Standing.JOINING) {
+      next.run();
+      return;
+    }
+    // Any question waits for the greeting, and one about the player themself is harmless.
+    ask(
+            player,
+            REPLY,
+            Message.ConfirmResult.class,
+            id -> new Message.Confirm(id, player.getUniqueId().toString(), List.of(), ""))
+        .thenRun(next);
+  }
 
   /**
    * Sends something that has no answer.
