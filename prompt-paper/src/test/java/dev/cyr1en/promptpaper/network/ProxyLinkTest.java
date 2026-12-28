@@ -342,6 +342,42 @@ class ProxyLinkTest extends MockBukkitTest {
     verify(papi).expand(any(), any());
   }
 
+  /** Its player would be missing from every list and menu of the network, also from staff's. */
+  @Test
+  void aClientThatDoesNotListenDoesNotSilenceTheServer() throws IOException {
+    var ann = linked("Ann");
+    ann.player.stopListening(Link.CHANNEL);
+    assertTrue(link.tell(ann.player, new Message.Presets()));
+    assertEquals(List.of(new Message.Presets()), ann.heard());
+
+    var bob = connect("Bob");
+    bob.player.stopListening(Link.CHANNEL);
+    bob.greet();
+    assertEquals("Bob", bob.state().label());
+  }
+
+  @Test
+  void onlyAGreetingThatWillBeLinkedOpensTheChannel() throws IOException {
+    var ann = connect("Ann");
+    ann.player.stopListening(Link.CHANNEL);
+    ann.greet(Link.key("guessed"), ann.player.getUniqueId());
+    ann.greet(KEY, UUID.randomUUID());
+    assertTrue(ann.sent.isEmpty());
+    assertEquals(Set.of(), ann.player.channels());
+  }
+
+  @Test
+  void aChannelThatCannotBeOpenedAgainIsReportedOnce() throws IOException {
+    var logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    for (var name : List.of("Ann", "Bob")) {
+      var client = linked(name);
+      client.player.lockChannels();
+      client.player.stopListening(Link.CHANNEL);
+    }
+    verify(logger).warn(contains("cannot open it"), any(), any());
+  }
+
   // ---- Reload and greeting again ------------------------------------------------------------
 
   @Test

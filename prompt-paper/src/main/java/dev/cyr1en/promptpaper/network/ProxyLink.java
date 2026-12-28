@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.LongFunction;
@@ -35,6 +36,7 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerUnregisterChannelEvent;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 
@@ -127,6 +129,9 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
   private volatile byte[] key;
 
   private volatile boolean linkedBefore;
+
+  /** Whether the log has said that this version of Paper does not let {@link #keepOpen} work. */
+  private final AtomicBoolean cannotOpen = new AtomicBoolean();
 
   public ProxyLink(CommandPrompter plugin) {
     this.plugin = plugin;
@@ -275,6 +280,40 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     }
   }
 
+  /** Any client may say this at any time. An unmodified one never does. */
+  @EventHandler
+  public void onUnregister(PlayerUnregisterChannelEvent event) {
+    if (!event.getChannel().equals(Link.CHANNEL)) return;
+    var c = known(event.getPlayer());
+    if (c != null && c.hello != null) keepOpen(c.player);
+  }
+
+  /**
+   * Has Paper send what this server says even if the client does not listen to the channel, or it
+   * could keep its player out of every list and menu of the network. The client has no say in this:
+   * only the proxy hears the channel, and its greeting has shown that it is there.
+   */
+  private void keepOpen(Player player) {
+    if (player.getListeningPluginChannels().contains(Link.CHANNEL)) return;
+    try {
+      // The set behind that method. Paper has no other way to change it, and it belongs to the
+      // player's thread, which every caller is on.
+      @SuppressWarnings("unchecked")
+      var channels = (Set<String>) player.getClass().getMethod("channels").invoke(player);
+      channels.add(Link.CHANNEL);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      // Once is enough: it is the same for every player, and a client can repeat it.
+      if (cannotOpen.getAndSet(true)) return;
+      plugin
+          .getPluginLogger()
+          .warn(
+              "The client of %s has closed the channel to the proxy, and the plugin cannot open it"
+                  + " again on this version of Paper. Whoever does this is missing in the lists of"
+                  + " the network. Please report this: %s",
+              player.getName(), e);
+    }
+  }
+
   /** Null for someone who has left, even if they are back already as another player object. */
   private Connection known(Player player) {
     var c = connections.get(player.getUniqueId());
@@ -368,6 +407,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
                 && hello.player().equals(c.player.getUniqueId())
             ? look(c.player)
             : null;
+    if (state != null) keepOpen(c.player);
     var unanswered = new ArrayList<Question<?>>();
     synchronized (c) {
       // Numbers are taken over from the earlier link here, so nothing may be sent meanwhile.
