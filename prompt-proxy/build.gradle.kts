@@ -15,6 +15,10 @@ dependencies {
     compileOnly("org.yaml:snakeyaml:2.7")
     compileOnly("com.velocitypowered:velocity-api:4.4.1")
     compileOnly("net.md-5:bungeecord-api:1.21-R0.4")
+    testImplementation("com.google.code.gson:gson:2.13.2")
+    testImplementation("org.yaml:snakeyaml:2.7")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 // The Velocity API is published for Java 25. Only the compile classpath needs to accept it.

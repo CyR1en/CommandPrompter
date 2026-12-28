@@ -36,7 +36,7 @@ final class SharedPresets {
 
   private static final int LONGEST_DELAY = 72_000;
 
-  private static final Pattern PICKED = Pattern.compile("\\{\\d+\\.server}");
+  private static final Pattern PICKED = Pattern.compile("\\{\\d{1,9}\\.server}");
 
   static final SharedPresets NONE = new SharedPresets(new byte[0]);
 

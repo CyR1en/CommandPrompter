@@ -1,0 +1,467 @@
+package dev.cyr1en.promptproxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Outcome;
+import dev.cyr1en.promptnetwork.Message.Refuse.Reason;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Greeting servers, whom to trust, the owner's files and {@code /cmdpproxy}. */
+class NetworkCoreTest {
+  private static final String PRESETS = CommandsTest.PRESETS;
+
+  @TempDir Path folder;
+  private FakeProxy proxy;
+
+  @BeforeEach
+  void prepare() {
+    proxy = new FakeProxy(folder);
+  }
+
+  private String status(String server) {
+    return proxy.admin("status").stream()
+        .filter(line -> line.startsWith(server + ": "))
+        .findFirst()
+        .orElseThrow()
+        .substring(server.length() + 2);
+  }
+
+  // ---- Status -------------------------------------------------------------------------------
+
+  @Test
+  void theGreetingSaysWhatTheServerNeedsToKnow() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    assertEquals("lobby", ann.greeting.server());
+    assertEquals(ann.player.id, ann.greeting.player());
+    assertEquals(List.of("send"), ann.greeting.menuCommands());
+    assertNotEquals(Message.NO_PRESETS, ann.greeting.presets());
+  }
+
+  @Test
+  void statusNamesEveryStateAsThePlanDoes() {
+    proxy.start(null, null);
+    assertEquals("nobody there, cannot check", status("lobby"));
+    var lobby = proxy.servers.get("lobby");
+    lobby.plugin = false;
+    var ann = proxy.join("Ann", "lobby");
+    assertEquals("no answer (plugin missing?)", status("lobby"));
+    lobby.plugin = true;
+    lobby.secret = "another one";
+    ann.greeted(ann.frames.get(0));
+    assertEquals("wrong or missing key", status("lobby"));
+    lobby.secret = FakeProxy.SECRET;
+    lobby.refuses = Reason.OTHER_VERSION;
+    ann.greeted(ann.frames.get(0));
+    assertEquals("different version", status("lobby"));
+    lobby.refuses = Reason.OTHER_ID;
+    ann.greeted(ann.frames.get(0));
+    assertEquals("player forwarding is off, so UUIDs differ", status("lobby"));
+    lobby.refuses = Reason.SWITCHED_OFF;
+    ann.greeted(ann.frames.get(0));
+    assertEquals("switched off in its config.yml", status("lobby"));
+    lobby.refuses = null;
+    ann.greeted(ann.frames.get(0));
+    assertEquals("linked", status("lobby"));
+    ann.player.quit();
+    assertEquals("nobody there, cannot check", status("lobby"));
+  }
+
+  @Test
+  void onePlayerWhoIsLinkedSaysMoreThanOneWhoHasJustJoined() {
+    proxy.start(null, null);
+    proxy.join("Ann", "lobby");
+    proxy.servers.get("lobby").reports = false;
+    proxy.join("Bob", "lobby");
+    assertEquals("linked", status("lobby"));
+  }
+
+  @Test
+  void statusSaysWhyAServerRefusedTheSharedPresetsUntilItTakesThem() {
+    proxy.start(null, PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    var bob = proxy.join("Bob", "lobby");
+    ann.say(new Message.PresetsResult("Syntax.Template\n\u001b[31m differs§c" + "!".repeat(999)));
+    for (int i = 0; i < 3; i++) proxy.join("P" + i, "lobby");
+    assertTrue(status("lobby").startsWith("linked, Syntax.Template[31m differsc!!"));
+    assertTrue(status("lobby").length() < 250);
+    bob.say(new Message.PresetsResult(""));
+    assertEquals("linked", status("lobby"));
+  }
+
+  @Test
+  void aServerThatIsNotLinkedIsNotListenedTo() {
+    proxy.start("menu-commands: [send]", null);
+    proxy.servers.get("lobby").refuses = Reason.OTHER_ID;
+    var ann = proxy.join("Ann", "lobby");
+    ann.say(new Message.Run(1, "send Bob pvp", Message.Orders.NONE));
+    ann.say(new Message.ListPlayers(1, "", 0, 45, false, false, List.of(), ""));
+    assertEquals(List.of(), ann.inbox);
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  // ---- Whom to trust ------------------------------------------------------------------------
+
+  @Test
+  void forgedRepeatedReflectedAndForeignMessagesAreDropped() {
+    proxy.start("menu-commands: [send]", null);
+    var ann = proxy.join("Ann", "lobby");
+    var bob = proxy.join("Bob", "pvp");
+    var sent = new ArrayList<byte[]>();
+    ann.link.send(new Message.Run(1, "send Bob pvp", Message.Orders.NONE), sent::add);
+    var frame = sent.get(0);
+
+    var forged = frame.clone();
+    forged[12] ^= 1;
+    proxy.core.received(ann.player, forged);
+    proxy.core.received(ann.player, new byte[0]);
+    proxy.core.received(ann.player, ann.frames.get(0));
+    proxy.core.received(bob.player, frame);
+    assertEquals(List.of(), proxy.ran);
+    proxy.core.received(ann.player, frame);
+    proxy.core.received(ann.player, frame);
+    assertEquals(List.of("Ann: send Bob pvp"), proxy.ran);
+  }
+
+  @Test
+  void aServerCannotSendWhatOnlyTheProxySays() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann", "lobby");
+    ann.say(new Message.RunHere("stop"));
+    ann.say(new Message.Prompt("stop"));
+    assertEquals(List.of(), ann.inbox);
+    assertTrue(proxy.log.get(0).contains("not a server's to send"));
+  }
+
+  @Test
+  void nobodyCanFillTheConsole() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann\n\u001b[2J", "lobby");
+    for (int i = 0; i < 1_000; i++) {
+      proxy.core.clientSpoke(ann.player);
+      proxy.core.received(ann.player, new byte[] {1, 2, 3});
+    }
+    assertEquals(5, proxy.log.size());
+    assertTrue(proxy.log.get(4).contains("not logged"));
+    for (var line : proxy.log) assertTrue(line.chars().noneMatch(Character::isISOControl), line);
+  }
+
+  @Test
+  void aFloodOfRequestsLeavesOnlySoMuchOpen() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    var bob = proxy.join("Bob", "pvp");
+    proxy.servers.get("pvp").answers = false;
+    var ann = proxy.join("Ann", "lobby");
+    for (int i = 0; i < 5_000; i++) {
+      ann.say(new Message.ListPlayers(i, "", 0, 45, true, true, List.of(), "tt"));
+      ann.say(new Message.Ask(i, "Bob", "Trade?", 3600, false));
+      ann.say(
+          new Message.Actions(
+              i, new Message.Orders(ann.greeting.presets(), List.of(CommandsTest.order("slow")))));
+    }
+    assertEquals(200, proxy.waiting(), "one timer for each that is open");
+    assertTrue(bob.inbox.size() < 500);
+    assertTrue(proxy.log.stream().anyMatch(l -> l.contains("Too many requests")));
+    proxy.advance(3_600_000);
+    assertEquals(0, proxy.waiting());
+    proxy.servers.get("pvp").answers = true;
+    ann.inbox.clear();
+    assertEquals(0, ann.names("tt").size(), "afterwards it is answered again");
+  }
+
+  @Test
+  void requestsThatAreAnsweredDoNotAddUp() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    proxy.join("Bob", "pvp");
+    var ann = proxy.join("Ann", "lobby");
+    for (int i = 0; i < 1_000; i++) {
+      ann.names("tt");
+      ann.confirm("Bob", "");
+      ann.run("send Bob");
+      ann.act(CommandsTest.order("tell", "x"));
+      ann.say(new Message.AskCancel(1));
+      proxy.slow.put("send", CompletableFuture.failedFuture(new IllegalStateException()));
+    }
+    assertEquals(2_000, proxy.ran.size());
+  }
+
+  @Test
+  void aMessageThatIsTooLargeIsLoggedAndNotSent() {
+    proxy.start(null, null);
+    proxy.join("Bob", "pvp");
+    var ann = proxy.join("Ann", "lobby");
+    ann.say(new Message.Ask(1, "Bob", "x".repeat(40_000), 5, false));
+    assertTrue(proxy.log.get(0).contains("too large to send"));
+    proxy.advance(5_000);
+    assertEquals(Message.Decision.TIMED_OUT, ann.next(Message.AskResult.class).decision());
+  }
+
+  // ---- Coming and going ---------------------------------------------------------------------
+
+  @Test
+  void aPlayerWhoLeftBeforeTheirJoinWasHandledIsNotKept() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann", "lobby");
+    var bob = proxy.join("Bob", "pvp");
+    bob.player.quit();
+    bob.player.moveTo("games");
+    assertEquals(List.of(), ann.names(""));
+    assertEquals("nobody there, cannot check", status("games"));
+  }
+
+  @Test
+  void aLateQuitDoesNotRemoveTheNextConnectionOfTheSameAccount() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann", "lobby");
+    var first = proxy.join("Bob", "pvp").player;
+    proxy.join("Bob", "games");
+    proxy.core.quit(first);
+    assertEquals("games", ann.confirm("Bob", ""));
+  }
+
+  @Test
+  void aLateJoinDoesNotReplaceTheNextConnectionOfTheSameAccount() {
+    proxy.start(null, null);
+    var before = proxy.join("Ann", "lobby").player;
+    before.quit();
+    var now = proxy.join("Ann", "pvp");
+    var late = new ArrayList<byte[]>();
+    proxy.core.joined(before, "lobby", late::add);
+    assertEquals(List.of(), late, "nobody is greeted over a connection that is gone");
+    assertEquals("pvp", now.confirm("Ann", ""));
+  }
+
+  @Test
+  void repliesDoNotReachTheServerAPlayerHasLeft() {
+    proxy.start(null, null);
+    proxy.join("Bob", "pvp");
+    proxy.servers.get("pvp").answers = false;
+    var ann = proxy.join("Ann", "lobby");
+    ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
+    var there = ann.player.moveTo("games");
+    proxy.advance(750);
+    assertEquals(List.of(), ann.inbox);
+    assertEquals(List.of(), there.inbox);
+  }
+
+  // ---- The owner's files --------------------------------------------------------------------
+
+  @Test
+  void aSharedPresetsFileArrivesWholeAndNotWithoutEnd() throws IOException {
+    var big = PRESETS + " ".repeat(100_000);
+    proxy.start(null, big);
+    var ann = proxy.join("Ann", "lobby");
+    for (int i = 0; i < 50; i++) ann.say(new Message.Presets());
+    assertEquals(5 * 4, ann.inbox.size());
+    var whole = new ByteArrayOutputStream();
+    for (int i = 0; i < 4; i++) whole.write(ann.next(Message.PresetsPart.class).bytes());
+    assertEquals(big, whole.toString(StandardCharsets.UTF_8));
+    ann.inbox.clear();
+    proxy.advance(10_000);
+    ann.say(new Message.Presets());
+    assertEquals(4, ann.inbox.size());
+  }
+
+  @Test
+  void aReloadGreetsEveryServerWithWhatIsNewAndSaysSo() {
+    proxy.start(null, null);
+    var ann = proxy.join("Ann", "lobby");
+    assertEquals(Message.NO_PRESETS, ann.greeting.presets());
+    proxy.write("presets.json", PRESETS);
+    proxy.write(
+        "config.yml",
+        "menu-commands: [send]\nservers: { pvp: { hidden: true }, typo: {}, games: { permission: x } }");
+    assertEquals(
+        List.of(
+            "Reloaded.",
+            "presets.json shares 4 presets and is new. Every server gets it now.",
+            "Menus may start: send",
+            "Hidden servers: pvp, games (needs a permission)",
+            "config.yml names servers this proxy does not have: typo"),
+        proxy.admin("reload"));
+    assertNotEquals(Message.NO_PRESETS, ann.greeting.presets());
+    assertEquals(List.of("send"), ann.greeting.menuCommands());
+    assertTrue(
+        proxy.admin("RELOAD").contains("presets.json shares 4 presets and has not changed."));
+
+    proxy.write("config.yml", "menu-commands: []");
+    proxy.write("presets.json", "");
+    assertEquals(
+        List.of(
+            "Reloaded.",
+            "No presets are shared: presets.json is missing or empty.",
+            "Menus may not start a proxy command."),
+        proxy.admin("reload"));
+  }
+
+  @Test
+  void aBrokenFileChangesNothingAndIsNamed() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    var greeted = ann.greeting;
+    proxy.write("config.yml", "menu-commands: []");
+    proxy.write("presets.json", "{\"post_commands\":[{\"id\":\"x\",\"run_on\":\"proxy\"}]}");
+    var said = proxy.admin("reload");
+    assertEquals(1, said.size());
+    assertTrue(said.get(0).startsWith("Nothing changed: post_commands/x: execute_as is missing"));
+    assertTrue(said.get(0).contains(folder.resolve("presets.json").toString()));
+    assertEquals(greeted, ann.greeting);
+    assertEquals(Outcome.ACCEPTED, ann.run("send Bob").outcome(), "config.yml waits for the other");
+    assertEquals(Outcome.ACCEPTED, ann.act(CommandsTest.order("tell", "x")).outcome());
+    assertTrue(proxy.admin("status").get(0).contains("still in use: post_commands/x"));
+
+    proxy.write("presets.json", PRESETS);
+    proxy.write("config.yml", "groups: [");
+    assertTrue(proxy.admin("reload").get(0).contains(folder.resolve("config.yml").toString()));
+    proxy.write("config.yml", "");
+    proxy.reload();
+    assertEquals("games: nobody there, cannot check", proxy.admin("status").get(0));
+  }
+
+  @Test
+  void withABrokenFileFromTheStartNobodyIsGreetedUntilItIsFixed() {
+    proxy.start("servers: { pvp: { hiden: true } }", null);
+    assertTrue(proxy.log.get(0).contains("hiden"));
+    var ann = proxy.join("Ann", "lobby");
+    assertNull(ann.greeting);
+    assertTrue(proxy.admin("status").get(0).startsWith("Prompts across servers are off"));
+    assertTrue(proxy.admin("reload").get(0).startsWith("Nothing changed: servers.pvp"));
+    assertNull(ann.greeting);
+    proxy.write("config.yml", "servers: { pvp: { hidden: true } }");
+    proxy.reload();
+    assertEquals("linked", status("lobby"));
+  }
+
+  @Test
+  void aBrokenPresetsFileAtTheStartLeavesTheLastGoodOneInUse() {
+    proxy.start("menu-commands: [send]", PRESETS);
+    var hash = proxy.join("Ann", "lobby").greeting.presets();
+    var newer = PRESETS.replace("alert", "msg");
+    proxy.write("presets.json", newer);
+    proxy.reload();
+
+    var next = new FakeProxy(folder).start("menu-commands: [msg]", "{ broken");
+    assertTrue(next.log.get(0).startsWith("The last presets.json that worked is shared until"));
+    assertTrue(next.log.get(0).contains(folder.resolve("presets.json").toString()));
+    assertEquals(next.log.get(0), next.admin("status").get(0));
+    var ann = next.join("Ann", "lobby");
+    assertNotEquals(hash, ann.greeting.presets());
+    assertEquals(List.of("msg"), ann.greeting.menuCommands(), "config.yml is as it is now");
+    ann.act(CommandsTest.order("tell", "x"));
+    assertEquals(List.of("console: msg x"), next.ran);
+    ann.say(new Message.Presets());
+    var sent = ann.next(Message.PresetsPart.class).bytes();
+    assertEquals(newer, new String(sent, StandardCharsets.UTF_8));
+
+    assertTrue(next.admin("reload").get(0).startsWith("Nothing changed: not valid JSON"));
+    next.write("presets.json", PRESETS);
+    next.reload();
+    assertEquals(hash, ann.greeting.presets());
+    assertFalse(next.admin("status").get(0).contains("until"));
+  }
+
+  @Test
+  void aBrokenConfigAtTheStartIsNotSavedByGoodPresets() {
+    proxy.start(null, PRESETS);
+    var next = new FakeProxy(folder).start("servers: { pvp: { hidden: maybe } }", PRESETS);
+    assertNull(next.join("Ann", "lobby").greeting);
+    next = new FakeProxy(folder).start("servers: { pvp: { hidden: maybe } }", "{ broken");
+    assertNull(next.join("Ann", "lobby").greeting);
+  }
+
+  @Test
+  void withoutAPresetsFileNothingIsSharedWhateverTheCopySays() throws IOException {
+    proxy.start(null, PRESETS);
+    Files.delete(folder.resolve("presets.json"));
+    var next = new FakeProxy(folder).start(null, null);
+    assertEquals(Message.NO_PRESETS, next.join("Ann", "lobby").greeting.presets());
+    // That was the last good state, so an older copy may not come back.
+    next = new FakeProxy(folder).start(null, "{ broken");
+    assertNull(next.join("Ann", "lobby").greeting);
+    assertTrue(next.log.get(0).startsWith("Prompts across servers are off"));
+  }
+
+  @Test
+  void anythingElseShowsTheUsage() {
+    proxy.start(null, null);
+    for (var args : new String[][] {{}, {"help"}, {"status", "now"}, {"reload", "now"}}) {
+      assertEquals(List.of("Usage: /cmdpproxy <status|reload>"), proxy.admin(args));
+    }
+  }
+
+  @Test
+  void completesItsTwoWords() {
+    assertEquals(List.of("status", "reload"), NetworkCore.suggest(new String[0]));
+    assertEquals(List.of("status", "reload"), NetworkCore.suggest(new String[] {""}));
+    assertEquals(List.of("reload"), NetworkCore.suggest(new String[] {"RE"}));
+    assertEquals(List.of(), NetworkCore.suggest(new String[] {"x"}));
+    assertEquals(List.of(), NetworkCore.suggest(new String[] {"status", ""}));
+  }
+
+  // ---- The first start ----------------------------------------------------------------------
+
+  @Test
+  void writesAKeyAndSaysWhatToDoWithIt() throws IOException {
+    var data = folder.resolve("new/folder");
+    new NetworkCore<>(proxy, data, null);
+    var key = Files.readString(data.resolve("network.key"));
+    assertTrue(key.matches("[0-9a-f]{64}"));
+    assertTrue(proxy.log.get(0).contains("network.key to plugins/CommandPrompterPaper/"));
+    assertTrue(proxy.log.get(0).contains("/cmdp reload"));
+    assertFalse(proxy.log.get(0).contains(key));
+
+    proxy.log.clear();
+    proxy.core = new NetworkCore<>(proxy, data, null);
+    assertEquals(key, Files.readString(data.resolve("network.key")));
+    assertEquals(List.of(), proxy.log, "only once");
+    proxy.servers.get("lobby").secret = key;
+    proxy.join("Ann", "lobby");
+    assertEquals("linked", status("lobby"));
+  }
+
+  @Test
+  void aForwardingSecretNeedsNoKeyFileButTheFileWins() throws IOException {
+    proxy.start(null, null);
+    assertFalse(Files.exists(folder.resolve("network.key")));
+    assertEquals(List.of(), proxy.log);
+    proxy.write("network.key", "  from the owner\n");
+    proxy.start(null, null);
+    assertTrue(proxy.log.get(0).contains("network.key instead of the forwarding secret"));
+    proxy.servers.get("lobby").secret = "from the owner";
+    proxy.join("Ann", "lobby");
+    assertEquals("linked", status("lobby"));
+  }
+
+  @Test
+  void anEmptyKeyFileIsNotAKey() {
+    proxy.write("network.key", " \n");
+    var e = assertThrows(IOException.class, () -> new NetworkCore<>(proxy, folder, "secret"));
+    assertTrue(e.getMessage().contains("network.key is empty"));
+  }
+
+  @Test
+  void writesAnExampleConfigOnlyWhereThereIsNone() throws IOException {
+    new NetworkCore<>(proxy, folder, "secret");
+    var file = folder.resolve("config.yml");
+    assertTrue(Files.readString(file).contains("#menu-commands: [server]"));
+    proxy.write("config.yml", "groups: {}");
+    new NetworkCore<>(proxy, folder, "secret");
+    assertEquals("groups: {}", Files.readString(file));
+  }
+}

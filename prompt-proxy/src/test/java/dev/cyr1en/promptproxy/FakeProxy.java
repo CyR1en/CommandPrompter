@@ -1,0 +1,412 @@
+package dev.cyr1en.promptproxy;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import dev.cyr1en.promptnetwork.Link;
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Refuse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
+/**
+ * A proxy without a network: its clock moves only in {@link #advance}, its servers are linked
+ * unless a test says otherwise, and everything happens at once on the thread of the test.
+ *
+ * <pre>
+ * var proxy = new FakeProxy(folder);
+ * var ann = proxy.join("Ann", "lobby");
+ * var bob = proxy.join("Bob", "pvp");
+ * ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
+ * ann.next(Message.ConfirmResult.class);
+ * </pre>
+ */
+final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
+  static final String SECRET = "shared";
+
+  final class Player {
+    final UUID id;
+    final String name;
+    final Set<String> permissions = new HashSet<>();
+    boolean online = true;
+    Connection at;
+
+    Player(String name) {
+      this.name = name;
+      this.id = idOf(name);
+    }
+
+    /** What the adapters do with a typed command. Returns whether it went to the server. */
+    boolean types(String line) {
+      if (!core.wantsPrompt(this, line)) return false;
+      core.prompt(this, line);
+      return true;
+    }
+
+    Connection moveTo(String server) {
+      at = new Connection(this, servers.get(server));
+      core.joined(this, server, at::receive);
+      return at;
+    }
+
+    void quit() {
+      online = false;
+      players.remove(id);
+      core.quit(this);
+    }
+  }
+
+  /** A server, and how it behaves. */
+  static final class Server {
+    final String name;
+    boolean plugin = true;
+    String secret = SECRET;
+    Refuse.Reason refuses;
+
+    /** Whether it answers a greeting at once. */
+    boolean reports = true;
+
+    /** Whether it answers questions about its players by itself. */
+    boolean answers = true;
+
+    /** By filter, the names it says pass, whether they are here or not. */
+    final Map<String, Set<String>> passing = new HashMap<>();
+
+    /** The filters it was asked about, in order. */
+    final List<String> asked = new ArrayList<>();
+
+    final Set<String> vanished = new HashSet<>();
+    String open = "<";
+    String close = ">";
+
+    Server(String name) {
+      this.name = name;
+    }
+  }
+
+  /** One player's connection to one server, as that server sees it. */
+  final class Connection {
+    final Player player;
+    final Server server;
+    final List<Message> inbox = new ArrayList<>();
+    final List<byte[]> frames = new ArrayList<>();
+    Message.Hello greeting;
+    Link link;
+
+    private Connection(Player player, Server server) {
+      this.player = player;
+      this.server = server;
+    }
+
+    void receive(byte[] frame) {
+      frames.add(frame);
+      if (!server.plugin) return;
+      if (Link.isGreeting(frame)) {
+        greeted(frame);
+        return;
+      }
+      try {
+        var message = link.open(frame);
+        assertTrue(message != null, "the server could not read a message");
+        if (server.answers && message instanceof Message.Check check) {
+          server.asked.add(check.who());
+          say(new Message.CheckResult(check.question(), passes(check.who())));
+        } else if (server.answers && message instanceof Message.Query query) {
+          server.asked.add(query.who());
+          var passing = server.passing.getOrDefault(query.who(), Set.of());
+          var ids = passing.stream().map(FakeProxy::idOf).toList();
+          say(new Message.QueryResult(query.question(), ids));
+        } else inbox.add(message);
+      } catch (IOException e) {
+        fail(e);
+      }
+    }
+
+    private boolean passes(String who) {
+      return !server.vanished.contains(player.name)
+          && (who.isEmpty() || server.passing.getOrDefault(who, Set.of()).contains(player.name));
+    }
+
+    /** Answers a greeting, as /cmdp reload does again with the last one. */
+    void greeted(byte[] frame) {
+      var result = Link.greeted(Link.key(server.secret), frame, link);
+      if (result instanceof Link.Greeting.Readable readable) {
+        link = readable.link();
+        greeting = readable.hello();
+        if (server.refuses != null) say(new Refuse(Link.VERSION, server.refuses));
+        else if (server.reports) report();
+      } else core.received(player, Link.noKey());
+    }
+
+    void report() {
+      say(
+          new Message.State(
+              !server.vanished.contains(player.name),
+              "skin-" + player.name,
+              "label of " + player.name,
+              server.open,
+              server.close));
+    }
+
+    void say(Message message) {
+      assertTrue(link.send(message, frame -> core.received(player, frame)));
+    }
+
+    /** Takes the next message of this kind out of the inbox. */
+    <M extends Message> M next(Class<M> kind) {
+      for (var message : inbox) {
+        if (!kind.isInstance(message)) continue;
+        inbox.remove(message);
+        return kind.cast(message);
+      }
+      return fail("no " + kind.getSimpleName() + " arrived, only " + inbox);
+    }
+
+    boolean heard(Class<? extends Message> kind) {
+      return inbox.stream().anyMatch(kind::isInstance);
+    }
+
+    // What the tests ask most often.
+
+    List<String> names(String who, String... servers) {
+      return list("", 0, Message.PAGE, true, who, servers).rows().stream()
+          .map(Message.ListResult.Row::name)
+          .toList();
+    }
+
+    Message.ListResult list(
+        String text, int offset, int limit, boolean fresh, String who, String... servers) {
+      say(new Message.ListPlayers(1, text, offset, limit, true, fresh, List.of(servers), who));
+      return next(Message.ListResult.class);
+    }
+
+    /** The server of the player if the pick stands, else null. */
+    String confirm(String target, String who, String... servers) {
+      say(new Message.Confirm(2, target, List.of(servers), who));
+      var found = next(Message.ConfirmResult.class).found();
+      return found == null ? null : found.server();
+    }
+
+    Message.RunResult run(String line, Message.Order... orders) {
+      say(new Message.Run(3, line, orders(orders)));
+      return next(Message.RunResult.class);
+    }
+
+    Message.ActionsResult act(Message.Order... orders) {
+      say(new Message.Actions(4, orders(orders)));
+      return next(Message.ActionsResult.class);
+    }
+
+    void follow(String target, String line, Message.Order... orders) {
+      say(new Message.Follow(5, idOf(target), line, orders(orders)));
+    }
+
+    void ask(long request, String target, int seconds) {
+      say(new Message.Ask(request, target, "Trade?", seconds, false));
+    }
+
+    Message.ServersResult servers(int offset, int limit) {
+      say(new Message.ListServers(6, offset, limit));
+      return next(Message.ServersResult.class);
+    }
+
+    private Message.Orders orders(Message.Order... orders) {
+      return orders.length == 0
+          ? Message.Orders.NONE
+          : new Message.Orders(greeting.presets(), List.of(orders));
+    }
+  }
+
+  private record Task(Runnable task, long at, long number) {}
+
+  final Path folder;
+  NetworkCore<Player> core;
+  final Map<UUID, Player> players = new HashMap<>();
+  final Map<String, Server> servers = new TreeMap<>();
+  final List<String> log = new ArrayList<>();
+
+  /** Labels the proxy has. */
+  final Set<String> commands = new HashSet<>(Set.of("server", "send", "msg", "alert"));
+
+  /** What ran on the proxy, as {@code Ann: server pvp} or {@code console: alert hi}. */
+  final List<String> ran = new ArrayList<>();
+
+  /** Labels whose commands do not finish until a test completes them. */
+  final Map<String, CompletableFuture<Boolean>> slow = new HashMap<>();
+
+  final Set<String> restricted = new HashSet<>();
+  final Set<String> down = new HashSet<>();
+  final Set<String> hanging = new HashSet<>();
+  final List<String> pinged = new ArrayList<>();
+  List<String> suggestions = List.of();
+  boolean refusesConnections;
+  private final PriorityQueue<Task> tasks =
+      new PriorityQueue<>(Comparator.comparingLong(Task::at).thenComparingLong(Task::number));
+  private long now = 1_000;
+  private long scheduled;
+
+  FakeProxy(Path folder) {
+    this.folder = folder;
+    for (var name : List.of("lobby", "pvp", "games")) servers.put(name, new Server(name));
+  }
+
+  /** Starts with these files. Null leaves one out. */
+  FakeProxy start(String config, String presets) {
+    try {
+      write("config.yml", config == null ? "" : config);
+      if (presets != null) write("presets.json", presets);
+      core = new NetworkCore<>(this, folder, SECRET);
+      return this;
+    } catch (IOException e) {
+      return fail(e);
+    }
+  }
+
+  void write(String file, String text) {
+    try {
+      Files.write(folder.resolve(file), text.getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      fail(e);
+    }
+  }
+
+  static UUID idOf(String name) {
+    return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
+  }
+
+  Connection join(String name, String server) {
+    var player = new Player(name);
+    players.put(player.id, player);
+    return player.moveTo(server);
+  }
+
+  List<String> admin(String... args) {
+    return core.admin(args);
+  }
+
+  void reload() {
+    var said = admin("reload");
+    assertTrue(said.contains("Reloaded."), said::toString);
+  }
+
+  /** Lets time pass and does what was planned meanwhile, in order. */
+  void advance(long millis) {
+    long until = now + millis;
+    while (!tasks.isEmpty() && tasks.peek().at() <= until) {
+      var next = tasks.poll();
+      now = next.at();
+      next.task().run();
+    }
+    now = until;
+  }
+
+  int waiting() {
+    return tasks.size();
+  }
+
+  @Override
+  public UUID id(Player player) {
+    return player.id;
+  }
+
+  @Override
+  public String name(Player player) {
+    return player.name;
+  }
+
+  @Override
+  public Player byId(UUID id) {
+    return players.get(id);
+  }
+
+  @Override
+  public boolean online(Player player) {
+    return player.online;
+  }
+
+  @Override
+  public boolean allowed(Player player, String permission) {
+    return player.permissions.contains(permission);
+  }
+
+  @Override
+  public Collection<String> servers() {
+    return servers.keySet();
+  }
+
+  @Override
+  public Collection<String> servers(Player player) {
+    return servers.keySet().stream().filter(s -> !restricted.contains(s)).toList();
+  }
+
+  @Override
+  public CompletionStage<Boolean> ping(String server) {
+    pinged.add(server);
+    if (hanging.contains(server)) return new CompletableFuture<>();
+    if (down.contains(server)) return CompletableFuture.failedFuture(new IOException("refused"));
+    return CompletableFuture.completedFuture(true);
+  }
+
+  @Override
+  public CompletionStage<List<String>> complete(Player player, String line) {
+    return CompletableFuture.completedFuture(suggestions);
+  }
+
+  @Override
+  public boolean owns(Player player, String label) {
+    return commands.contains(label);
+  }
+
+  @Override
+  public CompletionStage<Boolean> run(Player player, String line) {
+    return ran(player.name, line);
+  }
+
+  @Override
+  public CompletionStage<Boolean> runAsConsole(String line) {
+    return ran("console", line);
+  }
+
+  private CompletionStage<Boolean> ran(String who, String line) {
+    ran.add(who + ": " + line);
+    var pending = slow.get(line.split(" ")[0]);
+    return pending != null ? pending : CompletableFuture.completedFuture(true);
+  }
+
+  @Override
+  public CompletionStage<Boolean> connect(Player player, String server) {
+    if (hanging.contains(server)) return new CompletableFuture<>();
+    if (!refusesConnections) player.moveTo(server);
+    return CompletableFuture.completedFuture(!refusesConnections);
+  }
+
+  @Override
+  public void later(Runnable task, long millis) {
+    tasks.add(new Task(task, now + millis, scheduled++));
+  }
+
+  @Override
+  public long nanoTime() {
+    return now * 1_000_000;
+  }
+
+  @Override
+  public void log(String message) {
+    log.add(message);
+  }
+}

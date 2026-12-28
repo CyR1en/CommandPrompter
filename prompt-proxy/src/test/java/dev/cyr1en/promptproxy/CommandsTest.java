@@ -1,0 +1,308 @@
+package dev.cyr1en.promptproxy;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Order;
+import dev.cyr1en.promptnetwork.Message.Outcome;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Prompts in proxy commands, and the {@code run_on} commands that go with a finished one. */
+class CommandsTest {
+  static final String PRESETS =
+      """
+      { "post_commands": [
+          { "id": "tell", "command": "alert {0}", "execute_as": "console", "run_on": "proxy" },
+          { "id": "slow", "command": "/alert slow", "execute_as": "console", "run_on": "proxy",
+            "delay_ticks": 10 },
+          { "id": "self", "command": "/server {0}", "execute_as": "player", "run_on": "proxy" },
+          { "id": "there", "command": "say {0} %x%", "execute_as": "console",
+            "run_on": "{0.server}", "delay_ticks": 20 }] }
+      """;
+
+  @TempDir Path folder;
+  private FakeProxy proxy;
+  private FakeProxy.Connection ann;
+
+  @BeforeEach
+  void start() {
+    proxy = new FakeProxy(folder).start("menu-commands: [send]", PRESETS);
+    ann = proxy.join("Ann", "lobby");
+  }
+
+  static Order order(String id, String... values) {
+    return new Order("post_commands/" + id, null, List.of(values));
+  }
+
+  static Order there(String picked, String... values) {
+    return new Order("post_commands/there", FakeProxy.idOf(picked), List.of(values));
+  }
+
+  private void refused(String reason, String line, Order... orders) {
+    int before = proxy.ran.size();
+    var result = ann.run(line, orders);
+    assertEquals(Outcome.REFUSED, result.outcome(), line);
+    assertTrue(result.reason().contains(reason), result.reason());
+    assertEquals(before, proxy.ran.size());
+  }
+
+  // ---- Prompts ------------------------------------------------------------------------------
+
+  @Test
+  void aTagInAProxyCommandGoesToTheServerAndRunsOnceWhenFinished() {
+    assertTrue(ann.player.types("server <srv:Where to?>"));
+    assertEquals("server <srv:Where to?>", ann.next(Message.Prompt.class).line());
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp").outcome());
+    assertEquals(List.of("Ann: server pvp"), proxy.ran);
+    refused("did not type", "server pvp");
+  }
+
+  @Test
+  void aLineThatIsHandedBackRunsAsItWasTyped() {
+    ann.player.types("alert <red>Hi");
+    assertEquals(Outcome.ACCEPTED, ann.run("alert <red>Hi").outcome());
+    assertEquals(List.of("Ann: alert <red>Hi"), proxy.ran);
+  }
+
+  @Test
+  void otherCommandsAreLeftAlone() {
+    assertFalse(ann.player.types("server pvp"));
+    assertFalse(ann.player.types("warp <Where?>"), "the server's own command");
+    assertFalse(ann.heard(Message.Prompt.class));
+    proxy.servers.get("games").plugin = false;
+    assertFalse(proxy.join("Bob", "games").player.types("server <Where?>"));
+  }
+
+  @Test
+  void aCommandTheProxyDoesNotHaveIsHandedBack() {
+    ann.player.types("warp <Where?>");
+    assertEquals(Outcome.NOT_MINE, ann.run("warp spawn").outcome());
+    assertEquals(Outcome.NOT_MINE, ann.run("").outcome());
+    assertEquals(List.of(), proxy.ran);
+  }
+
+  @Test
+  void aServerCannotFinishWhatWasNotTyped() {
+    refused("server is not on menu-commands", "server pvp");
+    ann.player.types("server <Where?> now");
+    refused("did not type", "server pvp");
+    refused("did not type", "alert pvp now");
+    refused("did not type", "server now then");
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp now").outcome());
+  }
+
+  @Test
+  void anotherLineTypedMeanwhileDoesNotSpoilAnOpenPrompt() {
+    ann.player.types("msg <p:Who?>");
+    ann.player.types("alert <red>Hi");
+    ann.player.types("warp <Where?>");
+    ann.player.types("msg <p:Who?> <What?> now");
+    assertEquals(Outcome.ACCEPTED, ann.run("alert <red>Hi").outcome());
+    proxy.reload();
+    assertEquals(Outcome.ACCEPTED, ann.run("msg Bob").outcome());
+    assertEquals(Outcome.ACCEPTED, ann.run("msg Bob hi now").outcome());
+    refused("did not type", "msg Bob");
+    refused("did not type", "alert <red>Hi");
+  }
+
+  @Test
+  void eachTypedLineAllowsOneFinishedCommand() {
+    ann.player.types("server <Where?>");
+    ann.player.types("server <Where?>");
+    ann.run("server pvp");
+    proxy.reload();
+    ann.run("server games");
+    refused("did not type", "server pvp");
+    assertEquals(List.of("Ann: server pvp", "Ann: server games"), proxy.ran);
+  }
+
+  @Test
+  void onlyTheLastEightTypedLinesAreRemembered() {
+    ann.player.types("server <Where?>");
+    ann.player.types("msg <Who?>");
+    for (int i = 0; i < 7; i++) ann.player.types("warp <Where?>");
+    refused("did not type", "server pvp");
+    assertEquals(Outcome.ACCEPTED, ann.run("msg Bob").outcome());
+  }
+
+  @Test
+  void theOwnersListLetsMenusStartACommand() {
+    assertEquals(Outcome.ACCEPTED, ann.run("Send Bob pvp").outcome());
+  }
+
+  @Test
+  void aLineWithControlCharactersIsRefusedAndStaysTyped() {
+    ann.player.types("alert <What?>");
+    refused("control characters", "alert hi\nstop");
+    refused("control characters", "send a\u0000b");
+    assertEquals(Outcome.ACCEPTED, ann.run("alert hi").outcome());
+  }
+
+  @Test
+  void aServerCannotCallOrdinaryCharactersTags() {
+    var server = proxy.servers.get("lobby");
+    for (var tags :
+        List.of(
+            List.of("", ""),
+            List.of("e", "r"),
+            List.of(" ", " "),
+            List.of("#", " "),
+            List.of("e", "#"),
+            List.of("7", "7"))) {
+      server.open = tags.get(0);
+      server.close = tags.get(1);
+      ann.report();
+      assertFalse(ann.player.types("server # e77e server"), tags::toString);
+      assertTrue(ann.player.types("server <x>"), "the ones before still count");
+    }
+    server.open = "[[";
+    server.close = "]]";
+    ann.report();
+    assertFalse(ann.player.types("server <x>"));
+    assertTrue(ann.player.types("server [[x]]"));
+  }
+
+  @Test
+  void anotherPlayersCommandCannotBeFinished() {
+    var bob = proxy.join("Bob", "lobby");
+    ann.player.types("server <Where?>");
+    assertEquals(Outcome.REFUSED, bob.run("server pvp").outcome());
+  }
+
+  @Test
+  void aPromptSurvivesAReloadButNotAServerChange() {
+    ann.player.types("server <Where?>");
+    proxy.reload();
+    assertEquals(Outcome.ACCEPTED, ann.run("server pvp").outcome());
+    ann.player.types("server <Where?>");
+    var there = ann.player.moveTo("pvp");
+    assertEquals(Outcome.REFUSED, there.run("server pvp").outcome());
+    there.player.moveTo("lobby");
+    assertEquals(Outcome.REFUSED, there.player.at.run("server pvp").outcome());
+  }
+
+  @Test
+  void completesProxyCommandsWithAtMost100Suggestions() {
+    proxy.suggestions = IntStream.range(0, 150).mapToObj(i -> "s" + i).toList();
+    ann.say(new Message.Complete(8, "server s"));
+    var result = ann.next(Message.CompleteResult.class);
+    assertEquals(8, result.request());
+    assertEquals(proxy.suggestions.subList(0, 100), result.suggestions());
+  }
+
+  // ---- Orders -------------------------------------------------------------------------------
+
+  @Test
+  void ordersRunAfterTheCommandEvenWhenItMovedThePlayer() {
+    var pending = new CompletableFuture<Boolean>();
+    proxy.slow.put("server", pending);
+    ann.player.types("server <Where?>");
+    ann.run("server pvp", order("tell", "Ann"), order("self", "games"));
+    assertEquals(List.of("Ann: server pvp"), proxy.ran, "not before it has run");
+    ann.player.moveTo("pvp");
+    pending.complete(true);
+    assertEquals(List.of("Ann: server pvp", "console: alert Ann", "Ann: server games"), proxy.ran);
+  }
+
+  @Test
+  void ordersDoNotRunWhenTheCommandDidNot() {
+    proxy.slow.put("send", CompletableFuture.completedFuture(false));
+    assertEquals(Outcome.ACCEPTED, ann.run("send Bob", order("tell", "Ann")).outcome());
+    proxy.slow.put("send", CompletableFuture.failedFuture(new IllegalStateException()));
+    ann.run("send Bob", order("tell", "Ann"));
+    assertEquals(List.of("Ann: send Bob", "Ann: send Bob"), proxy.ran);
+  }
+
+  @Test
+  void anOrderThatIsRefusedStopsTheCommandToo() {
+    ann.player.types("server <Where?>");
+    refused("number of placeholders", "server pvp", order("tell"));
+    refused("one argument", "server pvp", order("tell", "a"), order("tell", "a b"));
+    assertEquals(
+        Outcome.ACCEPTED, ann.run("server pvp").outcome(), "the typed line is not used up");
+  }
+
+  @Test
+  void ordersOfACommandThatRanOnTheServerAreCheckedToo() {
+    assertEquals(Outcome.ACCEPTED, ann.act(order("tell", "Ann")).outcome());
+    assertEquals(List.of("console: alert Ann"), proxy.ran);
+    var refused = ann.act(order("tell", "Ann"), order("nothing"));
+    assertEquals(Outcome.REFUSED, refused.outcome());
+    assertTrue(refused.reason().contains("post_commands/nothing"));
+    assertEquals(1, proxy.ran.size(), "all or nothing");
+  }
+
+  @Test
+  void ordersRunInTheirOrderWithTheirDelays() {
+    ann.act(
+        order("tell", "1"), order("slow"), order("tell", "2"), order("slow"), order("tell", "3"));
+    assertEquals(List.of("console: alert 1"), proxy.ran);
+    proxy.advance(499);
+    assertEquals(1, proxy.ran.size());
+    proxy.advance(1);
+    assertEquals(List.of("console: alert 1", "console: alert slow", "console: alert 2"), proxy.ran);
+    proxy.advance(500);
+    assertEquals("console: alert 3", proxy.ran.get(4));
+  }
+
+  @Test
+  void anOrderWaitsUntilTheOneBeforeHasFinishedEvenIfThatFails() {
+    var pending = new CompletableFuture<Boolean>();
+    proxy.slow.put("server", pending);
+    ann.act(order("self", "pvp"), order("tell", "after"));
+    assertEquals(List.of("Ann: server pvp"), proxy.ran);
+    pending.completeExceptionally(new IllegalStateException());
+    assertEquals(List.of("Ann: server pvp", "console: alert after"), proxy.ran);
+  }
+
+  @Test
+  void anOrderAsThePlayerIsSkippedOnceTheyLeft() {
+    ann.act(order("slow"), order("self", "pvp"), order("tell", "bye"));
+    ann.player.quit();
+    proxy.advance(500);
+    assertEquals(List.of("console: alert slow", "console: alert bye"), proxy.ran);
+  }
+
+  @Test
+  void anOrderGoesToTheServerWhereThePickedPlayerIsNow() {
+    var bob = proxy.join("Bob", "pvp");
+    bob = bob.player.moveTo("games");
+    ann.act(there("Bob", "Bob", "two words"), order("tell", "x"));
+    var here = bob.next(Message.ActionsHere.class);
+    assertEquals(ann.greeting.presets(), here.presets());
+    assertEquals("Ann", here.startedBy());
+    assertEquals("post_commands/there", here.path());
+    assertEquals(List.of("Bob", "two words"), here.values());
+    assertEquals(List.of(), proxy.ran, "that server waits the second itself, and the next one too");
+    proxy.advance(1_000);
+    assertEquals(List.of("console: alert x"), proxy.ran);
+  }
+
+  @Test
+  void anOrderForAPlayerWhoIsGoneIsLogged() {
+    assertEquals(Outcome.ACCEPTED, ann.act(there("Bob", "Bob", "x")).outcome());
+    assertTrue(proxy.log.get(0).contains("post_commands/there did not run"), proxy.log::toString);
+  }
+
+  @Test
+  void anOlderFileIsRefusedAndOrdersUnderWayKeepTheirs() {
+    var hash = ann.greeting.presets();
+    ann.act(order("slow"), order("tell", "old"));
+    proxy.write("presets.json", PRESETS.replace("alert", "msg"));
+    proxy.reload();
+    ann.say(new Message.Actions(1, new Message.Orders(hash, List.of(order("tell", "x")))));
+    var refused = ann.next(Message.ActionsResult.class);
+    assertEquals(Outcome.REFUSED, refused.outcome());
+    assertTrue(refused.reason().contains("another version of presets.json"));
+    proxy.advance(500);
+    assertEquals(List.of("console: alert slow", "console: alert old"), proxy.ran);
+  }
+}
