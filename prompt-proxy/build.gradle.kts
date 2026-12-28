@@ -21,9 +21,26 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-// The Velocity API is published for Java 25. Only the compile classpath needs to accept it.
-configurations.compileClasspath {
-    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+// Plugins that stand in for others in scripts/proxy_smoke.py, one for each proxy.
+val probe: SourceSet by sourceSets.creating
+dependencies {
+    "probeCompileOnly"("com.velocitypowered:velocity-api:4.4.1")
+    "probeCompileOnly"("net.md-5:bungeecord-api:1.21-R0.4")
+}
+val probeJar by tasks.registering(Jar::class) {
+    description = "Build the plugins that proxySmoke puts next to CommandPrompter."
+    from(probe.output)
+    archiveFileName.set("PermissionProbe.jar")
+    // Not in build/libs, where everything is for a release.
+    destinationDirectory.set(layout.buildDirectory.dir("proxy-smoke"))
+}
+tasks.check { dependsOn("probeClasses") }
+
+// The Velocity API is published for Java 25. Only the compile classpaths need to accept it.
+for (classpath in listOf("compileClasspath", "probeCompileClasspath")) {
+    configurations.named(classpath) {
+        attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach { options.release.set(17) }
@@ -41,6 +58,8 @@ tasks.register<Exec>("proxySmoke") {
     // The jar that goes on a proxy is the one prompt-paper packages.
     val packagedPlugin = project(":prompt-paper").tasks.named<Jar>("shadowJar").flatMap { it.archiveFile }
     if (pluginOverride == null) dependsOn(":prompt-paper:shadowJar")
+    val permissionProbe = probeJar.flatMap { it.archiveFile }
+    dependsOn(probeJar)
 
     val launcher = javaToolchains.launcherFor(java.toolchain)
     val harness = rootProject.file("scripts/proxy_smoke.py")
@@ -52,6 +71,7 @@ tasks.register<Exec>("proxySmoke") {
             "python3", harness,
             "--java", launcher.get().executablePath.asFile,
             "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--probe", permissionProbe.get().asFile,
             "--logs", logs.get().asFile,
             "--cache", cache,
         )

@@ -95,6 +95,8 @@ Find the full consoles in `prompt-paper/build/reports/network-smoke/<proxy>-<ser
 
 A part puts its own players in place with `network.cast(…)`, so it can run alone. `@checks(8)` above it is the number of `network.check(…)` blocks. If one is skipped, the numbers differ and the run fails.
 
+Behind Velocity, `lobby` has the forwarding secret in its configuration, and `factions` in `PAPER_VELOCITY_SECRET`.
+
 The servers also have a small plugin of our own, `SmokeProbe` in `prompt-paper/src/probe`. It tells the script what a menu contains, which commands ran, for whom and on which thread, and what the API answers. It can also slow a server down. It uses only what every other plugin can use too. On Folia it lets players join far away from each other, so that each has a thread of their own.
 
 When you add a check, break the Java code on purpose and see that the check fails.

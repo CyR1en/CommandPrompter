@@ -567,6 +567,7 @@ class Server:
         self.answers = True  # answers the proxy's questions about its players at once
         self.pings = True  # replies to a ping
         self.kicks = False  # turns away everyone who connects now, as a whitelist does
+        self.decides = None  # an event that it waits for before it does that
         self.hidden, self.labels, self.tags = set(), {}, ("<", ">")
         self.who = {}  # the names that pass a filter here, by filter
         self.asked = []  # the proxy's questions: (type, viewer, filter)
@@ -632,6 +633,8 @@ class Server:
         self.logins += 1
         self.proxy.changed.set()
         if kicks:
+            if self.decides:
+                await self.decides.wait()
             await wire.send(0, string(json.dumps({"text": "not on the whitelist"})))
             raise ConnectionError  # the server ends the connection, as BungeeCord expects
         if self.proxy.modern:
@@ -732,7 +735,6 @@ def velocity_files(port, ports, setup):
     # 50 ms straight on to the server. The simulated sides send no keep-alive, so neither proxy may
     # drop a connection because it is silent.
     return {
-        "forwarding.secret": str(uuid.uuid4()),
         "velocity.toml": f"""config-version = "2.9"
 bind = "{HOST}:{port}"
 online-mode = false
@@ -772,7 +774,7 @@ listeners:
   query_enabled: false
   forced_hosts:
 {hosts}servers:
-{servers}{setup.access}""",
+{servers}{setup.bungee_rights}""",
         "plugins/bStats/config.yml": "enabled: false\n",
     }
 
@@ -809,13 +811,13 @@ class Console:
         return await self.until(
             lambda: ready(text := self.text(start)) and text, f"expected reply to {line!r}")
 
-    async def launch(self, java, options, root, log):
-        """Starts a Java program in this directory."""
+    async def launch(self, java, options, root, log, **variables):
+        """Starts a Java program in this directory, with these variables in its environment."""
         # Whoever is killed leaves behind the libraries that it has unpacked.
         temp = root / "tmp"
         temp.mkdir(exist_ok=True)
         self.process = await asyncio.create_subprocess_exec(
-            java, f"-Djava.io.tmpdir={temp}", *options, cwd=root,
+            java, f"-Djava.io.tmpdir={temp}", *options, cwd=root, env=os.environ | variables,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         self.reading = asyncio.create_task(self.simulate(self.read_console(log)))
@@ -847,7 +849,7 @@ class Proxy(Console):
     def __init__(self, kind, version, setup):
         self.kind, self.packets, self.setup = kind, MINECRAFT[version], setup
         self.modern = kind == "velocity" and setup.forwarding == "modern"
-        self.presets = setup.presets
+        self.presets, self.forwarding_secret = setup.presets, str(uuid.uuid4())
         self.servers = {name: Server(self, name) for name in SERVERS}
         self.clients, self.seats, self.visits = {}, {}, {}
         self.changed, self.fault, self.passed = asyncio.Event(), None, []
@@ -976,34 +978,47 @@ class Proxy(Console):
         if presets is not None:
             (self.data / "presets.json").write_bytes(presets)
 
-    async def start(self, java, jar, plugin, root, log):
+    async def start(self, java, jar, plugin, root, log, probe=None):
         self.port = free_port()
         ports = {name: await server.start() for name, server in self.servers.items()}
-        velocity = self.kind == "velocity"
+        velocity, variables = self.kind == "velocity", {}
         files = (velocity_files if velocity else bungee_files)(self.port, ports, self.setup)
         self.data = root / "plugins" / ("commandprompter" if velocity else "CommandPrompter")
         self.data.mkdir(parents=True)
+        shutil.copyfile(plugin, root / "plugins/CommandPrompter.jar")
+        if velocity:
+            files["forwarding.secret"] = self.forwarding_secret
+            if self.setup.secret_in_environment:  # where Velocity looks first
+                files["forwarding.secret"] = "another secret"
+                variables["VELOCITY_FORWARDING_SECRET"] = self.forwarding_secret
+            if self.setup.velocity_rights:
+                shutil.copyfile(probe, root / "plugins/PermissionProbe.jar")
+                files["plugins/permissionprobe/permissions.properties"] = (
+                    self.setup.velocity_rights + self.setup.others)
+        elif self.setup.others:
+            shutil.copyfile(probe, root / "plugins/PermissionProbe.jar")
+            files["plugins/ServerProbe/others.properties"] = self.setup.others
         for name, text in files.items():
             (root / name).parent.mkdir(exist_ok=True)
             (root / name).write_text(text)
-        shutil.copyfile(plugin, root / "plugins/CommandPrompter.jar")
         self.write(self.setup.config, self.presets)
         if self.setup.key:
             (self.data / "network.key").write_text(self.setup.key + "\n")
         # Compiling with C1 only halves the processor time of a proxy that lives for seconds.
         await self.launch(java, (
             "-Xmx256M", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1",
-            "-Dterminal.jline=false", "-Dterminal.ansi=false", "-jar", str(jar)), root, log)
+            "-Dterminal.jline=false", "-Dterminal.ansi=false", "-jar", str(jar)),
+            root, log, **variables)
         await self.until(lambda: f"Listening on /{HOST}:" in self.text(), "open port", STARTUP)
-        self.key = link_key(self.shared_secret(root))
+        self.key = link_key(self.shared_secret())
 
-    def shared_secret(self, root):
+    def shared_secret(self):
         """What the owner has to share with the servers, if anything."""
         file = self.data / "network.key"
         if self.modern and not self.setup.key:
             if file.exists():
                 raise SmokeFailure("wrote network.key although the forwarding secret is enough")
-            return (root / "forwarding.secret").read_text()
+            return self.forwarding_secret
         if not self.setup.key:
             expect_in("network.key to plugins/CommandPrompterPaper/", self.text())
             if file.read_text() in GENERATED_KEYS:
@@ -1379,13 +1394,14 @@ async def following(proxy):
     with proxy.check("a player who cannot join stays, and the server is told"):
         minigames.stop_listening()
         request = await follow_cleo(here)
-        expect((await here.outcome(FOLLOW_RESULT, request))[0], CANNOT_JOIN)
+        with at_most(5):
+            expect((await here.outcome(FOLLOW_RESULT, request))[0], CANNOT_JOIN)
         expect(proxy.seats["Alice"], here, "place of Alice")
     with proxy.check("no message ever reaches a client"):
         expect([c.name for c in proxy.clients.values() if c.leaked], [], "clients that got one")
 
 
-@checks(13, bungee=4)
+@checks(15, bungee=2)
 async def filters(proxy):
     """Which players a filter lists, and who answers for them."""
     _, alice = await proxy.join("Alice", "lobby")
@@ -1410,30 +1426,30 @@ async def filters(proxy):
             expect(list((await bob.servers())[0]), ["factions", "lobby"])
             request = await bob.follow("Cleo", "server lobby")
             expect((await bob.outcome(FOLLOW_RESULT, request))[0], GONE)
-        with proxy.check("a typed command moves only players who may use /server"):
-            for name, seat, target, result in (
-                    ("Bob", bob, "Alice", None), ("Bob", bob, "Dan", "tpa Dan"),
-                    ("Alice", alice, "Bob", "tpa Bob")):
-                typed = "tpa <p:n:Who? -follow>"
-                await proxy.clients[name].command(typed)
-                await seat.expect_typed(typed)
-                request = await seat.follow(target, f"tpa {target}")
-                if result is None:
-                    code, reason = await seat.outcome(FOLLOW_RESULT, request)
-                    expect(code, MOVE_REFUSED)
-                    expect_in("may not use /server", reason)
-                    continue
-                there = await proxy.at(name, "factions")
-                expect(unpack("qS?", await there.next(RUN_HERE))[1:], [result, False])
-            await proxy.clients["Alice"].command("server lobby")
-            alice = await proxy.at("Alice", "lobby")
-        with proxy.check("menu-commands does not get anyone around that"):
-            typed = "send <p:n:Who? -follow>"  # disabled for players, so it goes to the server
-            await proxy.clients["Bob"].command(typed)
-            await bob.expect_typed(typed)
-            request = await bob.follow("Alice", "send Alice")
-            expect(await bob.outcome(FOLLOW_RESULT, request),
-                   (MOVE_REFUSED, "the player may not use /server"))
+    with proxy.check("a typed command moves only players who may use /server"):
+        for name, seat, target, result in (
+                ("Bob", bob, "Alice", None), ("Bob", bob, "Dan", "tpa Dan"),
+                ("Alice", alice, "Bob", "tpa Bob")):
+            typed = "tpa <p:n:Who? -follow>"
+            await proxy.clients[name].command(typed)
+            await seat.expect_typed(typed)
+            request = await seat.follow(target, f"tpa {target}")
+            if result is None:
+                code, reason = await seat.outcome(FOLLOW_RESULT, request)
+                expect(code, MOVE_REFUSED)
+                expect_in("may not use /server", reason)
+                continue
+            there = await proxy.at(name, "factions")
+            expect(unpack("qS?", await there.next(RUN_HERE))[1:], [result, False])
+        await proxy.clients["Alice"].command("server lobby")
+        alice = await proxy.at("Alice", "lobby")
+    with proxy.check("menu-commands does not get anyone around that"):
+        typed = "send <p:n:Who? -follow>"  # Bob may not use it, so it goes to the server
+        await proxy.clients["Bob"].command(typed)
+        await bob.expect_typed(typed)
+        request = await bob.follow("Alice", "send Alice")
+        expect(await bob.outcome(FOLLOW_RESULT, request),
+               (MOVE_REFUSED, "the player may not use /server"))
     if proxy.kind == "bungee":  # Velocity acts as if there were no such command
         with proxy.check("a command without the right to it is refused at once and never counts"):
             chat = proxy.clients["Bob"].chat
@@ -1516,11 +1532,9 @@ async def secrecy(proxy):
           factions: { hidden: true }
           minigames: { permission: net.games }
         """)
-    # Alice has the permission on BungeeCord. On Velocity that would need another plugin.
-    member = proxy.kind == "bungee"
 
     with proxy.check("a hidden server stays hidden, also when it is named"):
-        expect(await alice.names(), ["Cleo", "Eve"] if member else [])
+        expect(await alice.names(), ["Cleo", "Eve"])
         expect(await alice.page(where=["factions"]), "factions", "unknown server")
         expect(await alice.confirm("Bob"), None)
     with proxy.check("a player on a hidden server cannot be asked"):
@@ -1532,13 +1546,75 @@ async def secrecy(proxy):
         await bob.ask("Alice")
         expect((await alice.asked())[1:3], ("Bob", ""))
     with proxy.check("offers only the servers the player may know about, as the owner wrote them"):
-        servers = {"lobby": ("<green>Lobby", "NETHER_STAR", True, 1)}
-        if member:
-            servers["minigames"] = "minigames", "", True, 2
-        expect(await alice.servers(), (servers, len(servers)))
+        lobby = "<green>Lobby", "NETHER_STAR", True, 1
+        servers = {"lobby": lobby, "minigames": ("minigames", "", True, 2)}
+        expect(await alice.servers(), (servers, 2))
+        expect(list((await bob.servers())[0]), ["lobby", "factions"], "servers for Bob")
     with proxy.check("completions name only those servers too"):
         offered = await alice.complete("server ")
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
+
+
+@checks(7, bungee=-4)
+async def other_plugins(proxy):
+    """What other plugins say to commands and moves."""
+    alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
+    zoe, here = await proxy.join("Zoe", "lobby")
+    yara, there = await proxy.join("Yara", "lobby")
+
+    with proxy.check("a command that another plugin cancels is not said to run"):
+        run, outcome = await alice.finish("server factions please", ("post_commands/away", ["Eve"]))
+        expect(outcome, (ACCEPTED, ""))
+        expect(await alice.go(run), (CANCELLED, ""))
+        await alice.quiet()
+        expect(proxy.seats["Eve"].server.name, "minigames", "server of Eve")
+    with proxy.check("a command that another plugin changes runs as that one wants"):
+        expect(await here.run("server anywhere"), (ACCEPTED, ""))
+        here = await proxy.at("Zoe", "factions")
+    with proxy.check("a command that fails is reported as if the player had typed it"):
+        chat = proxy.clients["Alice"].chat = []
+        await proxy.clients["Alice"].command("broken <Why?>")
+        await alice.expect_prompt("broken <Why?>")
+        run, _ = await alice.finish("broken today")
+        expect(await alice.go(run), (ACCEPTED, ""))
+        words = b"An error occurred" if proxy.kind == "velocity" else b"An internal error occurred"
+        await proxy.until(lambda: words in b"".join(chat), "word to the player")
+        await proxy.until(lambda: "broken on purpose" in proxy.text(), "word on the console")
+    if proxy.kind == "bungee":
+        return  # its plugins cannot do the rest, or only if a waiting move makes way for them
+    with proxy.check("a command whose plugin leaves it to the server goes there"):
+        await proxy.clients["Alice"].command("onward <Why?>")
+        await alice.expect_prompt("onward <Why?>")
+        run, _ = await alice.finish("onward today")
+        expect(await alice.go(run), (ACCEPTED, ""))
+        await alice.expect_typed("onward today")
+    with proxy.check("a move that another plugin denies does not take the place of one that waits"):
+        run, _ = await here.finish("server lobby")
+        expect(await here.go(run), (ACCEPTED, ""))
+        await zoe.command("server minigames")
+        await asyncio.sleep(1)  # nothing says when it has run
+        await here.may_leave(run)
+        with at_most(3):
+            await proxy.at("Zoe", "lobby")
+    with proxy.check("a player whom another plugin sends on from a refused login does not wait"):
+        begun, minigames.kicks, minigames.decides = minigames.logins, True, asyncio.Event()
+        await yara.command("server minigames")
+        await proxy.until(lambda: minigames.logins > begun, "login of Yara on minigames")
+        run, _ = await there.finish("server nowhere")
+        expect(await there.go(run), (ACCEPTED, ""))
+        minigames.decides.set()
+        with at_most(3):
+            there = await proxy.at("Yara", "factions")
+    with proxy.check("being sent to where they already are lets no later move go at once"):
+        begun = minigames.logins
+        await yara.command("server minigames")
+        await proxy.until(lambda: minigames.logins > begun, "login of Yara on minigames")
+        for server in ("lobby", "factions"):
+            run, _ = await there.finish(f"server {server}")
+            expect(await there.go(run), (ACCEPTED, ""))
+            await there.quiet()
+            await there.may_leave(run)
+            there = await proxy.at("Yara", server)
 
 
 @checks(14)
@@ -1796,7 +1872,7 @@ async def broken_start(proxy):
     dave.leave()
 
 
-@checks(14)
+@checks(15)
 async def owner(proxy):
     """Servers that are not linked, the settings, and what the owner is told about them."""
     lobby, factions, minigames = proxy.servers.values()
@@ -1805,7 +1881,7 @@ async def owner(proxy):
     with proxy.check("status says where nobody is"):
         await proxy.expect_status(**dict.fromkeys(SERVERS, "nobody there, cannot check"))
     player, alice = await proxy.join("Alice", "lobby")
-    await proxy.join("Bob", "factions")
+    bob, _ = await proxy.join("Bob", "factions")
     cleo, bare = await proxy.join("Cleo", "minigames")
     with proxy.check("status explains each server"):
         await alice.send(PRESETS_RESULT, pack("S", "Syntax.Template differs"))
@@ -1824,6 +1900,10 @@ async def owner(proxy):
             expect(alice.session, session, "session, which a reload would change")
             player.chat.clear()
             alice.typed.clear()
+    with proxy.check("a player with the permission can use it"):
+        await bob.command("cmdpproxy status")
+        await proxy.until(lambda: all(name.encode() in b"".join(bob.chat) for name in SERVERS),
+                          "status in the chat of Bob")
     with proxy.check("does not list players of servers that are not linked"):
         expect(await alice.names(), [])
     with proxy.check("proxy commands work as before on a server without the plugin"):
@@ -1915,21 +1995,40 @@ SMALL_PRESETS = json.dumps(PRESET_FILE).encode()
 FULL_PRESETS = json.dumps(
     PRESET_FILE | {"filler": random.Random(1).randbytes(523_000).hex()}).encode()
 
-# How a proxy is set up: the plugin's own files, and on BungeeCord who may join which server.
-Setup = namedtuple("Setup", "config presets key forwarding restricted access",
-                   defaults=("", SMALL_PRESETS, None, "modern", (), ""))
+# How a proxy is set up: the plugin's own files, how servers know their players, and who may do
+# what. BungeeCord reads that in its config.yml. On Velocity it takes another plugin, and here that
+# is PermissionProbe.
+Setup = namedtuple(
+    "Setup", "config presets key forwarding secret_in_environment restricted bungee_rights"
+             " velocity_rights others",
+    defaults=("", SMALL_PRESETS, None, "modern", False, (), "", "", ""))
 CASES = {
     "commands": ([pickers, clicks, commands, messages, following],
                  Setup(config="menu-commands: []", presets=FULL_PRESETS)),
-    "filters": ([filters, secrecy], Setup(
+    "filters": ([filters, secrecy, other_plugins], Setup(
         config="groups: { games: [factions, minigames] }\nmenu-commands: [server, send]",
         restricted=("minigames",),
-        access="disabled_commands: [send]\n"
-               "groups:\n  Alice: [games]\npermissions:\n  default: []\n  games: "
-               "[bungeecord.command.server, net.games, bungeecord.server.minigames]\n")),
-    "actions": ([leaving, actions], Setup()),
+        bungee_rights="""disabled_commands: [send]
+groups: { Alice: [games], Zoe: [games] }
+permissions:
+  default: []
+  games: [probe.server, net.games, bungeecord.server.minigames]
+""",
+        velocity_rights="Alice=net.games\nBob=-velocity.command.server\n",
+        others="cancels=server factions please\n"
+               "changes=server anywhere -> server factions\n"
+               "denies=Zoe minigames\nredirects=factions\n")),
+    "actions": ([leaving, actions], Setup(secret_in_environment=True)),
     "approvals": ([approvals], Setup(forwarding="legacy")),
-    "owner": ([broken_start, owner], Setup(config="servers: [", key="chosen by the owner")),
+    # A permission plugin can take the console's rights away. /cmdpproxy has to work all the same.
+    "owner": ([broken_start, owner], Setup(
+        config="servers: [", key="chosen by the owner",
+        bungee_rights="""groups: { Bob: [admin] }
+permissions:
+  default: [bungeecord.command.server]
+  admin: [promptproxy.admin]
+""",
+        velocity_rights="Bob=promptproxy.admin\nconsole=-promptproxy.admin\n")),
 }
 
 
@@ -1952,7 +2051,7 @@ def log_file(options, kind, version, case):
     return options.logs / f"{kind}-{version}-{case}.log"
 
 
-async def run_case(options, jars, plugin, kind, version, case):
+async def run_case(options, jars, plugin, probe, kind, version, case):
     """Runs one case on a proxy of its own and returns the number of checks that passed."""
     parts, setup = CASES[case]
     log_file(options, kind, version, case).unlink(missing_ok=True)
@@ -1960,7 +2059,7 @@ async def run_case(options, jars, plugin, kind, version, case):
         proxy = Proxy(kind, version, setup)
         try:
             await proxy.start(options.java, jars[kind], plugin, Path(temp),
-                              log_file(options, kind, version, case))
+                              log_file(options, kind, version, case), probe)
             await exercise(proxy, parts)
         except Exception as error:
             text = reason(error)
@@ -2069,12 +2168,13 @@ async def run_proxies(options):
     options.logs.mkdir(parents=True, exist_ok=True)
     jars = {kind: pinned_jar(PROXIES[kind], options.cache, options.offline).resolve()
             for kind in dict.fromkeys(kind for kind, _, _ in cases)}
-    plugin = options.plugin.resolve()
+    plugin, probe = options.plugin.resolve(), options.probe.resolve()
     print(f"Testing {plugin.name}: {len(cases)} proxies, {options.at_once} at once", flush=True)
 
     began = time.monotonic()
     failures = await run_all(
-        cases, lambda *case: run_case(options, jars, plugin, *case), options.at_once, options.limit)
+        cases, lambda *case: run_case(options, jars, plugin, probe, *case),
+        options.at_once, options.limit)
     for case, why in failures.items():
         log = log_file(options, *case)
         print(f"\n{label(*case)}\n  {why}\n  Console: {log}", file=sys.stderr)
@@ -2090,6 +2190,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java", default="java")
     parser.add_argument("--plugin", type=Path, required=True)
+    parser.add_argument("--probe", type=Path, required=True, help="the jar of probeJar")
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True, help="where the proxy jars are kept")
     parser.add_argument("--offline", action="store_true", help="never download a proxy jar")

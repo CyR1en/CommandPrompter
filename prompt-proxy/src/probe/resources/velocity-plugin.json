@@ -1,0 +1,6 @@
+{
+  "id": "permissionprobe",
+  "name": "PermissionProbe",
+  "version": "1",
+  "main": "dev.cyr1en.smokeprobe.PermissionProbe"
+}

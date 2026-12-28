@@ -19,14 +19,16 @@ This builds the shadow JAR and runs five cases on both proxies and four Minecraf
 While you work on one thing, run the script itself and name what to run. All words have to match.
 
 ```sh
+./gradlew :prompt-paper:shadowJar :prompt-proxy:probeJar
 python3 scripts/proxy_smoke.py --plugin prompt-paper/build/libs/CommandPrompter-<version>.jar \
+  --probe prompt-proxy/build/proxy-smoke/PermissionProbe.jar \
   --logs /tmp/proxy-logs --cache ~/.gradle/caches/commandprompter/proxy-smoke velocity 26.4.1 approvals
 ```
 
 | Case | What it checks |
 | --- | --- |
 | `commands` | Pickers, clicks, vanished players, prompts in proxy commands, forged messages and `-follow` |
-| `filters` | Filters by server and by player, full pages, restricted and hidden servers, permissions |
+| `filters` | Filters by server and by player, full pages, restricted and hidden servers, permissions, and what other plugins on the proxy may cancel, change, deny or redirect |
 | `actions` | Post-commands with `run_on`, a new or broken `presets.json`, and how long a server may keep a player who is about to leave it |
 | `approvals` | Questions to a player on another server, while people move, leave or do not answer |
 | `owner` | Every state in `/cmdpproxy status`, the settings, a broken `config.yml`, and servers that are not linked |
@@ -39,6 +41,8 @@ python3 scripts/proxy_smoke.py --plugin prompt-paper/build/libs/CommandPrompter-
 | BungeeCord | [2122](https://github.com/SpigotMC/BungeeCord/releases/tag/build/b2122) | 26.1.2, 26.2, 26.3, 26.4.1 |
 
 These are the oldest supported builds. The script verifies the cached JARs by SHA-256 and downloads missing or damaged ones to `$GRADLE_USER_HOME/caches/commandprompter/proxy-smoke` (normally below `~/.gradle`). With `--offline` it never downloads. To update a pin, change the file name, the URL and the SHA-256 in `PROXIES` at the top of `scripts/proxy_smoke.py`. A download is tried three times. A new Minecraft version needs a row in `MINECRAFT`. If its packets changed, look at `join_game` and `Server.login` too.
+
+On BungeeCord, `config.yml` says who has which permission. Velocity has nothing like it, so the cases that need permissions also load `PermissionProbe`, a small plugin of our own in `prompt-proxy/src/probe`. `bungee_rights` and `velocity_rights` in `CASES` give the same rights on both. In `filters`, the plugin also does what `others` says other plugins do. On BungeeCord, the same JAR does that too, and replaces `/server` with one that needs the permission `probe.server`, as a plugin with its own `/server` might.
 
 ## Isolation and diagnostics
 

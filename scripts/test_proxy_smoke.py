@@ -226,9 +226,9 @@ class HelperTest(unittest.TestCase):
             proxy.data = Path(temp)
             proxy.output = b"Copy network.key to plugins/CommandPrompterPaper/"
             (proxy.data / "network.key").write_text("first\n")
-            self.assertEqual("first", proxy.shared_secret(None))
+            self.assertEqual("first", proxy.shared_secret())
             with self.assertRaisesRegex(smoke.SmokeFailure, "same network.key"):
-                proxy.shared_secret(None)
+                proxy.shared_secret()
 
 
 class RunTest(unittest.TestCase):
@@ -243,8 +243,8 @@ class RunTest(unittest.TestCase):
 
     def run_main(self, run_case, *options):
         """The exit code and what was printed."""
-        argv = ["proxy_smoke.py", "--plugin", str(self.plugin), "--logs", str(self.root / "logs"),
-                "--cache", str(self.root), *options]
+        argv = ["proxy_smoke.py", "--plugin", str(self.plugin), "--probe", "probe.jar",
+                "--logs", str(self.root / "logs"), "--cache", str(self.root), *options]
         printed = io.StringIO()
         code = 0
         with patch.object(sys, "argv", argv), patch.object(smoke, "run_case", run_case), \
@@ -259,7 +259,7 @@ class RunTest(unittest.TestCase):
     def test_runs_every_case_on_both_proxies_and_all_versions(self):
         ran = []
 
-        async def run_case(options, jars, plugin, *case):
+        async def run_case(options, jars, plugin, probe, *case):
             ran.append(case)
             return 1
 
@@ -272,7 +272,7 @@ class RunTest(unittest.TestCase):
         self.assertIn(f"{len(ran)} of {len(ran)} passed", printed)
 
     def test_one_failure_fails_the_run_and_names_proxy_version_and_check(self):
-        async def run_case(options, jars, plugin, kind, version, case):
+        async def run_case(options, jars, plugin, probe, kind, version, case):
             if (kind, version) == ("bungee", "26.3"):
                 smoke.log_file(options, kind, version, case).write_text("the last line\n")
                 raise smoke.SmokeFailure('check "a yes crosses servers": no answer')
@@ -286,7 +286,7 @@ class RunTest(unittest.TestCase):
         self.assertIn("7 of 8 passed", printed)
 
     def test_whole_run_has_one_limit(self):
-        async def run_case(options, jars, plugin, kind, *_):
+        async def run_case(options, jars, plugin, probe, kind, *_):
             await asyncio.sleep(30 if kind == "velocity" else 0)
 
         code, printed = self.run_main(run_case, "--limit", "1", "26.2", "owner")

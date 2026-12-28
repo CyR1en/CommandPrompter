@@ -408,7 +408,7 @@ class Paper(Console):
 
     def files(self):
         velocity, bungee = self.proxy == "velocity", self.proxy == "bungee"
-        secret = self.network.root / "proxy/forwarding.secret"
+        secret = "another secret" if self.variables() else self.network.forwarding_secret
         return {
             "eula.txt": "eula=true\n",
             "server.properties": f"""server-ip={HOST}
@@ -447,10 +447,16 @@ proxies:
   velocity:
     enabled: {str(velocity).lower()}
     online-mode: false
-    secret: "{secret.read_text() if velocity else ""}"
+    secret: "{secret if velocity else ""}"
 """,
             "plugins/bStats/config.yml": "enabled: false\n",
         }
+
+    def variables(self):
+        """One of the servers has its secret from the environment, where Paper looks first."""
+        if self.proxy == "velocity" and self.name == "factions":
+            return {"PAPER_VELOCITY_SECRET": self.network.forwarding_secret}
+        return {}
 
     @property
     def data(self):
@@ -476,7 +482,7 @@ proxies:
             *self.no_mojang(),
             "-Dterminal.jline=false", "-Dterminal.ansi=false",
             f"-DbundlerRepoDir={jar.parent / jar.stem}", "-jar", str(jar), "--nogui"),
-            self.root, self.log)
+            self.root, self.log, **self.variables())
         await self.until(lambda: re.search(r"Done \([\d.]+s\)!", self.text(start)),
                          f"end of the start of {self}", STARTUP)
 
@@ -758,6 +764,11 @@ async def linking(network):
         for server in (lobby, factions):
             shutil.copy(network.data / secret, server.data)
             await server.says("cmdp reload", "Configuration reloaded")
+    else:
+        # Paper copies the secret from the environment into its file, unless it may not write to
+        # it. The plugin has to find the right one then too.
+        await factions.changes(factions.root / "config/paper-global.yml",
+                               network.forwarding_secret, "another secret")
     await network.cast(Alice="lobby", Bob="factions")
     with network.check("links, and both sides say so"):
         for server in (lobby, factions):

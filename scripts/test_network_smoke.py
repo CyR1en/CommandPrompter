@@ -192,24 +192,28 @@ class SilenceTest(unittest.TestCase):
 
 class FilesTest(unittest.TestCase):
     def test_everything_is_on_loopback_and_silent(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "proxy").mkdir()
-            (root / "proxy/forwarding.secret").write_text("the secret")
-            for kind in ("velocity", "bungee"):
-                files = network(root, kind).lobby.files()
-                self.assertIn("server-ip=127.0.0.1\n", files["server.properties"])
-                self.assertIn("enable-rcon=false\n", files["server.properties"])
-                self.assertIn("enable-query=false\n", files["server.properties"])
-                self.assertEqual("enabled: false\n", files["plugins/bStats/config.yml"])
-                self.assertEqual(
-                    kind == "velocity", "the secret" in files["config/paper-global.yml"])
+        for kind in ("velocity", "bungee"):
+            files = network(kind=kind).lobby.files()
+            self.assertIn("server-ip=127.0.0.1\n", files["server.properties"])
+            self.assertIn("enable-rcon=false\n", files["server.properties"])
+            self.assertIn("enable-query=false\n", files["server.properties"])
+            self.assertEqual("enabled: false\n", files["plugins/bStats/config.yml"])
+
+    def test_one_server_has_its_secret_in_the_environment(self):
+        for kind in ("velocity", "bungee"):
+            here = network(kind=kind)
+            in_file = [here.forwarding_secret in server.files()["config/paper-global.yml"]
+                       for server in (here.lobby, here.factions)]
+            in_environment = [here.forwarding_secret in server.variables().values()
+                              for server in (here.lobby, here.factions)]
+            velocity = kind == "velocity"
+            self.assertEqual(([velocity, False], [False, velocity]), (in_file, in_environment))
 
     def test_own_plugins_and_files_reach_every_server(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for name in ("plugin.jar", "probe.jar", "other.jar", "own/plugins/Other/config.yml",
-                         "own/spigot.yml", "proxy/forwarding.secret"):
+                         "own/spigot.yml"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(name)
             here = network(root)
