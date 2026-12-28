@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import org.bukkit.inventory.ItemStack;
@@ -36,7 +37,8 @@ public interface PlayerSource {
   /**
    * Checks a click: the list may be old by the time a player is picked from it.
    *
-   * @return the player as they are now, or empty if they may no longer be picked
+   * @return the player as they are now, or empty if they may no longer be picked. It fails with a
+   *     {@link TimeoutException} if nobody could tell in time.
    */
   CompletionStage<Optional<PickedPlayer>> confirm(PickedPlayer player);
 

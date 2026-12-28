@@ -14,7 +14,9 @@ import dev.cyr1en.promptui.ComponentUtil;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -166,9 +168,12 @@ final class NetworkPlayerSource implements PlayerSource {
             ConfirmResult.class,
             request -> new Confirm(request, player.id().toString(), scope.servers(), scope.who()))
         .thenApply(
-            reply ->
-                reply
-                    .map(ConfirmResult::found)
-                    .map(found -> new PickedPlayer(found.id(), found.name(), found.server())));
+            reply -> {
+              var result = reply.filter(answer -> !answer.silent());
+              if (result.isEmpty()) throw new CompletionException(new TimeoutException());
+              return result
+                  .map(ConfirmResult::found)
+                  .map(found -> new PickedPlayer(found.id(), found.name(), found.server()));
+            });
   }
 }

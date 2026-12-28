@@ -240,6 +240,16 @@ class NetworkNameCheckTest extends MockBukkitTest {
   }
 
   @Test
+  void aNameWhoseServerIsSilentIsNotSaidToBeOffline() {
+    network.link(player, "lobby");
+    network.answer(Message.Confirm.class, asked -> Message.ConfirmResult.noAnswer(asked.request()));
+    start("msg <Who? -iv:network>", CommandOrigin.SERVER);
+    answer("Bob");
+
+    assertRejected("No answer.");
+  }
+
+  @Test
   void aUuidIsNotAName() {
     network.link(player, "lobby");
     network.answer(Message.Confirm.class, asked -> found(asked, "Bob"));

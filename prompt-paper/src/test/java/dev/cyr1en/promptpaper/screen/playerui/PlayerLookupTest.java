@@ -251,6 +251,18 @@ class PlayerLookupTest extends MockBukkitTest {
   }
 
   @Test
+  void someoneWhoseServerIsSilentDoesNotLookOffline() throws Exception {
+    startProxy();
+    proxy.server("survival").answer(Message.Check.class, check -> null);
+
+    var answer = find("Bob");
+    assertFalse(answer.isDone());
+    performTicks(15);
+
+    assertEquals(Reason.NO_ANSWER, failure(answer));
+  }
+
+  @Test
   void whoeverTheViewerMayNotKnowAboutIsNeitherListedNorFound() throws Exception {
     startProxy();
     proxy.write("config.yml", "servers: {creative: {permission: network.creative}}");

@@ -267,16 +267,34 @@ class PlayersTest {
   }
 
   @Test
-  void aPickThatIsNotCheckedInTimeIsRefused() {
+  void aPickThatIsNotCheckedInTimeHasNoAnswer() {
     server("pvp").answers = false;
     ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
     proxy.advance(749);
     assertFalse(ann.heard(Message.ConfirmResult.class));
     proxy.advance(1);
-    assertNull(ann.next(Message.ConfirmResult.class).found());
+    assertEquals(Message.ConfirmResult.noAnswer(1), ann.next(Message.ConfirmResult.class));
     // The late answer changes nothing.
     bob.say(new Message.CheckResult(bob.next(Message.Check.class).question(), true));
     assertFalse(ann.heard(Message.ConfirmResult.class));
+  }
+
+  @Test
+  void aSilentServerDoesNotGiveAwayWhoHasGone() {
+    var refused = new Message.ConfirmResult(1, null);
+    server("pvp").answers = false;
+    ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
+    server("pvp").vanished.add("Bob");
+    bob.report();
+    proxy.advance(750);
+    assertEquals(refused, ann.next(Message.ConfirmResult.class), "as if offline");
+
+    server("pvp").vanished.clear();
+    bob.report();
+    ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
+    bob.player.quit();
+    proxy.advance(750);
+    assertEquals(refused, ann.next(Message.ConfirmResult.class));
   }
 
   @Test
@@ -330,7 +348,9 @@ class PlayersTest {
   private boolean stands(String target) {
     ann.say(new Message.Confirm(1, target, List.of(), ""));
     proxy.advance(750);
-    return ann.next(Message.ConfirmResult.class).found() != null;
+    var result = ann.next(Message.ConfirmResult.class);
+    assertEquals(result.silent(), result.found() == null);
+    return !result.silent();
   }
 
   @Test

@@ -91,8 +91,8 @@ final class ScreenAnswerValidator {
 
   /**
    * Finds out which of these names belong to players on other servers. The result is there at once
-   * if nobody has to be asked, and empty if the proxy did not answer. Without a proxy part, nobody
-   * is elsewhere.
+   * if nobody has to be asked, and empty if the proxy or a player's server did not answer. Without
+   * a proxy part, nobody is elsewhere.
    */
   CompletableFuture<Optional<Set<String>>> findElsewhere(Player player, Set<String> names) {
     var network = plugin.network();
@@ -110,7 +110,7 @@ final class ScreenAnswerValidator {
                             n -> new Message.Confirm(n, name, List.of(), ""))
                         .thenAccept(
                             answer -> {
-                              if (answer.isEmpty()) silent.set(true);
+                              if (answer.isEmpty() || answer.get().silent()) silent.set(true);
                               // The proxy also finds a player by UUID, which is not a name.
                               else if (answer.get().found() != null
                                   && answer.get().found().name().equalsIgnoreCase(name)) {

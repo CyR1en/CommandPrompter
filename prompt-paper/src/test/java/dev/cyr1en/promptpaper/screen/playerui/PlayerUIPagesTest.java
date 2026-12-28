@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
@@ -38,6 +39,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
 import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
@@ -708,10 +710,15 @@ class PlayerUIPagesTest extends MockBukkitTest {
     assertNull(screen.picked());
     assertTrue(screen.isOpen());
     assertEquals(List.of("P000", "P002"), heads());
+    assertEquals(List.of(), drainMessages(), "the page shows that they have gone");
   }
 
   @Test
-  void aClickWithoutAnAnswerIsTreatedAsRefused() {
+  void aClickWithoutAnAnswerIsToldToThePlayer() {
+    var logger = mock(PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    when(i18n.get(eq("network.check.no_answer"), any(Player.class)))
+        .thenReturn(Component.text("Try again."));
     var source = new HeldSource();
     open(source);
     source.answerPage(page(1, "Bob"));
@@ -719,9 +726,19 @@ class PlayerUIPagesTest extends MockBukkitTest {
 
     performTicks(PlayerUIScreen.REPLY_TICKS);
 
+    assertEquals(List.of("Try again."), drainMessages());
     assertEquals(2, source.pages.size(), "the page is fetched again");
     source.clicks.getFirst().answer().complete(Optional.of(player("Bob")));
     assertEquals(List.of(), results);
+
+    source.answerPage(page(1, "Bob"));
+    performTicks(PlayerUIScreen.REFUSED_TICKS);
+    click("Bob");
+    source.clicks.getLast().answer().completeExceptionally(new TimeoutException());
+
+    assertEquals(List.of("Try again."), drainMessages());
+    assertEquals(3, source.pages.size());
+    verify(logger, never()).warn(anyString(), any());
   }
 
   @Test

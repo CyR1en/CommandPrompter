@@ -173,9 +173,12 @@ public final class PlayerLookup implements PromptNetwork {
             ConfirmResult.class,
             request -> new Confirm(request, nameOrId, List.of(), ""))
         .thenApply(
-            reply ->
-                Optional.ofNullable(reply.orElseThrow(PlayerLookup::noAnswer).found())
-                    .map(found -> new NetworkPlayer(found.id(), found.name(), found.server())));
+            reply -> {
+              var result = reply.orElseThrow(PlayerLookup::noAnswer);
+              if (result.silent()) throw noAnswer();
+              return Optional.ofNullable(result.found())
+                  .map(found -> new NetworkPlayer(found.id(), found.name(), found.server()));
+            });
   }
 
   private static PromptNetworkException noAnswer() {

@@ -37,6 +37,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -232,7 +233,9 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
     try {
       return Optional.ofNullable(answer.join());
     } catch (CompletionException | CancellationException failure) {
-      plugin.getPluginLogger().warn("PlayerUI could not get its players: %s", failure);
+      if (!(failure.getCause() instanceof TimeoutException)) {
+        plugin.getPluginLogger().warn("PlayerUI could not get its players: %s", failure);
+      }
       return Optional.empty();
     }
   }
@@ -398,12 +401,16 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
 
   /**
    * Answers the prompt with the player if the source still agrees. If not, nothing is answered and
-   * the page is fetched again, because it shows someone who can no longer be picked.
+   * the page is fetched again, because it may show someone who can no longer be picked.
    */
   private void pick(PickedPlayer clicked) {
     ask(
         source.confirm(clicked),
         answer -> {
+          if (answer.isEmpty()) {
+            player.sendMessage(
+                plugin.getConfigLoader().getI18n().get("network.check.no_answer", player));
+          }
           var confirmed = answer.flatMap(Function.identity());
           if (confirmed.isEmpty()) {
             showPage(pageIndex, REFUSED_TICKS);

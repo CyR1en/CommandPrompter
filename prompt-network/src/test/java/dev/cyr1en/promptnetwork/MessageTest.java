@@ -47,6 +47,7 @@ class MessageTest {
           new Message.Confirm(4, "Bob", List.of("survival"), "tt"),
           new Message.ConfirmResult(5, new Message.ConfirmResult.Found(BOB, "Bob", "survival")),
           new Message.ConfirmResult(6, null),
+          Message.ConfirmResult.noAnswer(6),
           new Message.Check(7, BOB, ANN, "Ann", "lpgvip;"),
           new Message.CheckResult(8, true),
           new Message.Query(9, ANN, "Ann", "tn"),
@@ -139,6 +140,7 @@ class MessageTest {
   @Test
   void anUnknownKindOrCodeIsNotAMessage() {
     assertThrows(IOException.class, () -> read((byte) 99, new byte[0]));
+    assertThrows(IOException.class, () -> read(Message.CONFIRM_RESULT, longAnd(3)));
     assertThrows(IOException.class, () -> read(Message.ANSWER, longAnd(3)));
     assertThrows(IOException.class, () -> read(Message.ANSWER, longAnd(-1)));
     assertThrows(IOException.class, () -> read(Message.RUN_RESULT, longAnd(4, 0, 0)));

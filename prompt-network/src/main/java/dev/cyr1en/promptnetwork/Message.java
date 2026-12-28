@@ -287,8 +287,22 @@ public sealed interface Message {
 
   /**
    * @param found the player, or null when the answer is no
+   * @param silent whether nobody knows, because that player's server did not answer in time. Then
+   *     there is no player either. Only said about someone the viewer may see.
    */
-  record ConfirmResult(long request, Found found) implements Reply {
+  record ConfirmResult(long request, Found found, boolean silent) implements Reply {
+    private static final int NO = 0;
+    private static final int YES = 1;
+    private static final int SILENT = 2;
+
+    public ConfirmResult(long request, Found found) {
+      this(request, found, false);
+    }
+
+    public static ConfirmResult noAnswer(long request) {
+      return new ConfirmResult(request, null, true);
+    }
+
     @Override
     public byte type() {
       return CONFIRM_RESULT;
@@ -297,7 +311,7 @@ public sealed interface Message {
     @Override
     public void write(DataOutputStream out) throws IOException {
       out.writeLong(request);
-      out.writeBoolean(found != null);
+      out.writeByte(silent ? SILENT : found == null ? NO : YES);
       if (found == null) return;
       id(out, found.id());
       out.writeUTF(found.name());
@@ -306,8 +320,13 @@ public sealed interface Message {
 
     private static ConfirmResult read(DataInputStream in) throws IOException {
       long request = in.readLong();
-      if (!in.readBoolean()) return new ConfirmResult(request, null);
-      return new ConfirmResult(request, new Found(id(in), in.readUTF(), in.readUTF()));
+      int answer = in.readByte();
+      return switch (answer) {
+        case NO -> new ConfirmResult(request, null);
+        case YES -> new ConfirmResult(request, new Found(id(in), in.readUTF(), in.readUTF()));
+        case SILENT -> noAnswer(request);
+        default -> throw new IOException("unknown answer " + answer);
+      };
     }
 
     public record Found(UUID id, String name, String server) {}

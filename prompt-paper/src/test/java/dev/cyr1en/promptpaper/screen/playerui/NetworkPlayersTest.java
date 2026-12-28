@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
@@ -170,7 +172,7 @@ class NetworkPlayersTest extends MockBukkitTest {
         .answer(Query.class, query -> new QueryResult(query.question(), ids))
         .answer(
             Message.Check.class,
-            check -> new Message.CheckResult(check.question(), !ids.isEmpty()));
+            check -> new Message.CheckResult(check.question(), ids.contains(check.player())));
   }
 
   // ---- Where --------------------------------------------------------------------------------
@@ -662,7 +664,8 @@ class NetworkPlayersTest extends MockBukkitTest {
 
     assertEquals(2, proxy.server("survival").heard(Query.class).size());
     performTicks(15);
-    assertEquals(Optional.empty(), clicked.join());
+    var failure = assertThrows(CompletionException.class, clicked::join);
+    assertInstanceOf(TimeoutException.class, failure.getCause(), "not the same as refused");
   }
 
   @Test

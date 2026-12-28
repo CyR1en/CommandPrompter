@@ -583,13 +583,15 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             var found = reply.map(Message.ConfirmResult::found).orElse(null);
             if (found == null) {
               rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
+              boolean silent = reply.map(Message.ConfirmResult::silent).orElse(true);
               callback.onResult(
-                  reply.isPresent()
-                      ? notFound(target, candidate.gateId())
-                      : PreDispatchGateResult.error(
-                          "The proxy did not answer in time, so target approver '"
+                  silent
+                      ? PreDispatchGateResult.error(
+                          (reply.isPresent() ? "Their server" : "The proxy")
+                              + " did not answer in time, so target approver '"
                               + target
-                              + "' could not be found"));
+                              + "' could not be found")
+                      : notFound(target, candidate.gateId()));
               return;
             }
             boundGatesSoFar.add(

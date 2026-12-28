@@ -182,12 +182,12 @@ final class Players<P> {
             reply -> {
               // They may have vanished or left while their server was answering.
               var now = seats.get(target.player);
-              boolean stands =
-                  reply.isPresent()
-                      && reply.get().passes()
-                      && now != null
-                      && seats.visible(known, now)
-                      && now.server.equals(target.server);
+              boolean visible = now != null && seats.visible(known, now);
+              if (visible && reply.isEmpty()) {
+                seats.send(seat, ConfirmResult.noAnswer(asked.request()));
+                return;
+              }
+              boolean stands = visible && reply.get().passes() && now.server.equals(target.server);
               confirmed(seat, asked, stands ? now : null);
             });
   }

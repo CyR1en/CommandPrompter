@@ -119,6 +119,20 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
   }
 
   @Test
+  void aTargetWhoseServerIsSilentIsNotSaidToBeOffline() {
+    network.answer(Message.Confirm.class, asked -> Message.ConfirmResult.noAnswer(asked.request()));
+    run("Bob");
+
+    assertEquals(
+        List.of(
+            "prompt.error.command_failed [message=Their server did not answer in time, so target"
+                + " approver 'Bob' could not be found]"),
+        messages(alice));
+    assertEquals(List.of(), commandExecutions, "nobody was asked, so nobody denied it");
+    assertEquals(0, approvalCoordinator.boundPlansCount());
+  }
+
+  @Test
   void theTimeRunsOutOnceWhileTheTargetIsBetweenServers() {
     registerPromptHandlers(screenManager);
     var carol = createPlayer("Carol");

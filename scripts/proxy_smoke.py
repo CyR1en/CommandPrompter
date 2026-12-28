@@ -130,6 +130,7 @@ OTHER_VERSION, OTHER_ID, SWITCHED_OFF = 1, 2, 3  # REFUSE
 NOT_MINE, ACCEPTED, REFUSED, CANCELLED = range(4)  # RUN_RESULT and ACTIONS_RESULT
 GONE, MOVE_REFUSED, CANNOT_JOIN = 1, 2, 3  # FOLLOW_RESULT
 NO, YES, BUSY, NOT_THERE, TIMED_OUT = range(5)  # ANSWER and ASK_RESULT
+UNANSWERED = 2  # CONFIRM_RESULT, after NO and YES
 
 
 def pack(layout, *values):
@@ -469,14 +470,14 @@ class Seat:
         return [row.name for row in (await self.page(**query)).rows]
 
     async def confirm(self, target, who="", where=()):
-        """Where the picked player is, or None when the click does not stand."""
+        """Where the picked player is, None when the click does not stand, or UNANSWERED."""
         return await self.confirmed(await self.request(CONFIRM, "STS", target, where, who))
 
     async def confirmed(self, request):
-        valid, rest = unpack("?R", await self.answer(CONFIRM_RESULT, request))
-        if not valid:
+        answer, rest = unpack("BR", await self.answer(CONFIRM_RESULT, request))
+        if answer != YES:
             expect(rest, b"", "rest of a refused click")
-            return None
+            return None if answer == NO else answer
         player, name, server = unpack("USS", rest)
         expect(player, id_of(name), f"UUID of {name}")
         return name, server
@@ -1454,9 +1455,9 @@ async def filters(proxy):
         with at_most(SILENCE):
             page = await alice.page(who=vip, fresh=True)
         expect(([row.name for row in page.rows], page.silent), (["Dan"], ["minigames"]))
-    with proxy.check("a click does not stand if that player's server is silent"):
+    with proxy.check("a click has no answer if that player's server is silent"):
         with at_most(SILENCE):
-            expect(await alice.confirm("Cleo"), None)
+            expect(await alice.confirm("Cleo"), UNANSWERED)
         minigames.answers = True
 
     crowd = [f"Player_{i:02}_{'x' * 6}" for i in range(48)]

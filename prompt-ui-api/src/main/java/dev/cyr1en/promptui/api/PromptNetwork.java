@@ -102,7 +102,9 @@ public interface PromptNetwork {
    * Finds one player who is online.
    *
    * <p>Empty means that there is nobody the viewer may know about. A vanished player looks exactly
-   * like one who is offline. The player may leave or move at any time after the answer.
+   * like one who is offline. If the server of someone the viewer may know about is too slow to
+   * answer, the stage fails instead of being empty. The player may leave or move at any time after
+   * the answer.
    *
    * @param nameOrId the player's full name, in upper or lower case, or their UUID
    * @return the player, or a failure with {@link PromptNetworkException.Reason#NO_ANSWER} or {@link
