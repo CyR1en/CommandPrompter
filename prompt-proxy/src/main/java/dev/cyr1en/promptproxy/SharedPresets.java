@@ -101,8 +101,7 @@ final class SharedPresets {
   }
 
   private void read(String kind, JsonObject preset) {
-    var id = preset.get("id");
-    var path = kind + "/" + (id != null && id.isJsonPrimitive() ? id.getAsString() : "?");
+    var path = kind + "/" + text(kind, preset, "id");
     switch (kind) {
       case "post_commands" -> add(path, preset);
       case "approval_gates" -> add(path + "/on_deny", either(preset, "on_deny", "on_deny_action"));
@@ -138,9 +137,10 @@ final class SharedPresets {
       throw new IllegalArgumentException(
           path + ": run_on must be \"proxy\", or \"{0.server}\" with execute_as console");
     }
+    var command = text(path, action, "command");
     List<Holes.Part> parts;
     try {
-      parts = Holes.split(text(path, action, "command"));
+      parts = Holes.split(command);
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(path + ": " + e.getMessage() + " in the command", e);
     }
