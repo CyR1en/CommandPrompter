@@ -85,6 +85,40 @@ jobs:
           name: paper-${{ matrix.paper }}-console
           path: prompt-paper/build/reports/paper-smoke/*.log
 
+  network-smoke:
+    needs: build
+    if: vars.PAPER_SMOKE_EULA == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: CommandPrompter
+          path: plugin
+      - name: Exercise the packaged plugin on real networks
+        env:
+          PAPER_SMOKE_EULA: ${{ vars.PAPER_SMOKE_EULA }}
+          PLUGIN_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          ./gradlew :prompt-paper:networkSmoke \
+            "-PnetworkSmokePlugin=plugin/CommandPrompter-$PLUGIN_VERSION.jar"
+      - name: Upload the consoles on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-consoles
+          path: prompt-paper/build/reports/network-smoke/**/*.log
+
   # The proxies have no EULA, so this needs no opt-in and no secret, also for a fork.
   proxy-smoke:
     needs: build

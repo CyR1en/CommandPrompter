@@ -202,6 +202,26 @@ tasks.check {
     dependsOn(checkPluginJar)
 }
 
+// A plugin that tells scripts/network_smoke.py what happens inside a server. It is not a part of
+// CommandPrompter and uses only what every other plugin can: the Paper API and prompt-ui-api.
+val probe: SourceSet by sourceSets.creating
+dependencies {
+    "probeCompileOnly"("io.papermc.paper:paper-api:26.1.2.build.74-stable")
+    "probeCompileOnly"(project(":prompt-ui-api"))
+}
+val probeJar by tasks.registering(Jar::class) {
+    description = "Build the plugin that networkSmoke puts next to CommandPrompter."
+    from(probe.output)
+    archiveFileName.set("SmokeProbe.jar")
+    // Not in build/libs, where everything is for a release.
+    destinationDirectory.set(layout.buildDirectory.dir("network-smoke"))
+}
+
+// So that a change of the API that breaks it is noticed without a server.
+tasks.check {
+    dependsOn("probeClasses")
+}
+
 tasks.build {
     dependsOn(tasks.shadowJar)
 }
@@ -553,6 +573,40 @@ tasks.register<Exec>("paperSmoke") {
             }
             println("Anvil code fits Paper ${pin.version}")
         }
+    }
+}
+
+tasks.register<Exec>("networkSmoke") {
+    group = "verification"
+    description = "Run the packaged plugin on loopback networks of a proxy and two servers. " +
+        "Requires PAPER_SMOKE_EULA=true."
+    val pluginOverride = providers.gradleProperty("networkSmokePlugin").orNull?.let { rootProject.file(it) }
+    val packagedPlugin = tasks.shadowJar.flatMap { it.archiveFile }
+    if (pluginOverride == null) dependsOn(tasks.shadowJar)
+    val probeJar = tasks.named<Jar>("probeJar").flatMap { it.archiveFile }
+    dependsOn("probeJar")
+
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val harness = rootProject.file("scripts/network_smoke.py")
+    val logs = layout.buildDirectory.dir("reports/network-smoke")
+    val cache = gradle.gradleUserHomeDir.resolve("caches/commandprompter")
+    val offline = gradle.startParameter.isOffline
+    val only = providers.gradleProperty("networkSmokeOnly").orNull
+    val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    doFirst {
+        check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/network-smoke.md." }
+        commandLine(
+            "python3", harness,
+            "--java", launcher.get().executablePath.asFile,
+            "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--probe", probeJar.get().asFile,
+            "--logs", logs.get().asFile,
+            // The same folders as paperSmoke and proxySmoke.
+            "--servers", cache.resolve("paper-smoke"),
+            "--proxies", cache.resolve("proxy-smoke"),
+        )
+        if (offline) args("--offline")
+        args(only?.split(" ")?.filter(String::isNotBlank).orEmpty())
     }
 }
 
