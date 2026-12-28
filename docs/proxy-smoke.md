@@ -1,6 +1,6 @@
 # Proxy smoke tests
 
-The smoke test puts the packaged CommandPrompter JAR on real Velocity and BungeeCord proxies. It checks everything the proxy part decides: which players and servers a menu lists, which commands run where, what a server may not do, approvals, `-follow`, shared presets, the settings and `/cmdpproxy`. The players and the Paper servers are simulated, so it says nothing about what a menu looks like in game.
+The smoke test puts the packaged CommandPrompter JAR on real Velocity and BungeeCord proxies. It checks the main rules of the proxy part from the outside: which players and servers a menu lists, which commands run where, what a server may not do, approvals, `-follow`, shared presets, the settings and `/cmdpproxy`. The players and the Paper servers are simulated, so it says nothing about what a menu looks like in game. Rules that need a clock the test controls, such as how long filter answers are reused and when a `-follow` expires, belong in the Java tests.
 
 ## Run locally
 
@@ -10,7 +10,7 @@ Use JDK 25 and Python 3.11 or newer. Neither proxy has an EULA, so there is noth
 ./gradlew :prompt-proxy:proxySmoke
 ```
 
-This builds the shadow JAR and runs five cases on both proxies and four Minecraft versions, so 40 proxies in total. It takes about half a minute on 8 or more cores and about 80 seconds on 2. To test an existing package, supply a path relative to the repository root or an absolute path.
+This builds the shadow JAR and runs five cases on both proxies and four Minecraft versions, so 40 proxies in total. It takes about half a minute on 8 or more cores and about 100 seconds with two at once. To test an existing package, supply a path relative to the repository root or an absolute path.
 
 ```sh
 ./gradlew :prompt-proxy:proxySmoke -PproxySmokePlugin=/path/to/CommandPrompterPaper.jar
@@ -29,7 +29,7 @@ python3 scripts/proxy_smoke.py --plugin prompt-paper/build/libs/CommandPrompterP
 | `filters` | Filters by server and by player, full pages, restricted and hidden servers, permissions |
 | `actions` | Post-commands with `run_on`, and a new or broken `presets.json` |
 | `approvals` | Questions to a player on another server, while people move, leave or do not answer |
-| `owner` | Every state in `/cmdpproxy status`, the settings, and servers that are not linked |
+| `owner` | Every state in `/cmdpproxy status`, the settings, a broken `config.yml`, and servers that are not linked |
 
 ## The proxies
 
@@ -38,13 +38,15 @@ python3 scripts/proxy_smoke.py --plugin prompt-paper/build/libs/CommandPrompterP
 | Velocity | [4.4.1, build 1](https://fill.papermc.io/v3/projects/velocity/versions/4.4.1/builds/1) | 26.1.2, 26.2, 26.3, 26.4.1 |
 | BungeeCord | [2122](https://github.com/SpigotMC/BungeeCord/releases/tag/build/b2122) | 26.1.2, 26.2, 26.3, 26.4.1 |
 
-These are the oldest supported builds. The script verifies the cached JARs by SHA-256 and downloads missing or damaged ones to `$GRADLE_USER_HOME/caches/commandprompter/proxy-smoke` (normally below `~/.gradle`). With `--offline` it never downloads. To update a pin, change the file name, the URL and the SHA-256 in `PROXIES` at the top of `scripts/proxy_smoke.py`. A new Minecraft version needs a row in `MINECRAFT`. If its packets changed, look at `join_game` and `Server.login` too.
+These are the oldest supported builds. The script verifies the cached JARs by SHA-256 and downloads missing or damaged ones to `$GRADLE_USER_HOME/caches/commandprompter/proxy-smoke` (normally below `~/.gradle`). With `--offline` it never downloads. To update a pin, change the file name, the URL and the SHA-256 in `PROXIES` at the top of `scripts/proxy_smoke.py`. A download is tried three times. A new Minecraft version needs a row in `MINECRAFT`. If its packets changed, look at `join_game` and `Server.login` too.
 
 ## Isolation and diagnostics
 
 Everything listens on `127.0.0.1` only, and both proxies run in offline mode with their statistics off. Each proxy gets a temporary directory that is removed afterwards, a heap of 256 MiB and two processors. The script starts as many proxies at once as there are processors, but at least two and at most eight (`--at-once`).
 
 A proxy has 90 seconds to start, anything else that has to happen 20 seconds, and the whole run 10 minutes (`--limit`). The script waits for conditions, so a slow machine only makes it slower. It sleeps where time itself is the point, and for 0.3 seconds where nothing may happen.
+
+A failed check, Ctrl+C and a cancelled CI job all stop the proxies. `kill -9` on the script cannot, and leaves the ones that were running behind.
 
 A failure names the proxy, the Minecraft version, the case and the check, followed by the last 30 console lines:
 

@@ -10,6 +10,7 @@ from collections import deque, namedtuple
 import contextlib
 import hashlib
 import hmac
+from http.client import HTTPException
 import io
 import json
 import os
@@ -61,6 +62,9 @@ SERVERS = ("lobby", "factions", "minigames")
 STARTUP = 90  # seconds until a proxy listens
 PATIENCE = 20  # seconds for anything else that has to happen
 QUIET = 0.3  # seconds in which nothing may happen
+# The proxy waits 750 ms for a server that does not answer. The rest is for a slow machine.
+SILENCE = 5
+RUN_LIMIT = 600  # seconds for the whole run
 ANSI = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]|\r")
 
 
@@ -81,6 +85,14 @@ def expect(actual, wanted, about=""):
 def expect_in(part, text):
     if part not in text:
         raise SmokeFailure(f"expected {part!r} in {brief(text)}")
+
+
+@contextlib.contextmanager
+def at_most(seconds):
+    began = time.monotonic()
+    yield
+    if (took := time.monotonic() - began) > seconds:
+        raise SmokeFailure(f"took {took:.1f} s instead of at most {seconds} s")
 
 
 def brief(value):
@@ -515,6 +527,7 @@ class Server:
         self.refuses = None  # the reason it gives for not linking
         self.reports = True  # answers a greeting at once
         self.answers = True  # answers the proxy's questions about its players at once
+        self.pings = True  # replies to a ping
         self.hidden, self.labels, self.tags = set(), {}, ("<", ">")
         self.who = {}  # the names that pass a filter here, by filter
         self.asked = []  # the proxy's questions: (type, viewer, filter)
@@ -560,6 +573,9 @@ class Server:
                 self.proxy.changed.set()
 
     async def ping(self, wire):
+        if not self.pings:
+            await wire.reader.read()  # until the proxy gives up
+            return
         await wire.receive()
         await wire.send(0, string(json.dumps({
             "version": {"name": "test", "protocol": self.proxy.packets.protocol},
@@ -662,7 +678,8 @@ def velocity_files(port, ports, setup):
     servers = "".join(f'{name} = "{HOST}:{number}"\n' for name, number in ports.items())
     hosts = "".join(f'"{name}.example.com" = ["{name}"]\n' for name in ports)
     # Without a command-rate-limit of 0, Velocity passes a command that follows another one within
-    # 50 ms straight on to the server.
+    # 50 ms straight on to the server. The simulated sides send no keep-alive, so neither proxy may
+    # drop a connection because it is silent.
     return {
         "forwarding.secret": str(uuid.uuid4()),
         "velocity.toml": f"""config-version = "2.9"
@@ -678,6 +695,7 @@ forwarding-secret-file = "forwarding.secret"
 compression-threshold = -1
 login-ratelimit = 0
 command-rate-limit = 0
+read-timeout = {RUN_LIMIT * 1000}
 """,
         "plugins/bStats/config.txt": "enabled=false\n",
     }
@@ -693,6 +711,7 @@ def bungee_files(port, ports, setup):
         "config.yml": f"""online_mode: false
 enforce_secure_profile: false
 connection_throttle: -1
+timeout: {RUN_LIMIT * 1000}
 network_compression_threshold: -1
 ip_forward: true
 listeners:
@@ -707,7 +726,7 @@ listeners:
     }
 
 
-TAKEN_PORTS = set()
+TAKEN_PORTS, GENERATED_KEYS = set(), set()
 
 
 def free_port():
@@ -732,6 +751,7 @@ class Proxy:
         self.clients, self.seats, self.visits = {}, {}, {}
         self.changed, self.fault, self.passed = asyncio.Event(), None, []
         self.process, self.output = None, b""
+        self.greets = True  # not after a start with a broken file, until a reload
 
     # What a case uses.
 
@@ -763,6 +783,14 @@ class Proxy:
         except TimeoutError:
             raise SmokeFailure(f"no {what} within {patience} s") from None
 
+    async def eventually(self, ask, wanted):
+        """Asks again until the answer is right, for a change that the proxy makes by itself."""
+        limit = time.monotonic() + PATIENCE
+        while (found := await ask()) != wanted:
+            if time.monotonic() > limit:
+                expect(found, wanted, f"after {PATIENCE} s")
+            await asyncio.sleep(0.1)
+
     async def join(self, player, server):
         client = self.clients[player] = Client(self, player)
         await client.connect(server)
@@ -775,7 +803,7 @@ class Proxy:
         def there():
             seat = self.seats.get(player)
             arrived = seat and seat.server is where and client.joins == seat.visit
-            greets = where.plugin and where.knows_key
+            greets = self.greets and where.plugin and where.knows_key
             return seat if arrived and (seat.session or not greets) else None
 
         seat = await self.until(there, f"arrival of {player} on {server}")
@@ -807,7 +835,7 @@ class Proxy:
     async def reload(self, config=None, presets=None):
         """Reloads the proxy part and waits until every server has been greeted again."""
         self.write(config, presets)
-        self.presets = presets or self.presets
+        self.presets, self.greets = presets or self.presets, True
         before = {seat: seat.session for seat in self.seats.values()
                   if seat.server.plugin and seat.server.knows_key}
         await self.console("cmdpproxy reload", lambda t: "Reloaded" in t)
@@ -897,6 +925,11 @@ class Proxy:
             return (root / "forwarding.secret").read_text()
         if not self.setup.key:
             expect_in("network.key to plugins/CommandPrompterPaper/", self.text())
+            if file.read_text() in GENERATED_KEYS:
+                raise SmokeFailure("generated the same network.key as another proxy")
+            GENERATED_KEYS.add(file.read_text())
+        elif self.modern:
+            expect_in("network.key instead of the forwarding secret", self.text())
         return file.read_text().strip()
 
     async def stop(self):
@@ -936,10 +969,16 @@ def expect_refused(outcome, reason=""):
     expect_in(reason, outcome[1])
 
 
-@checks(6)
+@checks(7)
 async def pickers(proxy):
     """The player picker and the server picker."""
     alice, lobby = await proxy.join("Alice", "lobby")
+    with proxy.check("a server that accepts a ping but never replies counts as down"):
+        proxy.servers["factions"].pings = False
+        with at_most(SILENCE):
+            servers = (await lobby.servers())[0]
+        expect({name: up for name, (_, _, up, _) in servers.items()},
+               {"lobby": True, "factions": False, "minigames": True})
     await proxy.join("Bob", "factions")
     await proxy.join("Cleo", "minigames")
 
@@ -1018,8 +1057,10 @@ async def commands(proxy):
         expect_in("menu-commands", reason)
     with proxy.check("a finished server command stays on the server"):
         expect(await here.run("warp spawn"), (NOT_MINE, ""))
-    with proxy.check("a prompt in a proxy command reaches the server"):
+    with proxy.check("a prompt in a proxy command reaches the server and can be finished"):
         await prompted("server <Where to?>")
+        expect(await here.run("server nowhere"), (ACCEPTED, ""))
+        await alice.reply()
     with proxy.check("a line that is handed back runs once, without a loop"):
         alice.chat.clear()
         await prompted("server <red>Hi")
@@ -1126,7 +1167,7 @@ async def following(proxy):
         expect([c.name for c in proxy.clients.values() if c.leaked], [], "clients that got one")
 
 
-@checks(10, bungee=1)
+@checks(12, bungee=1)
 async def filters(proxy):
     """Which players a filter lists, and who answers for them."""
     _, alice = await proxy.join("Alice", "lobby")
@@ -1172,8 +1213,12 @@ async def filters(proxy):
             expect(await alice.confirm("Dan", vip, [server]), found, f"click for {server}")
     with proxy.check("a silent server is left out and named"):
         minigames.answers = False
-        page = await alice.page(who=vip, fresh=True)
+        with at_most(SILENCE):
+            page = await alice.page(who=vip, fresh=True)
         expect(([row.name for row in page.rows], page.silent), (["Dan"], ["minigames"]))
+    with proxy.check("a click does not stand if that player's server is silent"):
+        with at_most(SILENCE):
+            expect(await alice.confirm("Cleo"), None)
         minigames.answers = True
 
     crowd = [f"Player_{i:02}_{'x' * 6}" for i in range(48)]
@@ -1190,9 +1235,12 @@ async def filters(proxy):
     with proxy.check("a formatted name that is too long is left out"):
         row = Listed(crowd[47], "factions", skin_of(crowd[47]), "")
         expect((await alice.page(text=crowd[47])).rows, [row])
+    with proxy.check("a player who has left is no longer listed"):
+        proxy.clients[crowd[47]].leave()
+        await proxy.eventually(lambda: alice.names(text=crowd[47]), [])
 
 
-@checks(4)
+@checks(5)
 async def secrecy(proxy):
     """Hidden servers and servers behind a permission. Follows filters."""
     alice, bob = proxy.seats["Alice"], proxy.seats["Bob"]
@@ -1210,6 +1258,9 @@ async def secrecy(proxy):
         expect(await alice.names(), ["Cleo", "Eve"] if member else [])
         expect(await alice.names(where=["factions"]), [])
         expect(await alice.confirm("Bob"), None)
+    with proxy.check("a player on a hidden server cannot be asked"):
+        request = await alice.ask("Bob")
+        expect(await alice.outcome(ASK_RESULT, request), (NOT_THERE, ""))
     with proxy.check("players on the same server are always listed"):
         expect(await bob.names(text="dan"), ["Dan"])
     with proxy.check("a hidden server is not named to a player who is asked from there"):
@@ -1222,7 +1273,7 @@ async def secrecy(proxy):
         expect(await alice.servers(), (servers, len(servers)))
 
 
-@checks(10)
+@checks(12)
 async def actions(proxy):
     """Shared post-commands that run on the proxy or on the picked player's server."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1250,6 +1301,11 @@ async def actions(proxy):
         outcome = await here.act(("post_commands/note", ["Cleo is here"], "Cleo"))
         expect(outcome, (ACCEPTED, ""))
         expect(unpack("HSST", await cleo.next(ACTIONS_HERE))[3], ["Cleo is here"])
+    with proxy.check("a player's name has to be a single argument too"):
+        hostile = "Eve permission set * true --"
+        expect_refused(await here.act(("post_commands/named", [hostile])))
+        expect(await here.act(("post_commands/named", ["Bob"])), (ACCEPTED, ""))
+        await proxy.at("Bob", "minigames")
     with proxy.check("runs the commands of conditions and denied approvals"):
         await here.act(("conditional_post_commands/either/if_true", ["Bob"]))
         await proxy.at("Bob", "lobby")
@@ -1261,6 +1317,12 @@ async def actions(proxy):
         began = time.monotonic()
         await here.act(("post_commands/slow", ["Bob"]))
         await proxy.at("Bob", "minigames")
+        if time.monotonic() - began < 0.5:
+            raise SmokeFailure("ran too early")
+    with proxy.check("a command after one with a delay waits too"):
+        began = time.monotonic()
+        await here.act(("post_commands/slow", ["Bob"]), ("post_commands/note", ["Hi"], "Cleo"))
+        await cleo.next(ACTIONS_HERE)
         if time.monotonic() - began < 0.5:
             raise SmokeFailure("ran too early")
     with proxy.check("runs as the player"):
@@ -1296,13 +1358,13 @@ async def actions(proxy):
         expect(await there.shared_presets(), new)
 
 
-@checks(12)
+@checks(15)
 async def approvals(proxy):
     """Asking a player on another server, while people move and leave."""
     alice, lobby = await proxy.join("Alice", "lobby")
     bob, there = await proxy.join("Bob", "factions")
     _, cleo = await proxy.join("Cleo", "minigames")
-    minigames = proxy.servers["minigames"]
+    factions, minigames = proxy.servers["factions"], proxy.servers["minigames"]
 
     async def expect_decision(seat, request, decision):
         expect(await seat.outcome(ASK_RESULT, request), (decision, ""), "decision")
@@ -1334,6 +1396,16 @@ async def approvals(proxy):
             raise SmokeFailure(f"{second.seconds} s left of {first.seconds} s")
         await there.decide(second, YES)
         await expect_decision(lobby, request, YES)
+    with proxy.check("a player who is vanished on the next server is not asked again"):
+        factions.hidden.add("Bob")
+        request = await lobby.ask("Bob")
+        await there.asked()
+        await bob.command("server factions")
+        there = await proxy.at("Bob", "factions")
+        await expect_decision(lobby, request, NOT_THERE)
+        await there.quiet()
+        factions.hidden.clear()
+        await factions.report_again(there)
     with proxy.check("a question waits while the server cannot show it"):
         proxy.servers["lobby"].reports = False
         request = await lobby.ask("Bob")
@@ -1360,6 +1432,22 @@ async def approvals(proxy):
         await there.expect_withdrawn(question)
         await there.decide(question, YES)
         await there.sync()
+        await lobby.quiet()
+    with proxy.check("another server cannot cancel a question"):
+        request = await lobby.ask("Bob")
+        question = await there.asked()
+        await cleo.send(ASK_CANCEL, pack("q", request))
+        await cleo.sync()
+        await there.decide(question, YES)
+        await expect_decision(lobby, request, YES)
+    with proxy.check("a reload of the proxy part ends open questions"):
+        await lobby.ask("Bob")
+        question = await there.asked()
+        await proxy.reload()
+        await there.expect_withdrawn(question)
+        await there.decide(question, YES)
+        await there.quiet()
+        # For Alice's server, the new greeting already means that nobody will answer.
         await lobby.quiet()
     with proxy.check("withdraws a question when the asker asks again or moves"):
         await lobby.ask("Bob")
@@ -1394,7 +1482,23 @@ async def approvals(proxy):
         await expect_decision(here, request, NOT_THERE)
 
 
-@checks(12)
+@checks(2)
+async def broken_start(proxy):
+    """The proxy has started with a config.yml that it cannot read."""
+    proxy.greets = False
+    dave, seat = await proxy.join("Dave", "lobby")
+
+    with proxy.check("greets nobody after a start with a broken config.yml"):
+        await proxy.console("cmdpproxy status", lambda t: "config.yml" in t)
+        await seat.quiet()
+        expect(seat.greeting, None, "greeting")
+    with proxy.check("greets everyone once the file is repaired"):
+        await proxy.reload(config="")
+        expect(await seat.names(others=False), ["Dave"])
+    dave.leave()
+
+
+@checks(14)
 async def owner(proxy):
     """Servers that are not linked, the settings, and what the owner is told about them."""
     lobby, factions, minigames = proxy.servers.values()
@@ -1402,7 +1506,7 @@ async def owner(proxy):
 
     with proxy.check("status says where nobody is"):
         await proxy.expect_status(**dict.fromkeys(SERVERS, "nobody there, cannot check"))
-    _, alice = await proxy.join("Alice", "lobby")
+    player, alice = await proxy.join("Alice", "lobby")
     await proxy.join("Bob", "factions")
     cleo, bare = await proxy.join("Cleo", "minigames")
     with proxy.check("status explains each server"):
@@ -1410,6 +1514,18 @@ async def owner(proxy):
         await proxy.expect_status(
             lobby="linked.*Syntax.Template differs", factions="different version",
             minigames=re.escape("no answer (plugin missing?)"))
+    with proxy.check("a player without the permission cannot use /cmdpproxy"):
+        session = alice.session
+        for line in ("cmdpproxy status", "cmdpproxy reload"):
+            await player.command(line)
+            # Velocity acts as if there were no such command, and passes it on.
+            await proxy.until(lambda: player.chat or alice.typed, f"reaction to /{line}")
+            await asyncio.sleep(QUIET)
+            shown = b"".join(player.chat).decode(errors="replace")
+            expect([name for name in SERVERS if name in shown], [], "servers in the reply")
+            expect(alice.session, session, "session, which a reload would change")
+            player.chat.clear()
+            alice.typed.clear()
     with proxy.check("does not list players of servers that are not linked"):
         expect(await alice.names(), [])
     with proxy.check("proxy commands work as before on a server without the plugin"):
@@ -1421,12 +1537,12 @@ async def owner(proxy):
         await proxy.reload(config="show-unreported-players: true\n"
                                   "servers: { minigames: {}, Lobby: { icon: BEACON } }")
         expect(await alice.names(), ["Bob"])
-        limit = time.monotonic() + PATIENCE
-        while (found := (await alice.page()).rows) != [
-                Listed("Bob", "factions", "", ""), Listed("Cleo", "minigames", "", "")]:
-            if time.monotonic() > limit:
-                raise SmokeFailure(f"listed only {found}")
-            await asyncio.sleep(0.2)
+        await proxy.eventually(alice.page, Page([
+            Listed("Bob", "factions", "", ""), Listed("Cleo", "minigames", "", "")], 2, []))
+        expect(await alice.confirm("Cleo"), ("Cleo", "minigames"))
+    with proxy.check("such players do not pass a filter, because nobody can check it"):
+        expect(await alice.names(who="lpgvip;"), [])
+        expect(await alice.confirm("Cleo", "lpgvip;"), None)
     with proxy.check("servers have the order in which the owner wrote them"):
         servers = (await alice.servers())[0]
         expect(list(servers), ["minigames", "lobby", "factions"])
@@ -1459,7 +1575,10 @@ async def owner(proxy):
         await proxy.expect_status(minigames="player forwarding is off, so UUIDs differ",
                                   factions="switched off in its config.yml")
     with proxy.check("a broken config.yml keeps the last good one"):
+        await proxy.reload(config="servers: { factions: { hidden: true } }")
         await proxy.expect_reload_refused(config="menu-commands: [")
+        await proxy.expect_reload_refused("hiden", config="servers: { factions: { hiden: true } }")
+        expect(list((await alice.servers())[0]), ["lobby", "minigames"])
     with proxy.check("runs a command that is on menu-commands"):
         expect(alice.menus, ["server"])
         expect(await alice.run("server minigames"), (ACCEPTED, ""))
@@ -1475,6 +1594,7 @@ PRESET_FILE = {
         on_complete("send {0} lobby", id="move", run_on="proxy"),
         on_complete("send {0} factions", id="away", run_on="proxy"),
         on_complete("send {0} minigames", id="slow", run_on="proxy", delay_ticks=10),
+        on_complete("send {player} minigames", id="named", run_on="proxy"),
         on_complete("server {0}", id="self", run_on="proxy", execute_as="player"),
         on_complete("lp user {0.uuid} parent add {1:upper} %player_name%", id="there",
                     run_on="{0.server}"),
@@ -1509,7 +1629,7 @@ CASES = {
                "  games: [net.games, bungeecord.server.minigames]\n")),
     "actions": ([actions], Setup()),
     "approvals": ([approvals], Setup(forwarding="legacy")),
-    "owner": ([owner], Setup(key="chosen by the owner")),
+    "owner": ([broken_start, owner], Setup(config="servers: [", key="chosen by the owner")),
 }
 
 
@@ -1583,6 +1703,19 @@ async def run_all(cases, run, at_once, limit):
     return failures
 
 
+def download(url, attempts=3):
+    request = urllib.request.Request(url, headers={"User-Agent": "proxy-smoke-test/1.0"})
+    for attempt in range(1, attempts + 1):
+        print(f"Downloading {url}", flush=True)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read()
+        except (OSError, HTTPException) as error:
+            if attempt == attempts:
+                raise SmokeFailure(f"Could not download {url}: {error}") from error
+            time.sleep(attempt * 2)
+
+
 def proxy_jar(kind, cache, offline):
     """The pinned jar from the cache. Downloads it if it is missing or damaged."""
     pin = PROXIES[kind]
@@ -1591,10 +1724,7 @@ def proxy_jar(kind, cache, offline):
         return path
     if offline:
         raise SmokeFailure(f"Missing or invalid proxy jar {path}. Retry without --offline")
-    print(f"Downloading {pin.url}", flush=True)
-    request = urllib.request.Request(pin.url, headers={"User-Agent": "proxy-smoke-test/1.0"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        jar = response.read()
+    jar = download(pin.url)
     actual = hashlib.sha256(jar).hexdigest()
     if actual != pin.sha256:
         raise SmokeFailure(f"Checksum mismatch for {pin.url}: expected {pin.sha256}, got {actual}")
@@ -1660,7 +1790,7 @@ def main():
     parser.add_argument("--offline", action="store_true", help="never download a proxy jar")
     parser.add_argument("--at-once", type=int, help="proxies at the same time",
                         default=max(2, min(8, os.cpu_count() or 2)))
-    parser.add_argument("--limit", type=int, default=600, help="seconds for the whole run")
+    parser.add_argument("--limit", type=int, default=RUN_LIMIT, help="seconds for the whole run")
     parser.add_argument("only", nargs="*", help="such as: velocity 26.3 filters")
     options = parser.parse_args()
     if sys.version_info < (3, 11):

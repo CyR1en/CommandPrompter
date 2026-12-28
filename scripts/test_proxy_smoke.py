@@ -197,6 +197,25 @@ class CheckTest(unittest.TestCase):
                 self.assertGreater(part.checks["velocity"], 0)
 
 
+class HelperTest(unittest.TestCase):
+    def test_at_most(self):
+        with smoke.at_most(5):
+            pass
+        with self.assertRaisesRegex(smoke.SmokeFailure, "instead of at most 0 s"):
+            with smoke.at_most(0):
+                pass
+
+    def test_generated_keys_have_to_differ(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(smoke, "GENERATED_KEYS", set()):
+            proxy = smoke.Proxy("bungee", "26.2", smoke.Setup())
+            proxy.data = Path(temp)
+            proxy.output = b"Copy network.key to plugins/CommandPrompterPaper/"
+            (proxy.data / "network.key").write_text("first\n")
+            self.assertEqual("first", proxy.shared_secret(None))
+            with self.assertRaisesRegex(smoke.SmokeFailure, "same network.key"):
+                proxy.shared_secret(None)
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -306,6 +325,19 @@ class ProxyJarTest(unittest.TestCase):
         path.write_bytes(b"damaged")
         self.assertEqual((path, True), self.fetch(b"good"))
         self.assertEqual(b"good", path.read_bytes())
+
+    def test_failed_download_is_tried_again_twice(self):
+        lost = OSError("connection lost")
+        for answers, calls in [([lost, lost, io.BytesIO(b"good")], 3), ([lost] * 4, 3)]:
+            with self.subTest(answers=answers), patch("time.sleep"), \
+                    patch("urllib.request.urlopen", side_effect=answers) as opened:
+                if answers[-1] is lost:
+                    (self.cache / "proxy.jar").unlink()
+                    with self.assertRaisesRegex(smoke.SmokeFailure, "Could not.*connection lost"):
+                        smoke.proxy_jar("velocity", self.cache, False)
+                else:
+                    smoke.proxy_jar("velocity", self.cache, False)
+                self.assertEqual(calls, opened.call_count)
 
     def test_wrong_checksum_is_refused_and_not_kept(self):
         with self.assertRaisesRegex(smoke.SmokeFailure, "Checksum mismatch"):
