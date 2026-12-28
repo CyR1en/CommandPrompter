@@ -222,7 +222,7 @@ public record CommandPrompterConfig(
     @ConfigNode
         @NodeName("Network.Enabled")
         @NodeDefault("true")
-        @NodeComment({"Whether this server links to the proxy."})
+        @NodeComment({"Set this to false to keep this server on its own."})
         boolean networkEnabled,
     @ConfigNode
         @NodeName("Network.Follow-Delay")
