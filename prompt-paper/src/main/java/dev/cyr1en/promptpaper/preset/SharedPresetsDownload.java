@@ -33,6 +33,9 @@ public final class SharedPresetsDownload {
     /** Players whose connection did not bring the file. */
     private final Set<UUID> tried;
 
+    /** How often the source was asked. Only the last time counts for {@link #PATIENCE_TICKS}. */
+    private volatile int asked;
+
     private final ByteArrayOutputStream file = new ByteArrayOutputStream();
     private int next;
     private boolean complete;
@@ -65,21 +68,33 @@ public final class SharedPresetsDownload {
     // There is nothing to fetch when the network stops sharing, only a copy to remove.
     download.complete = hash.equals(Message.NO_PRESETS);
     synchronized (this) {
-      // The file is on its way already, and its end answers this player too. If this player's own
-      // connection was to bring it and they have rejoined, it has to be asked for again.
-      if (running != null
-          && running.hash.equals(hash)
-          && (running.source == player
-              || !running.source.getUniqueId().equals(player.getUniqueId()))) return;
+      if (running != null && running.hash.equals(hash)) {
+        // The file is on its way already, and its end answers this player too.
+        if (running.complete || !running.source.getUniqueId().equals(player.getUniqueId())) return;
+        // If the proxy has started over with this connection, it never read what it was asked
+        // before. If this server has, it did, and the parts that are on their way still count.
+        if (running.source == player) download = running;
+      }
       running = download;
     }
-    if (download.complete) plugin.getScheduler().runAsync(() -> finish(download));
-    else ask(download);
+    var next = download;
+    if (next.complete) plugin.getScheduler().runAsync(() -> finish(next));
+    else ask(next);
   }
 
   private void ask(Running download) {
+    int asked;
+    synchronized (this) {
+      asked = ++download.asked;
+    }
     plugin.network().tell(download.source, new Message.Presets());
-    plugin.getScheduler().runLater(() -> giveUp(download), PATIENCE_TICKS);
+    plugin
+        .getScheduler()
+        .runLater(
+            () -> {
+              if (download.asked == asked) giveUp(download);
+            },
+            PATIENCE_TICKS);
   }
 
   /** The player left, or the file did not arrive whole. Another connection may do better. */
@@ -113,6 +128,11 @@ public final class SharedPresetsDownload {
     synchronized (this) {
       download = running;
       if (download == null || download.complete || download.source != player) return;
+      if (part.part() == 0) {
+        // The answer to asking again starts from the beginning.
+        download.file.reset();
+        download.next = 0;
+      }
       boolean fits =
           part.part() == download.next
               && download.file.size() + part.bytes().length <= PresetRegistry.MAX_FILE_SIZE_BYTES;

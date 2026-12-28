@@ -186,7 +186,6 @@ class SharedPresetsTest extends MockBukkitTest {
     var bob = createPlayer("Bob");
     greet(ann, prompts(chat("shared", "all")));
     network.link(bob, "elsewhere");
-    greet(ann, prompts(chat("shared", "all")));
 
     server.getScheduler().performTicks(SharedPresetsDownload.PATIENCE_TICKS + 1);
 
@@ -219,8 +218,26 @@ class SharedPresetsTest extends MockBukkitTest {
     network.receive(
         ann, new Message.PresetsPart(1, 2, Arrays.copyOfRange(all, 30_000, all.length)));
 
-    assertEquals(1, asked());
     assertEquals(List.of(""), results());
+    send(ann, file);
+    assertEquals(List.of(""), results(), "the second copy is not needed");
+  }
+
+  /** The proxy starts over with every connection when it reloads, and forgets what it was asked. */
+  @Test
+  void aProxyThatGreetsAgainDuringADownloadIsAskedAgain() {
+    var file = prompts(chat("shared", "x".repeat(40_000)));
+    greet(ann, file);
+    network.receive(ann, new Message.PresetsPart(0, 2, Arrays.copyOf(bytes(file), 30_000)));
+    server.getScheduler().performTicks(SharedPresetsDownload.PATIENCE_TICKS - 1);
+
+    greet(ann, file);
+    assertEquals(2, asked());
+    server.getScheduler().performTicks(2);
+    send(ann, file);
+
+    assertEquals(List.of(""), results());
+    assertTrue(registry.getPrompt("shared").isPresent());
   }
 
   @Test
