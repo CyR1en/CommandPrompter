@@ -33,3 +33,28 @@ tasks.processResources {
     inputs.property("version", v)
     filesMatching(listOf("velocity-plugin.json", "bungee.yml")) { expand("version" to v) }
 }
+
+tasks.register<Exec>("proxySmoke") {
+    group = "verification"
+    description = "Run the packaged plugin on real, loopback-only Velocity and BungeeCord proxies."
+    val pluginOverride = providers.gradleProperty("proxySmokePlugin").orNull?.let { rootProject.file(it) }
+    // The jar that goes on a proxy is the one prompt-paper packages.
+    val packagedPlugin = project(":prompt-paper").tasks.named<Jar>("shadowJar").flatMap { it.archiveFile }
+    if (pluginOverride == null) dependsOn(":prompt-paper:shadowJar")
+
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val harness = rootProject.file("scripts/proxy_smoke.py")
+    val logs = layout.buildDirectory.dir("reports/proxy-smoke")
+    val cache = gradle.gradleUserHomeDir.resolve("caches/commandprompter/proxy-smoke")
+    val offline = gradle.startParameter.isOffline
+    doFirst {
+        commandLine(
+            "python3", harness,
+            "--java", launcher.get().executablePath.asFile,
+            "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--logs", logs.get().asFile,
+            "--cache", cache,
+        )
+        if (offline) args("--offline")
+    }
+}

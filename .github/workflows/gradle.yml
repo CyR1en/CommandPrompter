@@ -26,8 +26,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Test the Paper smoke harness without a server
-        run: python3 -B -m unittest discover -s scripts -p 'test_paper_smoke.py'
+      - name: Test the smoke harnesses without a server or proxy
+        run: python3 -B -m unittest discover -s scripts -p 'test_*_smoke.py'
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
@@ -83,6 +83,39 @@ jobs:
         with:
           name: paper-${{ matrix.paper }}-console
           path: prompt-paper/build/reports/paper-smoke/*.log
+
+  # The proxies have no EULA, so this needs no opt-in and no secret, also for a fork.
+  proxy-smoke:
+    needs: build
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: CommandPrompter
+          path: plugin
+      - name: Exercise the packaged plugin on Velocity and BungeeCord
+        env:
+          PLUGIN_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          ./gradlew :prompt-proxy:proxySmoke \
+            "-PproxySmokePlugin=plugin/CommandPrompterPaper-$PLUGIN_VERSION.jar"
+      - name: Upload proxy consoles on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proxy-consoles
+          path: prompt-proxy/build/reports/proxy-smoke/*.log
 
   publish:
     if: github.event_name == 'release'
