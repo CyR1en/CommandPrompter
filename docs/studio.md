@@ -20,6 +20,8 @@ Use a CommandPrompter build that includes `cmdp studio`. Replace the plugin JAR 
 4. Choose **Publish**, review the differences, then choose **Publish changes**. The plugin checks the file revision and runs its preset parser with the server's current template syntax. It saves the previous bytes as `presets.before-studio.json`, replaces the file atomically and publishes the new registry snapshot. New prompts pick up the edits without a full reload.
 5. Changes to post-commands, conditional commands or approval gates need a second check. Read the command, its execution identity and any argument substitutions. Compare the revision shown in Studio with the one in the console. Only then run the one-time `cmdp studio apply` command. The request expires in two minutes. **Cancel request** leaves the file alone.
 
+Pairing always opens the server's own `presets.json`, never the one that a proxy shares with the network. A server refuses its own file if a command in it has `run_on`, so Studio marks such commands before you publish. To edit the network's file, choose **Import** while Studio is not paired. **Export** it, copy it into the plugin folder of the proxy as `presets.json` and run `cmdpproxy reload` there. The **Run on** setting appears on every action as soon as one command in the file has `run_on`. Add the first one in the **JSON** tab.
+
 If another editor, `cmdp preset` or a direct file edit changes the file, Studio offers to compare the server copy with your draft. Choose a version for each conflicting preset and review the combined draft before publishing.
 
 ## Stop and recover
