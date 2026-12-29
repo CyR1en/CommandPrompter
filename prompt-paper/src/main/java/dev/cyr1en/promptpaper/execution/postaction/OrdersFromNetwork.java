@@ -51,11 +51,15 @@ public final class OrdersFromNetwork {
                 + ", started by "
                 + DispatchSanitizer.sanitizeDetail(order.startedBy()));
     // The proxy has waited for the delay, because the player may have moved here meanwhile.
-    plugin.getScheduler().runSync(() -> run(order, line));
+    plugin.getScheduler().runSync(() -> run(picked, order, line));
   }
 
-  private void run(Message.ActionsHere order, String line) {
+  private void run(Player picked, Message.ActionsHere order, String line) {
     if (!plugin.isPluginActive()) return;
+    if (!picked.isOnline()) {
+      refuse(order, "the picked player has just left this server");
+      return;
+    }
     try {
       if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), line)) {
         refuse(order, "this server does not know the command");

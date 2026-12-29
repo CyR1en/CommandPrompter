@@ -10,6 +10,7 @@ import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.SharedFile;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.util.Scheduler;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockito.ArgumentCaptor;
 
 /** Shared commands that another server asks this one to run, and everything that is refused. */
 class OrdersFromNetworkTest extends MockBukkitTest {
@@ -117,6 +119,20 @@ class OrdersFromNetworkTest extends MockBukkitTest {
   void theProxyHasWaitedForTheDelayAlready() {
     order("post_commands/later", "Bob");
     assertEquals(List.of("Bob later"), ran);
+  }
+
+  @Test
+  void aCommandForSomeoneWhoLeavesInTheLastMomentIsRefused() {
+    var next = mock(Scheduler.class);
+    when(plugin.getScheduler()).thenReturn(next);
+    order("post_commands/give", "Bob", "5");
+    bob.disconnect();
+    var task = ArgumentCaptor.forClass(Runnable.class);
+    verify(next).runSync(task.capture());
+    task.getValue().run();
+
+    assertEquals(List.of(), ran);
+    verify(log).warn(contains("has just left this server"));
   }
 
   @Test
