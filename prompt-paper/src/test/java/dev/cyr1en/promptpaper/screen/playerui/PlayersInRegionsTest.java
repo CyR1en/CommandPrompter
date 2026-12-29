@@ -22,6 +22,7 @@ import dev.cyr1en.promptui.api.PromptNetworkException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
@@ -136,6 +137,42 @@ class PlayersInRegionsTest extends MockBukkitTest {
 
   private static PickedPlayer picked(Player player) {
     return new PickedPlayer(player.getUniqueId(), player.getName(), "");
+  }
+
+  /** Whoever was refused is still on that list. */
+  @Test
+  void aListBegunBeforeARefusedClickIsNotUsedForTheNextPage() {
+    plugin.getHeadCache().registerFilter(new Look());
+    var source = new LocalPlayerSource(plugin, ann, "look", false);
+    var click = new AtomicReference<CompletableFuture<Optional<PickedPlayer>>>();
+    regions.as(ann, () -> source.page(null, 0, 1));
+    regions.as(ann, () -> click.set(source.confirm(picked(bob)).toCompletableFuture()));
+    performTicks(3);
+    assertTrue(click.get().join().isEmpty());
+
+    var next = ask(() -> source.page(null, 1, 1)).join();
+
+    var row = assertInstanceOf(PlayerSource.Page.class, next).rows().getFirst();
+    assertEquals("Cid", row.player().name());
+  }
+
+  /** Bob passes only at the first look. */
+  private final class Look extends CacheFilter {
+    private int looks;
+
+    private Look() {
+      super(Pattern.compile("look"), "Look");
+    }
+
+    @Override
+    public CacheFilter reConstruct(String text) {
+      return this;
+    }
+
+    @Override
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> player != bob || ++looks == 1;
+    }
   }
 
   @Test

@@ -15,6 +15,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -37,11 +38,16 @@ public final class LocalPlayerSource implements PlayerSource {
   private final boolean typed;
   private List<CacheFilter> filters;
 
-  /** Null when it has to be found anew who matches. */
-  private volatile Matching matching;
+  /**
+   * The last search that was begun, however long an earlier one takes. Null when it has to be found
+   * anew who matches.
+   */
+  private final AtomicReference<Search> last = new AtomicReference<>();
 
-  /** Who matches a search, in order, and whether the filter could be asked about everyone. */
-  private record Matching(String search, List<UUID> players, boolean complete) {}
+  private record Search(String text, CompletableFuture<Matching> found) {}
+
+  /** Who matches, in order, and whether the filter could be asked about everyone. */
+  private record Matching(List<UUID> players, boolean complete) {}
 
   private record Named(UUID id, String name) {}
 
@@ -82,18 +88,33 @@ public final class LocalPlayerSource implements PlayerSource {
                     player -> row(player, server, heads.getLastHeadOf(player)))
                 .thenApply(rows -> new Page(rows, found.players().size(), silent(found, server)));
     var passes = passes();
-    var known = matching;
+    var known = last.get();
     var page =
-        known == null || offset == 0 || !Objects.equals(search, known.search())
-            ? find(search, passes).thenCompose(cut)
-            : cut.apply(known)
+        known == null
+                || offset == 0
+                || !Objects.equals(search, known.text())
+                || known.found().isCompletedExceptionally()
+            ? findAgain(known, search, passes).thenCompose(cut)
+            : known
+                .found()
+                .thenCompose(cut)
                 .thenCompose(
                     old ->
                         old.rows().isEmpty()
                             // Everyone on this page left since the list was made.
-                            ? find(search, passes).thenCompose(cut)
+                            ? findAgain(known, search, passes).thenCompose(cut)
                             : CompletableFuture.completedFuture(old));
     return page.thenApply(Function.identity());
+  }
+
+  /**
+   * The pages after this one use the result too, unless something newer has replaced {@code old}.
+   */
+  private CompletableFuture<Matching> findAgain(
+      Search old, String search, Predicate<Player> passes) {
+    var found = find(search, passes);
+    last.compareAndSet(old, new Search(search, found));
+    return found;
   }
 
   private Row row(Player player, String server, Optional<ItemStack> head) {
@@ -205,15 +226,14 @@ public final class LocalPlayerSource implements PlayerSource {
             players =
                 players.sorted(Comparator.comparing(Named::name, String.CASE_INSENSITIVE_ORDER));
           }
-          var ids = players.map(Named::id).toList();
-          return matching = new Matching(search, ids, complete.get());
+          return new Matching(players.map(Named::id).toList(), complete.get());
         });
   }
 
   @Override
   public CompletionStage<Optional<PickedPlayer>> confirm(PickedPlayer player) {
     // Unless the click counts, the list may show someone who can no longer be picked.
-    matching = null;
+    last.set(null);
     var passes = passes();
     var server = server();
     Function<Player, PickedPlayer> pick =
