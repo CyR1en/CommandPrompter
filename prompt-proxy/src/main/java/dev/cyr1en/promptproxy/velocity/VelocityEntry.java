@@ -46,7 +46,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -72,13 +71,31 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   private final NetworkCore<Player> core;
 
   /**
-   * A finished command that runs now.
-   *
-   * @param misread whether Velocity could not make sense of its arguments
+   * A finished command that runs now. A player can have several, even with the same line, because a
+   * delayed command of an earlier prompt may run as well.
    */
-  private record Running(Player player, String line, AtomicBoolean misread) {}
+  private static final class Running {
+    final Player player;
+    final String line;
 
-  /** A player can have several, because a delayed command of an earlier prompt may run as well. */
+    /** Whether Velocity could not make sense of this line, by the thread that last ran it. */
+    final Map<Thread, Boolean> misread = new ConcurrentHashMap<>();
+
+    Running(Player player, String line) {
+      this.player = player;
+      this.line = line;
+    }
+
+    /**
+     * Call this as soon as the command is over. The thread that ran it notices that first, unless
+     * the command was too quick, and so knows it from another one with the same line.
+     */
+    boolean wasMisread() {
+      var here = misread.get(Thread.currentThread());
+      return here != null ? here : misread.containsValue(true);
+    }
+  }
+
   private final Set<Running> running = ConcurrentHashMap.newKeySet();
 
   /** Where players go now because another server has turned them away. */
@@ -286,13 +303,13 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
-    var now = new Running(player, asRun(line), new AtomicBoolean());
+    var now = new Running(player, asRun(line));
     running.add(now);
     return server
         .getCommandManager()
         .executeImmediatelyAsync(player, line)
+        .thenApply(ran -> !now.wasMisread() && (ran || handOn(player, line)))
         .whenComplete((ran, error) -> running.remove(now))
-        .thenApply(ran -> !now.misread().get() && (ran || handOn(player, line)))
         .exceptionally(
             error -> {
               tellOfError(player);
@@ -303,15 +320,15 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   /**
    * Velocity tells the player that an argument is wrong, but then says that the command has run.
-   * Only here it says otherwise, before the command is over.
+   * Only here it says otherwise, on the thread that runs the command and before that is over.
    */
   @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
   public void onRan(PostCommandInvocationEvent event) {
-    if (event.getResult() != CommandResult.SYNTAX_ERROR
-        || !(event.getCommandSource() instanceof Player player)) return;
-    var line = asRun(event.getCommand());
+    boolean misread = event.getResult() == CommandResult.SYNTAX_ERROR;
     for (var now : running) {
-      if (now.player() == player && now.line().equals(line)) now.misread().set(true);
+      if (now.player == event.getCommandSource() && now.line.equals(asRun(event.getCommand()))) {
+        now.misread.put(Thread.currentThread(), misread);
+      }
     }
   }
 

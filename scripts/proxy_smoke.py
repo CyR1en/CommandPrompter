@@ -1651,19 +1651,19 @@ async def other_plugins(proxy):
         await proxy.until(lambda: b"Incorrect argument" in b"".join(chat), "word to the player")
         await alice.quiet()
         await here.quiet()
-    with proxy.check("nor does it count for another command that runs meanwhile"):
+    with proxy.check("nor does it count for the same command that runs meanwhile"):
         runs = []
-        for piece in ("it", "IT"):  # only the second one fits
+        for note in ("first", "second"):  # only the first piece fits
             await proxy.clients["Alice"].command("Puzzle <What?>")
             await alice.expect_prompt("Puzzle <What?>")
-            run, _ = await alice.finish(f"Puzzle {piece}", ("post_commands/note", [piece], "Zoe"))
+            run, _ = await alice.finish("Puzzle it", ("post_commands/note", [note], "Zoe"))
             runs.append(run)
-        wrong = await alice.request(GO, "q", runs[0])
+        right = await alice.request(GO, "q", runs[0])
         await proxy.until(lambda: "piece of the puzzle waits" in proxy.text(), "first piece")
-        right = await alice.request(GO, "q", runs[1])
+        wrong = await alice.request(GO, "q", runs[1])
         expect(await alice.outcome(RUN_RESULT, wrong), (CANCELLED, ""))
         expect(await alice.outcome(RUN_RESULT, right), (ACCEPTED, ""))
-        expect(unpack("SHST", await here.next(ACTIONS_HERE))[3], ["IT"])
+        expect(unpack("SHST", await here.next(ACTIONS_HERE))[3], ["first"])
         await here.quiet()
     with proxy.check("a command whose plugin leaves it to the server goes there"):
         await proxy.clients["Alice"].command("onward <Why?>")

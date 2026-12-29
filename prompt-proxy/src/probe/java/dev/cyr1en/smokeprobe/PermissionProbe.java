@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Stands in for a permission plugin, because Velocity cannot give anyone a permission by itself,
@@ -46,8 +47,11 @@ public final class PermissionProbe {
   private final Properties rights = new Properties();
   private final ProxyServer proxy;
 
-  /** Both pieces of the puzzle are there, and the wrong one has been refused. */
-  private final CountDownLatch met = new CountDownLatch(1), refused = new CountDownLatch(1);
+  /** Whether the next piece of the puzzle fits. Only the first one does. */
+  private final AtomicBoolean fits = new AtomicBoolean(true);
+
+  /** Opens when a piece of the puzzle has been refused. */
+  private final CountDownLatch refused = new CountDownLatch(1);
 
   @Inject
   public PermissionProbe(ProxyServer proxy, @DataDirectory Path data) throws IOException {
@@ -59,7 +63,7 @@ public final class PermissionProbe {
 
   /**
    * Adds a command that has a bug, one that leaves everything to the player's server, and a puzzle.
-   * The piece "IT" fits, but "it" does not, and each of them only ends when it has met the other.
+   * Its first piece fits, but only once a second one has been refused.
    */
   @Subscribe
   public void onStart(ProxyInitializeEvent event) {
@@ -81,12 +85,10 @@ public final class PermissionProbe {
                 BrigadierCommand.requiredArgumentBuilder("piece", StringArgumentType.word())
                     .executes(
                         context -> {
-                          if (StringArgumentType.getString(context, "piece").equals("IT")) {
-                            met.countDown();
-                            await(refused);
+                          if (fits.getAndSet(false)) {
+                            awaitSecondPiece();
                             return Command.SINGLE_SUCCESS;
                           }
-                          await(met);
                           throw CommandSyntaxException.BUILT_IN_EXCEPTIONS
                               .dispatcherUnknownArgument()
                               .create();
@@ -94,19 +96,19 @@ public final class PermissionProbe {
     commands.register(commands.metaBuilder("puzzle").build(), new BrigadierCommand(puzzle));
   }
 
-  private static void await(CountDownLatch other) {
-    System.out.println("A piece of the puzzle waits for the other one");
+  private void awaitSecondPiece() {
+    System.out.println("The first piece of the puzzle waits for the second one");
     try {
-      if (!other.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("it never came");
+      if (!refused.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("it never came");
     } catch (InterruptedException e) {
       throw new IllegalStateException(e);
     }
   }
 
-  /** After every other plugin has heard that the piece was wrong. */
+  /** After every other plugin has heard that the piece did not fit. */
   @Subscribe(order = PostOrder.LAST, async = false)
   public void onRan(PostCommandInvocationEvent event) {
-    if (event.getCommand().equals("puzzle it")) refused.countDown();
+    if (event.getCommand().startsWith("puzzle ")) refused.countDown();
   }
 
   @Subscribe
