@@ -1453,29 +1453,33 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
    * @param initiatorUuid initiator player UUID
    */
   public void onInitiatorQuit(UUID initiatorUuid) {
-    if (initiatorUuid == null) {
+    if (initiatorUuid == null || executionRegistry == null) {
       return;
     }
-    List<Runnable> deferred = new ArrayList<>();
+    Runnable deferred;
     synchronized (this) {
       // Not everything they asked: a question from the server they went to can be here already.
-      for (PendingApproval pending : List.copyOf(pendingByExecution.values())) {
-        ApprovalCapability cap = pending.capability();
-        if (!cap.initiator().equals(initiatorUuid)
-            || !pending.outcomeReported().compareAndSet(false, true)) {
-          continue;
-        }
-        logTerminalDecision(
-            cap.initiator(),
-            cap.target(),
-            cap.gateId(),
-            ApprovalDecision.INITIATOR_DISCONNECTED.name());
-        cleanupExecution(cap.executionId(), pending.boundPlan());
-        PreDispatchGateCallback callback = pending.callback();
-        deferred.add(() -> callback.onResult(PreDispatchGateResult.initiatorDisconnected()));
-      }
+      deferred =
+          executionRegistry
+              .getByInitiator(initiatorUuid)
+              .map(active -> pendingByExecution.get(active.getExecutionId()))
+              .map(this::decideInitiatorGone)
+              .orElse(null);
     }
-    deferred.forEach(ApprovalCoordinator::runDeferred);
+    runDeferred(deferred);
+  }
+
+  private Runnable decideInitiatorGone(PendingApproval pending) {
+    if (!pending.outcomeReported().compareAndSet(false, true)) {
+      return null;
+    }
+    logTerminalDecision(
+        pending.capability().initiator(),
+        pending.capability().target(),
+        pending.capability().gateId(),
+        ApprovalDecision.INITIATOR_DISCONNECTED.name());
+    cleanupExecution(pending.executionId(), pending.boundPlan());
+    return () -> pending.callback().onResult(PreDispatchGateResult.initiatorDisconnected());
   }
 
   /** Runs a gate callback chosen under the monitor, after the monitor has been released. */
