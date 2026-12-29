@@ -23,7 +23,7 @@ Without it, your servers know players by other UUIDs than the proxy does, and Co
 | Proxy | On the proxy | On every server |
 | --- | --- | --- |
 | Velocity | `player-info-forwarding-mode = "modern"` in `velocity.toml` | `online-mode=false` in `server.properties`. In `config/paper-global.yml`, under `proxies.velocity`, set `enabled` to `true`, `secret` to the text in the proxy's `forwarding.secret`, and `online-mode` to the same value as in `velocity.toml`. |
-| BungeeCord | `ip_forward: true` in `config.yml` | `online-mode=false` in `server.properties` and `settings.bungeecord: true` in `spigot.yml` |
+| BungeeCord | `ip_forward: true` in `config.yml` | `online-mode=false` in `server.properties`. With Paper 26.4 or newer, also set `enabled` to `true` in `config/paper-global.yml`, under `proxies.bungee-cord`. With an older version, set `bungeecord` to `true` in `spigot.yml`, under `settings`. |
 
 Restart the proxy and the servers afterwards. PaperMC explains [forwarding](https://docs.papermc.io/velocity/player-information-forwarding/) and [how to keep players from connecting to a server directly](https://docs.papermc.io/velocity/security/).
 
