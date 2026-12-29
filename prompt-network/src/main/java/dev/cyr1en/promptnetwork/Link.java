@@ -28,7 +28,7 @@ public final class Link {
   public static final String CHANNEL = "commandprompter:net";
 
   /** Changes whenever a message changes shape. The link stays off unless both sides agree. */
-  public static final byte VERSION = 1;
+  public static final byte VERSION = 2;
 
   /** A server disconnects the player if one message from the proxy is larger than this. */
   public static final int TO_SERVER = 32_767;

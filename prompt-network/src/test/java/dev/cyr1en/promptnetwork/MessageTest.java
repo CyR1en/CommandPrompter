@@ -11,9 +11,11 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -81,6 +83,10 @@ class MessageTest {
           new Message.Presets(),
           new Message.PresetsResult(HASH, "Syntax.Template differs"));
 
+  /** Not one of the samples, because an array has no equals of its own. */
+  private static final Message.PresetsPart PART =
+      new Message.PresetsPart(1, 3, new byte[] {1, 2, 3});
+
   private static byte[] body(Message message) throws IOException {
     var bytes = new ByteArrayOutputStream();
     message.write(new DataOutputStream(bytes));
@@ -95,12 +101,27 @@ class MessageTest {
   void everyKindIsReadAsItWasWritten() throws IOException {
     for (var message : SAMPLES) assertEquals(message, read(message.type(), body(message)));
 
-    // An array has no equals of its own.
-    var part = new Message.PresetsPart(1, 3, new byte[] {1, 2, 3});
-    var again = (Message.PresetsPart) read(part.type(), body(part));
-    assertEquals(1, again.part());
-    assertEquals(3, again.parts());
-    assertArrayEquals(part.bytes(), again.bytes());
+    var again = (Message.PresetsPart) read(PART.type(), body(PART));
+    assertEquals(PART.part(), again.part());
+    assertEquals(PART.parts(), again.parts());
+    assertArrayEquals(PART.bytes(), again.bytes());
+  }
+
+  /** Two builds with the same version would misread each other. */
+  @Test
+  void aNewShapeNeedsANewVersion() throws Exception {
+    var all = new ArrayList<>(SAMPLES);
+    all.add(PART);
+    var shapes = MessageDigest.getInstance("SHA-256");
+    for (var message : all) {
+      shapes.update(message.type());
+      shapes.update(body(message));
+    }
+    assertEquals(
+        "2 with 59fdf5335e718492",
+        Link.VERSION + " with " + HexFormat.of().formatHex(shapes.digest(), 0, 8),
+        "Has a message changed its shape? Then raise Link.VERSION, also in scripts/proxy_smoke.py."
+            + " Put the new hash here in any case.");
   }
 
   @Test

@@ -113,7 +113,7 @@ def brief(value):
 # greeting uses a session of zeros and the number 0. Each side then counts up from 1.
 
 CHANNEL = "commandprompter:net"
-VERSION = 1
+VERSION = 2
 NO_SESSION = bytes(16)
 FROM_PROXY, FROM_SERVER = b"P", b"B"
 SERVER_LIMIT = 32767  # Paper disconnects the player if one message from the proxy is larger
