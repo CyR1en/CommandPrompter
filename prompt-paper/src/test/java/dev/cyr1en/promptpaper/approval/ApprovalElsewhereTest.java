@@ -118,7 +118,7 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
 
   @Test
   void aGateAsksThePlayerWhoWasPickedFromAnotherServer() {
-    for (var target : List.of("{0}", "{0.uuid}")) {
+    for (var target : List.of("{0}", "{0:lower}", "{0.uuid}")) {
       factions.heard.clear();
       executionCoordinator.coordinate(
           alice,
@@ -168,6 +168,18 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
     run(networkGate("ask", "bOB"));
     ApprovalAnswerCommand.approve(plugin).executeAnswer(bob.player());
     assertEquals(List.of("give Bob", "give Bob"), commandExecutions);
+  }
+
+  @Test
+  void anOrdinaryGateFindsAPickFromThisServerInAnyCase() {
+    proxy.move(bob, TestProxy.HERE);
+    var picked = Map.of(0, new PickedPlayer(bob.id, "Bob", TestProxy.HERE));
+
+    executionCoordinator.coordinate(
+        alice, completion(alice, gate("ask", "{0:lower}")).withPickedPlayers(picked));
+    ApprovalAnswerCommand.approve(plugin).executeAnswer(bob.player());
+
+    assertEquals(List.of("give Bob"), commandExecutions);
   }
 
   @Test

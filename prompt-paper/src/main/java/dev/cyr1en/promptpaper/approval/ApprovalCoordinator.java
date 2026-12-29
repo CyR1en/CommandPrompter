@@ -508,10 +508,14 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
         && plugin.network().standing(initiator.getUniqueId()) != Network.Standing.ABSENT;
   }
 
-  /** The player picked in PlayerUI whom the target of a gate names. */
+  /**
+   * The player picked in PlayerUI whom the target of a gate names. The case does not matter, as for
+   * {@code {0:lower}}: it is clear who is meant.
+   */
   private static Optional<PickedPlayer> pick(InputCompletion completion, String target) {
     return completion.pickedPlayers().values().stream()
-        .filter(p -> p.name().equals(target) || p.id().toString().equalsIgnoreCase(target))
+        .filter(
+            p -> p.name().equalsIgnoreCase(target) || p.id().toString().equalsIgnoreCase(target))
         .findFirst();
   }
 
@@ -647,13 +651,17 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           String targetName = candidatePlayer.getName();
 
           boolean matchesUuid = candidate.targetStr().equalsIgnoreCase(targetUuid.toString());
+          boolean picked =
+              pick(completion, candidate.targetStr())
+                  .filter(p -> p.id().equals(targetUuid))
+                  .isPresent();
           // The proxy finds a name in any case, so it must not matter where the target is.
           boolean matchesName =
               candidate.anywhere()
                   ? targetName.equalsIgnoreCase(candidate.targetStr())
                   : targetName.equals(candidate.targetStr());
 
-          if (!matchesUuid && !matchesName) {
+          if (!matchesUuid && !matchesName && !picked) {
             rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
             callback.onResult(
                 PreDispatchGateResult.error(
