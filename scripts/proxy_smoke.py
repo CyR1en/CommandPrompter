@@ -1568,10 +1568,11 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(9, bungee=-5)
+@checks(11, bungee=-5)
 async def other_plugins(proxy):
     """What other plugins say to commands and moves."""
     alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
+    bungee = proxy.kind == "bungee"
     zoe, here = await proxy.join("Zoe", "lobby")
     yara, there = await proxy.join("Yara", "lobby")
 
@@ -1589,16 +1590,27 @@ async def other_plugins(proxy):
     with proxy.check("a command that another plugin changes runs as that one wants"):
         expect(await here.run("server anywhere"), (ACCEPTED, ""))
         here = await proxy.at("Zoe", "factions")
+    with proxy.check("a command changed to one that the player may not use does not run"):
+        # BungeeCord tells them so itself. On Velocity, it is as if there were no such command.
+        expect(await alice.run("server staff"), (CANCELLED if bungee else NOT_MINE, ""))
+    with proxy.check("an answer that looks like a prompt opens none"):
+        await proxy.clients["Alice"].command("server <Where?>")
+        await alice.expect_prompt("server <Where?>")
+        run, _ = await alice.finish("server <Where?>")
+        expect(await alice.go(run), (ACCEPTED, ""))
+        await alice.quiet()
     with proxy.check("a command that fails is reported as if the player had typed it"):
         chat = proxy.clients["Alice"].chat = []
         await proxy.clients["Alice"].command("broken <Why?>")
         await alice.expect_prompt("broken <Why?>")
-        run, _ = await alice.finish("broken today")
+        run, _ = await alice.finish("broken today", ("post_commands/note", ["Hi"], "Zoe"))
         expect(await alice.go(run), (ACCEPTED, ""))
-        words = b"An error occurred" if proxy.kind == "velocity" else b"An internal error occurred"
+        words = b"An internal error occurred" if bungee else b"An error occurred"
         await proxy.until(lambda: words in b"".join(chat), "word to the player")
         await proxy.until(lambda: "broken on purpose" in proxy.text(), "word on the console")
-    if proxy.kind == "bungee":
+        # It has run, so what follows it does too.
+        await here.next(ACTIONS_HERE)
+    if bungee:
         return  # its plugins cannot do the rest, or only if a waiting move makes way for them
     with proxy.check("a command whose plugin leaves it to the server goes there"):
         await proxy.clients["Alice"].command("onward <Why?>")
@@ -1680,8 +1692,10 @@ async def actions(proxy):
         expect(await here.act(("post_commands/named", ["Bob"])), (ACCEPTED, ""))
         await proxy.at("Bob", "minigames")
     with proxy.check("a command that the proxy does not have is named on the console"):
-        expect(await here.act(("post_commands/typo", ["Cleo"])), (ACCEPTED, ""))
-        await proxy.until(lambda: "post_commands/typo did not run" in proxy.text(), "word about it")
+        for typo in ("post_commands/typo", "post_commands/slip"):
+            expect(await here.act((typo, ["Cleo"])), (ACCEPTED, ""))
+            await proxy.until(lambda: f"{typo} did not run" in proxy.text(), "word about it")
+        await here.quiet()
     with proxy.check("one server cannot start commands all the time"):
         half = [("post_commands/note", ["Hi"], "Cleo")] * 26
         await here.act(*half)
@@ -2021,6 +2035,7 @@ PRESET_FILE = {
         on_complete("send {player} minigames", id="named", run_on="proxy"),
         on_complete("server {0}", id="self", run_on="proxy", execute_as="player"),
         on_complete("sned {0} lobby", id="typo", run_on="proxy"),
+        on_complete("sned {0} lobby", id="slip", run_on="proxy", execute_as="player"),
         on_complete("lp user {0.uuid} parent add {1:upper} %player_name%", id="there",
                     run_on="{0.server}"),
         on_complete("say {0}", id="note", run_on="{0.server}", allow_args=True),
@@ -2062,7 +2077,7 @@ permissions:
 """,
         velocity_rights="Alice=net.games\nBob=-velocity.command.server\n",
         others="cancels=server factions please\npasses=server factions now\n"
-               "changes=server anywhere -> server factions\n"
+               "changes=server anywhere -> server factions; server staff -> glist\n"
                "denies=Zoe minigames\nredirects=factions\n")),
     "actions": ([leaving, actions], Setup(secret_in_environment=True)),
     "approvals": ([approvals], Setup(forwarding="legacy")),

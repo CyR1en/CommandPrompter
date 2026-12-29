@@ -22,7 +22,7 @@ import net.md_5.bungee.event.EventHandler;
  * <ul>
  *   <li>{@code cancels}: a command that nobody may run
  *   <li>{@code passes}: a command that it turns into a chat message for the player's server
- *   <li>{@code changes}: a command and what runs instead, as in {@code server a -> server b}
+ *   <li>{@code changes}: commands and what runs instead, as in {@code server a -> server b; c -> d}
  * </ul>
  */
 public final class ServerProbe extends Plugin implements Listener {
@@ -53,8 +53,9 @@ public final class ServerProbe extends Plugin implements Listener {
     var line = event.getMessage().substring(1);
     if (line.equals(others.getProperty("cancels"))) event.setCancelled(true);
     if (line.equals(others.getProperty("passes"))) event.setMessage(line);
-    var changes = others.getProperty("changes", "").split(" -> ");
-    if (line.equals(changes[0])) event.setMessage("/" + changes[1]);
+    for (var change : others.getProperty("changes", "").split("; ")) {
+      if (change.startsWith(line + " -> ")) event.setMessage("/" + change.split(" -> ")[1]);
+    }
   }
 
   private static final class Broken extends Command {

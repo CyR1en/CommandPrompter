@@ -31,7 +31,7 @@ import java.util.Properties;
  * <ul>
  *   <li>{@code cancels}: a command that nobody may run
  *   <li>{@code passes}: a command that the proxy leaves to the player's server
- *   <li>{@code changes}: a command and what runs instead, as in {@code server a -> server b}
+ *   <li>{@code changes}: commands and what runs instead, as in {@code server a -> server b; c -> d}
  *   <li>{@code denies}: a player, and a server that they may not go to
  *   <li>{@code redirects}: where a player goes when another server turns them away
  * </ul>
@@ -73,9 +73,10 @@ public final class PermissionProbe {
     if (event.getCommand().equals(rights.getProperty("passes"))) {
       event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
     }
-    var changes = rights.getProperty("changes", "").split(" -> ");
-    if (event.getCommand().equals(changes[0])) {
-      event.setResult(CommandExecuteEvent.CommandResult.command(changes[1]));
+    for (var change : rights.getProperty("changes", "").split("; ")) {
+      if (change.startsWith(event.getCommand() + " -> ")) {
+        event.setResult(CommandExecuteEvent.CommandResult.command(change.split(" -> ")[1]));
+      }
     }
   }
 
