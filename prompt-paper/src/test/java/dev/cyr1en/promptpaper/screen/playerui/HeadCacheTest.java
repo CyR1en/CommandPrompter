@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,12 +23,17 @@ import java.lang.reflect.Field;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -119,6 +126,65 @@ class HeadCacheTest extends MockBukkitTest {
         PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
     verify(logger)
         .warn("PlaceholderAPI display expansion failed for player %s (%s)", "Bob", "LinkageError");
+  }
+
+  /** On Folia, every region has a thread of its own. */
+  @Test
+  void othersGetTheirHeadsWhileAPlaceholderTakesItsTime() {
+    var ann = createPlayer("Ann");
+    var bob = createPlayer("Bob");
+    var meanwhile = new ArrayList<Optional<ItemStack>>();
+    whileNaming(
+        bob,
+        () -> {
+          meanwhile.add(onAnotherThread(() -> headCache.getHeadFor(ann)));
+          meanwhile.add(onAnotherThread(() -> headCache.getLastHeadOf(bob)));
+        });
+
+    assertTrue(headCache.getHeadFor(bob).isPresent());
+
+    assertEquals(2, meanwhile.stream().filter(Optional::isPresent).count());
+    assertEquals(2, headCache.size());
+  }
+
+  @Test
+  void aHeadIsNotKeptIfItsPlayerLeftWhileItWasBuilt() {
+    var bob = createPlayer("Bob");
+    whileNaming(bob, () -> headCache.onPlayerQuit(new PlayerQuitEvent(bob, Component.empty())));
+
+    assertTrue(headCache.getHeadFor(bob).isPresent());
+
+    assertEquals(0, headCache.size());
+  }
+
+  @Test
+  void aHeadIsNotKeptIfTheSettingsChangedWhileItWasBuilt() {
+    var bob = createPlayer("Bob");
+    var next = mock(PromptConfig.class);
+    when(next.skullNameFormat()).thenReturn("new %s");
+    whileNaming(bob, () -> when(configLoader.getPromptConfig()).thenReturn(next));
+
+    headCache.getHeadFor(bob);
+
+    assertEquals(0, headCache.size());
+    var name = headCache.getHeadFor(bob).orElseThrow().getItemMeta().displayName();
+    assertEquals("new Bob", PlainTextComponentSerializer.plainText().serialize(name));
+  }
+
+  /** Does something once, while the placeholders in this player's name are filled in. */
+  private void whileNaming(Player player, Runnable task) {
+    when(promptCfg.skullNameFormat()).thenReturn("%a_rank% %s");
+    var done = new AtomicBoolean();
+    when(mockPlaceholders().expand(any(), anyString()))
+        .thenAnswer(
+            call -> {
+              if (call.getArgument(0) == player && !done.getAndSet(true)) task.run();
+              return call.getArgument(1);
+            });
+  }
+
+  private static <T> T onAnotherThread(Supplier<T> question) {
+    return CompletableFuture.supplyAsync(question).orTimeout(10, TimeUnit.SECONDS).join();
   }
 
   @Test

@@ -61,8 +61,11 @@ public class HeadCache implements Listener {
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
   private final NamespacedKey ownerKey;
-  // Compound operations hold the map's own lock (synchronized (cache)).
+  // Compound operations hold the map's own lock (synchronized (cache)), but not while a head is
+  // built: a placeholder of another plugin may take long, and on Folia every region needs the lock.
   private final Map<UUID, CachedHead> cache;
+  // How often heads were dropped from the cache; guarded by the cache lock.
+  private int drops;
   // The config the cached heads were built with; guarded by the cache lock. A reload publishes a
   // new PromptConfig, and heads built with the old name format or model data are dropped.
   private PromptConfig cachedWith;
@@ -381,16 +384,22 @@ public class HeadCache implements Listener {
     if (isVanished(player)) return null;
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
+    int dropsBefore;
     synchronized (cache) {
       forgetOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
-      if (cached != null && !Objects.equals(cached.textures(), liveTextures)) cache.remove(uuid);
-      // Null is not cached: the player is not online, so there is nothing to show and no entry to
-      // clean up.
-      return cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
+      if (cached != null && Objects.equals(cached.textures(), liveTextures)) return cached;
+      dropsBefore = drops;
     }
+    var head = createHead(player, liveTextures);
+    synchronized (cache) {
+      forgetOldConfig();
+      // The player may have left or the settings may have changed while the head was built.
+      if (head != null && drops == dropsBefore) cache.put(uuid, head);
+    }
+    return head;
   }
 
   /** Starts over when a reload has published a new config. Call with the cache lock held. */
@@ -398,7 +407,7 @@ public class HeadCache implements Listener {
     var current = plugin.getConfigLoader().getPromptConfig();
     if (current == cachedWith) return;
     cachedWith = current;
-    cache.clear();
+    reBuildCache();
     warned.clear();
   }
 
@@ -587,7 +596,10 @@ public class HeadCache implements Listener {
   }
 
   public void invalidate(Player player) {
-    cache.remove(player.getUniqueId());
+    synchronized (cache) {
+      cache.remove(player.getUniqueId());
+      drops++;
+    }
   }
 
   /**
@@ -634,7 +646,7 @@ public class HeadCache implements Listener {
    * Processing is batched across ticks to avoid blocking the server thread.
    */
   public void buildCache(Runnable callback) {
-    cache.clear();
+    reBuildCache();
     var players = new ArrayList<Player>(Bukkit.getOnlinePlayers());
     players.removeIf(this::isVanished);
     processBatch(players, 0, callback, new AtomicBoolean());
@@ -693,7 +705,10 @@ public class HeadCache implements Listener {
   }
 
   public void reBuildCache() {
-    cache.clear();
+    synchronized (cache) {
+      cache.clear();
+      drops++;
+    }
   }
 
   @EventHandler
