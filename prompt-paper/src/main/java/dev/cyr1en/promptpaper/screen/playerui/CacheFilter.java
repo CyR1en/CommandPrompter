@@ -55,8 +55,8 @@ public abstract class CacheFilter {
   public abstract Predicate<Player> matcher(Viewer viewer);
 
   /**
-   * Whether the test only looks at who a player is, so that any thread may take it. It then also
-   * works for someone whose own thread does not answer.
+   * Whether {@link #matcher} and its test only look at who somebody is, so that any thread may call
+   * them. The filter then also works for someone whose own thread does not answer.
    */
   public boolean anyThread() {
     return false;
