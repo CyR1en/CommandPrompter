@@ -9,6 +9,7 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionProvenance;
 import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.network.TestProxy.Person;
+import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
 import dev.cyr1en.promptpaper.testutil.RealPlugin;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import java.nio.file.Files;
@@ -50,7 +51,7 @@ class DocumentedNetworkExamplesTest {
   @BeforeEach
   void start() throws Exception {
     page = Files.readString(Path.of("../docs/network.md"));
-    server = MockBukkit.mock();
+    server = MockBukkit.mock(new QueuedServerMock());
     var files =
         Map.of(
             "prompt-config.yml",
@@ -181,7 +182,7 @@ class DocumentedNetworkExamplesTest {
   @Test
   void everyCommandOnThePageOpensAPrompt() throws Exception {
     proxy.write("presets.json", block("json", "\"warn_reason\""));
-    server.getScheduler().waitAsyncTasksFinished();
+    server.getScheduler().performTicks(1);
     var commands = commands();
     assertTrue(commands.size() >= 14, commands::toString);
     for (var command : commands) {
@@ -307,7 +308,7 @@ class DocumentedNetworkExamplesTest {
   @Test
   void theWarningReachesThePlayerAndTheProxyMovesThem() throws Exception {
     proxy.write("presets.json", block("json", "\"warn_reason\""));
-    server.getScheduler().waitAsyncTasksFinished();
+    server.getScheduler().performTicks(1);
     assertEquals("linked", proxy.status(TestProxy.HERE));
 
     type("warn <p:n:Who?> <Reason> <!@warn_reason> <!@warn_move>");

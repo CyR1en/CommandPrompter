@@ -19,6 +19,7 @@ import dev.cyr1en.promptpaper.network.TestProxy;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
+import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
 import dev.cyr1en.promptpaper.testutil.RealPlugin;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -57,7 +58,7 @@ class CommandPrompterEnableTest {
 
   @BeforeEach
   void startServer() {
-    server = MockBukkit.mock();
+    server = MockBukkit.mock(new QueuedServerMock());
   }
 
   @AfterEach
@@ -167,7 +168,7 @@ class CommandPrompterEnableTest {
     proxy.write("presets.json", SHARED);
     var ann = join(proxy, plugin);
     ann.addAttachment(plugin, ActionProvenance.CONSOLE_PERMISSION, true);
-    server.getScheduler().waitAsyncTasksFinished();
+    server.getScheduler().performTicks(1);
     assertTrue(knowsWhy(plugin));
     assertEquals("linked", proxy.status(TestProxy.HERE));
     return ann;
@@ -216,7 +217,7 @@ class CommandPrompterEnableTest {
     var fixed = SHARED.replace("log {0}", "write {0}");
 
     proxy.write("presets.json", fixed.replace("\"chat\"", "\"chatt\""));
-    server.getScheduler().waitAsyncTasksFinished();
+    server.getScheduler().performTicks(1);
     var problem = proxy.status(TestProxy.HERE);
     assertTrue(problem.startsWith("linked, ") && problem.contains("chatt"), problem);
     assertEquals(1, proxy.log.size(), proxy.log::toString);
@@ -224,7 +225,7 @@ class CommandPrompterEnableTest {
     assertEquals(List.of("log Bob because he asked"), proxy.console);
 
     proxy.write("presets.json", fixed);
-    server.getScheduler().waitAsyncTasksFinished();
+    server.getScheduler().performTicks(1);
     assertEquals("linked", proxy.status(TestProxy.HERE));
     praise(plugin, ann);
     assertEquals("write Bob because he asked", proxy.console.getLast());

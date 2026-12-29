@@ -350,16 +350,25 @@ class PlayersInRegionsTest extends MockBukkitTest {
             network.receive(ann, new Message.Check(2, bob.getUniqueId(), id, "Ann", who));
             network.receive(ann, new Message.Query(3, id, "Ann", who));
           });
+      awaitQueryResults(1);
+      // An answer to the second check would come long before the one to this.
+      regions.as(ann, () -> network.receive(ann, new Message.Query(4, id, "Ann", who)));
+      awaitQueryResults(2);
 
+      assertEquals(
+          List.of(
+              new Message.CheckResult(1, true),
+              new Message.QueryResult(3, false, List.of(id)),
+              new Message.QueryResult(4, false, List.of(id))),
+          network.sent);
+    }
+
+    private void awaitQueryResults(int count) {
       assertTimeoutPreemptively(
           Duration.ofSeconds(10),
           () -> {
-            while (network.sent(Message.QueryResult.class).isEmpty()) Thread.sleep(10);
+            while (network.sent(Message.QueryResult.class).size() < count) Thread.sleep(10);
           });
-
-      assertEquals(
-          List.of(new Message.CheckResult(1, true), new Message.QueryResult(3, false, List.of(id))),
-          network.sent);
     }
 
     private <T> CompletableFuture<T> asAnn(Supplier<CompletionStage<T>> question) {
