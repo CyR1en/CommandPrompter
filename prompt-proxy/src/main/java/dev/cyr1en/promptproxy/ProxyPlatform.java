@@ -44,7 +44,10 @@ public interface ProxyPlatform<P> {
    */
   CompletionStage<String> vet(P player, String line);
 
-  /** Completes once the command has run, with false if there was none to run. */
+  /**
+   * Completes once the command has run, with false if there was none to run. One that fails has run
+   * too, and the console and the player have been told.
+   */
   CompletionStage<Boolean> run(P player, String line);
 
   /** As {@link #vet} and {@link #run}, with the console's permissions. */

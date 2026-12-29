@@ -41,6 +41,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.slf4j.Logger;
 
 /**
@@ -245,12 +246,29 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
-    return server.getCommandManager().executeImmediatelyAsync(player, line);
+    return server
+        .getCommandManager()
+        .executeImmediatelyAsync(player, line)
+        .exceptionally(
+            error -> {
+              var text = "velocity.command.generic-error";
+              player.sendMessage(Component.translatable(text, NamedTextColor.RED));
+              return failed(error);
+            });
   }
 
   @Override
   public CompletionStage<Boolean> runAsConsole(String line) {
-    return server.getCommandManager().executeAsync(server.getConsoleCommandSource(), line);
+    return server
+        .getCommandManager()
+        .executeAsync(server.getConsoleCommandSource(), line)
+        .exceptionally(this::failed);
+  }
+
+  /** Velocity says so itself only if somebody typed the command, and BungeeCord always does. */
+  private boolean failed(Throwable error) {
+    logger.error("A command failed", error);
+    return true; // for it has run
   }
 
   @Override

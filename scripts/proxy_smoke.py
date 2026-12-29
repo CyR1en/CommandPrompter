@@ -1475,7 +1475,7 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(13)
+@checks(14)
 async def actions(proxy):
     """Shared post-commands that run on the proxy or on the picked player's server."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1508,6 +1508,9 @@ async def actions(proxy):
         expect_refused(await here.act(("post_commands/named", [hostile])))
         expect(await here.act(("post_commands/named", ["Bob"])), (ACCEPTED, ""))
         await proxy.at("Bob", "minigames")
+    with proxy.check("a command that the proxy does not have is named on the console"):
+        expect(await here.act(("post_commands/typo", ["Cleo"])), (ACCEPTED, ""))
+        await proxy.until(lambda: "post_commands/typo did not run" in proxy.text(), "word about it")
     with proxy.check("one server cannot start commands all the time"):
         half = [("post_commands/note", ["Hi"], "Cleo")] * 26
         await here.act(*half)
@@ -1822,6 +1825,7 @@ PRESET_FILE = {
         on_complete("send {0} minigames", id="slow", run_on="proxy", delay_ticks=10),
         on_complete("send {player} minigames", id="named", run_on="proxy"),
         on_complete("server {0}", id="self", run_on="proxy", execute_as="player"),
+        on_complete("sned {0} lobby", id="typo", run_on="proxy"),
         on_complete("lp user {0.uuid} parent add {1:upper} %player_name%", id="there",
                     run_on="{0.server}"),
         on_complete("say {0}", id="note", run_on="{0.server}", allow_args=True),

@@ -29,6 +29,8 @@ class CommandsTest {
             "run_on": "{0.server}", "delay_ticks": 20 }] }
       """;
 
+  private static final String NOT_THERE = "the proxy has no such command or did not allow it";
+
   @TempDir Path folder;
   private FakeProxy proxy;
   private FakeProxy.Connection ann;
@@ -45,6 +47,13 @@ class CommandsTest {
 
   static Order there(String picked, String... values) {
     return new Order("post_commands/there", FakeProxy.idOf(picked), List.of(values));
+  }
+
+  /** Checks that the console says why this shared command did not run, and nothing else. */
+  private void didNotRun(String id, String reason) {
+    var said = "post_commands/" + id + " did not run: " + reason + " (Ann on lobby)";
+    assertEquals(List.of(said), proxy.log);
+    proxy.log.clear();
   }
 
   private void refused(String reason, String line, Order... orders) {
@@ -463,8 +472,25 @@ class CommandsTest {
     proxy.slow.put("server", pending);
     ann.act(order("self", "pvp"), order("tell", "after"));
     assertEquals(List.of("Ann: server pvp"), proxy.ran);
-    pending.completeExceptionally(new IllegalStateException());
+    pending.completeExceptionally(new IllegalStateException("broken"));
     assertEquals(List.of("Ann: server pvp", "console: alert after"), proxy.ran);
+    didNotRun(
+        "self",
+        "java.util.concurrent.CompletionException: java.lang.IllegalStateException: broken");
+  }
+
+  /** Such as one with a typo, or one that only the servers have. */
+  @Test
+  void theConsoleNamesAnOrderThatTheProxyDoesNotHave() {
+    proxy.slow.put("alert", CompletableFuture.completedFuture(false));
+    ann.act(order("tell", "1"));
+    didNotRun("tell", NOT_THERE);
+    proxy.slow.put("server", CompletableFuture.completedFuture(false));
+    ann.act(order("self", "pvp"));
+    didNotRun("self", NOT_THERE);
+    proxy.slow.clear();
+    ann.act(order("tell", "2"), order("self", "pvp"));
+    assertEquals(List.of(), proxy.log);
   }
 
   @Test
@@ -472,6 +498,7 @@ class CommandsTest {
     proxy.others = line -> CompletableFuture.completedFuture(null);
     ann.act(order("tell", "1"), order("self", "pvp"), order("tell", "2"));
     assertEquals(List.of("console: alert 1", "console: alert 2"), proxy.ran);
+    didNotRun("self", "another plugin on the proxy cancelled it, or the player may not use it");
   }
 
   @Test
@@ -479,6 +506,7 @@ class CommandsTest {
     proxy.others = line -> CompletableFuture.completedFuture("");
     ann.act(order("tell", "1"), order("self", "pvp"), order("tell", "2"));
     assertEquals(List.of("console: alert 1", "console: alert 2"), proxy.ran);
+    didNotRun("self", "another plugin on the proxy left it to the player's server");
   }
 
   @Test
@@ -487,6 +515,7 @@ class CommandsTest {
     ann.player.quit();
     proxy.advance(500);
     assertEquals(List.of("console: alert slow", "console: alert bye"), proxy.ran);
+    didNotRun("self", "the player has left");
   }
 
   @Test

@@ -28,6 +28,13 @@ final class Commands<P> {
   /** Why nothing starts while a move of the player waits. */
   static final String IS_LEAVING = "the player is about to go to another server";
 
+  /** Why a shared command as the player did not run. */
+  private static final String FORBIDDEN =
+      "another plugin on the proxy cancelled it, or the player may not use it";
+
+  private static final String LEFT_TO_SERVER =
+      "another plugin on the proxy left it to the player's server";
+
   private static final CompletionStage<Boolean> NOT_RUN = CompletableFuture.completedFuture(false);
 
   private final Seats<P> seats;
@@ -195,9 +202,13 @@ final class Commands<P> {
     }
     return pause(action)
         .thenCompose(x -> onProxy(by, action, order))
-        // The proxy logs a command that fails. The next one does not depend on it.
-        .handle((ran, error) -> null)
-        .thenCompose(x -> perform(by, presets, rest));
+        .handle((problem, error) -> error == null ? problem : error.toString())
+        .thenCompose(
+            problem -> {
+              // The proxy does not say so itself. The next command does not depend on this one.
+              if (problem != null) seats.complain(by, order.path() + " did not run: " + problem);
+              return perform(by, presets, rest);
+            });
   }
 
   private CompletionStage<Void> pause(SharedPresets.Action action) {
@@ -205,17 +216,25 @@ final class Commands<P> {
     return seats.after(action.delayTicks() * 50L, () -> {});
   }
 
-  private CompletionStage<?> onProxy(Seat by, SharedPresets.Action action, Order order) {
+  /** Runs a command here, and completes with why it did not run, or with null. */
+  private CompletionStage<String> onProxy(Seat by, SharedPresets.Action action, Order order) {
     var line = action.line(order.values());
-    if (action.console()) return seats.proxy.runAsConsole(line);
+    if (action.console()) return seats.proxy.runAsConsole(line).thenApply(Commands::unlessItRan);
     var player = seats.proxy.byId(by.player);
-    if (player == null) return Seats.DONE;
+    if (player == null) return CompletableFuture.completedFuture("the player has left");
     return seats
         .proxy
         .vet(player, line)
         .thenCompose(
-            allowed ->
-                allowed == null || allowed.isEmpty() ? NOT_RUN : seats.proxy.run(player, allowed));
+            allowed -> {
+              if (allowed == null) return CompletableFuture.completedFuture(FORBIDDEN);
+              if (allowed.isEmpty()) return CompletableFuture.completedFuture(LEFT_TO_SERVER);
+              return seats.proxy.run(player, allowed).thenApply(Commands::unlessItRan);
+            });
+  }
+
+  private static String unlessItRan(boolean ran) {
+    return ran ? null : "the proxy has no such command or did not allow it";
   }
 
   /** Hands a command to the server where the picked player is now. */
