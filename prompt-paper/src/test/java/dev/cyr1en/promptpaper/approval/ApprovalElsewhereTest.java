@@ -159,6 +159,18 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
   }
 
   @Test
+  void aTypedNameFindsItsPlayerInAnyCaseWhereverTheyAre() {
+    run(networkGate("ask", "bOB"));
+    decide(Decision.YES);
+    assertEquals(List.of("give Bob"), commandExecutions);
+
+    proxy.move(bob, TestProxy.HERE);
+    run(networkGate("ask", "bOB"));
+    ApprovalAnswerCommand.approve(plugin).executeAnswer(bob.player());
+    assertEquals(List.of("give Bob", "give Bob"), commandExecutions);
+  }
+
+  @Test
   void aGateForTheNetworkStaysAsItWasWithoutAProxy() {
     var dave = createPlayer("Dave");
     performTicks(101); // from now on the proxy is not expected to greet Dave's connection

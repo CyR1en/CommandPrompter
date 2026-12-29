@@ -642,9 +642,13 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           String targetName = candidatePlayer.getName();
 
           boolean matchesUuid = candidate.targetStr().equalsIgnoreCase(targetUuid.toString());
-          boolean matchesExactName = candidatePlayer.getName().equals(candidate.targetStr());
+          // The proxy finds a name in any case, so it must not matter where the target is.
+          boolean matchesName =
+              candidate.anywhere()
+                  ? targetName.equalsIgnoreCase(candidate.targetStr())
+                  : targetName.equals(candidate.targetStr());
 
-          if (!matchesUuid && !matchesExactName) {
+          if (!matchesUuid && !matchesName) {
             rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
             callback.onResult(
                 PreDispatchGateResult.error(
