@@ -290,13 +290,20 @@ class RunTest(unittest.TestCase):
         self.assertIn("7 of 8 passed", printed)
 
     def test_whole_run_has_one_limit(self):
-        async def run_case(options, jars, plugin, probe, kind, *_):
-            await asyncio.sleep(30 if kind == "velocity" else 0)
+        started = []
 
-        code, printed = self.run_main(run_case, "--limit", "1", "26.2", "owner")
-        self.assertEqual(1, code)
-        self.assertIn("velocity on Minecraft 26.2, owner\n  did not finish within the 1 s", printed)
-        self.assertIn("1 of 2 passed", printed)
+        async def run_case(*_):
+            started.append(None)
+            await asyncio.sleep(30 if len(started) == 2 else 0)
+
+        code, printed = self.run_main(
+            run_case, "--at-once", "1", "--limit", "1", "velocity", "owner")
+        # The second one uses up the time of those after it.
+        self.assertEqual((1, 2), (code, len(started)))
+        for version in ("26.2", "26.4.1"):
+            self.assertIn(f"velocity on Minecraft {version}, owner\n"
+                          "  did not finish within the 1 s", printed)
+        self.assertIn("1 of 4 passed", printed)
 
     def test_a_closed_terminal_stops_every_case_unless_nohup_is_used(self):
         started, stopped = [], []
@@ -312,6 +319,7 @@ class RunTest(unittest.TestCase):
 
         before = signal.getsignal(signal.SIGHUP)
         self.addCleanup(signal.signal, signal.SIGHUP, before)
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)  # these tests may run under nohup themselves
         wait = 30
         code, printed = self.run_main(run_case, "26.2", "owner")
         self.assertEqual((1, 2), (code, len(stopped)))
@@ -357,9 +365,9 @@ class PinnedJarTest(unittest.TestCase):
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
 
-    def fetch(self, served, offline=False):
+    def fetch(self, served):
         with patch("urllib.request.urlopen", return_value=io.BytesIO(served)) as opened:
-            return smoke.pinned_jar(self.pin, self.cache, offline), opened.called
+            return smoke.pinned_jar(self.pin, self.cache, False), opened.called
 
     def test_downloads_once_and_replaces_a_damaged_jar(self):
         path = self.cache / "proxy.jar"
@@ -388,8 +396,10 @@ class PinnedJarTest(unittest.TestCase):
         self.assertFalse(self.cache.exists())
 
     def test_offline_never_downloads(self):
-        with self.assertRaisesRegex(smoke.SmokeFailure, "Missing or invalid jar"):
-            self.fetch(b"good", offline=True)
+        with patch("urllib.request.urlopen") as opened, \
+                self.assertRaisesRegex(smoke.SmokeFailure, "Missing or invalid jar"):
+            smoke.pinned_jar(self.pin, self.cache, True)
+        opened.assert_not_called()
 
 
 class ProxyFilesTest(unittest.TestCase):
