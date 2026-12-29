@@ -78,7 +78,7 @@ class MessageTest {
           new Message.Complete(25, "msg B"),
           new Message.CompleteResult(26, List.of("Bob", "Bill")),
           new Message.Presets(),
-          new Message.PresetsResult("Syntax.Template differs"));
+          new Message.PresetsResult(HASH, "Syntax.Template differs"));
 
   private static byte[] body(Message message) throws IOException {
     var bytes = new ByteArrayOutputStream();

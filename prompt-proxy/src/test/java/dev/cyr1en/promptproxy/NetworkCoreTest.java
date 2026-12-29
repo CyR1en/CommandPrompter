@@ -103,11 +103,11 @@ class NetworkCoreTest {
     proxy.start(null, PRESETS);
     var ann = proxy.join("Ann", "lobby");
     var bob = proxy.join("Bob", "lobby");
-    ann.say(new Message.PresetsResult("Syntax.Template\n\u001b[31m differs§c" + "!".repeat(999)));
+    ann.usesPresets("Syntax.Template\n\u001b[31m differs§c" + "!".repeat(999));
     for (int i = 0; i < 3; i++) proxy.join("P" + i, "lobby");
     assertTrue(status("lobby").startsWith("linked, Syntax.Template[31m differsc!!"));
     assertTrue(status("lobby").length() < 250);
-    bob.say(new Message.PresetsResult(""));
+    bob.usesPresets("");
     assertEquals("linked", status("lobby"));
   }
 
@@ -118,11 +118,11 @@ class NetworkCoreTest {
     var ann = proxy.join("Ann", "lobby");
     var said = "lobby cannot use the shared presets: prompts/x: type is missing (Ann on lobby)";
     for (var player : List.of(ann, proxy.join("Bob", "lobby"), ann)) {
-      player.say(new Message.PresetsResult("prompts/x: type is missing"));
+      player.usesPresets("prompts/x: type is missing");
     }
     assertEquals(List.of(said), proxy.log);
     proxy.reload();
-    ann.say(new Message.PresetsResult("prompts/x: type is missing"));
+    ann.usesPresets("prompts/x: type is missing");
     assertEquals(List.of(said, said), proxy.log, "again for whoever has just tried to fix it");
   }
 
@@ -383,7 +383,7 @@ class NetworkCoreTest {
     var newer = PRESETS.replace("alert", "msg");
     proxy.write("presets.json", newer);
     proxy.reload();
-    before.say(new Message.PresetsResult(""));
+    before.usesPresets("");
 
     var next = new FakeProxy(folder).start("menu-commands: [msg]", "{ broken");
     assertTrue(next.log.get(0).startsWith("The last presets.json that worked is shared until"));
@@ -411,17 +411,37 @@ class NetworkCoreTest {
   void aFileThatNoServerCouldUseDoesNotReplaceTheLastGoodOne() {
     proxy.start(null, PRESETS);
     var first = proxy.join("Ann", "lobby");
-    first.say(new Message.PresetsResult(""));
+    first.usesPresets("");
     var hash = first.greeting.presets();
     var newer = PRESETS.replace("alert", "msg");
     for (var problem : List.of("prompts/x: type is missing", "")) {
       var next = new FakeProxy(folder).start(null, newer);
       var ann = next.join("Ann", "lobby");
       assertNotEquals(hash, ann.greeting.presets(), "the others may be able to use it");
-      ann.say(new Message.PresetsResult(problem));
+      ann.usesPresets(problem);
       var shared = new FakeProxy(folder).start(null, "{ broken").join("Ann", "lobby").greeting;
       assertEquals(problem.isEmpty(), !hash.equals(shared.presets()), problem);
     }
+  }
+
+  /** Two reloads in a row: what a server says about the first file can come after the second. */
+  @Test
+  void whatAServerSaysAboutTheFileBeforeDoesNotCountForTheNewOne() {
+    proxy.start(null, PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    ann.usesPresets("");
+    var good = ann.greeting.presets();
+    proxy.write("presets.json", PRESETS.replace("alert", "msg"));
+    proxy.reload();
+    var before = ann.greeting.presets();
+    proxy.write("presets.json", PRESETS.replace("alert", "send"));
+    proxy.reload();
+
+    ann.say(new Message.PresetsResult(before, "prompts/x: type is missing"));
+    assertEquals("linked", status("lobby"));
+    ann.say(new Message.PresetsResult(before, ""));
+    var next = new FakeProxy(folder).start(null, "{ broken").join("Ann", "lobby");
+    assertEquals(good, next.greeting.presets(), "nobody has said that the last one works");
   }
 
   @Test

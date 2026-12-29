@@ -974,9 +974,11 @@ public sealed interface Message {
   /**
    * From the server, once it uses the shared presets or knows why it does not.
    *
+   * @param presets which ones, as in {@link Hello}. After a reload, the proxy may have newer ones
+   *     by the time it hears this.
    * @param problem empty when it uses them
    */
-  record PresetsResult(String problem) implements Message {
+  record PresetsResult(String presets, String problem) implements Message {
     @Override
     public byte type() {
       return PRESETS_RESULT;
@@ -984,6 +986,7 @@ public sealed interface Message {
 
     @Override
     public void write(DataOutputStream out) throws IOException {
+      hash(out, presets);
       out.writeUTF(problem);
     }
   }
@@ -1059,7 +1062,7 @@ public sealed interface Message {
           case COMPLETE_RESULT -> new CompleteResult(in.readLong(), texts(in));
           case PRESETS -> new Presets();
           case PRESETS_PART -> new PresetsPart(in.readInt(), in.readInt(), in.readAllBytes());
-          case PRESETS_RESULT -> new PresetsResult(in.readUTF());
+          case PRESETS_RESULT -> new PresetsResult(hash(in), in.readUTF());
           default -> throw new IOException("unknown message " + type);
         };
     if (in.read() >= 0) throw new IOException("message " + type + " is longer than it should be");

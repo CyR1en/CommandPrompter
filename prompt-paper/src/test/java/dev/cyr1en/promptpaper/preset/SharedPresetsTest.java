@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -392,6 +393,23 @@ class SharedPresetsTest extends MockBukkitTest {
     send(ann, prompts(chat("other", "all")));
 
     assertDidNotArrive();
+  }
+
+  /** After a reload, the proxy may have another one by the time it hears this. */
+  @Test
+  void theProxyHearsWhichFileAnAnswerIsAbout() {
+    var files = List.of(prompts(chat("shared", "all")), "{ broken", prompts());
+    for (var file : files) share(ann, file);
+    greet(ann, files.getFirst());
+    server.getScheduler().performTicks(SharedPresetsDownload.PATIENCE_TICKS + 1);
+
+    var about =
+        Stream.of(files.get(0), files.get(1), files.get(2), files.get(0))
+            .map(file -> Message.presetsHash(bytes(file)))
+            .toList();
+    var answers = network.sent(Message.PresetsResult.class);
+    assertEquals(about, answers.stream().map(Message.PresetsResult::presets).toList());
+    assertEquals("the file did not arrive", answers.getLast().problem());
   }
 
   @Test

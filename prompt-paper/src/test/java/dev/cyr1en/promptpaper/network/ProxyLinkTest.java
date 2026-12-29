@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalMatchers.and;
@@ -454,13 +455,15 @@ class ProxyLinkTest extends MockBukkitTest {
         Message.Hello.class,
         (player, hello) -> {
           greeted.add(hello.server());
-          assertTrue(link.tell(player, new Message.PresetsResult("reload " + greeted.size())));
+          var answer = new Message.PresetsResult(hello.presets(), "reload " + greeted.size());
+          assertTrue(link.tell(player, answer));
         });
     var ann = connect("Ann");
     ann.greet();
     ann.sent.clear();
     link.reload();
-    assertEquals(new Message.PresetsResult("reload 2"), ann.heard().getLast());
+    var last = assertInstanceOf(Message.PresetsResult.class, ann.heard().getLast());
+    assertEquals("reload 2", last.problem());
 
     when(config.networkEnabled()).thenReturn(false);
     link.reload();

@@ -67,7 +67,7 @@ public final class SharedPresetsDownload {
     var hash = hello.presets();
     var known = plugin.getPresetRegistry().offerShared(hash);
     if (known.isPresent()) {
-      tell(player, known.get());
+      tell(player, hash, known.get());
       return;
     }
     var download = new Running(hash, player, new HashSet<>());
@@ -126,7 +126,7 @@ public final class SharedPresetsDownload {
     plugin
         .getPluginLogger()
         .warn("The shared presets of the network did not arrive. The next player to join retries.");
-    waiting.forEach(player -> tell(player, "the file did not arrive"));
+    waiting.forEach(player -> tell(player, download.hash, "the file did not arrive"));
   }
 
   private void received(Player player, Message.PresetsPart part) {
@@ -173,7 +173,9 @@ public final class SharedPresetsDownload {
       if (running == download) running = null;
     }
     for (var player : offered(download.hash)) {
-      registry.sharedAnswer(download.hash).ifPresent(problem -> tell(player, problem));
+      registry
+          .sharedAnswer(download.hash)
+          .ifPresent(problem -> tell(player, download.hash, problem));
     }
   }
 
@@ -206,8 +208,8 @@ public final class SharedPresetsDownload {
     return players;
   }
 
-  private void tell(Player player, String problem) {
+  private void tell(Player player, String hash, String problem) {
     var text = problem.isEmpty() ? "" : DispatchSanitizer.sanitizeDetail(problem);
-    plugin.network().tell(player, new Message.PresetsResult(text));
+    plugin.network().tell(player, new Message.PresetsResult(hash, text));
   }
 }

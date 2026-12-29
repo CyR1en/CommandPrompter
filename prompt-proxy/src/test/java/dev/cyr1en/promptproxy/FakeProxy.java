@@ -181,6 +181,11 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
       sent.forEach(frame -> core.received(player, frame));
     }
 
+    /** Says that this server can use the presets it was offered, or why it cannot. */
+    void usesPresets(String problem) {
+      say(new Message.PresetsResult(greeting.presets(), problem));
+    }
+
     /** Takes the next message of this kind out of the inbox. */
     <M extends Message> M next(Class<M> kind) {
       for (var message : inbox) {

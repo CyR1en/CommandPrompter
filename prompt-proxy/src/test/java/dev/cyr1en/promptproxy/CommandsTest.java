@@ -645,7 +645,7 @@ class CommandsTest {
     ann.act(order("tell", "y"));
     assertEquals("console: alert y", proxy.ran.get(2), "however often it changes");
 
-    proxy.join("Bob", "pvp").say(new Message.PresetsResult(""));
+    proxy.join("Bob", "pvp").usesPresets("");
     proxy.ran.clear();
     proxy.log.clear();
     ann.act(order("tell", "x"), order("self", "pvp"));
@@ -660,7 +660,7 @@ class CommandsTest {
   private void share(String file, String problem) {
     proxy.write("presets.json", file);
     proxy.reload();
-    ann.say(new Message.PresetsResult(problem));
+    ann.usesPresets(problem);
   }
 
   @Test

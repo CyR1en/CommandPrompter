@@ -578,7 +578,7 @@ class Seat:
 
     async def uses_presets(self, problem=""):
         """Says that this server can use the presets it was offered, or why it cannot."""
-        await self.send(PRESETS_RESULT, pack("S", problem))
+        await self.send(PRESETS_RESULT, pack("HS", self.presets, problem))
 
 
 class Server:

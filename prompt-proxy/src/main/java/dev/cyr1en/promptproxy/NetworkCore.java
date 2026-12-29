@@ -357,7 +357,7 @@ public final class NetworkCore<P> {
     else if (message instanceof Message.QueryResult m) players.answered(seat, m.question(), m);
     else if (message instanceof Message.Answer m) approvals.answered(seat, m);
     else if (message instanceof Message.AskCancel m) approvals.cancelled(seat, m.number());
-    else if (message instanceof Message.PresetsResult m) usesPresets(seat, m.problem());
+    else if (message instanceof Message.PresetsResult m) usesPresets(seat, m);
     else {
       var kind = message.getClass().getSimpleName();
       seats.complain(seat, "Dropped a " + kind + " message, which is not a server's to send");
@@ -419,11 +419,13 @@ public final class NetworkCore<P> {
     return seats.after(TRANSFERS_MILLIS, seat.presetTransfers::decrementAndGet);
   }
 
-  private void usesPresets(Seat seat, String why) {
-    var text = Seats.plain(why);
+  private void usesPresets(Seat seat, Message.PresetsResult said) {
+    // After a reload, this may still be about the file before it.
+    if (!said.presets().equals(seats.settings().presets().hash)) return;
+    var text = Seats.plain(said.problem());
     if (text.isEmpty()) {
       presetProblems.remove(seat.server);
-      accept(seat);
+      accept(said.presets());
       return;
     }
     var problem = text.substring(0, Math.min(text.length(), LONGEST_PROBLEM));
@@ -431,11 +433,11 @@ public final class NetworkCore<P> {
     seats.complain(seat, seat.server + " cannot use the shared presets: " + problem);
   }
 
-  /** A server can use the presets it was offered, so the ones before them are over. */
-  private synchronized void accept(Seat seat) {
+  /** A server can use these presets, so the ones before them are over. */
+  private synchronized void accept(String hash) {
     var settings = seats.settings();
-    // After a reload, this may still be about the file before it.
-    if (seats.current(seat) && settings.accepted() != settings.presets()) use(settings.accept());
+    boolean offered = settings.presets().hash.equals(hash);
+    if (offered && settings.accepted() != settings.presets()) use(settings.accept());
   }
 
   // ---- /cmdpproxy ---------------------------------------------------------------------------
