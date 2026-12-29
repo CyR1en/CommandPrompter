@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 import java.util.function.LongFunction;
 import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
@@ -797,15 +798,19 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       justLeft = leaseRegistry.releaseIfExact(gate.targetUuid(), plan.executionId());
       askedElsewhere.put(plan.executionId(), asked);
     }
-    send(asked, millis(gate), justLeft);
+    send(asked, () -> millis(gate), justLeft);
   }
 
-  private void send(AskedElsewhere asked, int millis, boolean justLeft) {
+  /**
+   * @param millis how long there is to answer. It is asked again when the question is sent, which
+   *     can take a moment on Folia: the asker's region may hang.
+   */
+  private void send(AskedElsewhere asked, IntSupplier millis, boolean justLeft) {
     askProxy(
         asked.initiator,
-        Duration.ofMillis(millis),
+        Duration.ofMillis(millis.getAsInt()),
         Message.AskResult.class,
-        id -> asked.question(id, millis, justLeft),
+        id -> asked.question(id, millis.getAsInt(), justLeft),
         asked.callback,
         reply -> decidedElsewhere(asked, reply.map(Message.AskResult::decision)));
   }
@@ -1364,7 +1369,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           new AskedElsewhere(
               pending.initiatorPlayer(), pending.boundPlan(), gate, pending.message(), callback);
       askedElsewhere.put(pending.executionId(), asked);
-      return () -> send(asked, millisLeft(pending), true);
+      return () -> send(asked, () -> millisLeft(pending), true);
     }
     return null;
   }

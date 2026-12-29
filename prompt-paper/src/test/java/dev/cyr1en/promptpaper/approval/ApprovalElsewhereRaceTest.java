@@ -248,9 +248,34 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
     assertEquals(false, ((Message.Ask) asked().question).justLeft());
   }
 
+  /** The real link makes the question on the thread of the asker, which can hang on Folia. */
+  @Test
+  void theTimeThatIsLeftIsCountedWhenTheQuestionIsSent() {
+    registerPromptHandlers(screenManager);
+    var made = questionsOfALinkThatWaits();
+    var carol = createPlayer("Carol");
+    run("Carol");
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(50)));
+    carol.disconnect();
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(55)));
+
+    var question = assertInstanceOf(Message.Ask.class, made.getFirst().apply(7));
+
+    assertEquals(5_000, question.millis());
+  }
+
   @Test
   void aQuestionWithdrawnBeforeTheProxyGreetsIsNeverAsked() {
-    // The real link makes the message only once it is on, which the fake one does at once.
+    var made = questionsOfALinkThatWaits();
+
+    run("Bob");
+    new CancelCommand(plugin).executeCancel(alice);
+
+    assertEquals(new Message.AskCancel(7), made.getFirst().apply(7));
+  }
+
+  /** The real link makes the message only once it is on, which the fake one does at once. */
+  private List<LongFunction<? extends Message>> questionsOfALinkThatWaits() {
     var made = new ArrayList<LongFunction<? extends Message>>();
     var joining = mock(Network.class);
     when(joining.standing(alice.getUniqueId())).thenReturn(Network.Standing.JOINING);
@@ -267,10 +292,6 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
                               1, new Message.ConfirmResult.Found(BOB, "Bob", "factions"))));
             });
     when(plugin.network()).thenReturn(joining);
-
-    run("Bob");
-    new CancelCommand(plugin).executeCancel(alice);
-
-    assertEquals(new Message.AskCancel(7), made.getFirst().apply(7));
+    return made;
   }
 }
