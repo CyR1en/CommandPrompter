@@ -38,6 +38,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
@@ -267,12 +268,19 @@ class FollowCommandTest extends MockBukkitTest {
     assertEquals(List.of("Ann: tpa Bob"), ran);
   }
 
+  /** For this server they cannot be seen until the proxy has been asked, which sees them here. */
+  private void vanishAtTheFirstLook(TestProxy.Person person) {
+    var vanished = new AtomicBoolean(true);
+    hooks.replace(
+        VanishProvider.class,
+        one -> one.getName().equals(person.name) && vanished.getAndSet(false));
+  }
+
   @Test
   void aTargetWhoComesHereOnTheWayNeedsNoMoveEither() {
     var dan = proxy.join(createPlayer("Dan"));
     when(config.showCompleted()).thenReturn(true);
-    // For this server Dan cannot be seen yet, for the proxy he is here.
-    hooks.replace(VanishProvider.class, one -> one.getName().equals("Dan"));
+    vanishAtTheFirstLook(dan);
     type(LINE);
     answer(pick(dan));
 
@@ -418,15 +426,17 @@ class FollowCommandTest extends MockBukkitTest {
     assertEquals(List.of("Ann: note arrived", "Ann: tpa Bob"), ran, "the next one still waited");
   }
 
-  @Test
-  void theCommandDoesNotRunOnceTheOneToFollowHasLeftAgain() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void theCommandDoesNotRunOnceTheOneToFollowHasLeftAgain(boolean onlyVanished) {
     when(plugin.network()).thenReturn(network);
     following.register();
     network.link(ann, "here");
     proxy.move(bob, TestProxy.HERE);
     network.receive(ann, new RunHere(1, bob.id, "tpa Bob", false));
     performTicks(9);
-    proxy.quit(bob);
+    if (onlyVanished) hooks.replace(VanishProvider.class, one -> one.getName().equals("Bob"));
+    else proxy.quit(bob);
     performTicks(1);
 
     assertEquals(List.of(), ran);
@@ -534,7 +544,7 @@ class FollowCommandTest extends MockBukkitTest {
   void ordersRunOnceWhenTheTargetComesHereOnTheWay() throws Exception {
     share();
     var dan = proxy.join(createPlayer("Dan"));
-    hooks.replace(VanishProvider.class, one -> one.getName().equals("Dan"));
+    vanishAtTheFirstLook(dan);
     type("tpa <p:Who? -follow> <!@log>");
     answer(pick(dan));
 

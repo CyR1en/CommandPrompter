@@ -44,7 +44,7 @@ public final class Following implements PrimaryCommandDispatcher {
       here.dispatch(request, callback);
       return;
     }
-    if (isHere(request)) {
+    if (isHere(request.follow().id())) {
       runHere(request, callback);
       return;
     }
@@ -61,7 +61,7 @@ public final class Following implements PrimaryCommandDispatcher {
                     "execution cancelled before dispatch");
               } else if (isLinked(player)) {
                 depart(new Departure(request, callback));
-              } else if (request.follow().server().isEmpty() || isHere(request)) {
+              } else if (request.follow().server().isEmpty() || isHere(request.follow().id())) {
                 runHere(request, callback);
               } else {
                 fail(callback, DispatchErrorKind.PROXY_SILENT, "this server has lost its proxy");
@@ -79,9 +79,9 @@ public final class Following implements PrimaryCommandDispatcher {
   }
 
   /** Whether the player to follow is on this server now, as far as anyone may know. */
-  private boolean isHere(PrimaryDispatchRequest request) {
-    var target = Bukkit.getPlayer(request.follow().id());
-    return target != null && !plugin.hooks().vanish().isVanished(target);
+  private boolean isHere(UUID target) {
+    var player = Bukkit.getPlayer(target);
+    return player != null && !plugin.hooks().vanish().isVanished(player);
   }
 
   // ---- Leaving -------------------------------------------------------------------------------
@@ -200,7 +200,7 @@ public final class Following implements PrimaryCommandDispatcher {
           plugin.network().tell(player, new Message.RanHere(command.number(), outcome.isSuccess()));
           then.onComplete(outcome);
         };
-    if (Bukkit.getPlayer(command.target()) == null) {
+    if (!isHere(command.target())) {
       fail(report, DispatchErrorKind.FOLLOW_GONE, "the player to follow has left again");
       return;
     }
