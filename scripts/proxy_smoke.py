@@ -1568,7 +1568,7 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(8, bungee=-4)
+@checks(9, bungee=-5)
 async def other_plugins(proxy):
     """What other plugins say to commands and moves."""
     alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
@@ -1603,9 +1603,20 @@ async def other_plugins(proxy):
     with proxy.check("a command whose plugin leaves it to the server goes there"):
         await proxy.clients["Alice"].command("onward <Why?>")
         await alice.expect_prompt("onward <Why?>")
-        run, _ = await alice.finish("onward today")
+        longest = "onward " + "x" * 248  # with the slash, 256 characters
+        run, _ = await alice.finish(longest)
         expect(await alice.go(run), (ACCEPTED, ""))
-        await alice.expect_typed("onward today")
+        await alice.expect_typed(longest)
+    with proxy.check("a line that is too long to go there does not count as run"):
+        chat.clear()
+        await proxy.clients["Alice"].command("onward <Why?>")
+        await alice.expect_prompt("onward <Why?>")
+        run, _ = await alice.finish(longest + "x", ("post_commands/note", ["Hi"], "Zoe"))
+        expect(await alice.go(run), (ACCEPTED, ""))
+        await proxy.until(lambda: b"An error occurred" in b"".join(chat), "word to the player")
+        await proxy.until(lambda: "/onward of Alice is too long" in proxy.text(), "word about it")
+        await alice.quiet()
+        await here.quiet()
     with proxy.check("a move that another plugin denies does not take the place of one that waits"):
         run, _ = await here.finish("server lobby")
         expect(await here.go(run), (ACCEPTED, ""))

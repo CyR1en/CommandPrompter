@@ -58,6 +58,9 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   private static final MinecraftChannelIdentifier CHANNEL =
       MinecraftChannelIdentifier.from(Link.CHANNEL);
 
+  /** The most that Velocity passes on as if a player had typed it, with the slash. */
+  private static final int LONGEST_INPUT = 256;
+
   private final ProxyServer server;
   private final Logger logger;
   private final NetworkCore<Player> core;
@@ -273,8 +276,7 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
         .thenApply(ran -> ran || handOn(player, line))
         .exceptionally(
             error -> {
-              var text = "velocity.command.generic-error";
-              player.sendMessage(Component.translatable(text, NamedTextColor.RED));
+              tellOfError(player);
               return failed(error);
             });
   }
@@ -284,9 +286,23 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
    * BrigadierCommand#FORWARD}. Velocity passes on only what somebody typed.
    */
   private boolean handOn(Player player, String line) {
-    if (!owns(player, line.split(" ", 2)[0])) return false;
-    player.spoofChatInput("/" + line);
+    var label = line.split(" ", 2)[0];
+    if (!owns(player, label)) return false;
+    var typed = "/" + line;
+    if (typed.length() > LONGEST_INPUT) {
+      tellOfError(player);
+      var name = player.getUsername();
+      logger.warn("/{} of {} is too long to be passed on to their server", label, name);
+      return false;
+    }
+    player.spoofChatInput(typed);
     return true;
+  }
+
+  /** What Velocity says when a command fails, but only to whoever typed it. */
+  private static void tellOfError(Player player) {
+    var text = "velocity.command.generic-error";
+    player.sendMessage(Component.translatable(text, NamedTextColor.RED));
   }
 
   @Override
