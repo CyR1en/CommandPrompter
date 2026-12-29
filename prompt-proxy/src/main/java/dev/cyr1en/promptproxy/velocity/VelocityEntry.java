@@ -38,6 +38,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
@@ -74,9 +75,10 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
    *
    * @param misread whether Velocity could not make sense of its arguments
    */
-  private record Running(String line, AtomicBoolean misread) {}
+  private record Running(Player player, String line, AtomicBoolean misread) {}
 
-  private final Map<Player, Running> running = new ConcurrentHashMap<>();
+  /** A player can have several, because a delayed command of an earlier prompt may run as well. */
+  private final Set<Running> running = ConcurrentHashMap.newKeySet();
 
   /** Where players go now because another server has turned them away. */
   private final Map<Player, RegisteredServer> redirected =
@@ -283,12 +285,12 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
-    var now = new Running(line.trim(), new AtomicBoolean());
-    running.put(player, now);
+    var now = new Running(player, line.trim(), new AtomicBoolean());
+    running.add(now);
     return server
         .getCommandManager()
         .executeImmediatelyAsync(player, line)
-        .whenComplete((ran, error) -> running.remove(player, now))
+        .whenComplete((ran, error) -> running.remove(now))
         .thenApply(ran -> !now.misread().get() && (ran || handOn(player, line)))
         .exceptionally(
             error -> {
@@ -306,8 +308,11 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   public void onRan(PostCommandInvocationEvent event) {
     if (event.getResult() != CommandResult.SYNTAX_ERROR
         || !(event.getCommandSource() instanceof Player player)) return;
-    var now = running.get(player);
-    if (now != null && now.line().equalsIgnoreCase(event.getCommand())) now.misread().set(true);
+    for (var now : running) {
+      if (now.player() == player && now.line().equalsIgnoreCase(event.getCommand())) {
+        now.misread().set(true);
+      }
+    }
   }
 
   /**

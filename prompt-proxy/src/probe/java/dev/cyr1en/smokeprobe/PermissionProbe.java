@@ -2,6 +2,7 @@ package dev.cyr1en.smokeprobe;
 
 import com.google.inject.Inject;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
@@ -19,6 +20,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Stands in for a permission plugin, because Velocity cannot give anyone a permission by itself,
@@ -48,7 +51,10 @@ public final class PermissionProbe {
     }
   }
 
-  /** Adds a command that has a bug, and one that leaves everything to the player's server. */
+  /**
+   * Adds a command that has a bug, one that leaves everything to the player's server, and one whose
+   * argument turns out to be wrong only when another command has run.
+   */
   @Subscribe
   public void onStart(ProxyInitializeEvent event) {
     var commands = proxy.getCommandManager();
@@ -63,6 +69,30 @@ public final class PermissionProbe {
                 BrigadierCommand.requiredArgumentBuilder("rest", StringArgumentType.greedyString())
                     .executes(context -> BrigadierCommand.FORWARD));
     commands.register(commands.metaBuilder("onward").build(), new BrigadierCommand(onward));
+    var solved = new CountDownLatch(1);
+    SimpleCommand solve = invocation -> solved.countDown();
+    commands.register(commands.metaBuilder("solve").build(), solve);
+    var puzzle =
+        BrigadierCommand.literalArgumentBuilder("puzzle")
+            .then(
+                BrigadierCommand.requiredArgumentBuilder("piece", StringArgumentType.word())
+                    .executes(
+                        context -> {
+                          await(solved);
+                          throw CommandSyntaxException.BUILT_IN_EXCEPTIONS
+                              .dispatcherUnknownArgument()
+                              .create();
+                        }));
+    commands.register(commands.metaBuilder("puzzle").build(), new BrigadierCommand(puzzle));
+  }
+
+  private static void await(CountDownLatch solved) {
+    System.out.println("The puzzle waits to be solved");
+    try {
+      if (!solved.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("not solved");
+    } catch (InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Subscribe

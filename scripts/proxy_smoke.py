@@ -1597,7 +1597,7 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(12, bungee=-6)
+@checks(13, bungee=-7)
 async def other_plugins(proxy):
     """What other plugins say to commands and moves."""
     alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
@@ -1650,6 +1650,20 @@ async def other_plugins(proxy):
         expect(await alice.go(run), (CANCELLED, ""))
         await proxy.until(lambda: b"Incorrect argument" in b"".join(chat), "word to the player")
         await alice.quiet()
+        await here.quiet()
+    with proxy.check("not even if another command of that player runs meanwhile"):
+        runs = []
+        for line in ("puzzle", "solve"):
+            await proxy.clients["Alice"].command(f"{line} <What?>")
+            await alice.expect_prompt(f"{line} <What?>")
+            run, _ = await alice.finish(f"{line} it", ("post_commands/note", [line], "Zoe"))
+            runs.append(run)
+        puzzle = await alice.request(GO, "q", runs[0])
+        await proxy.until(lambda: "The puzzle waits" in proxy.text(), "start of the puzzle")
+        solve = await alice.request(GO, "q", runs[1])
+        expect(await alice.outcome(RUN_RESULT, puzzle), (CANCELLED, ""))
+        expect(await alice.outcome(RUN_RESULT, solve), (ACCEPTED, ""))
+        expect(unpack("SHST", await here.next(ACTIONS_HERE))[3], ["solve"])
         await here.quiet()
     with proxy.check("a command whose plugin leaves it to the server goes there"):
         await proxy.clients["Alice"].command("onward <Why?>")
