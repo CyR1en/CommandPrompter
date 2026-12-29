@@ -52,7 +52,7 @@ Copy the file to `plugins/CommandPrompterPaper/` on every server and run `/cmdp 
 Install the file on each of them. A menu lists the players and servers of the proxy that the player is connected to, not those of the other proxies. If some servers are behind more than one proxy, these proxies need
 
 - the same key: copy `network.key` from the first proxy to the others too, and restart them. With `modern` forwarding, they need the same forwarding secret.
-- the same [`presets.json`](#share-presets), because a server uses the file of the proxy it heard from last.
+- the same [`presets.json`](#share-presets), because a server uses the file of the proxy it heard from last. If they differ, the shared presets change with whoever joins, and the console of the server says so.
 
 ## Check that it works
 
@@ -243,9 +243,9 @@ Other plugins can list and find players across the network with `CommandPrompter
 
 ## Share presets
 
-Put a `presets.json` into the plugin's folder on the proxy and every server uses it, next to its own. It has the same format. After a change, run `/cmdpproxy reload`. The proxy says what it read, and the servers get the new file at once. A server without players gets it when the next one joins.
+Put a `presets.json` into the plugin's folder on the proxy and every server uses its presets, next to its own. It has the same format. After a change, run `/cmdpproxy reload`. The proxy says what it read, and the servers get the new file at once. A server without players gets it when the next one joins.
 
-- If a server has a preset with the same ID in its own `presets.json`, that one is used there.
+- If a server has a preset with the same ID in its own `presets.json`, that one is used there, and the console of the server names it. So move your presets to the proxy. If you only copy a server's file, that server goes on with its own presets.
 - If the file has a mistake, the reload says so and the old one stays in use, also after a restart of the proxy. A mistake that only a server notices is shown in `/cmdpproxy status` and in the console of that server.
 - `/cmdp preset` and Studio change the server's own file, never the shared one.
 - Every server keeps a copy named `network-presets.json`, so that presets work right after a restart. Do not edit it.

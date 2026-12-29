@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.preset;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.*;
 
@@ -17,13 +18,18 @@ import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.bukkit.entity.Player;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,8 +39,11 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 class SharedPresetsTest extends MockBukkitTest {
   private static final String OWN = "{\"prompts\":[" + chat("own", "mine") + "]}";
   private static final String BROKEN = "{\"prompts\":[{\"type\":\"nonsense\",\"id\":\"a\"}]}";
+  private static final Logger LOGGER = Logger.getLogger(PresetRegistry.class.getName());
 
   @TempDir Path folder;
+  private final List<String> logged = new ArrayList<>();
+  private final Handler console = console();
   private PresetRegistry registry;
   private PluginLogger log;
   private PlayerMock ann;
@@ -42,10 +51,31 @@ class SharedPresetsTest extends MockBukkitTest {
   @BeforeEach
   void startServer() throws Exception {
     Files.writeString(folder.resolve("presets.json"), OWN);
+    LOGGER.addHandler(console);
     log = mock(PluginLogger.class);
     when(plugin.getPluginLogger()).thenReturn(log);
     restart();
     ann = createPlayer("Ann");
+  }
+
+  @AfterEach
+  void stopListening() {
+    LOGGER.removeHandler(console);
+  }
+
+  private Handler console() {
+    return new Handler() {
+      @Override
+      public void publish(LogRecord line) {
+        logged.add(line.getMessage());
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
   }
 
   private void restart() {
@@ -127,6 +157,67 @@ class SharedPresetsTest extends MockBukkitTest {
     assertEquals(List.of(""), results());
     assertEquals(prompts(chat("shared", "all")), Files.readString(stored()));
     assertEquals(OWN, Files.readString(folder.resolve("presets.json")));
+  }
+
+  /** Whoever copies a server's file to the proxy and edits it there still has the old presets. */
+  @Test
+  void theConsoleNamesSharedPresetsThatTheServersOwnOnesReplace() throws Exception {
+    share(ann, prompts(chat("shared", "all")));
+    assertEquals(List.of(), logged);
+
+    share(ann, prompts(chat("own", "all"), chat("shared", "all")));
+    assertEquals(List.of("own"), registry.replacedShared());
+    assertEquals("mine", text(registry.getPrompt("own")));
+    var said = "other presets for these ids, so the shared ones are not used here: ";
+    assertEquals(1, logged.size());
+    assertTrue(logged.getFirst().endsWith(said + "own"), logged.getFirst());
+
+    registry.reload();
+    assertEquals(1, logged.size(), "said again although nothing has changed");
+    Files.writeString(
+        folder.resolve("presets.json"), prompts(chat("own", "mine"), chat("shared", "mine")));
+    registry.publishReload(registry.prepareReload());
+    assertTrue(logged.getLast().endsWith(said + "own, shared"), logged.getLast());
+
+    logged.clear();
+    restart();
+    assertEquals(1, logged.size(), "a start has to say it again");
+    assertTrue(logged.getLast().endsWith(said + "own, shared"), logged.getLast());
+  }
+
+  @Test
+  void proxiesWithDifferentFilesAreNamedOnce() {
+    var bob = createPlayer("Bob");
+    share(ann, prompts(chat("shared", "one")));
+    share(bob, prompts(chat("shared", "two")));
+    verify(log, never()).warn(anyString());
+    server.getScheduler().performTicks(SharedPresetsDownload.SETTLED_TICKS + 1);
+    verify(log).warn(contains("proxies with different presets.json files"));
+
+    share(ann, prompts(chat("shared", "one")));
+    server.getScheduler().performTicks(SharedPresetsDownload.SETTLED_TICKS + 1);
+    verify(log).warn(anyString());
+  }
+
+  @Test
+  void aProxyThatSharesNothingIsAnotherOneToo() {
+    var bob = createPlayer("Bob");
+    greet(bob, "");
+    share(ann, prompts(chat("shared", "one")));
+    server.getScheduler().performTicks(SharedPresetsDownload.SETTLED_TICKS + 1);
+    verify(log).warn(contains("proxies with different presets.json files"));
+  }
+
+  @Test
+  void aReloadOfOneProxyIsNotTakenForTwo() {
+    var bob = createPlayer("Bob");
+    share(ann, prompts(chat("shared", "old")));
+    greet(bob, prompts(chat("shared", "old")));
+
+    share(ann, prompts(chat("shared", "new")));
+    greet(bob, prompts(chat("shared", "new")));
+    server.getScheduler().performTicks(SharedPresetsDownload.SETTLED_TICKS + 1);
+    verify(log, never()).warn(anyString());
   }
 
   @Test

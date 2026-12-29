@@ -55,13 +55,17 @@ record DoctorReport(
     INCOMPLETE
   }
 
-  /** What is active, with the presets of the network, and whether those can be used. */
+  /**
+   * What is active, with the presets of the network, whether those can be used, and how many of
+   * them the server's own ones take the place of.
+   */
   record PresetCounts(
       int prompts,
       int postCommands,
       int approvalGates,
       int conditionalPostCommands,
-      SharedPresets.Status shared) {}
+      SharedPresets.Status shared,
+      Integer sharedReplaced) {}
 
   record Configuration(
       boolean syntaxWarning,
@@ -145,7 +149,8 @@ record DoctorReport(
                 presets.postCommandCount(),
                 presets.approvalGateCount(),
                 presets.conditionalPostCommandCount(),
-                read(registry::sharedStatus)),
+                read(registry::sharedStatus),
+                read(() -> registry.replacedShared().size())),
         checks == null ? Validation.INCOMPLETE : checks.status(),
         checks);
   }

@@ -21,8 +21,14 @@ public final class SharedPresetsDownload {
   /** How long the file may take before another player's connection is tried. */
   static final long PATIENCE_TICKS = 200;
 
+  /** How long after a new file every player's proxy has said which one it has. */
+  static final long SETTLED_TICKS = 100;
+
   private final CommandPrompter plugin;
   private Running running;
+
+  /** Whether the console knows about proxies with different files. Once is enough. */
+  private volatile boolean comparedProxies;
 
   private static final class Running {
     private final String hash;
@@ -156,6 +162,7 @@ public final class SharedPresetsDownload {
             .info(
                 "Using the shared presets of the network (%s)",
                 registry.shared().presets().totalCount());
+        plugin.getScheduler().runLater(() -> compare(download.hash), SETTLED_TICKS);
       }
     } catch (PresetRegistry.PresetLoadException e) {
       plugin
@@ -168,6 +175,25 @@ public final class SharedPresetsDownload {
     for (var player : offered(download.hash)) {
       registry.sharedAnswer(download.hash).ifPresent(problem -> tell(player, problem));
     }
+  }
+
+  /**
+   * After a reload, a proxy tells all its players about the new file at once. So whoever still has
+   * another one comes from another proxy.
+   */
+  private void compare(String hash) {
+    if (comparedProxies || offered(hash).isEmpty()) return;
+    boolean another =
+        plugin.getServer().getOnlinePlayers().stream()
+            .flatMap(player -> plugin.network().greeting(player.getUniqueId()).stream())
+            .anyMatch(hello -> !hello.presets().equals(hash));
+    if (!another) return;
+    comparedProxies = true;
+    plugin
+        .getPluginLogger()
+        .warn(
+            "The players here come from proxies with different presets.json files, so the shared"
+                + " presets change with whoever joins. Put the same file on every proxy.");
   }
 
   /** The players whose proxy says that this is the file. */

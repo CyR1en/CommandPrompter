@@ -32,9 +32,11 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
@@ -104,6 +106,9 @@ public class PresetRegistry {
   private volatile String offered = SharedPresets.NONE.hash();
 
   private volatile Refused refused;
+
+  /** What the console has said last about {@link #replacedShared}. */
+  private List<String> namedAsReplaced = List.of();
 
   /** Both together, which is what the rest of the plugin sees. */
   private volatile PresetSnapshot snapshot = PresetSnapshot.empty();
@@ -439,6 +444,13 @@ public class PresetRegistry {
     return networkEnabled() && usesDefaultSyntax() ? current : SharedPresets.NONE;
   }
 
+  /** The ids of shared presets that this server has its own ones for. */
+  public List<String> replacedShared() {
+    var replaced = new TreeSet<>(shared().presets().ids());
+    replaced.removeIf(id -> !own.has(id));
+    return List.copyOf(replaced);
+  }
+
   private boolean usesDefaultSyntax() {
     var syntax = syntaxSupplier.get();
     return syntax == null || syntax.equals(TemplateSyntax.DEFAULT);
@@ -463,7 +475,21 @@ public class PresetRegistry {
     synchronized (sharing) {
       var usable = shared();
       snapshot = usable == SharedPresets.NONE ? own : own.with(usable);
+      nameReplaced();
     }
+  }
+
+  /** Whoever goes on editing the proxy's file would wonder why nothing changes on this server. */
+  private void nameReplaced() {
+    var replaced = replacedShared();
+    if (!replaced.isEmpty() && !replaced.equals(namedAsReplaced)) {
+      logger()
+          .info(
+              "This server's own presets.json has other presets for these ids, so the shared ones"
+                  + " are not used here: "
+                  + String.join(", ", replaced));
+    }
+    namedAsReplaced = replaced;
   }
 
   private SharedPresets parseShared(byte[] file) {
@@ -1055,7 +1081,11 @@ public class PresetRegistry {
   }
 
   private void warn(String msg) {
-    (plugin != null ? plugin.getLogger() : LOGGER).warning(msg);
+    logger().warning(msg);
+  }
+
+  private java.util.logging.Logger logger() {
+    return plugin != null ? plugin.getLogger() : LOGGER;
   }
 
   private JsonArray readArray(Source source, JsonObject root, String name) {

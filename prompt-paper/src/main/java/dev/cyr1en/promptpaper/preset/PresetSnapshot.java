@@ -1,11 +1,13 @@
 package dev.cyr1en.promptpaper.preset;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Immutable snapshot of all preset definitions: the server's own {@code presets.json}, and the
@@ -92,6 +94,14 @@ public record PresetSnapshot(
     if (post != null) return post.runOn() != null;
     var conditional = conditionalPostCommands.get(id);
     return conditional != null && conditional.runsElsewhere();
+  }
+
+  /** The ids of all presets of every kind. */
+  Set<String> ids() {
+    var ids = new HashSet<String>();
+    Stream.of(prompts, postCommands, approvalGates, conditionalPostCommands)
+        .forEach(presets -> ids.addAll(presets.keySet()));
+    return ids;
   }
 
   /** Whether a preset of any kind has this id. */

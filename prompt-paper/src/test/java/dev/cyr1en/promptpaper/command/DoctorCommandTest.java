@@ -511,6 +511,13 @@ class DoctorCommandTest extends MockBukkitTest {
     var text = doctorText();
     assertTrue(text.contains("post-commands 2"), text);
     assertTrue(text.contains("Shared presets from the proxy are in use"), text);
+    assertFalse(text.contains("presets.json replaces"), text);
+
+    SharedFile.use(registry, file.replace("shared", "private_command"));
+    text = doctorText();
+    assertTrue(text.contains("this server’s own presets.json replaces: 1"), text);
+    assertFalse(text.contains("private_command"), text);
+    SharedFile.use(registry, file);
 
     registry.offerShared("another file");
     text = doctorText();
