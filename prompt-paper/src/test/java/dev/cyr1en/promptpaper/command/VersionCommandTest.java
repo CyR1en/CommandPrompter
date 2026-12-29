@@ -31,13 +31,13 @@ class VersionCommandTest {
     var configLoader = mock(PaperConfigLoader.class);
     var i18n = mock(PaperI18n.class);
     when(i18n.get(anyString(), nullable(Player.class), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.5.0-test"));
     when(configLoader.getI18n()).thenReturn(i18n);
     when(plugin.getConfigLoader()).thenReturn(configLoader);
     when(plugin.getPluginLogger()).thenReturn(mock(PluginLogger.class));
 
     var meta = mock(PluginMeta.class);
-    when(meta.getVersion()).thenReturn("3.4.0-test");
+    when(meta.getVersion()).thenReturn("3.5.0-test");
     when(plugin.getPluginMeta()).thenReturn(meta);
 
     cmd = new VersionCommand(plugin);

@@ -410,7 +410,7 @@ CommandPrompter enforces a strict **fail-closed** policy:
 
 ## 9. Players on Other Servers
 
-`api.network()` lists and finds players on every server behind the same Velocity or BungeeCord proxy, with the rules of CommandPrompter's own player menu. `api` is the `CommandPrompterAPI` from [section 3](#3-retrieving-commandprompterapi--registering-screens). It needs a CommandPrompter version after 3.4.0. On an older one `api.network()` throws `NoSuchMethodError`. If your plugin supports those too, keep everything that uses `PromptNetwork` in a class of its own, like the one below, and create it only after `api.network()` has worked. Bukkit inspects your listeners and your main class by reflection, and a method with a missing class in its signature already fails there.
+`api.network()` lists and finds players on every server behind the same Velocity or BungeeCord proxy, with the rules of CommandPrompter's own player menu. `api` is the `CommandPrompterAPI` from [section 3](#3-retrieving-commandprompterapi--registering-screens). It needs CommandPrompter 3.5.0 or newer. On older versions `api.network()` throws `NoSuchMethodError`. If your plugin supports those too, keep everything that uses `PromptNetwork` in a class of its own, like the one below, and create it only after `api.network()` has worked. Bukkit inspects your listeners and your main class by reflection, and a method with a missing class in its signature already fails there.
 
 | Method | Answer |
 | --- | --- |

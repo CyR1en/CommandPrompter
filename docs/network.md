@@ -14,7 +14,7 @@ Servers without a proxy need nothing from this page.
 
 ## Set it up
 
-You need Velocity 4.4.1 or BungeeCord build 2122, or newer, and servers with Paper or Folia 26.1.2 or newer. BungeeCord can run on Java 17 or newer, while Velocity itself needs Java 25. The proxy and every server get the same file, a version after 3.4.0.
+You need Velocity 4.4.1 or BungeeCord build 2122, or newer, and servers with Paper or Folia 26.1.2 or newer. BungeeCord can run on Java 17 or newer, while Velocity itself needs Java 25. The proxy and every server get the same file, version 3.5.0 or newer.
 
 ### 1. Turn on player forwarding
 
