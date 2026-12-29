@@ -163,6 +163,10 @@ class RandomPlayTest {
       return labels.stream().mapToInt(label -> ran.getOrDefault(label, 0)).sum();
     }
 
+    boolean isOver() {
+      return count(MAIN) > 0 || saidNotRun;
+    }
+
     /** Whether the server with the prompt has to hear of it if the command fails. */
     boolean isForTheProxy() {
       return text.startsWith("msg ") || text.startsWith("server ");
@@ -186,6 +190,9 @@ class RandomPlayTest {
 
     /** The same when the server was last reloaded. It tells them a little later. */
     int interrupted;
+
+    /** The number of the last command that they went after someone with, from another server. */
+    int followed;
 
     Inventory menu;
     long deadSince = -1;
@@ -578,6 +585,7 @@ class RandomPlayTest {
         var line = "tpa " + target.name + " " + number;
         tell(visitor.name + " follows with " + line);
         lines.put(number, new Line(line));
+        visitor.followed = number;
         there.say(
             visitor.person,
             new Message.Follow(number, target.person.id, line, false, Message.Orders.NONE));
@@ -714,6 +722,11 @@ class RandomPlayTest {
         // Nobody can wait for the proxy in vain that soon after a reload.
         boolean before = cancelled || unsure && now() - reloaded < 20;
         int about = before ? visitor.interrupted : visitor.current;
+        // Whoever comes here after someone may find them gone.
+        var followed = lines.get(visitor.followed);
+        if (followed != null && !followed.isOver() && text.contains("no longer there")) {
+          about = visitor.followed;
+        }
         var line = lines.computeIfAbsent(about, number -> new Line("nothing"));
         if (cancelled
             || text.contains("did not run")
@@ -764,7 +777,7 @@ class RandomPlayTest {
         else assertTrue(now() - visitor.deadSince < 5, () -> visitor.name + " has a dead menu");
 
         var line = lines.get(visitor.current);
-        boolean over = line != null && (line.count(MAIN) > 0 || line.saidNotRun);
+        boolean over = line != null && line.isOver();
         if (!over || !isBusy(player)) visitor.doneSince = -1;
         else if (visitor.doneSince < 0) visitor.doneSince = now();
         else
@@ -810,6 +823,8 @@ class RandomPlayTest {
       grown.values().removeIf(size -> size == 0);
       // Remembered for each server, not for a player.
       grown.keySet().removeAll(List.of("Servers.pings", "NetworkCore.presetProblems"));
+      // Those in the file, and the last ones that a server could use.
+      grown.remove("SharedPresets.actions");
       assertEquals(Map.of(), grown, "something is left over");
       assertTrue(tasks() <= tasksBefore, () -> tasks() + " tasks wait, not " + tasksBefore);
     }
