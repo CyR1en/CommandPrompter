@@ -96,8 +96,14 @@ public final class LocalPlayerSource implements PlayerSource {
     return page.thenApply(Function.identity());
   }
 
-  private static Row row(Player player, String server, Optional<ItemStack> head) {
-    return head.map(item -> new Row(picked(player, server), () -> item)).orElse(null);
+  private Row row(Player player, String server, Optional<ItemStack> head) {
+    var heads = plugin.getHeadCache();
+    return head.map(
+            item ->
+                new Row(
+                    picked(player, server),
+                    () -> player.isOnline() && !heads.isVanished(player) ? item : null))
+        .orElse(null);
   }
 
   /** As {@link #page}, for whoever needs no heads. */
@@ -111,10 +117,12 @@ public final class LocalPlayerSource implements PlayerSource {
               var all =
                   online(found.players().stream())
                       .filter(player -> !heads.isVanished(player))
-                      .map(player -> picked(player, server))
                       .toList();
-              var rows = all.stream().skip(offset).limit(limit).toList();
-              return new Part(rows, all.size(), silent(found, server));
+              var rows = all.stream().skip(offset).limit(limit);
+              return new Part(
+                  rows.map(player -> picked(player, server)).toList(),
+                  all.size(),
+                  silent(found, server));
             });
   }
 

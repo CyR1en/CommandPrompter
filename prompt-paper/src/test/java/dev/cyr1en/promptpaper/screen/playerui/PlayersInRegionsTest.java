@@ -20,6 +20,7 @@ import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptui.api.PromptNetwork;
 import dev.cyr1en.promptui.api.PromptNetworkException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -235,6 +236,24 @@ class PlayersInRegionsTest extends MockBukkitTest {
     var page = assertInstanceOf(PlayerSource.Page.class, answer.get().join());
     assertEquals(
         List.of("Ann", "Cid"), page.rows().stream().map(row -> row.player().name()).toList());
+  }
+
+  @Test
+  void whoeverLeavesOrVanishesBeforeThePageIsShownHasNoHead() {
+    var source = new LocalPlayerSource(plugin, ann, null, false);
+    var answer = ask(() -> source.page(null, 0, 45)).join();
+    var rows = assertInstanceOf(PlayerSource.Page.class, answer).rows();
+
+    bob.disconnect();
+    hooks.replace(VanishProvider.class, player -> player == cid);
+
+    var shown = new ArrayList<String>();
+    regions.as(
+        ann,
+        () -> {
+          for (var row : rows) if (row.head().get() != null) shown.add(row.player().name());
+        });
+    assertEquals(List.of("Ann"), shown);
   }
 
   @Test
