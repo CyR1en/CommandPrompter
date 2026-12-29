@@ -369,7 +369,7 @@ First look at `/cmdpproxy status`, which also names what looks like a mistake in
 | One server does not use a shared preset, or uses an old one | That server has a preset with the same ID in its own `presets.json`, its `Syntax.Template` is not the default, or its players come from two proxies with different files. Look at its console and at `/cmdp doctor` there. |
 | "The proxy refused this command" or "The proxy does not let this command take you to another player" | A menu started the command and its first word is not on `menu-commands`, a player who may not use `/server` typed a command with `-follow`, another plugin on the proxy changed the command to one that the proxy does not have, or one such as CommandWhitelist on Velocity passed it on to the server because it is not on its list. The console of the server says which. |
 | A player is missing in the list | They are vanished, their server is not linked, or it is hidden from you. If everyone on a server is missing, look for `Vanish provider failed` in its console: the vanish plugin there is broken, for example because it is too old for your Minecraft version, and then everyone counts as vanished. |
-| A clock in the menu | It names the servers that did not answer in time. Their players are missing, or some of them. |
+| A clock in the menu | It names the servers that did not answer in time. Their players are missing, or some of them. Without a proxy it only says that some players did not load, which can happen on Folia. |
 | "There is no server or group named …" | A typo, or the server is hidden from this player |
 | No prompts in proxy commands on one server | Its tags look like ordinary text, for example `_` instead of `<`. The status says so. Choose other characters in `Syntax.Prompt`. |
 

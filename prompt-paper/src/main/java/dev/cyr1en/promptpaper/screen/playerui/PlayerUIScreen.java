@@ -496,19 +496,19 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
 
   /**
    * Names the servers whose players are missing, or returns null if every one answered. The only
-   * one without a proxy has no name.
+   * one without a proxy has no name, so then the item only says that players are missing.
    */
   private ItemStack silentServersItem() {
-    if (page == null) return null;
+    if (page == null || page.silentServers().isEmpty()) return null;
     var silent = page.silentServers().stream().filter(name -> !name.isEmpty()).toList();
-    if (silent.isEmpty()) return null;
     var names =
         Stream.concat(
                 silent.stream().limit(SILENT_SERVERS_SHOWN),
                 silent.size() > SILENT_SERVERS_SHOWN ? Stream.of("…") : Stream.empty())
             .map(name -> upright(Component.text(name, NamedTextColor.GRAY)))
             .toList();
-    var title = plugin.getConfigLoader().getI18n().get("player_ui.silent_servers", player);
+    var key = silent.isEmpty() ? "player_ui.players_missing" : "player_ui.silent_servers";
+    var title = plugin.getConfigLoader().getI18n().get(key, player);
     var item = new ItemStack(Material.CLOCK);
     item.editMeta(
         meta -> {

@@ -365,10 +365,14 @@ class PlayerUIPagesTest extends MockBukkitTest {
   }
 
   @Test
-  void theOnlyServerWithoutAProxyIsNotNamed() {
+  void withoutAProxyTheMenuOnlySaysThatPlayersAreMissing() {
+    when(i18n.get(eq("player_ui.players_missing"), any(Player.class)))
+        .thenReturn(Component.text("Some are missing"));
+
     openWithSilentServers(List.of(""), "Bob");
 
-    assertFalse(shown().containsValue("No answer"));
+    assertEquals(Material.CLOCK, button("Some are missing").getType());
+    assertFalse(button("Some are missing").getItemMeta().hasLore());
   }
 
   @Test
