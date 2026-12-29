@@ -175,4 +175,21 @@ class DialogLifecycleTest {
 
     assertEquals(1, failures.size());
   }
+
+  @Test
+  void contentThatCannotBeHadIsReportedUnlessNobodyWaitsForItAnyMore() {
+    var lifecycle = new DialogLifecycle();
+    var failures = new ArrayList<Throwable>();
+    var content = new CompletableFuture<String>();
+    show(lifecycle, content, new ArrayList<>(), failures);
+    var failure = new IllegalStateException("no content");
+    content.completeExceptionally(failure);
+    assertEquals(List.of(failure), failures);
+
+    var closed = new CompletableFuture<String>();
+    show(lifecycle, closed, new ArrayList<>(), failures);
+    lifecycle.close(() -> {});
+    closed.completeExceptionally(failure);
+    assertEquals(1, failures.size());
+  }
 }

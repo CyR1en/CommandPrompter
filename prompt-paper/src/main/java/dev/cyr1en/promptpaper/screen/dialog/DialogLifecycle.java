@@ -65,7 +65,8 @@ public final class DialogLifecycle {
    * after the dialog was closed or rendered again is dropped.
    *
    * @param player runs what it is given on the player's scheduler
-   * @param failed receives what {@code show} throws when it runs later. Otherwise it is thrown.
+   * @param failed receives why the content or the dialog cannot be shown, if that turns out later.
+   *     Otherwise it is thrown.
    */
   public <T> void showWhenReady(
       CompletableFuture<T> content, Executor player, Consumer<T> show, Consumer<Throwable> failed) {
@@ -74,9 +75,13 @@ public final class DialogLifecycle {
       return;
     }
     long expected = render;
-    content.thenAcceptAsync(
-        value -> {
+    content.whenCompleteAsync(
+        (value, missing) -> {
           if (render != expected) return;
+          if (missing != null) {
+            failed.accept(missing);
+            return;
+          }
           try {
             show.accept(value);
           } catch (Throwable error) {
