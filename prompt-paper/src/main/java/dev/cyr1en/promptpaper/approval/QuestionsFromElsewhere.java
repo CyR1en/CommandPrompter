@@ -94,10 +94,10 @@ final class QuestionsFromElsewhere {
     if (again) {
       end(before);
     }
-    int seconds = Math.clamp(asked.seconds(), 1, ApprovalGateDefinition.MAX_TIMEOUT);
+    int millis = Math.clamp(asked.millis(), 1, ApprovalGateDefinition.MAX_TIMEOUT * 1_000);
     var capability =
         again || shown.attemptCount(uuid) < SHOWN_PER_MINUTE
-            ? reserve(target, asked.asker(), seconds)
+            ? reserve(target, asked.asker(), Math.ceilDiv(millis, 1_000))
             : Optional.<ApprovalCapability>empty();
     if (capability.isEmpty()) {
       plugin.network().tell(target, new Message.Answer(asked.question(), Decision.BUSY));
@@ -110,7 +110,7 @@ final class QuestionsFromElsewhere {
     open.put(uuid, question);
     question.timeout =
         timeouts.schedule(
-            target, seconds * 20L, () -> close(target, question), () -> end(question));
+            target, Math.ceilDiv(millis, 50), () -> close(target, question), () -> end(question));
     presenter.present(
         target,
         question.capability,

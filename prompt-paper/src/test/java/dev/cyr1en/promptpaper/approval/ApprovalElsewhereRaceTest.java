@@ -137,12 +137,12 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
     registerPromptHandlers(screenManager);
     var carol = createPlayer("Carol");
     run("Carol");
-    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(58)));
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofMillis(58_400)));
     carol.disconnect();
 
     var question = assertInstanceOf(Message.Ask.class, asked().question);
     assertEquals(carol.getUniqueId().toString(), question.target());
-    assertEquals(2, question.seconds());
+    assertEquals(1_600, question.millis());
     assertEquals(true, question.justLeft());
     performTicks(60 * 20 + 1);
     assertEquals(List.of(), commandExecutions, "the old time limit no longer counts");
@@ -169,7 +169,7 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
 
     var question = assertInstanceOf(Message.Ask.class, asked().question);
     assertEquals(true, question.justLeft());
-    assertEquals(60, question.seconds());
+    assertEquals(60_000, question.millis());
   }
 
   @Test

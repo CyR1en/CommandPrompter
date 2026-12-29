@@ -196,7 +196,7 @@ class NetworkCoreTest {
     var ann = proxy.join("Ann", "lobby");
     for (int i = 0; i < 5_000; i++) {
       ann.say(new Message.ListPlayers(i, "", 0, 45, true, true, List.of(), "tt"));
-      ann.say(new Message.Ask(i, "Bob", "Trade?", 3600, false));
+      ann.say(new Message.Ask(i, "Bob", "Trade?", 3_600_000, false));
       ann.say(new Message.Actions(i, new Message.Orders(List.of(CommandsTest.order("slow")))));
     }
     assertEquals(
@@ -232,7 +232,7 @@ class NetworkCoreTest {
     proxy.start(null, null);
     proxy.join("Bob", "pvp");
     var ann = proxy.join("Ann", "lobby");
-    ann.say(new Message.Ask(1, "Bob", "x".repeat(40_000), 5, false));
+    ann.say(new Message.Ask(1, "Bob", "x".repeat(40_000), 5_000, false));
     assertTrue(proxy.log.get(0).contains("too large to send"));
     proxy.advance(5_000);
     assertEquals(Message.Decision.TIMED_OUT, ann.next(Message.AskResult.class).decision());

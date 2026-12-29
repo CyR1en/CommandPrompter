@@ -91,7 +91,7 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
     assertEquals(alice.getUniqueId(), question.asker());
     assertEquals("Alice", question.askerName());
     assertEquals("Approve ask?", question.text());
-    assertEquals(60, question.seconds());
+    assertEquals(60_000, question.millis());
     assertEquals(1, approvalCoordinator.pendingApprovalCount(), "doctor counts it");
     assertEquals(List.of(), commandExecutions);
 
@@ -436,7 +436,7 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
     proxy.move(bob, "factions");
 
     assertEquals("Approve ask?", question().text());
-    assertEquals(40, question().seconds());
+    assertEquals(40_000, question().millis());
     assertTrue(capabilityRegistry.getByNonce(oldNonce).isEmpty(), "the old buttons are dead");
     assertFalse(leaseRegistry.isLeased(bob.id));
     assertEquals(1, approvalCoordinator.pendingApprovalCount());
@@ -453,11 +453,11 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
   void aTargetWhoMovesAwayRunsOutOfTimeWhenTheFirstQuestionWouldHave() {
     proxy.move(bob, TestProxy.HERE);
     run(networkGate("ask", "Bob"));
-    performTicks(50 * 20);
-    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(50)));
+    performTicks(50 * 20 + 18);
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofMillis(50_900)));
     proxy.move(bob, "factions");
 
-    performTicks(10 * 20 - 1);
+    performTicks(10 * 20 - 19);
     assertEquals(List.of(), commandExecutions);
     performTicks(2);
     assertEquals(List.of("refused ask"), commandExecutions);

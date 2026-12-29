@@ -199,11 +199,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     }
 
     /** What to send. The link may wait for the proxy first, and nobody may need it by then. */
-    Message question(long id, int seconds, boolean justLeft) {
+    Message question(long id, int millis, boolean justLeft) {
       request = id;
       return withdrawn
           ? new Message.AskCancel(id)
-          : new Message.Ask(id, gate.targetUuid().toString(), message, seconds, justLeft);
+          : new Message.Ask(id, gate.targetUuid().toString(), message, millis, justLeft);
     }
 
     void withdraw(Network network) {
@@ -789,15 +789,15 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       justLeft = leaseRegistry.releaseIfExact(gate.targetUuid(), plan.executionId());
       askedElsewhere.put(plan.executionId(), asked);
     }
-    send(asked, gate.definition().timeout(), justLeft);
+    send(asked, millis(gate), justLeft);
   }
 
-  private void send(AskedElsewhere asked, int seconds, boolean justLeft) {
+  private void send(AskedElsewhere asked, int millis, boolean justLeft) {
     askProxy(
         asked.initiator,
-        Duration.ofSeconds(seconds),
+        Duration.ofMillis(millis),
         Message.AskResult.class,
-        id -> asked.question(id, seconds, justLeft),
+        id -> asked.question(id, millis, justLeft),
         asked.callback,
         reply -> decidedElsewhere(asked, reply.map(Message.AskResult::decision)));
   }
@@ -1324,7 +1324,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           new AskedElsewhere(
               pending.initiatorPlayer(), pending.boundPlan(), gate, pending.message(), callback);
       askedElsewhere.put(pending.executionId(), asked);
-      return () -> send(asked, secondsLeft(pending), true);
+      return () -> send(asked, millisLeft(pending), true);
     }
     return null;
   }
@@ -1380,9 +1380,13 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     leaseRegistry.releaseIfExact(pending.capability().target(), pending.executionId());
   }
 
-  private int secondsLeft(PendingApproval pending) {
-    int timeout = pending.gateDefinition().timeout();
-    long passed = Duration.between(pending.askedAt(), capabilityRegistry.now()).toSeconds();
+  private static int millis(BoundGate gate) {
+    return gate.definition().timeout() * 1_000;
+  }
+
+  private int millisLeft(PendingApproval pending) {
+    int timeout = millis(pending.gate());
+    long passed = Duration.between(pending.askedAt(), capabilityRegistry.now()).toMillis();
     return Math.clamp(timeout - passed, 1, timeout);
   }
 

@@ -740,10 +740,11 @@ public sealed interface Message {
    * From the server: ask this player, by name or UUID, wherever they are.
    *
    * @param text the finished question, shown as plain text
+   * @param millis how long the target has to answer, or what is left of it
    * @param justLeft the target was asked on this server and has only just left it, so the proxy
    *     waits for them to arrive somewhere
    */
-  record Ask(long request, String target, String text, int seconds, boolean justLeft)
+  record Ask(long request, String target, String text, int millis, boolean justLeft)
       implements Message {
     @Override
     public byte type() {
@@ -755,7 +756,7 @@ public sealed interface Message {
       out.writeLong(request);
       out.writeUTF(target);
       out.writeUTF(text);
-      out.writeInt(seconds);
+      out.writeInt(millis);
       out.writeBoolean(justLeft);
     }
   }
@@ -764,10 +765,10 @@ public sealed interface Message {
    * From the proxy, over the target's connection. The same question again replaces the first.
    *
    * @param askerServer where the asker is, or empty if the target may not know about that server
-   * @param seconds how long the target has left to answer
+   * @param millis how long the target has left to answer
    */
   record AskTarget(
-      long question, UUID asker, String askerName, String askerServer, String text, int seconds)
+      long question, UUID asker, String askerName, String askerServer, String text, int millis)
       implements Message {
     @Override
     public byte type() {
@@ -781,7 +782,7 @@ public sealed interface Message {
       out.writeUTF(askerName);
       out.writeUTF(askerServer);
       out.writeUTF(text);
-      out.writeInt(seconds);
+      out.writeInt(millis);
     }
   }
 

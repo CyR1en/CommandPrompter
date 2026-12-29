@@ -36,7 +36,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
   private void ask(TestProxy.Person asker, String text, int seconds) {
     proxy
         .server(asker.server())
-        .say(asker, new Message.Ask(++requests, "Alice", text, seconds, false));
+        .say(asker, new Message.Ask(++requests, "Alice", text, seconds * 1_000, false));
   }
 
   private void ask() {
@@ -95,7 +95,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
     var trap = "<click:run_command:'/op Bob'>free</click> %player% \u00a7cred\nnext";
 
     approvalCoordinator.onAskedFromElsewhere(
-        alice, new Message.AskTarget(5, bob.id, trap, trap, trap, 30));
+        alice, new Message.AskTarget(5, bob.id, trap, trap, trap, 30_000));
 
     var shown = alice.nextComponentMessage();
     var plain = PlainTextComponentSerializer.plainText().serialize(shown);
@@ -244,7 +244,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
     approvalCoordinator.handleResponse(alice, nonce(), "decline");
     for (int i = 0; i < 10; i++) {
       approvalCoordinator.onAskedFromElsewhere(
-          alice, new Message.AskTarget(500, bob.id, "Bob", "", "Trade?", 30));
+          alice, new Message.AskTarget(500, bob.id, "Bob", "", "Trade?", 30_000));
     }
     approvalCoordinator.handleResponse(alice, nonce(), "decline");
     messages(alice);
@@ -252,7 +252,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
     assertEquals(4, messages(alice).size(), "the third to the sixth");
 
     approvalCoordinator.onAskedFromElsewhere(
-        alice, new Message.AskTarget(501, bob.id, "Bob", "", "Trade?", 30));
+        alice, new Message.AskTarget(501, bob.id, "Bob", "", "Trade?", 30_000));
     assertEquals(List.of(), messages(alice), "the seventh");
   }
 
@@ -261,7 +261,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
     askAndDeny(5);
     for (int i = 0; i < 2; i++) {
       approvalCoordinator.onAskedFromElsewhere(
-          alice, new Message.AskTarget(500, bob.id, "Bob", "", "Trade?", 30));
+          alice, new Message.AskTarget(500, bob.id, "Bob", "", "Trade?", 30_000));
     }
 
     assertEquals(1, approvalCoordinator.pendingApprovalCount());
@@ -297,11 +297,11 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
   @Test
   void theSameQuestionAgainReplacesTheFirst() {
     approvalCoordinator.onAskedFromElsewhere(
-        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 30));
+        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 30_000));
     var first = nonce();
     messages(alice);
     approvalCoordinator.onAskedFromElsewhere(
-        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 10));
+        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 10_000));
 
     assertNotEquals(first, nonce());
     assertEquals(1, messages(alice).size(), "shown again, not reported as closed");
@@ -339,9 +339,9 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
   @Test
   void aQuestionClosesWhenItsTimeIsUpEvenIfTheProxyDoesNotSaySo() {
     approvalCoordinator.onAskedFromElsewhere(
-        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 3));
+        alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", 3_250));
     messages(alice);
-    performTicks(3 * 20 - 1);
+    performTicks(3 * 20 + 4);
     assertEquals(List.of(), messages(alice));
 
     performTicks(2);
@@ -353,7 +353,7 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
   void aTimeLimitOutOfRangeIsCorrected() {
     approvalCoordinator.onAskedFromElsewhere(
         alice, new Message.AskTarget(5, bob.id, "Bob", "", "Trade?", -1));
-    performTicks(21);
+    performTicks(2);
     assertAliceIsFree();
 
     approvalCoordinator.onAskedFromElsewhere(

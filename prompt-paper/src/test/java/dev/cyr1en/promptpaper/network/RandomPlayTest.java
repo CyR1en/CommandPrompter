@@ -583,7 +583,7 @@ class RandomPlayTest {
             new Message.Follow(number, target.person.id, line, false, Message.Orders.NONE));
       } else if (what == 1) {
         tell(visitor.name + " asks " + target.name + " with " + number);
-        there.say(visitor.person, new Message.Ask(number, target.name, "Trade?", 5, false));
+        there.say(visitor.person, new Message.Ask(number, target.name, "Trade?", 5_000, false));
         if (sometimes(20)) there.say(visitor.person, new Message.AskCancel(number));
       } else if (what == 2) {
         there.say(

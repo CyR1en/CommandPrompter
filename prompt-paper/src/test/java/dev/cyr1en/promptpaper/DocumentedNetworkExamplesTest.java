@@ -277,7 +277,7 @@ class DocumentedNetworkExamplesTest {
     var survival = proxy.server("survival");
     var question = survival.heard(Message.AskTarget.class).getFirst();
     assertEquals("Ann wants to trade with you.", question.text());
-    assertEquals(60, question.seconds());
+    assertEquals(60_000, question.millis());
     assertEquals(List.of(), ran);
 
     survival.say(bob, new Message.Answer(question.question(), Message.Decision.YES));

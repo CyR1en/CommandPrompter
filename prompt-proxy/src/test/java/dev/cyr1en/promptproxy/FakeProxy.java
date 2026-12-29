@@ -248,7 +248,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     }
 
     void ask(long request, String target, int seconds) {
-      say(new Message.Ask(request, target, "Trade?", seconds, false));
+      say(new Message.Ask(request, target, "Trade?", seconds * 1_000, false));
     }
 
     Message.ServersResult servers(int offset, int limit) {

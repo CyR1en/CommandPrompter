@@ -395,7 +395,7 @@ class Client:
 
 Page = namedtuple("Page", "rows total silent")
 Listed = namedtuple("Listed", "name server skin label")
-Question = namedtuple("Question", "id asker server text seconds")
+Question = namedtuple("Question", "id asker server text millis")
 
 
 class Seat:
@@ -543,7 +543,7 @@ class Seat:
         return await self.request(FOLLOW, "US?R", id_of(target), line, False, orders)
 
     async def ask(self, target, seconds=30, just_left=False):
-        return await self.request(ASK, "SSi?", target, "Trade?", seconds, just_left)
+        return await self.request(ASK, "SSi?", target, "Trade?", seconds * 1000, just_left)
 
     async def asked(self):
         """The question that is shown to the player here."""
@@ -1848,7 +1848,9 @@ async def approvals(proxy):
     with proxy.check("ignores an answer from someone else"):
         request = await lobby.ask("Bob")
         question = await there.asked()
-        expect(question[1:], ("Alice", "lobby", "Trade?", 30))
+        expect(question[1:4], ("Alice", "lobby", "Trade?"))
+        if not 29_000 < question.millis <= 30_000:
+            raise SmokeFailure(f"{question.millis} ms left of 30 s")
         await cleo.decide(question, YES)
         await cleo.sync()
         await lobby.quiet()
@@ -1868,8 +1870,8 @@ async def approvals(proxy):
         there = await proxy.at("Bob", "minigames")
         second = await there.asked()
         expect(second[:4], first[:4])
-        if not 0 < second.seconds < first.seconds:
-            raise SmokeFailure(f"{second.seconds} s left of {first.seconds} s")
+        if not 0 < second.millis < first.millis - 900:
+            raise SmokeFailure(f"{second.millis} ms left of {first.millis} ms")
         await there.decide(second, YES)
         await expect_decision(lobby, request, YES)
     with proxy.check("a player who is vanished on the next server is not asked again"):

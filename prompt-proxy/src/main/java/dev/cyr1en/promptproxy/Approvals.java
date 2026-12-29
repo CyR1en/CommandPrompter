@@ -18,7 +18,7 @@ import java.util.function.Predicate;
  * would never be shown it.
  */
 final class Approvals<P> {
-  private static final int LONGEST_SECONDS = 3600;
+  private static final int LONGEST_MILLIS = 3_600_000;
 
   /** An answered question counts as an open request for this long at most. */
   private static final long LOOK_MILLIS = 60_000;
@@ -63,8 +63,8 @@ final class Approvals<P> {
       seats.send(seat, new Message.AskResult(asked.request(), Decision.NOT_THERE));
       return Seats.DONE;
     }
-    int seconds = Math.max(1, Math.min(LONGEST_SECONDS, asked.seconds()));
-    long until = seats.proxy.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+    int millis = Math.max(1, Math.min(LONGEST_MILLIS, asked.millis()));
+    long until = seats.proxy.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
     long id = ++ids;
     var ask = new Ask(id, seat, asked.request(), target.player, asked.text(), until);
     asks.put(id, ask);
@@ -79,7 +79,7 @@ final class Approvals<P> {
   private synchronized CompletionStage<?> end(long id) {
     var ask = asks.get(id);
     if (ask == null) return Seats.DONE;
-    long left = TimeUnit.NANOSECONDS.toMillis(ask.until - seats.proxy.nanoTime() + 999_999);
+    int left = millisLeft(ask);
     if (left <= 0) {
       tellCancelled(ask);
       finish(ask, Decision.TIMED_OUT);
@@ -132,9 +132,8 @@ final class Approvals<P> {
   }
 
   private void show(Ask ask, Seat target) {
-    // Rounded up, or a one-second question would never be shown.
-    long left = TimeUnit.NANOSECONDS.toSeconds(ask.until - seats.proxy.nanoTime() + 999_999_999);
-    if (left < 1) return;
+    int left = millisLeft(ask);
+    if (left <= 0) return;
     ask.shownOn = target;
     var viewer = seats.proxy.byId(target.player);
     boolean named = viewer != null && seats.known(viewer, target).contains(ask.asker.server);
@@ -146,8 +145,13 @@ final class Approvals<P> {
             ask.asker.name,
             named ? ask.asker.server : "",
             ask.text,
-            (int) left),
+            left),
         ask.asker);
+  }
+
+  /** Rounded up, so that it is 0 only once the time is up. */
+  private int millisLeft(Ask ask) {
+    return (int) TimeUnit.NANOSECONDS.toMillis(ask.until - seats.proxy.nanoTime() + 999_999);
   }
 
   synchronized void answered(Seat seat, Message.Answer answer) {

@@ -352,7 +352,7 @@ class NetworkStatesTest extends MockBukkitTest {
             });
     var bob = proxy.join("Bob", "survival");
     var cleo = proxy.join("Cleo", "creative");
-    proxy.server("creative").say(cleo, new Message.Ask(5, "Bob", "Trade?", 30, false));
+    proxy.server("creative").say(cleo, new Message.Ask(5, "Bob", "Trade?", 30_000, false));
     assertEquals(1, proxy.server("survival").heard(Message.AskTarget.class).size());
 
     proxy.move(bob, TestProxy.HERE);

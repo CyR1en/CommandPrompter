@@ -52,7 +52,7 @@ class ApprovalsTest {
       assertEquals("Ann", question.askerName());
       assertEquals("lobby", question.askerServer());
       assertEquals("Trade?", question.text());
-      assertEquals(30, question.seconds());
+      assertEquals(30_000, question.millis());
       bob.say(new Answer(question.question(), decision));
       result(request, decision);
       bob.say(new Answer(question.question(), Decision.YES));
@@ -102,7 +102,7 @@ class ApprovalsTest {
   void timesOutOnBothSides() {
     ann.ask(1, "Bob", 1);
     var question = bob.next(AskTarget.class);
-    assertEquals(1, question.seconds());
+    assertEquals(1_000, question.millis());
     proxy.advance(999);
     assertFalse(ann.heard(AskResult.class));
     proxy.advance(1);
@@ -138,10 +138,10 @@ class ApprovalsTest {
 
   @Test
   void aLimitNobodyExpectsIsBroughtIntoRange() {
-    ann.ask(1, "Bob", -7);
-    assertEquals(1, bob.next(AskTarget.class).seconds());
-    ann.ask(2, "Bob", Integer.MAX_VALUE);
-    assertEquals(3600, bob.next(AskTarget.class).seconds());
+    ann.say(new Ask(1, "Bob", "Trade?", -7, false));
+    assertEquals(1, bob.next(AskTarget.class).millis());
+    ann.say(new Ask(2, "Bob", "Trade?", Integer.MAX_VALUE, false));
+    assertEquals(3_600_000, bob.next(AskTarget.class).millis());
   }
 
   @Test
@@ -152,7 +152,7 @@ class ApprovalsTest {
     var moved = bob.player.moveTo("games");
     var second = moved.next(AskTarget.class);
     assertEquals(first.question(), second.question());
-    assertEquals(20, second.seconds());
+    assertEquals(19_500, second.millis());
     moved.say(new Answer(second.question(), Decision.YES));
     result(1, Decision.YES);
   }
@@ -165,7 +165,7 @@ class ApprovalsTest {
     bob.player.moveTo("games");
     proxy.advance(5_000);
     assertFalse(ann.heard(AskResult.class));
-    assertEquals(25, bob.player.moveTo("pvp").next(AskTarget.class).seconds());
+    assertEquals(25_000, bob.player.moveTo("pvp").next(AskTarget.class).millis());
     bob.player.moveTo("games");
     proxy.advance(25_000);
     result(1, Decision.TIMED_OUT);
@@ -193,16 +193,16 @@ class ApprovalsTest {
     var late = bob.player.moveTo("lobby").player.moveTo("games");
     ann.ask(1, "Bob", 30);
     result(1, Decision.NOT_THERE);
-    ann.say(new Ask(2, "Bob", "Trade?", 30, true));
+    ann.say(new Ask(2, "Bob", "Trade?", 30_000, true));
     proxy.advance(1_000);
     late.report();
-    assertEquals(29, late.next(AskTarget.class).seconds());
+    assertEquals(29_000, late.next(AskTarget.class).millis());
     late.report();
     assertFalse(late.heard(AskTarget.class), "a later report does not ask again");
 
     late = bob.player.moveTo("lobby").player.moveTo("games");
     proxy.advance(5_000);
-    ann.say(new Ask(3, "Bob", "Trade?", 30, true));
+    ann.say(new Ask(3, "Bob", "Trade?", 30_000, true));
     ann.next(AskResult.class); // that server says nothing any more
   }
 
@@ -297,14 +297,14 @@ class ApprovalsTest {
     var dan = proxy.join("Dan", "pvp");
     proxy.servers.get("lobby").reports = false;
     bob.player.moveTo("lobby");
-    ann.say(new Ask(1, "Bob", "Trade?", 30, true));
+    ann.say(new Ask(1, "Bob", "Trade?", 30_000, true));
     result(1, Decision.NOT_THERE);
-    dan.say(new Ask(1, "Bob", "Trade?", 30, true));
+    dan.say(new Ask(1, "Bob", "Trade?", 30_000, true));
     assertFalse(dan.heard(AskResult.class), "that server has just seen them leave");
     proxy.servers.get("games").reports = false;
     bob.player.moveTo("pvp").player.moveTo("games");
     assertEquals(1, dan.next(AskResult.class).request(), "they are where Dan may not see them");
-    dan.say(new Ask(2, "Bob", "Trade?", 30, true));
+    dan.say(new Ask(2, "Bob", "Trade?", 30_000, true));
     assertEquals(new AskResult(2, Decision.NOT_THERE), dan.next(AskResult.class));
   }
 
@@ -395,7 +395,7 @@ class ApprovalsTest {
   @Test
   void aTextThatIsTooLargeCountsAgainstTheOneWhoAsks() {
     proxy.log.clear();
-    for (int i = 0; i < 10; i++) ann.say(new Ask(i, "Bob", "x".repeat(40_000), 30, false));
+    for (int i = 0; i < 10; i++) ann.say(new Ask(i, "Bob", "x".repeat(40_000), 30_000, false));
     assertEquals(5, proxy.log.size());
     assertTrue(proxy.log.stream().allMatch(line -> line.contains("Ann on lobby")));
   }

@@ -361,7 +361,7 @@ class CommandPrompterEnableTest {
     var approvals = plugin.getApprovalCoordinator();
 
     var factions = proxy.server("factions");
-    factions.say(bob, new Message.Ask(1, "Ann", "Trade?", 30, false));
+    factions.say(bob, new Message.Ask(1, "Ann", "Trade?", 30_000, false));
     assertTrue(approvals.presentedNonce(ann.getUniqueId()).isPresent());
 
     factions.say(bob, new Message.AskCancel(1));
