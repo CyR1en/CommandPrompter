@@ -354,8 +354,8 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Returns a head for a player whose own thread is busy: the one that was built last, or else a
-   * plain one with their name. Any thread may ask.
+   * Returns a head with the plain name of a player whose own thread is busy: the one that was built
+   * last, or else one without their skin. Any thread may ask.
    */
   Optional<ItemStack> getLastHeadOf(Player player) {
     if (isVanished(player)) return Optional.empty();
@@ -364,10 +364,12 @@ public class HeadCache implements Listener {
       forgetOldConfig();
       last = cache.get(player.getUniqueId());
     }
-    if (last != null) return Optional.of(last.item().clone());
     var name = player.getName();
     var shownName = Component.text(name).decoration(TextDecoration.ITALIC, false);
-    return Optional.of(remoteHead(player.getUniqueId(), name, "", shownName));
+    if (last == null) return Optional.of(remoteHead(player.getUniqueId(), name, "", shownName));
+    var head = last.item().clone();
+    head.editMeta(meta -> meta.displayName(shownName));
+    return Optional.of(head);
   }
 
   /**

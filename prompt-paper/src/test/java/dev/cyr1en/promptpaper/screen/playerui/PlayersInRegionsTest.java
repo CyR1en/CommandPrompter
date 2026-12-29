@@ -33,6 +33,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.meta.SkullMeta;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -102,10 +103,12 @@ class PlayersInRegionsTest extends MockBukkitTest {
     var source = new LocalPlayerSource(plugin, ann, filter, false);
     var answer = ask(() -> source.page(search, 0, 45)).join();
     var rows = assertInstanceOf(PlayerSource.Page.class, answer).rows();
-    var plain = PlainTextComponentSerializer.plainText();
-    return rows.stream()
-        .map(row -> plain.serialize(row.head().get().getItemMeta().displayName()))
-        .toList();
+    return rows.stream().map(PlayersInRegionsTest::title).toList();
+  }
+
+  private static String title(PlayerSource.Row row) {
+    var name = row.head().get().getItemMeta().displayName();
+    return PlainTextComponentSerializer.plainText().serialize(name);
   }
 
   @Test
@@ -247,9 +250,19 @@ class PlayersInRegionsTest extends MockBukkitTest {
 
       assertEquals(listed, String.join(" ", names(page)));
       assertEquals(List.of(), page.silentServers());
-      var plain = PlainTextComponentSerializer.plainText();
-      var head = page.rows().getLast().head().get();
-      assertEquals("Cid", plain.serialize(head.getItemMeta().displayName()));
+      assertEquals("Cid", title(page.rows().getLast()));
+    }
+
+    /** They are sorted and searched by it, too. */
+    @Test
+    void aHeadFromBeforeGetsThePlainName() throws Exception {
+      assertEquals(List.of("Ann at 0", "Bob at 5", "Cid at 50"), heads(null, null));
+
+      var cidNow = page(new LocalPlayerSource(plugin, ann, null, false)).rows().getLast();
+
+      assertEquals("Cid", title(cidNow));
+      var skull = assertInstanceOf(SkullMeta.class, cidNow.head().get().getItemMeta());
+      assertTrue(skull.hasOwner(), "the skin stays");
     }
 
     @Test
