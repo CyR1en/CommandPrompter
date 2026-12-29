@@ -3,6 +3,7 @@ package dev.cyr1en.promptcore.logic;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.cyr1en.promptcore.logic.AnswerRef.Part;
+import dev.cyr1en.promptcore.logic.condition.AnswerRefOperand;
 import dev.cyr1en.promptcore.logic.condition.Condition;
 import dev.cyr1en.promptcore.logic.condition.ConditionBindings;
 import dev.cyr1en.promptcore.logic.condition.ConditionCompileOptions;
@@ -15,6 +16,7 @@ import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -53,6 +55,21 @@ class AnswerRefTest {
       })
   void aTemplateInsertsWhatIsKnownAboutThePlayer(String source, String expected) {
     assertEquals(expected, TemplateCompiler.compile(source).render(VALUES).getOrThrow());
+  }
+
+  @Test
+  @SuppressWarnings("deprecation")
+  void callersFromBeforeStillFindTheIndexOfAnAnswer() {
+    var operand = new AnswerRefOperand(3);
+    assertEquals(new AnswerRefOperand(new AnswerRef(3, Part.ANSWER)), operand);
+    assertEquals(3, operand.index());
+    assertThrows(IllegalArgumentException.class, () -> new AnswerRefOperand(-1));
+
+    var indices =
+        TemplateCompiler.compile("{3}{3.uuid}{player}").segments().stream()
+            .map(segment -> ((ReferenceSegment) segment).numericIndex())
+            .toList();
+    assertEquals(List.of(OptionalInt.of(3), OptionalInt.empty(), OptionalInt.empty()), indices);
   }
 
   /** The separator between a name and its transformer may itself be a dot, or start the part. */

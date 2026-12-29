@@ -14,6 +14,15 @@ public record AnswerRefOperand(AnswerRef ref) implements ValueOperand {
     Objects.requireNonNull(ref, "ref cannot be null");
   }
 
+  /** Preserves backward compatibility for callers prior to {@code {N.uuid}} support. */
+  public AnswerRefOperand(int index) {
+    this(new AnswerRef(index, AnswerRef.Part.ANSWER));
+  }
+
+  public int index() {
+    return ref.index();
+  }
+
   @Override
   public String resolve(ConditionBindings bindings) throws ConditionEvaluationException {
     Objects.requireNonNull(bindings, "bindings cannot be null");
