@@ -252,6 +252,7 @@ public class CommandPrompter extends JavaPlugin implements Listener {
             null);
     proxyLink.on(Message.AskTarget.class, approvalCoordinator::onAskedFromElsewhere);
     proxyLink.on(Message.AskCancel.class, approvalCoordinator::onQuestionCancelled);
+    proxyLink.onUnlinked(approvalCoordinator::onUnlinked);
     this.executionCoordinator =
         new ExecutionCoordinator(
             this,

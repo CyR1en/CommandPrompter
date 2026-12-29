@@ -22,6 +22,7 @@ abstract class LinkedServersTestBase extends ApprovalFlowTestBase {
     proxy = new TestProxy(plugin, folder);
     proxy.link().on(Message.AskTarget.class, approvalCoordinator::onAskedFromElsewhere);
     proxy.link().on(Message.AskCancel.class, approvalCoordinator::onQuestionCancelled);
+    proxy.link().onUnlinked(approvalCoordinator::onUnlinked);
     registerPromptHandlers(screenManager);
     alice = createPlayer("Alice");
     proxy.join(alice);

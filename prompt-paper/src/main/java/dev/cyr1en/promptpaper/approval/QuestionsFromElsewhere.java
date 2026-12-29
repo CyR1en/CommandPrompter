@@ -161,14 +161,20 @@ final class QuestionsFromElsewhere {
       return;
     }
     var answer = new Message.Answer(question.number, yes ? Decision.YES : Decision.NO);
-    if (!plugin.network().tell(target, answer)) {
-      sayClosed(target, question.asker);
-    }
+    plugin.network().tell(target, answer);
   }
 
   void cancel(Player target, long number) {
     var question = open.get(target.getUniqueId());
     if (question != null && question.number == number) {
+      close(target, question);
+    }
+  }
+
+  /** The proxy asks again if this server links up within the time that is left. */
+  void unlinked(Player target) {
+    var question = open.get(target.getUniqueId());
+    if (question != null) {
       close(target, question);
     }
   }

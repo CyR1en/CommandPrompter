@@ -362,14 +362,34 @@ class QuestionsFromElsewhereTest extends LinkedServersTestBase {
   }
 
   @Test
-  void anAnswerThatNoLongerReachesTheProxyIsNotTakenSilently() {
+  void aQuestionEndsHereWhenThisServerLeavesTheNetwork() {
     ask();
     messages(alice);
     when(config.networkEnabled()).thenReturn(false);
     proxy.link().reload();
-    ApprovalAnswerCommand.approve(plugin).executeAnswer(alice);
-
     assertEquals(List.of(CLOSED), messages(alice));
+    assertAliceIsFree();
+
+    // The proxy still waits, and asks again once it can.
+    when(config.networkEnabled()).thenReturn(true);
+    proxy.link().reload();
+    assertEquals(1, messages(alice).size());
+    ApprovalAnswerCommand.approve(plugin).executeAnswer(alice);
+    assertEquals(List.of(Decision.YES), decisions());
+    assertAliceIsFree();
+  }
+
+  @Test
+  void aQuestionThatIsTakenBackWhileThisServerIsOutOfTheNetworkStaysClosed() {
+    ask();
+    when(config.networkEnabled()).thenReturn(false);
+    proxy.link().reload();
+    messages(alice);
+    factions.say(bob, new Message.AskCancel(requests));
+    when(config.networkEnabled()).thenReturn(true);
+    proxy.link().reload();
+
+    assertEquals(List.of(), messages(alice));
     assertAliceIsFree();
   }
 

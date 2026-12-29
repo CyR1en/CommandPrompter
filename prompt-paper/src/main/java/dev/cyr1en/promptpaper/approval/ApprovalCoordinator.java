@@ -326,6 +326,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     fromElsewhere.cancel(target, cancel.number());
   }
 
+  /** The proxy cannot take back a question to this player any more, nor hear the answer. */
+  public void onUnlinked(Player target) {
+    fromElsewhere.unlinked(target);
+  }
+
   public ApprovalCapabilityRegistry getCapabilityRegistry() {
     return capabilityRegistry;
   }

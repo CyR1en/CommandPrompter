@@ -25,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
@@ -121,6 +122,8 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
   private final Map<Class<?>, BiConsumer<Player, Message>> handlers = new ConcurrentHashMap<>();
   private final AtomicLong numbers = new AtomicLong();
 
+  private volatile Consumer<Player> unlinked = player -> {};
+
   /** What the log has already explained since the last reload. */
   private final Set<Contact> explained = ConcurrentHashMap.newKeySet();
 
@@ -134,6 +137,14 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   public ProxyLink(CommandPrompter plugin) {
     this.plugin = plugin;
+  }
+
+  /**
+   * Says who hears, on the player's scheduler, that a reload has ended their link. From then on the
+   * proxy cannot take back what it has shown them here.
+   */
+  public void onUnlinked(Consumer<Player> handler) {
+    unlinked = handler;
   }
 
   /** Listens for a proxy. Call this once vanish plugins are hooked. */
@@ -360,6 +371,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
    *     still answer what it was asked.
    */
   private void answer(Connection c, boolean again) {
+    boolean linked = c.hello != null;
     // A reload on another thread may change either one meanwhile.
     var key = this.key;
     boolean on = enabled();
@@ -416,6 +428,7 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     }
     unanswered.forEach(Question::silence);
     if (c.hello == null) {
+      if (linked) unlinked.accept(c.player);
       explain(c.contact);
       return;
     }
