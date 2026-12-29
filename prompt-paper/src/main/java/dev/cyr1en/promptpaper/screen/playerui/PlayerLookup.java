@@ -113,7 +113,7 @@ public final class PlayerLookup implements PromptNetwork {
     return unusable(filter, "it is too long");
   }
 
-  private static Page page(LocalPlayerSource.Part<PickedPlayer> here) {
+  private static Page page(LocalPlayerSource.Part here) {
     var players = here.rows().stream().map(PlayerLookup::networkPlayer).toList();
     return new Page(players, here.total(), here.silent());
   }

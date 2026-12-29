@@ -46,11 +46,11 @@ public final class LocalPlayerSource implements PlayerSource {
   private record Named(UUID id, String name) {}
 
   /**
-   * One page of anything that is made from a player.
+   * One page without heads.
    *
    * @param silent the name of this server if someone is missing, as in {@link Page}
    */
-  record Part<T>(List<T> rows, int total, List<String> silent) {}
+  record Part(List<PickedPlayer> rows, int total, List<String> silent) {}
 
   /**
    * @param filter the filter as written in the tag or preset, or null
@@ -73,14 +73,27 @@ public final class LocalPlayerSource implements PlayerSource {
     var heads = plugin.getHeadCache();
     var format = nameFormat();
     var server = server();
-    return part(
-            search,
-            offset,
-            limit,
-            server,
-            player -> row(player, server, heads.getHeadFor(player, format)),
-            player -> row(player, server, heads.getLastHeadOf(player)))
-        .thenApply(part -> new Page(part.rows(), part.total(), part.silent()));
+    Function<Matching, CompletableFuture<Page>> cut =
+        found ->
+            PlayerExecutor.readEach(
+                    plugin,
+                    online(found.players().stream().skip(offset).limit(limit)).toList(),
+                    player -> row(player, server, heads.getHeadFor(player, format)),
+                    player -> row(player, server, heads.getLastHeadOf(player)))
+                .thenApply(rows -> new Page(rows, found.players().size(), silent(found, server)));
+    var passes = passes();
+    var known = matching;
+    var page =
+        known == null || offset == 0 || !Objects.equals(search, known.search())
+            ? find(search, passes).thenCompose(cut)
+            : cut.apply(known)
+                .thenCompose(
+                    old ->
+                        old.rows().isEmpty()
+                            // Everyone on this page left since the list was made.
+                            ? find(search, passes).thenCompose(cut)
+                            : CompletableFuture.completedFuture(old));
+    return page.thenApply(Function.identity());
   }
 
   private static Row row(Player player, String server, Optional<ItemStack> head) {
@@ -88,48 +101,29 @@ public final class LocalPlayerSource implements PlayerSource {
   }
 
   /** As {@link #page}, for whoever needs no heads. */
-  CompletionStage<Part<PickedPlayer>> players(String search, int offset, int limit) {
+  CompletionStage<Part> players(String search, int offset, int limit) {
+    var heads = plugin.getHeadCache();
     var server = server();
-    Function<Player, PickedPlayer> row = player -> picked(player, server);
-    return part(search, offset, limit, server, row, row);
+    return find(search, passes())
+        .thenApply(
+            found -> {
+              // Some may have left or vanished while others were asked.
+              var all =
+                  online(found.players().stream())
+                      .filter(player -> !heads.isVanished(player))
+                      .map(player -> picked(player, server))
+                      .toList();
+              var rows = all.stream().skip(offset).limit(limit).toList();
+              return new Part(rows, all.size(), silent(found, server));
+            });
   }
 
-  /**
-   * @param row makes the row of a player, on their thread, or returns null to leave them out
-   * @param late does the same on any thread, for a player whose own does not answer
-   */
-  private <T> CompletableFuture<Part<T>> part(
-      String search,
-      int offset,
-      int limit,
-      String server,
-      Function<Player, T> row,
-      Function<Player, T> late) {
-    Function<Matching, CompletableFuture<Part<T>>> cut =
-        found -> {
-          var players =
-              found.players().stream()
-                  .skip(offset)
-                  .limit(limit)
-                  .map(Bukkit::getPlayer)
-                  .filter(Objects::nonNull)
-                  .toList();
-          var silent = found.complete() ? List.<String>of() : List.of(server);
-          return PlayerExecutor.readEach(plugin, players, row, late)
-              .thenApply(rows -> new Part<>(rows, found.players().size(), silent));
-        };
-    var passes = passes();
-    var known = matching;
-    if (known == null || offset == 0 || !Objects.equals(search, known.search())) {
-      return find(search, passes).thenCompose(cut);
-    }
-    return cut.apply(known)
-        .thenCompose(
-            part ->
-                part.rows().isEmpty()
-                    // Everyone on this page left since the list was made.
-                    ? find(search, passes).thenCompose(cut)
-                    : CompletableFuture.completedFuture(part));
+  private static Stream<Player> online(Stream<UUID> players) {
+    return players.map(Bukkit::getPlayer).filter(Objects::nonNull);
+  }
+
+  private static List<String> silent(Matching found, String server) {
+    return found.complete() ? List.of() : List.of(server);
   }
 
   /** The filter, read once: reading it logs which parts cannot work. */

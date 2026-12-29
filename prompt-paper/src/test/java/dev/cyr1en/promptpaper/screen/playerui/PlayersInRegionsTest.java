@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.hook.capability.VanishProvider;
 import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
 import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
@@ -235,6 +236,25 @@ class PlayersInRegionsTest extends MockBukkitTest {
         List.of("Ann", "Cid"), page.rows().stream().map(row -> row.player().name()).toList());
   }
 
+  @Test
+  void whoeverVanishesWhileOthersAreAskedIsLeftOut() {
+    var lookup = new PlayerLookup(plugin);
+    var answer = new AtomicReference<CompletableFuture<PromptNetwork.Page>>();
+    var query = new PromptNetwork.Query("", "", 0, 45);
+    regions.as(ann, () -> answer.set(lookup.players(ann, query).toCompletableFuture()));
+
+    hooks.replace(VanishProvider.class, player -> player == ann);
+    performTicks(3);
+
+    var page = answer.get().join();
+    assertEquals(List.of("Bob", "Cid"), names(page));
+    assertEquals(2, page.total());
+  }
+
+  private static List<String> names(PromptNetwork.Page page) {
+    return page.players().stream().map(PromptNetwork.NetworkPlayer::name).toList();
+  }
+
   /**
    * The thread of a region can hang while the others go on, and a player who changes worlds has
    * none for a moment. Here no tick passes, so nobody but Ann answers.
@@ -292,6 +312,16 @@ class PlayersInRegionsTest extends MockBukkitTest {
       var found = asAnn(() -> new PlayerLookup(plugin).find(ann, "Bob"));
 
       assertEquals("Bob", found.getNow(null).orElseThrow().name());
+    }
+
+    @Test
+    void aPluginGetsThemAtOnceIfTheirNamesDoNotMatter() {
+      when(promptConfig.sorted()).thenReturn(false);
+      var query = new PromptNetwork.Query("", "s", 0, 45);
+
+      var found = asAnn(() -> new PlayerLookup(plugin).players(ann, query));
+
+      assertEquals(List.of("Bob", "Cid"), PlayersInRegionsTest.names(found.getNow(null)));
     }
 
     @Test
