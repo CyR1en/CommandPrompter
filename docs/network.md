@@ -56,7 +56,7 @@ Install the file on each of them. A menu lists the players and servers of the pr
 
 ## Check that it works
 
-The proxy and a server talk over the connections of players, so **at least one player has to be on a server** before you can see anything. Join a server, then run `cmdpproxy status` in the console of the proxy:
+The proxy and a server talk over the connections of players, so **at least one player has to be on a server** before you can see anything. A new server with Paper 26.3 or newer has its whitelist on, so run `whitelist add <name>` in its console before you join. Join a server, then run `cmdpproxy status` in the console of the proxy:
 
 ```text
 creative: nobody there, cannot check
