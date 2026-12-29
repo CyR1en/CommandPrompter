@@ -1,6 +1,7 @@
 package dev.cyr1en.promptproxy.velocity;
 
 import com.google.inject.Inject;
+import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.PostOrder;
@@ -249,12 +250,23 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     return server
         .getCommandManager()
         .executeImmediatelyAsync(player, line)
+        .thenApply(ran -> ran || handOn(player, line))
         .exceptionally(
             error -> {
               var text = "velocity.command.generic-error";
               player.sendMessage(Component.translatable(text, NamedTextColor.RED));
               return failed(error);
             });
+  }
+
+  /**
+   * The proxy has the command, but its plugin left this line to the player's server, as with {@link
+   * BrigadierCommand#FORWARD}. Velocity passes on only what somebody typed.
+   */
+  private boolean handOn(Player player, String line) {
+    if (!owns(player, line.split(" ", 2)[0])) return false;
+    player.spoofChatInput("/" + line);
+    return true;
   }
 
   @Override
