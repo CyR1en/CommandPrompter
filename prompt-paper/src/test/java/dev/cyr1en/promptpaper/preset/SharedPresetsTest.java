@@ -739,6 +739,15 @@ class SharedPresetsTest extends MockBukkitTest {
         }
         assertEquals(parses, java.util.regex.Pattern.compile(pattern).matcher(text).find(), text);
       }
+      // The parser refuses a player on another server, and an editor should mark it too.
+      assertEquals(
+          JsonParser.parseString(
+              "{\"required\":[\"run_on\"],"
+                  + "\"properties\":{\"run_on\":{\"not\":{\"const\":\"proxy\"}}}}"),
+          action.get("if"));
+      assertEquals(
+          JsonParser.parseString("{\"properties\":{\"execute_as\":{\"const\":\"console\"}}}"),
+          action.get("then"));
     }
   }
 }

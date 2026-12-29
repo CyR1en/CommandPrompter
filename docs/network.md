@@ -267,6 +267,7 @@ This whole `presets.json` tells a warned player why, wherever they are, and then
 
 ```json
 {
+  "prompts": [],
   "post_commands": [
     {
       "id": "warn_reason",

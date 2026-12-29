@@ -290,7 +290,9 @@
         "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
         "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
         "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
-      }
+      },
+      "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+      "then": { "properties": { "execute_as": { "const": "console" } } }
     },
     "trustedPresetAction": {
       "type": "object",
@@ -308,7 +310,9 @@
         "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
         "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
         "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
-      }
+      },
+      "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+      "then": { "properties": { "execute_as": { "const": "console" } } }
     },
     "approvalGate": {
       "type": "object",
@@ -363,7 +367,9 @@
             "delay_ticks": { "type": "integer", "enum": [0], "default": 0 },
             "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
             "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
-          }
+          },
+          "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+          "then": { "properties": { "execute_as": { "const": "console" } } }
         }
       }
     },

@@ -126,9 +126,11 @@ class PresetSchemaTest {
     }
     if (!schema.isJsonObject()) return;
     var rule = schema.getAsJsonObject();
-    if (rule.has("properties") && !rule.has("additionalProperties")) open.add(path);
+    // A "then" only says more about fields that the object around it lists.
+    boolean lists = rule.has("properties") && !path.endsWith("/then");
+    if (lists && !rule.has("additionalProperties")) open.add(path);
     for (var entry : rule.entrySet()) {
-      if (entry.getKey().equals("if")) continue; // only asks what kind of dialog it is
+      if (entry.getKey().equals("if")) continue; // only asks which case it is
       findOpenObjects(entry.getValue(), path + "/" + entry.getKey(), open);
     }
   }

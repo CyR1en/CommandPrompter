@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonParser;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionProvenance;
 import dev.cyr1en.promptpaper.network.TestProxy;
@@ -187,6 +188,16 @@ class DocumentedNetworkExamplesTest {
       start(command);
       assertTrue(plugin.getScreenManager().hasActiveScreen(ann), command);
       cancel();
+    }
+  }
+
+  /** An editor checks the file against the schema, which wants both lists even if one is empty. */
+  @Test
+  void theWholeFileOnThePageHasWhatTheSchemaRequires() throws Exception {
+    var file = JsonParser.parseString(block("json", "\"warn_reason\"")).getAsJsonObject();
+    var schema = JsonParser.parseString(Files.readString(Path.of("../schema/presets.schema.json")));
+    for (var name : schema.getAsJsonObject().getAsJsonArray("required")) {
+      assertTrue(file.has(name.getAsString()), name::toString);
     }
   }
 
