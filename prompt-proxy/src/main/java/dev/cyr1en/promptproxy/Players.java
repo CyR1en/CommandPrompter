@@ -215,7 +215,7 @@ final class Players<P> {
   }
 
   private boolean tooOften(Seat by) {
-    if (seats.within(SEARCHES, by.searches, 1)) return false;
+    if (seats.within(SEARCHES, 1_000, by.searches, 1)) return false;
     seats.complain(by, "Dropped a request because this server asks others too often");
     return true;
   }

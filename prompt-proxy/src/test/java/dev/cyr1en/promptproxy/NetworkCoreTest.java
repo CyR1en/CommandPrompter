@@ -164,7 +164,11 @@ class NetworkCoreTest {
       proxy.core.received(ann.player, new byte[] {1, 2, 3});
     }
     assertEquals(5, proxy.log.size());
-    assertTrue(proxy.log.get(4).contains("not logged"));
+    assertTrue(proxy.log.get(4).contains("Nothing more is logged about them for a minute"));
+    // Or whoever tries out a file would hear nothing about their next mistake.
+    proxy.advance(60_000);
+    for (int i = 0; i < 1_000; i++) proxy.core.received(ann.player, new byte[] {1, 2, 3});
+    assertEquals(10, proxy.log.size());
     for (var line : proxy.log) assertTrue(line.chars().noneMatch(Character::isISOControl), line);
   }
 
@@ -181,7 +185,8 @@ class NetworkCoreTest {
           new Message.Actions(
               i, new Message.Orders(ann.greeting.presets(), List.of(CommandsTest.order("slow")))));
     }
-    assertEquals(200 + 50 + 50, proxy.waiting(), "the open ones, the searches and the commands");
+    assertEquals(
+        200 + 50 + 50 + 5, proxy.waiting(), "open ones, searches, commands and lines in the log");
     assertTrue(bob.inbox.size() < 500);
     assertEquals(5, proxy.log.size(), "logged, but not every one");
     proxy.advance(3_600_000);

@@ -176,7 +176,7 @@ final class Commands<P> {
   }
 
   private String tooMany(Seat seat, int more) {
-    if (seats.within(STARTS, seat.commands, more)) return null;
+    if (seats.within(STARTS, 1_000, seat.commands, more)) return null;
     var problem = "the server started more than " + STARTS + " commands within a second";
     seats.complain(seat, "Refused a command because " + problem);
     return problem;

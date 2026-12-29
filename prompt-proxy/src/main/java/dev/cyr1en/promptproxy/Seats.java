@@ -28,6 +28,7 @@ final class Seats<P> {
   private static final int OPEN_LIMIT = 200;
 
   private static final int COMPLAINT_LIMIT = 5;
+  private static final long COMPLAINT_MILLIS = 60_000;
   private static final Pattern UNPRINTABLE = Pattern.compile("[\\p{C}\\p{Zl}\\p{Zp}§]");
 
   final ProxyPlatform<P> proxy;
@@ -171,15 +172,15 @@ final class Seats<P> {
   }
 
   /**
-   * Counts what a server may do only so often within a second. Returns false if this is too much.
+   * Counts what a server may do only so often within some time. Returns false if this is too much.
    * Then it does not count.
    */
-  boolean within(int most, AtomicInteger used, int more) {
+  boolean within(int most, long millis, AtomicInteger used, int more) {
     if (used.addAndGet(more) > most) {
       used.addAndGet(-more);
       return false;
     }
-    after(1_000, () -> used.addAndGet(-more));
+    after(millis, () -> used.addAndGet(-more));
     return true;
   }
 
@@ -203,8 +204,8 @@ final class Seats<P> {
 
   /** Logs what went wrong with one connection, but not so often that it could fill the console. */
   void complain(Seat about, String problem) {
-    int count = about.complaints.incrementAndGet();
-    if (count > COMPLAINT_LIMIT) return;
+    if (!within(COMPLAINT_LIMIT, COMPLAINT_MILLIS, about.complaints, 1)) return;
+    boolean last = about.complaints.get() == COMPLAINT_LIMIT;
     warn(
         problem
             + " ("
@@ -212,7 +213,7 @@ final class Seats<P> {
             + " on "
             + about.server
             + ")"
-            + (count == COMPLAINT_LIMIT ? ". More like this are not logged for now." : ""));
+            + (last ? ". Nothing more is logged about them for a minute." : ""));
   }
 
   /** Text from another side, safe to print: no control characters, line breaks or colours. */
