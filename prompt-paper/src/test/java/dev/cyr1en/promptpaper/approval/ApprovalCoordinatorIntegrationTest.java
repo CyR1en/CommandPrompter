@@ -1634,6 +1634,65 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(approver));
   }
 
+  /** On Folia the two can have different threads, and a placeholder may look around its player. */
+  @Test
+  void theMessageOfAGateIsWrittenOnTheThreadOfWhoeverAsks() {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var owner = new AtomicReference<Player>();
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString()))
+        .thenAnswer(
+            call -> {
+              assertSame(initiator, owner.get());
+              return "Admin";
+            });
+    var coordinator =
+        new ApprovalCoordinator(
+            plugin,
+            scheduler,
+            registry,
+            screenManager,
+            engine,
+            capabilityRegistry,
+            leaseRegistry,
+            new ChatApprovalPresenter(),
+            player ->
+                (task, retired) -> {
+                  var before = owner.getAndSet(player);
+                  task.run();
+                  owner.set(before);
+                },
+            (player, delayTicks, onTimeout, onRetired) -> () -> {});
+    var gate =
+        new ApprovalGateDefinition(
+            "trade",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("{player} is %player_rank%"));
+    var request = new PreDispatchGateSpec.Approval("trade");
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "say trade",
+            new ExecutionPlanDefinition(
+                TemplateCompiler.compile("say trade"), List.of(request), List.of()),
+            new PresetSnapshot(Map.of(), Map.of(), Map.of("trade", gate), Map.of(), 1L),
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+
+    coordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+    assertEquals(List.of(), results);
+    assertTrue(approver.nextMessage().contains("Alice is Admin"));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"valid", "unexpanded", "over_limit", "control", "throw", "missing_hook"})
   void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {

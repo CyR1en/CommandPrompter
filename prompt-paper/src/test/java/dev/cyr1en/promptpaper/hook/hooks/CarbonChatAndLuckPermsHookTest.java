@@ -11,6 +11,7 @@ import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.ChatInputProvider;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.playerui.CacheFilter;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.screen.playerui.Viewer;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -208,11 +209,18 @@ class CarbonChatAndLuckPermsHookTest {
 
       var ownFilters = cache.extractFilters("lpo");
       assertEquals(1, ownFilters.size());
-      assertEquals(List.of(alice, bob), ownFilters.getFirst().filter(Viewer.of(alice)));
+      assertEquals(List.of(alice, bob), matching(ownFilters.getFirst(), alice));
 
       var groupFilters = cache.extractFilters("lpgadmin;");
       assertEquals(1, groupFilters.size());
-      assertEquals(List.of(carol), groupFilters.getFirst().filter(Viewer.of(alice)));
+      assertEquals(List.of(carol), matching(groupFilters.getFirst(), alice));
     }
+  }
+
+  private static List<Player> matching(CacheFilter filter, Player viewer) {
+    return Bukkit.getOnlinePlayers().stream()
+        .<Player>map(player -> player)
+        .filter(filter.matcher(Viewer.of(viewer)))
+        .toList();
   }
 }

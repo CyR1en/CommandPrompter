@@ -61,6 +61,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import net.kyori.adventure.chat.SignedMessage;
@@ -2129,11 +2130,8 @@ class PlayerUIScreenTest extends MockBukkitTest {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      return Bukkit.getOnlinePlayers().stream()
-          .<Player>map(p -> p)
-          .filter(p -> p.getName().equals(name))
-          .toList();
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> player.getName().equals(name);
     }
   }
 }

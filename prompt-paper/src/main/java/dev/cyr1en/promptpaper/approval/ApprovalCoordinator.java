@@ -777,13 +777,9 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       BoundGate gate,
       ExecutionPlanInstance instance,
       Player initiator,
-      InputCompletion completion,
+      String message,
       PreDispatchGateCallback callback) {
-    var message = approvalMessage(plan, gate.definition(), initiator, completion, callback);
-    if (message.isEmpty()) {
-      return;
-    }
-    var asked = new AskedElsewhere(initiator, plan, gate, message.get(), callback);
+    var asked = new AskedElsewhere(initiator, plan, gate, message, callback);
     boolean justLeft;
     synchronized (this) {
       if (instance.isTerminal() || instance.getStage() != ExecutionStage.PRE_DISPATCH_GATES) {
@@ -891,6 +887,45 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       }
     }
 
+    // The message may say something about the initiator, which has to be read on their thread.
+    playerExecutorFactory
+        .apply(initiatorPlayer)
+        .execute(
+            () ->
+                approvalMessage(plan, gate, initiatorPlayer, completion, callback)
+                    .ifPresent(
+                        message ->
+                            askTarget(
+                                plan,
+                                gateIndex,
+                                instance,
+                                initiatorPlayer,
+                                initiatorUuid,
+                                expectedIncarnation,
+                                message,
+                                callback)),
+            () -> {
+              cleanupExecution(executionId, plan);
+              callback.onResult(PreDispatchGateResult.initiatorDisconnected());
+            });
+  }
+
+  /** Asks the target of a gate, here or on the server where they are now. */
+  private void askTarget(
+      BoundApprovalPlan plan,
+      int gateIndex,
+      ExecutionPlanInstance instance,
+      Player initiatorPlayer,
+      UUID initiatorUuid,
+      long expectedIncarnation,
+      String message,
+      PreDispatchGateCallback callback) {
+
+    ExecutionId executionId = instance.getExecutionId();
+    BoundGate currentGate = plan.boundGates().get(gateIndex);
+    ApprovalGateDefinition gate = currentGate.definition();
+    UUID targetUuid = currentGate.targetUuid();
+
     Optional<Player> targetOpt = targetResolver.resolveTarget(targetUuid.toString());
     if (targetOpt.isEmpty() && currentGate.targetName() != null) {
       targetOpt = targetResolver.resolveTarget(currentGate.targetName());
@@ -899,7 +934,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     Runnable notHere =
         () -> {
           if (currentGate.anywhere() && !targetUuid.equals(initiatorUuid)) {
-            askElsewhere(plan, currentGate, instance, initiatorPlayer, completion, callback);
+            askElsewhere(plan, currentGate, instance, initiatorPlayer, message, callback);
             return;
           }
           cleanupExecution(executionId, plan);
@@ -944,13 +979,6 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                     "Target approver " + targetPlayer.getName() + " " + occupation.get()));
             return;
           }
-
-          Optional<String> message =
-              approvalMessage(plan, gate, initiatorPlayer, completion, callback);
-          if (message.isEmpty()) {
-            return;
-          }
-          String renderedMsg = message.get();
 
           // Someone who was elsewhere when the gates were bound could not be reserved then.
           if (currentGate.anywhere()) {
@@ -1001,7 +1029,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
                   gateIndex,
                   new AtomicBoolean(false),
                   initiatorPlayer,
-                  renderedMsg,
+                  message,
                   capabilityRegistry.now());
 
           pendingByExecution.put(executionId, pending);
@@ -1057,7 +1085,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
           }
 
           pending.presented().set(true);
-          presenter.present(targetPlayer, capability, renderedMsg, typedAnswerHint(targetPlayer));
+          presenter.present(targetPlayer, capability, message, typedAnswerHint(targetPlayer));
         },
         notHere);
   }

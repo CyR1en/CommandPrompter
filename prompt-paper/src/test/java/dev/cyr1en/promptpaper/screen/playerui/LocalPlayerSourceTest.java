@@ -76,9 +76,8 @@ class LocalPlayerSourceTest extends MockBukkitTest {
     assertEquals(List.of(), page.silentServers());
     assertEquals(carl.getUniqueId(), page.rows().getFirst().player().id());
     assertEquals(1, page.rows().size());
-    assertEquals(0, heads.size(), "a head is built when it is shown");
     assertNotNull(page.rows().getFirst().head().get());
-    assertEquals(1, heads.size());
+    assertEquals(1, heads.size(), "only the heads of the page are built");
   }
 
   @Test

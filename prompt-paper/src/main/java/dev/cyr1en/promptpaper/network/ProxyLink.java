@@ -552,7 +552,10 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   // ---- What this server says ----------------------------------------------------------------
 
-  /** Call this with the connection's lock, which keeps the order of the numbers. */
+  /**
+   * Call this on the player's thread, because Paper looks at the channels of the client for every
+   * message, and with the connection's lock, which keeps the order of the numbers.
+   */
   private boolean send(Connection c, Message message) {
     boolean sent =
         c.link.send(message, frame -> c.player.sendPluginMessage(plugin, Link.CHANNEL, frame));
@@ -572,16 +575,27 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
   @Override
   public boolean tell(Player player, Message message) {
     var c = known(player);
-    if (c == null) return false;
-    synchronized (c) {
-      return standing(c) == Standing.LINKED && send(c, message);
-    }
+    if (c == null || standing(c) != Standing.LINKED) return false;
+    onPlayer(
+        player,
+        () -> {
+          synchronized (c) {
+            if (standing(c) == Standing.LINKED) send(c, message);
+          }
+        },
+        () -> {});
+    return true;
   }
 
   @Override
   public <R extends Message.Reply> CompletableFuture<Optional<R>> ask(
       Player player, Duration limit, Class<R> answer, LongFunction<? extends Message> question) {
     var asked = new Question<>(numbers.incrementAndGet(), answer, question);
+    onPlayer(player, () -> ask(player, limit, asked), asked::silence);
+    return asked.result;
+  }
+
+  private void ask(Player player, Duration limit, Question<?> asked) {
     var c = known(player);
     boolean waiting = false;
     if (c != null) {
@@ -602,9 +616,8 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
           }
           asked.silence();
         };
-    if (!waiting) onPlayer(player, silence, silence);
+    if (!waiting) silence.run();
     else if (!asked.result.isDone()) after(limit, player, silence);
-    return asked.result;
   }
 
   /** Runs the task when the time is up, or as soon as the player is gone. */

@@ -69,9 +69,14 @@ public abstract class MockBukkitTest {
     return provider;
   }
 
+  /** The server of the next test. */
+  protected TestServerMock newServer() {
+    return new TestServerMock();
+  }
+
   @BeforeEach
   void setUp() {
-    server = MockBukkit.mock(new TestServerMock());
+    server = MockBukkit.mock(newServer());
 
     plugin = mock(CommandPrompter.class);
     when(plugin.getServer()).thenReturn(server);

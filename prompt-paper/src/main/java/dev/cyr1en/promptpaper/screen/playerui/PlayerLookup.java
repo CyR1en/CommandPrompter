@@ -73,7 +73,7 @@ public final class PlayerLookup implements PromptNetwork {
             viewer,
             () ->
                 new LocalPlayerSource(plugin, viewer, who, false)
-                    .page(search, offset, limit)
+                    .players(search, offset, limit)
                     .thenApply(PlayerLookup::page));
       }
       case Scope scope ->
@@ -113,11 +113,9 @@ public final class PlayerLookup implements PromptNetwork {
     return unusable(filter, "it is too long");
   }
 
-  private static Page page(PlayerSource.Answer answer) {
-    // It only refuses typed filters.
-    var page = (PlayerSource.Page) answer;
-    var players = page.rows().stream().map(row -> networkPlayer(row.player())).toList();
-    return new Page(players, page.total(), page.silentServers());
+  private static Page page(LocalPlayerSource.Part<PickedPlayer> here) {
+    var players = here.rows().stream().map(PlayerLookup::networkPlayer).toList();
+    return new Page(players, here.total(), List.of());
   }
 
   private static Page page(ListResult result) {
@@ -204,22 +202,26 @@ public final class PlayerLookup implements PromptNetwork {
     var answer = new CompletableFuture<T>();
     open.add(answer);
     answer.whenComplete((value, failure) -> open.remove(answer));
-    PlayerExecutor.forPlayer(plugin, viewer)
-        .execute(
-            () ->
-                CompletableFuture.completedFuture(viewer)
-                    .thenCompose(
-                        asker -> {
-                          // A disabled plugin has no hooks that know who is vanished.
-                          if (!plugin.isEnabled() || !asker.isOnline()) throw noAnswer();
-                          return question.get();
-                        })
-                    .whenComplete(
-                        (value, failure) -> {
-                          if (failure == null) answer.complete(value);
-                          else answer.completeExceptionally(explained(failure.getCause()));
-                        }),
-            () -> answer.completeExceptionally(noAnswer()));
+    var onViewer = PlayerExecutor.forPlayer(plugin, viewer);
+    Runnable gone = () -> answer.completeExceptionally(noAnswer());
+    onViewer.execute(
+        () ->
+            CompletableFuture.completedFuture(viewer)
+                .thenCompose(
+                    asker -> {
+                      // A disabled plugin has no hooks that know who is vanished.
+                      if (!plugin.isEnabled() || !asker.isOnline()) throw noAnswer();
+                      return question.get();
+                    })
+                .whenComplete(
+                    (value, failure) ->
+                        onViewer.execute(
+                            () -> {
+                              if (failure == null) answer.complete(value);
+                              else answer.completeExceptionally(explained(failure.getCause()));
+                            },
+                            gone)),
+        gone);
     return answer;
   }
 }

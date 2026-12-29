@@ -1,8 +1,8 @@
 package dev.cyr1en.promptpaper.hook.hooks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptpaper.MockBukkitTest;
@@ -79,6 +79,7 @@ class WorldGuardHookTest extends MockBukkitTest {
     var filters = cache.extractFilters("wgrmspawn;");
     assertEquals(1, filters.size());
     assertEquals("UnavailableHook", filters.getFirst().getConfigKey());
-    assertTrue(filters.getFirst().filter(Viewer.of(createPlayer("Viewer"))).isEmpty());
+    var viewer = createPlayer("Viewer");
+    assertFalse(filters.getFirst().matcher(Viewer.of(viewer)).test(viewer));
   }
 }

@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -307,8 +308,8 @@ public class HeadCache implements Listener {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      return List.of();
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> false;
     }
   }
 

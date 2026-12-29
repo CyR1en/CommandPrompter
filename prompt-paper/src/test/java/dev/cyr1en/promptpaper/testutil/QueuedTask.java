@@ -13,12 +13,14 @@ final class QueuedTask implements ScheduledTask {
   private final BukkitTask task;
 
   /**
+   * @param thread whose thread does it: a player, or {@link QueuedServerMock#GLOBAL}
    * @param period in ticks, or 0 for a task that runs once
    */
-  QueuedTask(Plugin plugin, Consumer<ScheduledTask> action, long delay, long period) {
+  QueuedTask(
+      Object thread, Plugin plugin, Consumer<ScheduledTask> action, long delay, long period) {
     this.plugin = plugin;
     repeats = period > 0;
-    Runnable run = () -> action.accept(this);
+    Runnable run = () -> QueuedServerMock.run(thread, () -> action.accept(this));
     task =
         repeats
             ? Bukkit.getScheduler().runTaskTimer(plugin, run, delay, period)

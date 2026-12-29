@@ -6,8 +6,10 @@ import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import dev.cyr1en.promptpaper.screen.playerui.Viewer;
-import java.util.List;
+import java.util.Collection;
 import java.util.Objects;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.bukkit.entity.Player;
 
 /**
@@ -34,25 +36,24 @@ public final class TownyHook {
     return true;
   }
 
-  private static List<Player> sameTown(Viewer viewer) {
+  private static Predicate<Player> sameTown(Viewer viewer) {
     var resident = TownyAPI.getInstance().getResident(viewer.id());
     var town = resident == null ? null : resident.getTownOrNull();
-    if (town == null) return List.of();
-    return town.getResidents().stream()
-        .map(Resident::getPlayer)
-        .filter(Objects::nonNull)
-        .distinct()
-        .toList();
+    return town == null ? player -> false : among(town.getResidents());
   }
 
-  private static List<Player> sameNation(Viewer viewer) {
+  private static Predicate<Player> sameNation(Viewer viewer) {
     var resident = TownyAPI.getInstance().getResident(viewer.id());
     var nation = resident == null ? null : resident.getNationOrNull();
-    if (nation == null) return List.of();
-    return nation.getResidents().stream()
-        .map(Resident::getPlayer)
-        .filter(Objects::nonNull)
-        .distinct()
-        .toList();
+    return nation == null ? player -> false : among(nation.getResidents());
+  }
+
+  private static Predicate<Player> among(Collection<Resident> residents) {
+    var players =
+        residents.stream()
+            .map(Resident::getPlayer)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    return players::contains;
   }
 }

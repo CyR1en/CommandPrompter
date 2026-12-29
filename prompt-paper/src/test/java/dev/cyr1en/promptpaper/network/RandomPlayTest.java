@@ -14,7 +14,6 @@ import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
 import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
 import dev.cyr1en.promptpaper.testutil.RealPlugin;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
-import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
@@ -57,6 +56,9 @@ import org.mockbukkit.mockbukkit.MockBukkit;
  *
  * <p>Every command has a number of its own as its last word, by which the commands that ran are
  * known again. A failure names the seed and prints what was done with it.
+ *
+ * <p>With an even seed every player has a thread of their own, as they can on Folia, and no other
+ * thread may touch them.
  */
 class RandomPlayTest {
   private static final int RUNS = 30;
@@ -213,7 +215,7 @@ class RandomPlayTest {
   private static final class Play {
     final List<String> story = new ArrayList<>();
     final Random random;
-    final TestServerMock server;
+    final QueuedServerMock server;
     final CommandPrompter plugin;
     final TestProxy proxy;
     final Map<Integer, Line> lines = new HashMap<>();
@@ -230,7 +232,7 @@ class RandomPlayTest {
 
     Play(int seed, Path folder) throws Exception {
       random = new Random(seed);
-      server = MockBukkit.mock(new QueuedServerMock());
+      server = MockBukkit.mock(new QueuedServerMock(seed % 2 == 0));
       var config = "Prompt-Timeout: 20\nFancy-Logger: false\n";
       plugin = RealPlugin.load(server, Map.of("config.yml", config));
       plugin.getLogger().setLevel(Level.OFF);
@@ -485,7 +487,8 @@ class RandomPlayTest {
           each.interrupted = each.current;
           disturb(each);
         }
-        new ReloadCommand(plugin).executeReload(server.getConsoleSender());
+        var reload = new ReloadCommand(plugin);
+        server.asConsole(() -> reload.executeReload(server.getConsoleSender()));
       } else if (what < 17) {
         tell("reload the proxy");
         visitors.forEach(this::disturb);
@@ -503,7 +506,7 @@ class RandomPlayTest {
         tell(slow + " hangs or not");
         if (!proxy.hanging.remove(slow)) proxy.hanging.add(slow);
       } else if (visitor.here() != null) {
-        playHere(visitor);
+        server.as(visitor.here(), () -> playHere(visitor));
       } else {
         playThere(visitor);
       }
@@ -763,6 +766,7 @@ class RandomPlayTest {
 
     private void check() {
       listen();
+      if (!server.strays.isEmpty()) throw server.strays.getFirst();
       if (wrong != null) throw wrong;
       for (var visitor : visitors) {
         var player = visitor.here();
@@ -808,9 +812,12 @@ class RandomPlayTest {
       for (var visitor : visitors) {
         if (visitor.here() == null) continue;
         assertTrue(isFree(visitor.here()), () -> visitor.name + " is still busy");
-        type(visitor, "tell <Say what?> #");
+        server.as(visitor.here(), () -> type(visitor, "tell <Say what?> #"));
         pass(2);
-        plugin.getScreenManager().handleChatInput(visitor.here(), "" + visitor.current);
+        var answer = "" + visitor.current;
+        server.as(
+            visitor.here(),
+            () -> plugin.getScreenManager().handleChatInput(visitor.here(), answer));
         pass(2);
         assertEquals(1, lines.get(visitor.current).count(MAIN), visitor.name + " cannot go on");
       }

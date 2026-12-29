@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.model.user.User;
@@ -117,8 +118,12 @@ class ViewerElsewhereTest extends MockBukkitTest {
   }
 
   private String here(PlayerMock viewer, String filter) {
-    var matching = heads.extractFilters(filter).getFirst().filter(Viewer.of(viewer));
-    return String.join(" ", matching.stream().map(Player::getName).sorted().toList());
+    var matcher = heads.extractFilters(filter).getFirst().matcher(Viewer.of(viewer));
+    return Bukkit.getOnlinePlayers().stream()
+        .filter(matcher)
+        .map(Player::getName)
+        .sorted()
+        .collect(Collectors.joining(" "));
   }
 
   @Test

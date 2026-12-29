@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -467,8 +468,8 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Viewer viewer) {
-            return List.of();
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> false;
           }
         };
     cache.registerFilter(plainWgr);
@@ -481,8 +482,8 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Viewer viewer) {
-            return List.of();
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> false;
           }
         };
     cache.registerFilter(parameterizedWgrm);
@@ -526,7 +527,8 @@ class HeadCacheTest extends MockBukkitTest {
               || filters.get(0) instanceof CacheFilter.RadialFilter,
           key + " must not be reinterpreted as a built-in filter");
       assertTrue(
-          filters.get(0).filter(Viewer.of(other)).isEmpty(),
+          server.getOnlinePlayers().stream()
+              .noneMatch(filters.getFirst().matcher(Viewer.of(other))),
           key + " cannot be evaluated without its plugin, so it must match nobody");
     }
 
@@ -546,26 +548,26 @@ class HeadCacheTest extends MockBukkitTest {
     var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
 
     assertFilterClasses(filters, CacheFilter.RadialFilter.class);
-    assertTrue(filters.get(0).filter(Viewer.of(viewer)).contains(far));
+    assertTrue(filters.getFirst().matcher(Viewer.of(viewer)).test(far));
   }
 
-  /** On Folia a player listed in the viewer's world may already be in another one. */
+  /** The distance to someone in another world cannot be measured. */
   @Test
-  void radialFilterSkipsPlayerWhoChangedWorldInsteadOfThrowing() {
+  void radialFilterSkipsPlayersInAnotherWorldInsteadOfThrowing() {
     var world = mock(World.class);
     var nether = mock(World.class);
     var viewer = mock(Player.class);
     var near = mock(Player.class);
     var moved = mock(Player.class);
-    when(viewer.getWorld()).thenReturn(world);
-    when(world.getPlayers()).thenReturn(List.of(viewer, near, moved));
     when(viewer.getLocation()).thenReturn(new Location(world, 0, 64, 0));
     when(near.getLocation()).thenReturn(new Location(world, 3, 64, 0));
     when(moved.getLocation()).thenReturn(new Location(nether, 1, 64, 0));
 
-    var filter = new CacheFilter.RadialFilter(10);
+    var matcher = new CacheFilter.RadialFilter(10).matcher(viewer);
 
-    assertEquals(List.of(viewer, near), assertDoesNotThrow(() -> filter.filter(viewer)));
+    assertTrue(matcher.test(viewer));
+    assertTrue(matcher.test(near));
+    assertFalse(assertDoesNotThrow(() -> matcher.test(moved)));
   }
 
   @Test
@@ -622,8 +624,8 @@ class HeadCacheTest extends MockBukkitTest {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      return List.of();
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> false;
     }
 
     String getParam() {

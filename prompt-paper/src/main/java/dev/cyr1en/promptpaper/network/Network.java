@@ -91,7 +91,7 @@ public interface Network {
   /**
    * Sends something that has no answer.
    *
-   * @return whether it was sent
+   * @return false if the player is not linked, so that there is nobody to send it to
    */
   boolean tell(Player player, Message message);
 

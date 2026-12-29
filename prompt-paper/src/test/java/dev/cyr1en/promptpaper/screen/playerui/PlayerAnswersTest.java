@@ -1,6 +1,9 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,6 +18,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
-import org.mockito.ArgumentMatchers;
 
 /** What this server says about its players, Ann and Al, when the proxy asks for someone else. */
 class PlayerAnswersTest extends MockBukkitTest {
@@ -85,7 +90,7 @@ class PlayerAnswersTest extends MockBukkitTest {
   })
   void aFilterIsAnsweredForAViewerWhoIsNotHere(String who, String expected) {
     assertEquals(expected, passing(ELSEWHERE, who));
-    verify(logger, never()).warn(ArgumentMatchers.anyString());
+    verify(logger, never()).warn(anyString());
   }
 
   @Test
@@ -103,7 +108,7 @@ class PlayerAnswersTest extends MockBukkitTest {
   }
 
   @Test
-  void theRestOfAFilterIsNotReadOnceNobodyIsLeft() {
+  void theRestOfAFilterIsNotAskedAboutSomeoneWhoIsOutAlready() {
     var asked = new AtomicInteger();
     heads.registerFilter(
         new CacheFilter(Pattern.compile("q"), "Counting") {
@@ -113,15 +118,41 @@ class PlayerAnswersTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Viewer viewer) {
-            asked.incrementAndGet();
-            return List.of(ann, al);
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> asked.incrementAndGet() > 0;
           }
         });
 
     network.receive(ann, new Message.Query(7, ELSEWHERE, "Viewer", "qpermduels.watch;qqqq"));
 
-    assertEquals(1, asked.get());
+    assertEquals(2, asked.get(), "once for each player");
+  }
+
+  @Test
+  void aFilterThatBreaksIsReportedOnTheConsole() {
+    var broken = new IllegalStateException("broken");
+    heads.registerFilter(
+        new CacheFilter(Pattern.compile("q"), "Broken") {
+          @Override
+          public CacheFilter reConstruct(String text) {
+            return this;
+          }
+
+          @Override
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> {
+              throw broken;
+            };
+          }
+        });
+    var console = mock(Logger.class);
+    when(plugin.getLogger()).thenReturn(console);
+
+    network.receive(ann, new Message.Query(7, ELSEWHERE, "Viewer", "q"));
+
+    assertEquals(List.of(), network.sent(Message.QueryResult.class));
+    verify(console)
+        .log(eq(Level.SEVERE), anyString(), argThat((Throwable e) -> e.getCause() == broken));
   }
 
   @Test

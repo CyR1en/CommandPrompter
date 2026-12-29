@@ -14,6 +14,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
@@ -114,10 +115,10 @@ public final class HookContext {
 
   /**
    * Registers a fault-isolated parameterless player-list filter for {@code key}. The viewer may be
-   * on another server, and the filter may run on the thread of any player here.
+   * on another server. {@link CacheFilter#matcher} says on which threads it runs.
    */
-  public void provideFilter(FilterKey.Simple key, Function<Viewer, List<Player>> filterFn) {
-    provideFilter(key, filterFn, null);
+  public void provideFilter(FilterKey.Simple key, Function<Viewer, Predicate<Player>> matcher) {
+    provideFilter(key, matcher, null);
   }
 
   /**
@@ -129,23 +130,23 @@ public final class HookContext {
    */
   public void provideFilter(
       FilterKey.Simple key,
-      Function<Viewer, List<Player>> filterFn,
+      Function<Viewer, Predicate<Player>> matcher,
       Function<Viewer, String> elsewhere) {
     Objects.requireNonNull(key, "key");
-    Objects.requireNonNull(filterFn, "filterFn");
-    filters.add(new SimpleHookFilter(key, filterFn, elsewhere, hookId, this::logger));
+    Objects.requireNonNull(matcher, "matcher");
+    filters.add(new SimpleHookFilter(key, matcher, elsewhere, hookId, this::logger));
   }
 
   /**
    * Registers a fault-isolated parameterized player-list filter for {@code key}. Capture group 1 of
    * {@code key.pattern()} is extracted automatically and passed as the first argument to {@code
-   * filterFn}. The viewer may be on another server, as in the parameterless variant.
+   * matcher}. The viewer may be on another server, as in the parameterless variant.
    */
   public void provideFilter(
-      FilterKey.Parameterized key, BiFunction<String, Viewer, List<Player>> filterFn) {
+      FilterKey.Parameterized key, BiFunction<String, Viewer, Predicate<Player>> matcher) {
     Objects.requireNonNull(key, "key");
-    Objects.requireNonNull(filterFn, "filterFn");
-    filters.add(new ParameterizedHookFilter(key, "", filterFn, hookId, this::logger));
+    Objects.requireNonNull(matcher, "matcher");
+    filters.add(new ParameterizedHookFilter(key, "", matcher, hookId, this::logger));
   }
 
   /**
@@ -181,14 +182,14 @@ public final class HookContext {
 
   private static final class SimpleHookFilter extends CacheFilter {
     private final FilterKey.Simple key;
-    private final Function<Viewer, List<Player>> delegate;
+    private final Function<Viewer, Predicate<Player>> delegate;
     private final Function<Viewer, String> elsewhere;
     private final String hookId;
     private final Supplier<PluginLogger> loggerSupplier;
 
     SimpleHookFilter(
         FilterKey.Simple key,
-        Function<Viewer, List<Player>> delegate,
+        Function<Viewer, Predicate<Player>> delegate,
         Function<Viewer, String> elsewhere,
         String hookId,
         Supplier<PluginLogger> loggerSupplier) {
@@ -223,14 +224,8 @@ public final class HookContext {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      try {
-        var matched = delegate.apply(viewer);
-        return matched != null ? matched : List.of();
-      } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
-        logFilterFailure(loggerSupplier.get(), hookId, getConfigKey(), e);
-        return List.of();
-      }
+    public Predicate<Player> matcher(Viewer viewer) {
+      return isolated(() -> delegate.apply(viewer), loggerSupplier, hookId, getConfigKey());
     }
   }
 
@@ -238,14 +233,14 @@ public final class HookContext {
   public static final class ParameterizedHookFilter extends CacheFilter {
     private final FilterKey.Parameterized key;
     private final String parameter;
-    private final BiFunction<String, Viewer, List<Player>> delegate;
+    private final BiFunction<String, Viewer, Predicate<Player>> delegate;
     private final String hookId;
     private final Supplier<PluginLogger> loggerSupplier;
 
     ParameterizedHookFilter(
         FilterKey.Parameterized key,
         String parameter,
-        BiFunction<String, Viewer, List<Player>> delegate,
+        BiFunction<String, Viewer, Predicate<Player>> delegate,
         String hookId,
         Supplier<PluginLogger> loggerSupplier) {
       super(key.pattern(), key.configKey(), 1);
@@ -269,14 +264,31 @@ public final class HookContext {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      try {
-        var matched = delegate.apply(parameter, viewer);
-        return matched != null ? matched : List.of();
-      } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
-        logFilterFailure(loggerSupplier.get(), hookId, getConfigKey(), e);
-        return List.of();
-      }
+    public Predicate<Player> matcher(Viewer viewer) {
+      return isolated(
+          () -> delegate.apply(parameter, viewer), loggerSupplier, hookId, getConfigKey());
+    }
+  }
+
+  /** The matcher of a hook, which matches nobody where the hook fails. */
+  private static Predicate<Player> isolated(
+      Supplier<Predicate<Player>> hook,
+      Supplier<PluginLogger> logger,
+      String hookId,
+      String configKey) {
+    try {
+      var matcher = hook.get();
+      return player -> {
+        try {
+          return matcher.test(player);
+        } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+          logFilterFailure(logger.get(), hookId, configKey, e);
+          return false;
+        }
+      };
+    } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+      logFilterFailure(logger.get(), hookId, configKey, e);
+      return player -> false;
     }
   }
 

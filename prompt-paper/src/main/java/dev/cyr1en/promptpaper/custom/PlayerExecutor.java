@@ -1,5 +1,12 @@
 package dev.cyr1en.promptpaper.custom;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -26,6 +33,41 @@ public interface PlayerExecutor {
    */
   default void execute(Runnable task) {
     execute(task, null);
+  }
+
+  /** How long {@link #readEach} waits for a region that is behind. */
+  long READ_MILLIS = 500;
+
+  /**
+   * Reads something from each player on their own thread, as Folia demands. Where this thread owns
+   * them all, as on Paper, the answer is there when this returns.
+   *
+   * @return what was read, in the order of the players. Whoever left, was read as null or could not
+   *     be read within {@link #READ_MILLIS} is missing. It arrives on any thread, and fails if a
+   *     read does.
+   */
+  static <T> CompletableFuture<List<T>> readEach(
+      Plugin plugin, Collection<? extends Player> players, Function<Player, T> read) {
+    var answers = new ArrayList<CompletableFuture<T>>();
+    for (Player player : players) {
+      var answer = new CompletableFuture<T>();
+      answers.add(answer);
+      forPlayer(plugin, player)
+          .execute(
+              () -> {
+                try {
+                  answer.complete(read.apply(player));
+                } catch (Throwable failure) {
+                  answer.completeExceptionally(failure);
+                }
+              },
+              () -> answer.complete(null));
+    }
+    answers.forEach(answer -> answer.completeOnTimeout(null, READ_MILLIS, TimeUnit.MILLISECONDS));
+    return CompletableFuture.allOf(answers.toArray(CompletableFuture[]::new))
+        .thenApply(
+            done ->
+                answers.stream().map(CompletableFuture::join).filter(Objects::nonNull).toList());
   }
 
   /**

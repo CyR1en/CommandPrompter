@@ -6,13 +6,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.bukkit.Location;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryView;
+import org.bukkit.permissions.Permission;
 import org.bukkit.plugin.Plugin;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.world.WorldMock;
 
 /**
  * A player whose tasks wait for the next tick, as on Paper, and are retired when they leave. Those
- * of {@link TestPlayerMock} run at once, on any thread.
+ * of {@link TestPlayerMock} run at once, on any thread. A {@link QueuedServerMock} with regions
+ * hears of everything that other threads do with this player.
  */
 public final class QueuedPlayerMock extends TestPlayerMock {
 
@@ -34,12 +41,70 @@ public final class QueuedPlayerMock extends TestPlayerMock {
   /** The quit event comes first, as on Paper. */
   @Override
   public boolean disconnect() {
-    boolean left = super.disconnect();
-    scheduler.retire();
-    return left;
+    var left = new AtomicBoolean();
+    QueuedServerMock.run(
+        this,
+        () -> {
+          left.set(super.disconnect());
+          scheduler.retire();
+        });
+    return left.get();
   }
 
-  private static final class Tasks implements EntityScheduler {
+  private void needsOwner(String what) {
+    if (server instanceof QueuedServerMock queued) queued.needs(this, what);
+  }
+
+  @Override
+  public boolean hasPermission(String name) {
+    needsOwner("the permission " + name);
+    return super.hasPermission(name);
+  }
+
+  @Override
+  public boolean hasPermission(Permission permission) {
+    needsOwner("the permission " + permission.getName());
+    return super.hasPermission(permission);
+  }
+
+  @Override
+  public Location getLocation() {
+    needsOwner("the location");
+    return super.getLocation();
+  }
+
+  @Override
+  public WorldMock getWorld() {
+    needsOwner("the world");
+    return super.getWorld();
+  }
+
+  /** Paper looks up whether the client listens to the channel, in a set of the player's thread. */
+  @Override
+  public void sendPluginMessage(Plugin source, String channel, byte[] message) {
+    needsOwner("a plugin message");
+    super.sendPluginMessage(source, channel, message);
+  }
+
+  @Override
+  public InventoryView getOpenInventory() {
+    needsOwner("the open inventory");
+    return super.getOpenInventory();
+  }
+
+  @Override
+  public InventoryView openInventory(Inventory inventory) {
+    needsOwner("opening an inventory");
+    return super.openInventory(inventory);
+  }
+
+  @Override
+  public void closeInventory() {
+    needsOwner("closing the inventory");
+    super.closeInventory();
+  }
+
+  private final class Tasks implements EntityScheduler {
     /** What waits, and what to do instead if the player leaves first. */
     private final Map<ScheduledTask, Runnable> waiting = new LinkedHashMap<>();
 
@@ -66,7 +131,7 @@ public final class QueuedPlayerMock extends TestPlayerMock {
             if (period == 0) waiting.remove(self);
             task.accept(self);
           };
-      var added = new QueuedTask(plugin, once, delay, period);
+      var added = new QueuedTask(QueuedPlayerMock.this, plugin, once, delay, period);
       waiting.put(added, retired == null ? () -> {} : retired);
       return added;
     }

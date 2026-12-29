@@ -16,18 +16,18 @@ public final class QueuedGlobalScheduler implements GlobalRegionScheduler {
 
   @Override
   public ScheduledTask run(Plugin plugin, Consumer<ScheduledTask> task) {
-    return new QueuedTask(plugin, task, 1, 0);
+    return new QueuedTask(QueuedServerMock.GLOBAL, plugin, task, 1, 0);
   }
 
   @Override
   public ScheduledTask runDelayed(Plugin plugin, Consumer<ScheduledTask> task, long delay) {
-    return new QueuedTask(plugin, task, delay, 0);
+    return new QueuedTask(QueuedServerMock.GLOBAL, plugin, task, delay, 0);
   }
 
   @Override
   public ScheduledTask runAtFixedRate(
       Plugin plugin, Consumer<ScheduledTask> task, long delay, long period) {
-    return new QueuedTask(plugin, task, delay, period);
+    return new QueuedTask(QueuedServerMock.GLOBAL, plugin, task, delay, period);
   }
 
   @Override

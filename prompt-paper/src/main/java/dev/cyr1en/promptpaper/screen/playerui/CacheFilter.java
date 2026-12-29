@@ -3,10 +3,9 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 
 /**
@@ -48,8 +47,12 @@ public abstract class CacheFilter {
   /** Reconstructs this filter from a raw prompt-key string, extracting any embedded parameters. */
   public abstract CacheFilter reConstruct(String promptKey);
 
-  /** Returns the online players here that match for a viewer, who may be on another server. */
-  public abstract List<Player> filter(Viewer viewer);
+  /**
+   * Returns the test for who matches for a viewer, who may be on another server. This reads what it
+   * needs of the viewer, so call it on their thread if they are here. The test reads the player it
+   * is given, and belongs on that player's thread.
+   */
+  public abstract Predicate<Player> matcher(Viewer viewer);
 
   /** Whether this filter only makes sense for the players of the viewer's own server. */
   public boolean onlyHere() {
@@ -78,12 +81,12 @@ public abstract class CacheFilter {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
+    public Predicate<Player> matcher(Viewer viewer) {
       var here = Bukkit.getPlayer(viewer.id());
-      return here == null ? List.of() : filter(here);
+      return here == null ? player -> false : matcher(here);
     }
 
-    abstract List<Player> filter(Player viewer);
+    abstract Predicate<Player> matcher(Player viewer);
   }
 
   public static class WorldFilter extends NeedsPlayer {
@@ -92,8 +95,9 @@ public abstract class CacheFilter {
     }
 
     @Override
-    List<Player> filter(Player p) {
-      return p.getWorld().getPlayers();
+    Predicate<Player> matcher(Player viewer) {
+      var world = viewer.getWorld();
+      return player -> player.getWorld().equals(world);
     }
 
     @Override
@@ -134,22 +138,14 @@ public abstract class CacheFilter {
       return true;
     }
 
-    /**
-     * On Folia other players tick on other region threads, so one may change worlds between {@code
-     * getPlayers()} and {@code getLocation()}. Each location is read once and a player now in
-     * another world is left out, instead of {@link org.bukkit.Location#distance} throwing.
-     */
+    /** {@link org.bukkit.Location#distance} throws for a player in another world. */
     @Override
-    List<Player> filter(Player p) {
-      var origin = p.getLocation();
-      return p.getWorld().getPlayers().stream()
-          .filter(
-              o -> {
-                var location = o.getLocation();
-                return Objects.equals(location.getWorld(), origin.getWorld())
-                    && location.distance(origin) <= radius;
-              })
-          .toList();
+    Predicate<Player> matcher(Player viewer) {
+      var origin = viewer.getLocation();
+      return player -> {
+        var location = player.getLocation();
+        return origin.getWorld().equals(location.getWorld()) && location.distance(origin) <= radius;
+      };
     }
   }
 
@@ -159,12 +155,8 @@ public abstract class CacheFilter {
     }
 
     @Override
-    List<Player> filter(Player p) {
-      return Bukkit.getOnlinePlayers().stream()
-          .map(OfflinePlayer::getPlayer)
-          .filter(Objects::nonNull)
-          .filter(o -> !o.equals(p))
-          .toList();
+    Predicate<Player> matcher(Player viewer) {
+      return player -> !player.equals(viewer);
     }
 
     public CacheFilter reConstruct(String s) {
@@ -186,11 +178,8 @@ public abstract class CacheFilter {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      return Bukkit.getOnlinePlayers().stream()
-          .<Player>map(o -> o)
-          .filter(o -> o.hasPermission(permission))
-          .toList();
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> player.hasPermission(permission);
     }
 
     @Override
@@ -207,8 +196,8 @@ public abstract class CacheFilter {
     }
 
     @Override
-    public List<Player> filter(Viewer viewer) {
-      return List.copyOf(Bukkit.getOnlinePlayers());
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> true;
     }
   }
 

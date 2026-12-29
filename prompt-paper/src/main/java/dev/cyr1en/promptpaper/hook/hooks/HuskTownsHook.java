@@ -4,11 +4,10 @@ import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
 import dev.cyr1en.promptpaper.screen.playerui.Viewer;
-import java.util.List;
-import java.util.Objects;
+import java.util.Set;
+import java.util.function.Predicate;
 import net.william278.husktowns.api.HuskTownsAPI;
 import net.william278.husktowns.user.User;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
@@ -30,13 +29,10 @@ public final class HuskTownsHook {
     return true;
   }
 
-  private static List<Player> sameTown(Viewer viewer) {
+  private static Predicate<Player> sameTown(Viewer viewer) {
     var opt = HuskTownsAPI.getInstance().getUserTown(User.of(viewer.id(), viewer.name()));
-    if (opt.isEmpty()) return List.of();
-    return opt.get().town().getMembers().keySet().stream()
-        .map(Bukkit::getPlayer)
-        .filter(Objects::nonNull)
-        .distinct()
-        .toList();
+    if (opt.isEmpty()) return player -> false;
+    var members = Set.copyOf(opt.get().town().getMembers().keySet());
+    return player -> members.contains(player.getUniqueId());
   }
 }

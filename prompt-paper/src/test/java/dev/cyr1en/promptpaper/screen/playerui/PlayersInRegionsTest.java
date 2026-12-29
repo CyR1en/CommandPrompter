@@ -1,0 +1,201 @@
+package dev.cyr1en.promptpaper.screen.playerui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
+import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
+import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
+import dev.cyr1en.promptpaper.testutil.TestServerMock;
+import dev.cyr1en.promptui.api.PromptNetwork;
+import dev.cyr1en.promptui.api.PromptNetworkException;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Location;
+import org.bukkit.entity.Player;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * Ann lists the players of a Folia server on which everyone has a thread of their own. Whatever is
+ * known about a player has to be read on theirs.
+ */
+class PlayersInRegionsTest extends MockBukkitTest {
+  private QueuedServerMock regions;
+  private QueuedPlayerMock ann;
+  private QueuedPlayerMock bob;
+  private QueuedPlayerMock cid;
+
+  @Override
+  protected TestServerMock newServer() {
+    return regions = new QueuedServerMock(true);
+  }
+
+  @BeforeEach
+  void setUpPlayers() {
+    when(promptConfig.skullNameFormat()).thenReturn("%s at %x%");
+    when(promptConfig.sorted()).thenReturn(true);
+    // Reads the player, as the placeholders of many plugins do.
+    when(mockPlaceholders().expand(any(), anyString()))
+        .thenAnswer(
+            call -> {
+              int x = call.<Player>getArgument(0).getLocation().getBlockX();
+              return call.<String>getArgument(1).replace("%x%", "" + x);
+            });
+    var heads = new HeadCache(plugin, scheduler);
+    heads.registerBuiltInFilters();
+    when(plugin.getHeadCache()).thenReturn(heads);
+    new PlayerAnswers(plugin).listen(network);
+    ann = join("Ann", 0);
+    bob = join("Bob", 5);
+    cid = join("Cid", 50);
+  }
+
+  @AfterEach
+  void nothingWasReadOnAnotherThread() {
+    assertEquals(List.of(), regions.strays);
+  }
+
+  private QueuedPlayerMock join(String name, int x) {
+    var player = new QueuedPlayerMock(server, name);
+    server.addPlayer(player);
+    player.teleport(new Location(player.getWorld(), x, 5, 0));
+    player.addAttachment(plugin, "duels.join", x < 20);
+    return player;
+  }
+
+  /** Lets Ann ask something, and waits as long as it takes to ask everyone. */
+  private <T> CompletableFuture<T> ask(Supplier<CompletionStage<T>> question) {
+    var answer = new AtomicReference<CompletableFuture<T>>();
+    regions.as(ann, () -> answer.set(question.get().toCompletableFuture()));
+    assertFalse(answer.get().isDone(), "nobody else is on this thread");
+    performTicks(3);
+    assertTrue(answer.get().isDone());
+    return answer.get();
+  }
+
+  private List<String> heads(String filter, String search) {
+    var source = new LocalPlayerSource(plugin, ann, filter, false);
+    var answer = ask(() -> source.page(search, 0, 45)).join();
+    var rows = assertInstanceOf(PlayerSource.Page.class, answer).rows();
+    var plain = PlainTextComponentSerializer.plainText();
+    return rows.stream()
+        .map(row -> plain.serialize(row.head().get().getItemMeta().displayName()))
+        .toList();
+  }
+
+  @Test
+  void placeholdersAreFilledInForPlayersElsewhere() {
+    assertEquals(List.of("Ann at 0", "Bob at 5", "Cid at 50"), heads(null, null));
+    assertEquals(List.of("Bob at 5", "Cid at 50"), heads("s", "AT 5"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"w, 3", "r10, 2", "s, 2", "permduels.join;, 2", "r10spermduels.join;, 1"})
+  void everyFilterWorks(String filter, int matching) {
+    assertEquals(matching, heads(filter, null).size());
+  }
+
+  @Test
+  void aClickIsCheckedOnTheThreadOfThePickedPlayer() {
+    var source = new LocalPlayerSource(plugin, ann, "r10", false);
+
+    assertTrue(ask(() -> source.confirm(picked(bob))).join().isPresent());
+    assertTrue(ask(() -> source.confirm(picked(cid))).join().isEmpty());
+  }
+
+  private static PickedPlayer picked(Player player) {
+    return new PickedPlayer(player.getUniqueId(), player.getName(), "");
+  }
+
+  @Test
+  void theProxyHearsWhoPassesAFilter() {
+    network.link(ann, "here");
+    var id = ann.getUniqueId();
+    var who = "permduels.join;";
+
+    regions.as(ann, () -> network.receive(ann, new Message.Query(1, id, "Ann", who)));
+    regions.as(
+        ann, () -> network.receive(ann, new Message.Check(2, cid.getUniqueId(), id, "", who)));
+    performTicks(2);
+
+    assertEquals(
+        List.of(new Message.QueryResult(1, List.of(id, bob.getUniqueId()))),
+        network.sent(Message.QueryResult.class));
+    assertEquals(
+        List.of(new Message.CheckResult(2, false)), network.sent(Message.CheckResult.class));
+  }
+
+  /** A plugin may use the viewer in what it attaches, whoever was asked last. */
+  @Test
+  void anotherPluginGetsItsAnswerOnTheThreadOfTheViewer() {
+    var lookup = new PlayerLookup(plugin);
+    var query = new PromptNetwork.Query("", "", 0, 45);
+
+    var x =
+        ask(
+            () ->
+                lookup
+                    .players(ann, query)
+                    .thenApply(page -> page.players().size() + ann.getLocation().getBlockX()));
+    var found = ask(() -> lookup.find(ann, "Cid").thenApply(cid -> ann.getLocation().getBlockX()));
+
+    assertEquals(3, x.join());
+    assertEquals(0, found.join());
+    assertEquals(0, plugin.getHeadCache().size(), "a plugin gets no heads");
+  }
+
+  @Test
+  void aViewerWhoLeavesMeanwhileGetsNoAnswer() {
+    var lookup = new PlayerLookup(plugin);
+    var answer = new AtomicReference<CompletableFuture<?>>();
+    regions.as(ann, () -> answer.set(lookup.find(ann, "Cid").toCompletableFuture()));
+
+    ann.disconnect();
+    performTicks(3);
+
+    var failure = assertInstanceOf(PromptNetworkException.class, answer.get().exceptionNow());
+    assertEquals(PromptNetworkException.Reason.NO_ANSWER, failure.reason());
+  }
+
+  @Test
+  void whoeverLeavesBeforeTheyAreAskedIsLeftOut() {
+    var source = new LocalPlayerSource(plugin, ann, null, false);
+    var answer = new AtomicReference<CompletableFuture<PlayerSource.Answer>>();
+    regions.as(ann, () -> answer.set(source.page(null, 0, 45).toCompletableFuture()));
+
+    bob.disconnect();
+    performTicks(3);
+
+    var page = assertInstanceOf(PlayerSource.Page.class, answer.get().join());
+    assertEquals(
+        List.of("Ann", "Cid"), page.rows().stream().map(row -> row.player().name()).toList());
+  }
+
+  /** The thread of a region can hang while the others go on. */
+  @Test
+  void aRegionThatHangsHoldsNobodyUp() throws Exception {
+    var source = new LocalPlayerSource(plugin, ann, "s", false);
+    var answer = new AtomicReference<CompletableFuture<PlayerSource.Answer>>();
+
+    regions.as(ann, () -> answer.set(source.page(null, 0, 45).toCompletableFuture()));
+
+    var page = assertInstanceOf(PlayerSource.Page.class, answer.get().get(10, TimeUnit.SECONDS));
+    assertEquals(List.of(), page.rows(), "no tick passed, so both others hang");
+  }
+}

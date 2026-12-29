@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
@@ -480,8 +481,9 @@ class PlayerLookupTest extends MockBukkitTest {
     assertEquals(Reason.NO_ANSWER, failure(find("Al")));
   }
 
-  @Test
-  void aFilterThatBreaksFailsTheAnswerWithItsCause() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aFilterThatBreaksFailsTheAnswerWithItsCause(boolean withThePlayer) {
     var broken = new IllegalStateException("broken");
     plugin
         .getHeadCache()
@@ -493,8 +495,11 @@ class PlayerLookupTest extends MockBukkitTest {
               }
 
               @Override
-              public List<Player> filter(Viewer viewer) {
-                throw broken;
+              public Predicate<Player> matcher(Viewer viewer) {
+                if (!withThePlayer) throw broken;
+                return player -> {
+                  throw broken;
+                };
               }
             });
 

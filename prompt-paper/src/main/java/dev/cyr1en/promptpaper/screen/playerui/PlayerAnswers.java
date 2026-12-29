@@ -2,10 +2,15 @@ package dev.cyr1en.promptpaper.screen.playerui;
 
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.screen.playerui.CacheFilter.Where;
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.logging.Level;
+import java.util.stream.Stream;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -29,36 +34,53 @@ public final class PlayerAnswers {
   }
 
   private void check(Player carrier, Message.Check asked) {
-    var viewer = new Viewer(asked.viewer(), asked.viewerName());
-    boolean passes =
-        passing(asked.who(), viewer).stream()
-            .anyMatch(player -> player.getUniqueId().equals(asked.player()));
-    plugin.network().tell(carrier, new Message.CheckResult(asked.question(), passes));
+    var player = Stream.ofNullable(Bukkit.getPlayer(asked.player())).toList();
+    answer(
+        carrier,
+        passing(asked.who(), new Viewer(asked.viewer(), asked.viewerName()), player)
+            .thenApply(passing -> new Message.CheckResult(asked.question(), !passing.isEmpty())));
   }
 
   private void query(Player carrier, Message.Query asked) {
-    var viewer = new Viewer(asked.viewer(), asked.viewerName());
-    var passing = passing(asked.who(), viewer).stream().map(Player::getUniqueId).toList();
-    plugin.network().tell(carrier, new Message.QueryResult(asked.question(), passing));
+    var players = Bukkit.getOnlinePlayers();
+    answer(
+        carrier,
+        passing(asked.who(), new Viewer(asked.viewer(), asked.viewerName()), players)
+            .thenApply(passing -> new Message.QueryResult(asked.question(), passing)));
+  }
+
+  private void answer(Player carrier, CompletableFuture<? extends Message> answer) {
+    answer.whenComplete(
+        (message, failure) -> {
+          if (failure == null) plugin.network().tell(carrier, message);
+          else {
+            plugin
+                .getLogger()
+                .log(Level.SEVERE, "Could not tell the proxy who passes a filter", failure);
+          }
+        });
   }
 
   /**
-   * Nobody passes a filter with a part that this server does not know, or one that no server sends:
-   * where to look is for the proxy to decide.
+   * Which of these players pass a filter. Nobody passes one with a part that this server does not
+   * know, or one that no server sends: where to look is for the proxy to decide.
    */
-  private List<Player> passing(String who, Viewer viewer) {
-    if (who.length() > LONGEST_WHO) return List.of();
+  private CompletableFuture<List<UUID>> passing(
+      String who, Viewer viewer, Collection<? extends Player> players) {
     var heads = plugin.getHeadCache();
-    var parts = heads.readFilter(who);
-    if (parts.stream().anyMatch(part -> part.filter() == null || part.filter() instanceof Where)) {
-      return List.of();
+    var parts = who.length() > LONGEST_WHO ? null : heads.readFilter(who);
+    if (parts == null
+        || parts.stream()
+            .anyMatch(part -> part.filter() == null || part.filter() instanceof Where)) {
+      return CompletableFuture.completedFuture(List.of());
     }
-    var passing = new ArrayList<Player>(Bukkit.getOnlinePlayers());
-    passing.removeIf(heads::isVanished);
-    for (var part : parts) {
-      if (passing.isEmpty()) break;
-      passing.retainAll(part.filter().filter(viewer));
-    }
-    return passing;
+    var matchers = parts.stream().map(part -> part.filter().matcher(viewer)).toList();
+    return PlayerExecutor.readEach(
+        plugin,
+        players,
+        player ->
+            !heads.isVanished(player) && matchers.stream().allMatch(each -> each.test(player))
+                ? player.getUniqueId()
+                : null);
   }
 }
