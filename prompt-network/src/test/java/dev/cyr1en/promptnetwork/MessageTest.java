@@ -37,7 +37,7 @@ class MessageTest {
           new Message.Hello("survival", ANN, HASH, List.of("server", "send")),
           new Message.State(true, "skin", "<gold>Ann", "<", ">"),
           new Message.Refuse(7, Message.Refuse.Reason.SWITCHED_OFF),
-          new Message.ListPlayers(1, "bo", 45, 45, true, false, List.of("a", "b"), "lpgvip;"),
+          new Message.ListPlayers(1, "bo", 90, 45, true, false, List.of("a", "b"), "lpgvip;"),
           new Message.ListResult(
               2,
               null,
@@ -118,7 +118,7 @@ class MessageTest {
       shapes.update(body(message));
     }
     assertEquals(
-        "2 with 59fdf5335e718492",
+        "2 with f6a124c7617e2074",
         Link.VERSION + " with " + HexFormat.of().formatHex(shapes.digest(), 0, 8),
         "Has a message changed its shape? Then raise Link.VERSION, also in scripts/proxy_smoke.py."
             + " Put the new hash here in any case.");
