@@ -1153,6 +1153,8 @@ async def commands(proxy):
     """Prompts in proxy commands, and what a server may finish for a player."""
     alice, factions = proxy.clients["Alice"], proxy.servers["factions"]
     here = proxy.seats["Alice"]
+    # Velocity's /server takes one word, and only letters that the name of a server can have.
+    wrong = (ACCEPTED if proxy.kind == "bungee" else CANCELLED, "")
 
     async def prompted(line):
         await alice.command(line)
@@ -1185,7 +1187,7 @@ async def commands(proxy):
     with proxy.check("a line that is handed back runs once, without a loop"):
         alice.chat.clear()
         await prompted("server <red>Hi")
-        expect(await here.run("server <red>Hi"), (ACCEPTED, ""))
+        expect(await here.run("server <red>Hi"), wrong)
         await alice.reply()
         await here.quiet()
         expect(alice.chat, [], "more chat messages")
@@ -1194,7 +1196,7 @@ async def commands(proxy):
         await alice.signed_command(line)
         # Velocity has to pass a signed command on, so it reaches the server as it was typed.
         await (here.expect_typed if proxy.kind == "velocity" else here.expect_prompt)(line)
-        expect(await here.run("server nowhere now"), (ACCEPTED, ""))
+        expect(await here.run("server nowhere now"), wrong)
         await alice.reply()
     with proxy.check("leaves server commands alone"):
         await alice.command("warp <Where to?>")
@@ -1204,14 +1206,14 @@ async def commands(proxy):
         await prompted("server <Where to?> <When?> now")
         for line in ("server nowhere", "server now nowhere", "server"):
             expect_refused(await here.run(line), "did not type")
-        expect(await here.run("server nowhere at once now"), (ACCEPTED, ""))
+        expect(await here.run("server nowhere at once now"), wrong)
         await alice.reply()
         expect_refused(await here.run("server nowhere at once now"))
     with proxy.check("a server cannot declare that commands without a tag have one"):
         factions.tags = "[[", "]]"
         await factions.report_again(here)
         await prompted(r"server [[Where to?]] a\[[b")
-        expect(await here.run("server nowhere a[[b"), (ACCEPTED, ""))
+        expect(await here.run("server nowhere a[[b"), wrong)
         await alice.reply()
         for tags, line in ((("", ""), "server nowhere"), (("no", "e"), "server nowhere"),
                            (("n", "#"), "server nowhere #"), (("#", "e"), "server # nowhere"),
