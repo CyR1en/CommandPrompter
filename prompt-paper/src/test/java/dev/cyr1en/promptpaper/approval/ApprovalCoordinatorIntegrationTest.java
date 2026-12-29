@@ -2627,7 +2627,8 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     // Target executor enforces exact-name match; case mismatch fails closed
     assertEquals(1, results.size());
     assertEquals(PreDispatchGateResult.Status.ERROR, results.get(0).status());
-    assertTrue(results.get(0).detail().contains("mismatch on owner thread"));
+    assertEquals(
+        "Target approver 'bobmaster' must be written as 'BobMaster'", results.get(0).detail());
     assertEquals(0, capabilityRegistry.size());
     assertEquals(0, leaseRegistry.size());
     assertEquals(0, coordinator.boundPlansCount());

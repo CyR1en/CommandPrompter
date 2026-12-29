@@ -211,7 +211,9 @@ The gate is one of the `approval_gates` in `presets.json`:
 
 It looks on this server first. It looks on the others if the player was picked there or if the command belongs to the proxy. For any other target, such as a fixed name, add `"network": true` to the gate.
 
-If the player who is asked changes servers, they are asked again there, with the time that is left. If the one who asks changes servers or leaves, the question is taken back. A player gets at most six questions from other servers within a minute. After that they count as busy, and the command does not run.
+If the player who is asked changes servers, a gate that looks on the others asks them again there, with the time that is left. For any other gate, that counts as a no. If the one who asks changes servers or leaves, the question is taken back.
+
+A player gets at most six questions from other servers within a minute. After that they count as busy, and the command does not run. The count starts again when they change servers.
 
 ### Use what was picked
 
@@ -400,6 +402,6 @@ They cannot make up other commands for the proxy or another server, and they do 
 
 If a key got out, stop the proxy, delete `network.key` in the plugin's folder there, start it, and copy the new file to every server. With `modern` forwarding, change the forwarding secret on the proxy and on every server instead, and restart them.
 
-**Hidden players stay hidden.** Vanished players look as if they were offline: they are not listed, counted, found, followed or asked. This works with SuperVanish (the one by MyzelYam), PremiumVanish, VanishNoPacket and EssentialsX, and with every other plugin that sets the metadata `vanished` on whoever it hides, as most do. If yours does not, its players are listed. That is so with the other plugin named SuperVanish, by PhilippCMD on Modrinth. Every server decides about its own players: whoever vanishes and then changes servers is only hidden there if the plugin on that server hides them too.
+**Hidden players stay hidden.** Vanished players look as if they were offline: they are not listed, counted, found or followed, and nobody on another server can ask them. Only a gate that looks on this server alone still asks them. This works with SuperVanish (the one by MyzelYam), PremiumVanish, VanishNoPacket and EssentialsX, and with every other plugin that sets the metadata `vanished` on whoever it hides, as most do. If yours does not, its players are listed. That is so with the other plugin named SuperVanish, by PhilippCMD on Modrinth. Every server decides about its own players: whoever vanishes and then changes servers is only hidden there if the plugin on that server hides them too.
 
 **A hidden server is not a locked one.** `hidden` and `permission` decide what CommandPrompter shows. They do not keep anyone from joining with `/server`.

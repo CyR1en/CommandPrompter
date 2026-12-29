@@ -657,7 +657,11 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
             rollbackProvisionalClaims(provisionalClaimsSoFar, executionId);
             callback.onResult(
                 PreDispatchGateResult.error(
-                    "Target approver '" + candidate.targetStr() + "' mismatch on owner thread"));
+                    "Target approver '"
+                        + candidate.targetStr()
+                        + "' must be written as '"
+                        + targetName
+                        + "'"));
             return;
           }
 
