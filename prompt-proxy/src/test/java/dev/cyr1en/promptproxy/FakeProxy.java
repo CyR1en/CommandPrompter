@@ -87,6 +87,9 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
     /** Whether it answers questions about its players by itself. */
     boolean answers = true;
 
+    /** Whether it can ask all of its players about a filter in time. */
+    boolean complete = true;
+
     /** By filter, the names it says pass, whether they are here or not. */
     final Map<String, Set<String>> passing = new HashMap<>();
 
@@ -137,7 +140,7 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
           server.asked.add(query.who());
           var passing = server.passing.getOrDefault(query.who(), Set.of());
           var ids = passing.stream().map(FakeProxy::idOf).toList();
-          say(new Message.QueryResult(query.question(), ids));
+          say(new Message.QueryResult(query.question(), server.complete, ids));
         } else inbox.add(message);
       } catch (IOException e) {
         fail(e);

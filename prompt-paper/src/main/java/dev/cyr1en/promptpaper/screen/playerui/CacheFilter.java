@@ -50,9 +50,17 @@ public abstract class CacheFilter {
   /**
    * Returns the test for who matches for a viewer, who may be on another server. This reads what it
    * needs of the viewer, so call it on their thread if they are here. The test reads the player it
-   * is given, and belongs on that player's thread.
+   * is given, and belongs on that player's thread, unless {@link #anyThread} says otherwise.
    */
   public abstract Predicate<Player> matcher(Viewer viewer);
+
+  /**
+   * Whether the test only looks at who a player is, so that any thread may take it. It then also
+   * works for someone whose own thread does not answer.
+   */
+  public boolean anyThread() {
+    return false;
+  }
 
   /** Whether this filter only makes sense for the players of the viewer's own server. */
   public boolean onlyHere() {
@@ -159,6 +167,11 @@ public abstract class CacheFilter {
       return player -> !player.equals(viewer);
     }
 
+    @Override
+    public boolean anyThread() {
+      return true;
+    }
+
     public CacheFilter reConstruct(String s) {
       return new SelfFilter();
     }
@@ -198,6 +211,11 @@ public abstract class CacheFilter {
     @Override
     public Predicate<Player> matcher(Viewer viewer) {
       return player -> true;
+    }
+
+    @Override
+    public boolean anyThread() {
+      return true;
     }
   }
 

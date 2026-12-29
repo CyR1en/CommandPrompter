@@ -49,7 +49,8 @@ public interface PlayerSource {
    * One page.
    *
    * @param total how many players match on all pages
-   * @param silentServers the servers that did not answer in time, whose players are missing
+   * @param silentServers the servers that did not say in time who of their players matches. Whoever
+   *     they did not answer for is missing. This server has an empty name without a proxy.
    */
   record Page(List<Row> rows, int total, List<String> silentServers) implements Answer {
     public Page {

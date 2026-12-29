@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.LongFunction;
@@ -45,7 +46,7 @@ public final class FakeNetwork implements Network {
   }
 
   /** Everything asked or told, oldest first. */
-  public final List<Message> sent = new ArrayList<>();
+  public final List<Message> sent = new CopyOnWriteArrayList<>();
 
   /** The questions held back by {@link #hold}, oldest first. */
   public final List<Waiting> waiting = new ArrayList<>();

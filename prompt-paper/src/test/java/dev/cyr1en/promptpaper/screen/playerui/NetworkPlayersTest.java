@@ -169,7 +169,7 @@ class NetworkPlayersTest extends MockBukkitTest {
     var ids = Arrays.stream(players).map(player -> player.id).toList();
     proxy
         .server(server)
-        .answer(Query.class, query -> new QueryResult(query.question(), ids))
+        .answer(Query.class, query -> new QueryResult(query.question(), true, ids))
         .answer(
             Message.Check.class,
             check -> new Message.CheckResult(check.question(), ids.contains(check.player())));

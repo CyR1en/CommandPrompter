@@ -215,7 +215,9 @@ class ViewerElsewhereTest extends MockBukkitTest {
     // Ann looks at the network.
     proxy
         .server("survival")
-        .answer(Message.Query.class, asked -> new Message.QueryResult(asked.question(), List.of()));
+        .answer(
+            Message.Query.class,
+            asked -> new Message.QueryResult(asked.question(), true, List.of()));
     list("nlpo", false);
     var asked = proxy.server("survival").heard(Message.Query.class).getLast();
     assertEquals("lpgvip;", asked.who());

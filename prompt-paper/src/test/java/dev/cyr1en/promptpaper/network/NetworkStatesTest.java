@@ -251,7 +251,8 @@ class NetworkStatesTest extends MockBukkitTest {
 
     proxy
         .server("survival")
-        .answer(Message.Query.class, q -> new Message.QueryResult(q.question(), List.of(bob.id)));
+        .answer(
+            Message.Query.class, q -> new Message.QueryResult(q.question(), true, List.of(bob.id)));
     assertEquals(List.of("Bob@survival"), names(list(ann, "lpgvip;")));
   }
 

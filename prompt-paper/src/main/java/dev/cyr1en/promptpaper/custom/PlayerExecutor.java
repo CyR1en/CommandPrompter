@@ -1,7 +1,7 @@
 package dev.cyr1en.promptpaper.custom;
 
-import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -42,32 +42,55 @@ public interface PlayerExecutor {
    * Reads something from each player on their own thread, as Folia demands. Where this thread owns
    * them all, as on Paper, the answer is there when this returns.
    *
-   * @return what was read, in the order of the players. Whoever left, was read as null or could not
-   *     be read within {@link #READ_MILLIS} is missing. It arrives on any thread, and fails if a
-   *     read does.
+   * @param late what to take for a player who cannot be read within {@link #READ_MILLIS}, for
+   *     example because they are changing worlds. Any thread may call it.
+   * @return what was read, in the order of the players. Whoever left or was read as null is
+   *     missing. It arrives on any thread, and fails if a read does.
    */
   static <T> CompletableFuture<List<T>> readEach(
-      Plugin plugin, Collection<? extends Player> players, Function<Player, T> read) {
-    var answers = new ArrayList<CompletableFuture<T>>();
+      Plugin plugin,
+      Collection<? extends Player> players,
+      Function<Player, T> read,
+      Function<Player, T> late) {
+    var answers = new LinkedHashMap<Player, CompletableFuture<T>>();
     for (Player player : players) {
       var answer = new CompletableFuture<T>();
-      answers.add(answer);
+      answers.put(player, answer);
       forPlayer(plugin, player)
-          .execute(
-              () -> {
-                try {
-                  answer.complete(read.apply(player));
-                } catch (Throwable failure) {
-                  answer.completeExceptionally(failure);
-                }
-              },
-              () -> answer.complete(null));
+          .execute(() -> take(answer, read, player), () -> answer.complete(null));
     }
-    answers.forEach(answer -> answer.completeOnTimeout(null, READ_MILLIS, TimeUnit.MILLISECONDS));
-    return CompletableFuture.allOf(answers.toArray(CompletableFuture[]::new))
-        .thenApply(
-            done ->
-                answers.stream().map(CompletableFuture::join).filter(Objects::nonNull).toList());
+    var all = CompletableFuture.allOf(answers.values().toArray(CompletableFuture[]::new));
+    if (!all.isDone()) {
+      CompletableFuture.delayedExecutor(READ_MILLIS, TimeUnit.MILLISECONDS)
+          .execute(
+              () ->
+                  answers.forEach(
+                      (player, answer) -> {
+                        if (!answer.isDone()) take(answer, late, player);
+                      }));
+    }
+    return all.thenApply(
+        done ->
+            answers.values().stream()
+                .map(CompletableFuture::join)
+                .filter(Objects::nonNull)
+                .toList());
+  }
+
+  /** As {@link #readEach}, for what any thread may read. The answer is there when this returns. */
+  static <T> CompletableFuture<List<T>> readHere(
+      Collection<? extends Player> players, Function<Player, T> read) {
+    return CompletableFuture.completedFuture(
+        players.stream().map(read).filter(Objects::nonNull).toList());
+  }
+
+  private static <T> void take(
+      CompletableFuture<T> answer, Function<Player, T> read, Player player) {
+    try {
+      answer.complete(read.apply(player));
+    } catch (Throwable failure) {
+      answer.completeExceptionally(failure);
+    }
   }
 
   /**

@@ -11,12 +11,16 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * The players of this server. It answers at once, except on Folia, where whether a player matches
@@ -36,13 +40,17 @@ public final class LocalPlayerSource implements PlayerSource {
   /** Null when it has to be found anew who matches. */
   private volatile Matching matching;
 
-  /** Who matches a search, in order. */
-  private record Matching(String search, List<UUID> players) {}
+  /** Who matches a search, in order, and whether the filter could be asked about everyone. */
+  private record Matching(String search, List<UUID> players, boolean complete) {}
 
   private record Named(UUID id, String name) {}
 
-  /** One page of anything that is made from a player. */
-  record Part<T>(List<T> rows, int total) {}
+  /**
+   * One page of anything that is made from a player.
+   *
+   * @param silent the name of this server if someone is missing, as in {@link Page}
+   */
+  record Part<T>(List<T> rows, int total, List<String> silent) {}
 
   /**
    * @param filter the filter as written in the tag or preset, or null
@@ -69,42 +77,35 @@ public final class LocalPlayerSource implements PlayerSource {
             search,
             offset,
             limit,
-            player ->
-                heads
-                    .getHeadFor(player, format)
-                    .map(head -> new Row(picked(player, server), () -> head))
-                    .orElse(null))
-        .thenApply(part -> new Page(part.rows(), part.total(), List.of()));
+            server,
+            player -> row(player, server, heads.getHeadFor(player, format)),
+            player -> row(player, server, heads.getLastHeadOf(player)))
+        .thenApply(part -> new Page(part.rows(), part.total(), part.silent()));
+  }
+
+  private static Row row(Player player, String server, Optional<ItemStack> head) {
+    return head.map(item -> new Row(picked(player, server), () -> item)).orElse(null);
   }
 
   /** As {@link #page}, for whoever needs no heads. */
   CompletionStage<Part<PickedPlayer>> players(String search, int offset, int limit) {
     var server = server();
-    return part(search, offset, limit, player -> picked(player, server));
+    Function<Player, PickedPlayer> row = player -> picked(player, server);
+    return part(search, offset, limit, server, row, row);
   }
 
   /**
    * @param row makes the row of a player, on their thread, or returns null to leave them out
+   * @param late does the same on any thread, for a player whose own does not answer
    */
   private <T> CompletableFuture<Part<T>> part(
-      String search, int offset, int limit, Function<Player, T> row) {
-    var passes = passes();
-    var known = matching;
-    if (known == null || offset == 0 || !Objects.equals(search, known.search())) {
-      return part(find(search, passes), offset, limit, row);
-    }
-    return part(CompletableFuture.completedFuture(known), offset, limit, row)
-        .thenCompose(
-            part ->
-                part.rows().isEmpty()
-                    // Everyone on this page left since the list was made.
-                    ? part(find(search, passes), offset, limit, row)
-                    : CompletableFuture.completedFuture(part));
-  }
-
-  private <T> CompletableFuture<Part<T>> part(
-      CompletableFuture<Matching> list, int offset, int limit, Function<Player, T> row) {
-    return list.thenCompose(
+      String search,
+      int offset,
+      int limit,
+      String server,
+      Function<Player, T> row,
+      Function<Player, T> late) {
+    Function<Matching, CompletableFuture<Part<T>>> cut =
         found -> {
           var players =
               found.players().stream()
@@ -113,9 +114,22 @@ public final class LocalPlayerSource implements PlayerSource {
                   .map(Bukkit::getPlayer)
                   .filter(Objects::nonNull)
                   .toList();
-          return PlayerExecutor.readEach(plugin, players, row)
-              .thenApply(rows -> new Part<>(rows, found.players().size()));
-        });
+          var silent = found.complete() ? List.<String>of() : List.of(server);
+          return PlayerExecutor.readEach(plugin, players, row, late)
+              .thenApply(rows -> new Part<>(rows, found.players().size(), silent));
+        };
+    var passes = passes();
+    var known = matching;
+    if (known == null || offset == 0 || !Objects.equals(search, known.search())) {
+      return find(search, passes).thenCompose(cut);
+    }
+    return cut.apply(known)
+        .thenCompose(
+            part ->
+                part.rows().isEmpty()
+                    // Everyone on this page left since the list was made.
+                    ? find(search, passes).thenCompose(cut)
+                    : CompletableFuture.completedFuture(part));
   }
 
   /** The filter, read once: reading it logs which parts cannot work. */
@@ -133,12 +147,22 @@ public final class LocalPlayerSource implements PlayerSource {
         : configured;
   }
 
-  /** The test for whom the viewer may pick now. Each player takes it on their own thread. */
+  /**
+   * The test for whom the viewer may pick now. Each player takes it on their own thread, unless
+   * {@link #anyThread}.
+   */
   private Predicate<Player> passes() {
     var heads = plugin.getHeadCache();
     var asker = Viewer.of(viewer);
     Predicate<Player> visible = player -> !heads.isVanished(player);
     return filters().stream().map(each -> each.matcher(asker)).reduce(visible, Predicate::and);
+  }
+
+  /**
+   * Whether any thread may take the test. It then only asks who somebody is and who is vanished.
+   */
+  private boolean anyThread() {
+    return filters().stream().allMatch(CacheFilter::anyThread);
   }
 
   /** Finds everyone who matches now, in the order in which they are shown. */
@@ -147,42 +171,65 @@ public final class LocalPlayerSource implements PlayerSource {
     var format = nameFormat();
     boolean sorted = plugin.getConfigLoader().getPromptConfig().sorted();
     // Sorting and searching go by the name on the head, with its placeholders as they are now.
-    Function<Player, String> name =
-        search != null || sorted ? player -> heads.shownName(player, format) : player -> "";
-    return PlayerExecutor.readEach(
-            plugin,
-            Bukkit.getOnlinePlayers(),
-            player ->
-                passes.test(player) ? new Named(player.getUniqueId(), name.apply(player)) : null)
-        .thenApply(
-            found -> {
-              var players = found.stream();
-              if (search != null) {
-                var term = search.toLowerCase(Locale.ROOT);
-                players = players.filter(p -> p.name().toLowerCase(Locale.ROOT).contains(term));
-              }
-              if (sorted) {
-                players =
-                    players.sorted(
-                        Comparator.comparing(Named::name, String.CASE_INSENSITIVE_ORDER));
-              }
-              return matching = new Matching(search, players.map(Named::id).toList());
-            });
+    boolean named = search != null || sorted;
+    boolean anyThread = anyThread();
+    var complete = new AtomicBoolean(true);
+    Function<Player, Named> match =
+        player ->
+            passes.test(player)
+                ? new Named(player.getUniqueId(), named ? heads.shownName(player, format) : "")
+                : null;
+    Function<Player, Named> late =
+        player -> {
+          if (!anyThread) {
+            complete.set(false);
+            return null;
+          }
+          return passes.test(player) ? new Named(player.getUniqueId(), player.getName()) : null;
+        };
+    var everyone = Bukkit.getOnlinePlayers();
+    var matches =
+        anyThread && !named
+            ? PlayerExecutor.readHere(everyone, match)
+            : PlayerExecutor.readEach(plugin, everyone, match, late);
+    return matches.thenApply(
+        found -> {
+          var players = found.stream();
+          if (search != null) {
+            var term = search.toLowerCase(Locale.ROOT);
+            players = players.filter(p -> p.name().toLowerCase(Locale.ROOT).contains(term));
+          }
+          if (sorted) {
+            players =
+                players.sorted(Comparator.comparing(Named::name, String.CASE_INSENSITIVE_ORDER));
+          }
+          var ids = players.map(Named::id).toList();
+          return matching = new Matching(search, ids, complete.get());
+        });
   }
 
   @Override
   public CompletionStage<Optional<PickedPlayer>> confirm(PickedPlayer player) {
     var passes = passes();
     var server = server();
-    return PlayerExecutor.readEach(
-            plugin,
-            Stream.ofNullable(Bukkit.getPlayer(player.id())).toList(),
-            target -> target.isOnline() && passes.test(target) ? picked(target, server) : null)
-        .thenApply(
-            valid -> {
-              if (valid.isEmpty()) matching = null;
-              return valid.stream().findFirst();
-            });
+    Function<Player, PickedPlayer> pick =
+        target -> target.isOnline() && passes.test(target) ? picked(target, server) : null;
+    var target = Stream.ofNullable(Bukkit.getPlayer(player.id())).toList();
+    var found =
+        anyThread()
+            ? PlayerExecutor.readHere(target, pick)
+            : PlayerExecutor.readEach(
+                plugin,
+                target,
+                pick,
+                late -> {
+                  throw new CompletionException(new TimeoutException());
+                });
+    return found.thenApply(
+        valid -> {
+          if (valid.isEmpty()) matching = null;
+          return valid.stream().findFirst();
+        });
   }
 
   private static PickedPlayer picked(Player player, String server) {

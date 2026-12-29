@@ -161,8 +161,8 @@ class LinkTest {
     assertFalse(
         proxy.send(new Message.RunHere(1, BOB, "x".repeat(Link.TO_SERVER), false), sent::add));
     assertFalse(proxy.send(new Message.RunHere(1, BOB, "日".repeat(30_000), false), sent::add));
-    assertTrue(server.send(new Message.QueryResult(1, ids(2_100)), sent::add), "over 32,767");
-    assertFalse(server.send(new Message.QueryResult(1, ids(65_600)), sent::add));
+    assertTrue(server.send(new Message.QueryResult(1, true, ids(2_100)), sent::add), "over 32,767");
+    assertFalse(server.send(new Message.QueryResult(1, true, ids(65_600)), sent::add));
     assertEquals(1, sent.size());
 
     var frame = frame(proxy, new Message.RunHere(1, BOB, "fits", false));

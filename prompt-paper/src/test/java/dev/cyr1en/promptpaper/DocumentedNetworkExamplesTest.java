@@ -93,7 +93,7 @@ class DocumentedNetworkExamplesTest {
             Message.Query.class,
             q ->
                 new Message.QueryResult(
-                    q.question(), name.equals(bob.server()) ? List.of(bob.id) : List.of()))
+                    q.question(), true, name.equals(bob.server()) ? List.of(bob.id) : List.of()))
         .answer(Message.Check.class, c -> new Message.CheckResult(c.question(), true));
   }
 

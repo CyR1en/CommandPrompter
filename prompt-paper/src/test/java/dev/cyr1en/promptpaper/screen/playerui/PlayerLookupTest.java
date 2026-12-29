@@ -114,7 +114,7 @@ class PlayerLookupTest extends MockBukkitTest {
   /** The other servers say that these players of theirs pass every filter. */
   private void pass(String server, Person... players) {
     var ids = Arrays.stream(players).map(player -> player.id).toList();
-    proxy.server(server).answer(Query.class, query -> new QueryResult(query.question(), ids));
+    proxy.server(server).answer(Query.class, query -> new QueryResult(query.question(), true, ids));
   }
 
   // ---- Without a proxy ----------------------------------------------------------------------

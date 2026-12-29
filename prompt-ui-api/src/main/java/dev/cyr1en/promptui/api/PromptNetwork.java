@@ -165,7 +165,9 @@ public interface PromptNetwork {
    *
    * @param players empty if nobody matches, or if the offset is past the end
    * @param total how many players match on all pages together
-   * @param silentServers servers that did not answer in time. Their players are missing.
+   * @param silentServers servers that did not say in time who of their players matches. Whoever
+   *     they did not answer for is missing. On Folia that can happen to a single player, and it can
+   *     be this server, whose name is empty without a proxy.
    */
   record Page(List<NetworkPlayer> players, int total, List<String> silentServers) {
     public Page {

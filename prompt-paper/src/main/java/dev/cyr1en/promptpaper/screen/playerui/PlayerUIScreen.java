@@ -494,9 +494,13 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
     return row;
   }
 
-  /** Names the servers whose players are missing, or returns null if every one answered. */
+  /**
+   * Names the servers whose players are missing, or returns null if every one answered. The only
+   * one without a proxy has no name.
+   */
   private ItemStack silentServersItem() {
-    var silent = page == null ? List.<String>of() : page.silentServers();
+    if (page == null) return null;
+    var silent = page.silentServers().stream().filter(name -> !name.isEmpty()).toList();
     if (silent.isEmpty()) return null;
     var names =
         Stream.concat(

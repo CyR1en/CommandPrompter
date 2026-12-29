@@ -743,7 +743,7 @@ class Server:
             await seat.send(CHECK_RESULT, pack("q?", question, passes))
         else:
             ids = b"".join(id_of(name).bytes for name in passing)
-            await seat.send(QUERY_RESULT, pack("qiR", question, len(passing), ids))
+            await seat.send(QUERY_RESULT, pack("q?iR", question, True, len(passing), ids))
 
 
 def skin_of(name):

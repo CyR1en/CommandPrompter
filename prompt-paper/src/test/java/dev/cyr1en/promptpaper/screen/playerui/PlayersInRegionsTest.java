@@ -3,6 +3,8 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -16,17 +18,24 @@ import dev.cyr1en.promptpaper.testutil.QueuedServerMock;
 import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptui.api.PromptNetwork;
 import dev.cyr1en.promptui.api.PromptNetworkException;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -135,10 +144,47 @@ class PlayersInRegionsTest extends MockBukkitTest {
     performTicks(2);
 
     assertEquals(
-        List.of(new Message.QueryResult(1, List.of(id, bob.getUniqueId()))),
+        List.of(new Message.QueryResult(1, true, List.of(id, bob.getUniqueId()))),
         network.sent(Message.QueryResult.class));
     assertEquals(
         List.of(new Message.CheckResult(2, false)), network.sent(Message.CheckResult.class));
+  }
+
+  /** The proxy asks over the connection of anyone who is here. */
+  @Test
+  void aFilterReadsTheViewerOnTheThreadOfTheViewer() {
+    plugin.getHeadCache().registerFilter(new Near());
+    network.link(cid, "here");
+    var id = ann.getUniqueId();
+
+    regions.as(cid, () -> network.receive(cid, new Message.Query(1, id, "Ann", "near")));
+    regions.as(
+        cid, () -> network.receive(cid, new Message.Check(2, bob.getUniqueId(), id, "", "near")));
+    performTicks(3);
+
+    assertEquals(
+        List.of(new Message.QueryResult(1, true, List.of(id, bob.getUniqueId()))),
+        network.sent(Message.QueryResult.class));
+    assertEquals(
+        List.of(new Message.CheckResult(2, true)), network.sent(Message.CheckResult.class));
+  }
+
+  /** As a filter of another plugin may work. */
+  private static final class Near extends CacheFilter {
+    private Near() {
+      super(Pattern.compile("near"), "Near");
+    }
+
+    @Override
+    public CacheFilter reConstruct(String text) {
+      return this;
+    }
+
+    @Override
+    public Predicate<Player> matcher(Viewer viewer) {
+      int x = Bukkit.getPlayer(viewer.id()).getLocation().getBlockX();
+      return player -> Math.abs(player.getLocation().getBlockX() - x) < 20;
+    }
   }
 
   /** A plugin may use the viewer in what it attaches, whoever was asked last. */
@@ -153,10 +199,8 @@ class PlayersInRegionsTest extends MockBukkitTest {
                 lookup
                     .players(ann, query)
                     .thenApply(page -> page.players().size() + ann.getLocation().getBlockX()));
-    var found = ask(() -> lookup.find(ann, "Cid").thenApply(cid -> ann.getLocation().getBlockX()));
 
     assertEquals(3, x.join());
-    assertEquals(0, found.join());
     assertEquals(0, plugin.getHeadCache().size(), "a plugin gets no heads");
   }
 
@@ -164,7 +208,8 @@ class PlayersInRegionsTest extends MockBukkitTest {
   void aViewerWhoLeavesMeanwhileGetsNoAnswer() {
     var lookup = new PlayerLookup(plugin);
     var answer = new AtomicReference<CompletableFuture<?>>();
-    regions.as(ann, () -> answer.set(lookup.find(ann, "Cid").toCompletableFuture()));
+    var query = new PromptNetwork.Query("", "", 0, 45);
+    regions.as(ann, () -> answer.set(lookup.players(ann, query).toCompletableFuture()));
 
     ann.disconnect();
     performTicks(3);
@@ -187,15 +232,92 @@ class PlayersInRegionsTest extends MockBukkitTest {
         List.of("Ann", "Cid"), page.rows().stream().map(row -> row.player().name()).toList());
   }
 
-  /** The thread of a region can hang while the others go on. */
-  @Test
-  void aRegionThatHangsHoldsNobodyUp() throws Exception {
-    var source = new LocalPlayerSource(plugin, ann, "s", false);
-    var answer = new AtomicReference<CompletableFuture<PlayerSource.Answer>>();
+  /**
+   * The thread of a region can hang while the others go on, and a player who changes worlds has
+   * none for a moment. Here no tick passes, so nobody but Ann answers.
+   */
+  @Nested
+  class WhenTheOthersDoNotAnswer {
+    @ParameterizedTest
+    @CsvSource({"'', Ann Bob Cid", "s, Bob Cid"})
+    void theyAreListedWithTheirPlainNames(String filter, String listed) throws Exception {
+      var source = new LocalPlayerSource(plugin, ann, filter, false);
 
-    regions.as(ann, () -> answer.set(source.page(null, 0, 45).toCompletableFuture()));
+      var page = page(source);
 
-    var page = assertInstanceOf(PlayerSource.Page.class, answer.get().get(10, TimeUnit.SECONDS));
-    assertEquals(List.of(), page.rows(), "no tick passed, so both others hang");
+      assertEquals(listed, String.join(" ", names(page)));
+      assertEquals(List.of(), page.silentServers());
+      var plain = PlainTextComponentSerializer.plainText();
+      var head = page.rows().getLast().head().get();
+      assertEquals("Cid", plain.serialize(head.getItemMeta().displayName()));
+    }
+
+    @Test
+    void aFilterThatNeedsThemNamesThisServer() throws Exception {
+      network.link(ann, "here");
+
+      var page = page(new LocalPlayerSource(plugin, ann, "permduels.join;", false));
+
+      assertEquals(List.of("Ann"), names(page));
+      assertEquals(List.of("here"), page.silentServers());
+    }
+
+    @Test
+    void aClickOnOneCountsUnlessTheFilterNeedsThem() {
+      var everyoneElse = new LocalPlayerSource(plugin, ann, "s", false);
+      var near = new LocalPlayerSource(plugin, ann, "r10", false);
+
+      assertTrue(asAnn(() -> everyoneElse.confirm(picked(bob))).getNow(null).isPresent());
+      var answer = asAnn(() -> near.confirm(picked(bob)));
+
+      var failure = assertThrows(ExecutionException.class, () -> answer.get(10, TimeUnit.SECONDS));
+      assertInstanceOf(TimeoutException.class, failure.getCause());
+    }
+
+    @Test
+    void aPluginFindsThemAtOnce() {
+      var found = asAnn(() -> new PlayerLookup(plugin).find(ann, "Bob"));
+
+      assertEquals("Bob", found.getNow(null).orElseThrow().name());
+    }
+
+    @Test
+    void theProxyHearsThatSomeCouldNotBeAsked() {
+      network.link(ann, "here");
+      var id = ann.getUniqueId();
+      var who = "permduels.join;";
+      regions.as(
+          ann,
+          () -> {
+            network.receive(ann, new Message.Check(1, bob.getUniqueId(), id, "Ann", ""));
+            network.receive(ann, new Message.Check(2, bob.getUniqueId(), id, "Ann", who));
+            network.receive(ann, new Message.Query(3, id, "Ann", who));
+          });
+
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            while (network.sent(Message.QueryResult.class).isEmpty()) Thread.sleep(10);
+          });
+
+      assertEquals(
+          List.of(new Message.CheckResult(1, true), new Message.QueryResult(3, false, List.of(id))),
+          network.sent);
+    }
+
+    private <T> CompletableFuture<T> asAnn(Supplier<CompletionStage<T>> question) {
+      var answer = new AtomicReference<CompletableFuture<T>>();
+      regions.as(ann, () -> answer.set(question.get().toCompletableFuture()));
+      return answer.get();
+    }
+
+    private PlayerSource.Page page(PlayerSource source) throws Exception {
+      var answer = asAnn(() -> source.page(null, 0, 45)).get(10, TimeUnit.SECONDS);
+      return assertInstanceOf(PlayerSource.Page.class, answer);
+    }
+
+    private List<String> names(PlayerSource.Page page) {
+      return page.rows().stream().map(row -> row.player().name()).toList();
+    }
   }
 }

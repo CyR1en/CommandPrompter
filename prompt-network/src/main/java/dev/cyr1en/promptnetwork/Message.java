@@ -215,7 +215,8 @@ public sealed interface Message {
    * @param unknownServer the first name in the filter that is neither a server nor a group. Then
    *     the rest is empty. Null when there is a page.
    * @param total how many players match on all pages together
-   * @param silent servers that did not answer in time and are left out
+   * @param silent servers that did not say in time who of their players matches. Whoever they did
+   *     not answer for is left out.
    */
   record ListResult(
       long request, String unknownServer, int total, List<String> silent, List<Row> rows)
@@ -384,7 +385,11 @@ public sealed interface Message {
     }
   }
 
-  record QueryResult(long question, List<UUID> passing) implements Message {
+  /**
+   * @param complete whether the server could ask everyone in time. Folia has a thread for each
+   *     region, and one can hang while the others go on.
+   */
+  record QueryResult(long question, boolean complete, List<UUID> passing) implements Message {
     public QueryResult {
       passing = List.copyOf(passing);
     }
@@ -397,15 +402,17 @@ public sealed interface Message {
     @Override
     public void write(DataOutputStream out) throws IOException {
       out.writeLong(question);
+      out.writeBoolean(complete);
       out.writeInt(passing.size());
       for (var id : passing) id(out, id);
     }
 
     private static QueryResult read(DataInputStream in) throws IOException {
       long question = in.readLong();
+      boolean complete = in.readBoolean();
       var passing = new ArrayList<UUID>();
       for (int n = count(in); n > 0; n--) passing.add(id(in));
-      return new QueryResult(question, passing);
+      return new QueryResult(question, complete, passing);
     }
   }
 

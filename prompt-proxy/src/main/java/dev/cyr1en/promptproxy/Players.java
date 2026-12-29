@@ -4,6 +4,7 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.ConfirmResult;
 import dev.cyr1en.promptnetwork.Message.ListResult;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -102,19 +103,25 @@ final class Players<P> {
 
   /** Asks each server which of its own players pass the filter. Pages reuse the answer briefly. */
   private CompletableFuture<Matches> matching(Seat viewer, String who, Set<String> servers) {
-    var replies = new ConcurrentHashMap<String, Set<UUID>>();
+    var replies = new ConcurrentHashMap<String, Message.QueryResult>();
     var all = servers.stream().map(server -> matchingOn(server, viewer, who, replies));
     return CompletableFuture.allOf(all.toArray(CompletableFuture[]::new))
         .thenApply(
             x -> {
-              var silent = servers.stream().filter(s -> !replies.containsKey(s)).sorted().toList();
+              var passing = new HashMap<String, Set<UUID>>();
+              replies.forEach((server, reply) -> passing.put(server, Set.copyOf(reply.passing())));
+              var silent =
+                  servers.stream()
+                      .filter(s -> !replies.containsKey(s) || !replies.get(s).complete())
+                      .sorted()
+                      .toList();
               return viewer.matches =
-                  new Matches(who, servers, replies, silent, seats.proxy.nanoTime());
+                  new Matches(who, servers, passing, silent, seats.proxy.nanoTime());
             });
   }
 
   private CompletableFuture<Void> matchingOn(
-      String server, Seat viewer, String who, Map<String, Set<UUID>> replies) {
+      String server, Seat viewer, String who, Map<String, Message.QueryResult> replies) {
     var carrier = carrier(server);
     if (carrier.isEmpty()) return CompletableFuture.completedFuture(null);
     return ask(
@@ -122,7 +129,7 @@ final class Players<P> {
             carrier.get(),
             Message.QueryResult.class,
             id -> new Message.Query(id, viewer.player, viewer.name, who))
-        .thenAccept(reply -> reply.ifPresent(r -> replies.put(server, Set.copyOf(r.passing()))));
+        .thenAccept(reply -> reply.ifPresent(r -> replies.put(server, r)));
   }
 
   private Optional<Seat> carrier(String server) {

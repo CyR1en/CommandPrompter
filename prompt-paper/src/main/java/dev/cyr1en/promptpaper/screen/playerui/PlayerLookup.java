@@ -115,7 +115,7 @@ public final class PlayerLookup implements PromptNetwork {
 
   private static Page page(LocalPlayerSource.Part<PickedPlayer> here) {
     var players = here.rows().stream().map(PlayerLookup::networkPlayer).toList();
-    return new Page(players, here.total(), List.of());
+    return new Page(players, here.total(), here.silent());
   }
 
   private static Page page(ListResult result) {

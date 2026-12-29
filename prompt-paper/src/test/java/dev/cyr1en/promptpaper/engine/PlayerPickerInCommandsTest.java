@@ -248,6 +248,7 @@ class PlayerPickerInCommandsTest extends MockBukkitTest {
             asked ->
                 new Message.QueryResult(
                     asked.question(),
+                    true,
                     plugin.getHeadCache().extractFilters(asked.who()).stream()
                             .anyMatch(PermissionFilter.class::isInstance)
                         ? List.of(bob.id)

@@ -228,6 +228,17 @@ class PlayersTest {
   }
 
   @Test
+  void aServerThatCouldNotAskAllOfItsPlayersIsNamedNextToThoseItListed() {
+    server("pvp").passing.put(VIP, Set.of("Bob"));
+    server("pvp").complete = false;
+
+    var result = ann.list("", 0, 45, true, VIP);
+
+    assertEquals(List.of("pvp"), result.silent());
+    assertEquals(List.of("Bob"), result.rows().stream().map(ListResult.Row::name).toList());
+  }
+
+  @Test
   void clientsThatKeepTheirServerFromAnsweringDoNotSilenceItForLong() {
     server("pvp").passing.put(VIP, Set.of("Bob"));
     for (int i = 0; i < 5; i++) proxy.join("Early" + i, "pvp").muted = true;
@@ -361,7 +372,7 @@ class PlayersTest {
     ann.say(new Message.Confirm(1, "Bob", List.of(), ""));
     long question = bob.next(Message.Check.class).question();
     dan.say(new Message.CheckResult(question, true));
-    bob.say(new Message.QueryResult(question, List.of()));
+    bob.say(new Message.QueryResult(question, true, List.of()));
     assertFalse(ann.heard(Message.ConfirmResult.class));
     bob.say(new Message.CheckResult(question, true));
     assertEquals("Bob", ann.next(Message.ConfirmResult.class).found().name());

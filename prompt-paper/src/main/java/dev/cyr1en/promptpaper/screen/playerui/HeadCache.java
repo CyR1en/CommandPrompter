@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -347,6 +348,23 @@ public class HeadCache implements Listener {
       }
     }
     return Optional.of(head);
+  }
+
+  /**
+   * Returns a head for a player whose own thread is busy: the one that was built last, or else a
+   * plain one with their name. Any thread may ask.
+   */
+  Optional<ItemStack> getLastHeadOf(Player player) {
+    if (isVanished(player)) return Optional.empty();
+    CachedHead last;
+    synchronized (cache) {
+      forgetOldConfig();
+      last = cache.get(player.getUniqueId());
+    }
+    if (last != null) return Optional.of(last.item().clone());
+    var name = player.getName();
+    var shownName = Component.text(name).decoration(TextDecoration.ITALIC, false);
+    return Optional.of(remoteHead(player.getUniqueId(), name, "", shownName));
   }
 
   /**

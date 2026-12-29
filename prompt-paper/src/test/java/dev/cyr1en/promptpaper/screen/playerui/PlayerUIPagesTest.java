@@ -365,6 +365,13 @@ class PlayerUIPagesTest extends MockBukkitTest {
   }
 
   @Test
+  void theOnlyServerWithoutAProxyIsNotNamed() {
+    openWithSilentServers(List.of(""), "Bob");
+
+    assertFalse(shown().containsValue("No answer"));
+  }
+
+  @Test
   void aSlotBelongsToAUuidNotToTheNameOnItsHead() {
     var first = new PickedPlayer(UUID.randomUUID(), "Bob", "survival");
     var second = new PickedPlayer(UUID.randomUUID(), "Bob", "lobby");
