@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -339,6 +340,21 @@ class PlayersInRegionsTest extends MockBukkitTest {
     }
 
     @Test
+    void aPluginHearsThatSomeCouldNotBeAsked() {
+      var query = new PromptNetwork.Query("", "permduels.join;", 0, 45);
+      int before = tasks();
+
+      var found = asAnn(() -> new PlayerLookup(plugin).players(ann, query));
+      // One task waits for each of the others. Once their time is up, one waits for Ann as well.
+      await(() -> tasks() == before + 3);
+      performTicks(1);
+
+      var page = found.getNow(null);
+      assertEquals(List.of("Ann"), PlayersInRegionsTest.names(page));
+      assertEquals(List.of(""), page.silentServers());
+    }
+
+    @Test
     void theProxyHearsThatSomeCouldNotBeAsked() {
       network.link(ann, "here");
       var id = ann.getUniqueId();
@@ -363,11 +379,19 @@ class PlayersInRegionsTest extends MockBukkitTest {
           network.sent);
     }
 
+    private int tasks() {
+      return server.getScheduler().getPendingTasks().size();
+    }
+
     private void awaitQueryResults(int count) {
+      await(() -> network.sent(Message.QueryResult.class).size() >= count);
+    }
+
+    private static void await(BooleanSupplier done) {
       assertTimeoutPreemptively(
           Duration.ofSeconds(10),
           () -> {
-            while (network.sent(Message.QueryResult.class).size() < count) Thread.sleep(10);
+            while (!done.getAsBoolean()) Thread.sleep(10);
           });
     }
 
