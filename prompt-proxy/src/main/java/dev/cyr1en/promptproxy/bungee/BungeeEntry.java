@@ -44,6 +44,9 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   /** Moves that start again after they have waited. None of them waits twice. */
   private final Set<ServerConnectRequest> waited = ConcurrentHashMap.newKeySet();
 
+  /** The finished command that this thread asks the other plugins about. Nobody typed it. */
+  private final ThreadLocal<ChatEvent> finished = new ThreadLocal<>();
+
   /** BungeeCord's own scheduler puts a thread to sleep for every task that waits. */
   private final ScheduledExecutorService timer =
       Executors.newSingleThreadScheduledExecutor(
@@ -125,7 +128,8 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
   /** Runs last, so a plugin that denies commands, such as one for logins, has its say first. */
   @EventHandler(priority = EventPriority.HIGHEST)
   public void onCommand(ChatEvent event) {
-    if (event.isCancelled()
+    if (event == finished.get()
+        || event.isCancelled()
         || !event.isCommand()
         || !(event.getSender() instanceof ProxiedPlayer player)) return;
     var line = event.getMessage().substring(1);
@@ -209,11 +213,19 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     return getProxy().getPluginManager().isExecutableCommand(label, player);
   }
 
-  /** BungeeCord asks its plugins only about what a player types. */
+  /** Fires the event that BungeeCord itself only fires for what a player types. */
   @Override
   public CompletionStage<String> vet(ProxiedPlayer player, String line) {
-    if (!forbidden(player, line)) return CompletableFuture.completedFuture(line);
-    run(player, line); // which only tells them
+    var event = new ChatEvent(player, player.getServer(), "/" + line);
+    finished.set(event);
+    getProxy().getPluginManager().callEvent(event);
+    finished.remove();
+    if (event.isCancelled()) return CompletableFuture.completedFuture(null);
+    // Without the slash, it is something that the player says on their server.
+    if (!event.isCommand()) return CompletableFuture.completedFuture("");
+    var allowed = event.getMessage().substring(1);
+    if (!forbidden(player, allowed)) return CompletableFuture.completedFuture(allowed);
+    run(player, allowed); // which only tells them
     return CompletableFuture.completedFuture(null);
   }
 
