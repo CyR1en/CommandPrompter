@@ -330,6 +330,21 @@ class HeadCacheTest extends MockBukkitTest {
     org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:HeadModel"));
   }
 
+  /** Players can type any number of filters that do not exist. */
+  @Test
+  void onlyTheLastWarningsAreRemembered() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    for (int i = 0; i < 200; i++) headCache.warnOnce("filter " + i, "warning " + i);
+    headCache.warnOnce("filter 0", "warning 0");
+    verify(logger).warn("warning 0");
+    headCache.warnOnce("filter 200", "warning 200");
+    headCache.warnOnce("filter 0", "warning 0");
+    headCache.warnOnce("filter 200", "warning 200");
+    verify(logger, org.mockito.Mockito.times(2)).warn("warning 0");
+    verify(logger).warn("warning 200");
+  }
+
   @Test
   void buildCacheWaitsForAllBatchedPlayerTasksBeforeCompletion() {
     for (int i = 0; i < 26; i++) createPlayer("Batch" + i);

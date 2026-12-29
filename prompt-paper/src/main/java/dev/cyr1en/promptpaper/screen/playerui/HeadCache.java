@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +53,9 @@ public class HeadCache implements Listener {
   private static final Pattern SEPARATORS = Pattern.compile("[;\\s]*");
   private static final Pattern UNFINISHED_SERVER = Pattern.compile("srv[^;]*$");
 
+  /** How many warnings are remembered. Players can type any number of filters that do not exist. */
+  private static final int WARNINGS = 200;
+
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
   private final NamespacedKey ownerKey;
@@ -63,8 +65,15 @@ public class HeadCache implements Listener {
   // new PromptConfig, and heads built with the old name format or model data are dropped.
   private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
-  // What the console was warned about since the last reload; guarded by the cache lock.
-  private final Set<String> warned = new HashSet<>();
+  // What the console was warned about last, since the last reload; guarded by the cache lock.
+  private final Set<String> warned =
+      Collections.newSetFromMap(
+          new LinkedHashMap<>() {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+              return size() > WARNINGS;
+            }
+          });
 
   /**
    * A built head plus what it was built from: the textures key ({@code null} for a head built
@@ -191,7 +200,10 @@ public class HeadCache implements Listener {
     }
   }
 
-  /** Warns the console, unless it was already warned about the same thing since the last reload. */
+  /**
+   * Warns the console, unless it was already warned about the same thing since the last reload. It
+   * is again after {@value #WARNINGS} other things.
+   */
   public void warnOnce(String about, String warning) {
     synchronized (cache) {
       forgetOldConfig();
