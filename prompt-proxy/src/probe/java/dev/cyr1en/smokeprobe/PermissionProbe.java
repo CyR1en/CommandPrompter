@@ -1,12 +1,15 @@
 package dev.cyr1en.smokeprobe;
 
 import com.google.inject.Inject;
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
+import com.velocitypowered.api.event.command.PostCommandInvocationEvent;
 import com.velocitypowered.api.event.permission.PermissionsSetupEvent;
 import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
@@ -43,6 +46,9 @@ public final class PermissionProbe {
   private final Properties rights = new Properties();
   private final ProxyServer proxy;
 
+  /** Both pieces of the puzzle are there, and the wrong one has been refused. */
+  private final CountDownLatch met = new CountDownLatch(1), refused = new CountDownLatch(1);
+
   @Inject
   public PermissionProbe(ProxyServer proxy, @DataDirectory Path data) throws IOException {
     this.proxy = proxy;
@@ -52,8 +58,8 @@ public final class PermissionProbe {
   }
 
   /**
-   * Adds a command that has a bug, one that leaves everything to the player's server, and one whose
-   * argument turns out to be wrong only when another command has run.
+   * Adds a command that has a bug, one that leaves everything to the player's server, and a puzzle.
+   * The piece "IT" fits, but "it" does not, and each of them only ends when it has met the other.
    */
   @Subscribe
   public void onStart(ProxyInitializeEvent event) {
@@ -69,16 +75,18 @@ public final class PermissionProbe {
                 BrigadierCommand.requiredArgumentBuilder("rest", StringArgumentType.greedyString())
                     .executes(context -> BrigadierCommand.FORWARD));
     commands.register(commands.metaBuilder("onward").build(), new BrigadierCommand(onward));
-    var solved = new CountDownLatch(1);
-    SimpleCommand solve = invocation -> solved.countDown();
-    commands.register(commands.metaBuilder("solve").build(), solve);
     var puzzle =
         BrigadierCommand.literalArgumentBuilder("puzzle")
             .then(
                 BrigadierCommand.requiredArgumentBuilder("piece", StringArgumentType.word())
                     .executes(
                         context -> {
-                          await(solved);
+                          if (StringArgumentType.getString(context, "piece").equals("IT")) {
+                            met.countDown();
+                            await(refused);
+                            return Command.SINGLE_SUCCESS;
+                          }
+                          await(met);
                           throw CommandSyntaxException.BUILT_IN_EXCEPTIONS
                               .dispatcherUnknownArgument()
                               .create();
@@ -86,13 +94,19 @@ public final class PermissionProbe {
     commands.register(commands.metaBuilder("puzzle").build(), new BrigadierCommand(puzzle));
   }
 
-  private static void await(CountDownLatch solved) {
-    System.out.println("The puzzle waits to be solved");
+  private static void await(CountDownLatch other) {
+    System.out.println("A piece of the puzzle waits for the other one");
     try {
-      if (!solved.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("not solved");
+      if (!other.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("it never came");
     } catch (InterruptedException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** After every other plugin has heard that the piece was wrong. */
+  @Subscribe(order = PostOrder.LAST, async = false)
+  public void onRan(PostCommandInvocationEvent event) {
+    if (event.getCommand().equals("puzzle it")) refused.countDown();
   }
 
   @Subscribe

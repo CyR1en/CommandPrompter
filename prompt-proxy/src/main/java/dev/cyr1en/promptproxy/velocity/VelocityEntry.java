@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -285,7 +286,7 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
-    var now = new Running(player, line.trim(), new AtomicBoolean());
+    var now = new Running(player, asRun(line), new AtomicBoolean());
     running.add(now);
     return server
         .getCommandManager()
@@ -308,11 +309,19 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   public void onRan(PostCommandInvocationEvent event) {
     if (event.getResult() != CommandResult.SYNTAX_ERROR
         || !(event.getCommandSource() instanceof Player player)) return;
+    var line = asRun(event.getCommand());
     for (var now : running) {
-      if (now.player() == player && now.line().equalsIgnoreCase(event.getCommand())) {
-        now.misread().set(true);
-      }
+      if (now.player() == player && now.line().equals(line)) now.misread().set(true);
     }
+  }
+
+  /**
+   * The line as Velocity reads it: case matters in the arguments, but not in the command's name.
+   */
+  private static String asRun(String line) {
+    var parts = line.trim().split(" ", 2);
+    parts[0] = parts[0].toLowerCase(Locale.ENGLISH);
+    return String.join(" ", parts);
   }
 
   /**
