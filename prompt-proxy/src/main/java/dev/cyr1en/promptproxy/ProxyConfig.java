@@ -41,14 +41,14 @@ record ProxyConfig(
         !root.containsKey("menu-commands")
             ? DEFAULTS.menuCommands
             : texts("menu-commands", root.get("menu-commands")).stream()
-                .map(c -> (c.startsWith("/") ? c.substring(1) : c).toLowerCase(Locale.ROOT))
+                .map(ProxyConfig::command)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
     var groups = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
     section("groups", root.get("groups"))
         .forEach(
             (name, list) ->
-                add("groups", groups, text("groups", name), texts("groups." + name, list)));
+                add("groups", groups, text("groups", name), members("groups." + name, list)));
 
     var servers = new LinkedHashMap<String, Listed>();
     section("servers", root.get("servers"))
@@ -62,11 +62,24 @@ record ProxyConfig(
         servers);
   }
 
+  private static String command(String written) {
+    var command =
+        (written.startsWith("/") ? written.substring(1) : written).toLowerCase(Locale.ROOT);
+    if (command.chars().noneMatch(Character::isWhitespace)) return command;
+    throw new IllegalArgumentException(
+        "menu-commands takes only the first word of a command, not \"" + written + '"');
+  }
+
   /** Upper and lower case do not matter, so the second would silently replace the first. */
   private static <T> void add(String where, Map<String, T> all, String name, T value) {
     if (all.put(name, value) == null) return;
     throw new IllegalArgumentException(
         where + "." + name + " is there twice, in upper and lower case");
+  }
+
+  private static List<String> members(String where, Object value) {
+    if (value != null) return texts(where, value);
+    throw new IllegalArgumentException(where + " names no servers");
   }
 
   private static Listed listed(String name, Object value) {
@@ -136,8 +149,15 @@ record ProxyConfig(
 
   private static List<String> texts(String where, Object value) {
     if (value == null) return List.of();
-    if (value instanceof List<?> list) return list.stream().map(v -> text(where, v)).toList();
-    return List.of(text(where, value));
+    var entries = value instanceof List<?> list ? list : List.of(value);
+    return entries.stream().map(entry -> entry(where, entry)).toList();
+  }
+
+  private static String entry(String where, Object value) {
+    var text = text(where, value);
+    if (!text.contains(",")) return text;
+    // Without the brackets, YAML reads a whole list as one text.
+    throw new IllegalArgumentException(where + ": put a list in brackets, as in [" + text + "]");
   }
 
   private static String text(String where, Object value, String otherwise) {

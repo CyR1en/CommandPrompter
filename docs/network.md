@@ -300,7 +300,7 @@ This whole `presets.json` tells a warned player why, wherever they are, and then
 
 ### On the proxy
 
-`config.yml` in the plugin's folder on the proxy. Every line is optional. After a change, run `/cmdpproxy reload`. Prompts that are open can still be finished, but open approval questions are taken back. If the file has a mistake, the reload says so and nothing changes. If the proxy starts with a mistake in it, prompts across servers stay off until you correct it and reload, because the proxy does not know then which servers to hide.
+`config.yml` in the plugin's folder on the proxy. Every line is optional. After a change, run `/cmdpproxy reload`. Prompts that are open can still be finished, but open approval questions are taken back. If the file has a mistake, the reload says so and nothing changes. If the proxy starts with a mistake in it, prompts across servers stay off until you correct it and reload, because the proxy does not know then which servers to hide. If you rename a server, rename it here too, or it is not hidden any more: `/cmdpproxy status` lists the names that the proxy does not know.
 
 ```yaml
 menu-commands: [server, tpa]
@@ -352,7 +352,7 @@ The size and the buttons of the server picker are those of `PlayerUI`.
 
 ## When something does not work
 
-First look at `/cmdpproxy status`, then at the consoles of the proxy and of the server. Both name the reason when they refuse something.
+First look at `/cmdpproxy status`, which also names what looks like a mistake in `config.yml` and `presets.json`. Then look at the consoles of the proxy and of the server. They say why they refused a command.
 
 | What you see | Why |
 | --- | --- |

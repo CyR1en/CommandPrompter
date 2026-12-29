@@ -105,8 +105,8 @@ public final class NetworkCore<P> {
     }
   }
 
-  /** Call this once the proxy knows its servers. */
-  public void started() {
+  /** Call this once the proxy knows its servers, and when it has read its own settings again. */
+  public void checkFiles() {
     seats.settings().mistakes(proxy.servers()).forEach(seats::warn);
   }
 
@@ -504,6 +504,7 @@ public final class NetworkCore<P> {
       }
       lines.add(line.toString());
     }
+    lines.addAll(seats.settings().mistakes(proxy.servers()));
     return lines;
   }
 }

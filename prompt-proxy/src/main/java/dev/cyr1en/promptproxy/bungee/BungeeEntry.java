@@ -24,6 +24,7 @@ import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
+import net.md_5.bungee.api.event.ProxyReloadEvent;
 import net.md_5.bungee.api.event.ServerConnectEvent;
 import net.md_5.bungee.api.event.ServerConnectEvent.Reason;
 import net.md_5.bungee.api.event.ServerConnectedEvent;
@@ -68,7 +69,7 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     getProxy().registerChannel(Link.CHANNEL);
     getProxy().getPluginManager().registerListener(this, this);
     getProxy().getPluginManager().registerCommand(this, new AdminCommand());
-    core.started();
+    core.checkFiles();
     getLogger().info("CommandPrompter network enabled on BungeeCord");
   }
 
@@ -110,6 +111,11 @@ public final class BungeeEntry extends Plugin implements Listener, ProxyPlatform
     var server = event.getServer();
     core.joined(
         event.getPlayer(), server.getInfo().getName(), f -> server.sendData(Link.CHANNEL, f));
+  }
+
+  @EventHandler
+  public void onProxyReload(ProxyReloadEvent event) {
+    core.checkFiles();
   }
 
   @EventHandler

@@ -486,11 +486,29 @@ class NetworkCoreTest {
   }
 
   @Test
-  void aServerInTheConfigThatDoesNotExistIsNamedAtTheStart() {
+  void aServerInTheConfigThatDoesNotExistIsNamedAtTheStartAndInTheStatus() {
     proxy.start("{ servers: { staf: { hidden: true }, PVP: {} }, groups: { a: [gone] } }", null);
-    proxy.core.started();
-    assertEquals(
-        List.of("config.yml names servers this proxy does not have: gone, staf"), proxy.log);
+    proxy.core.checkFiles();
+    var mistake = "config.yml names servers this proxy does not have: gone, staf";
+    assertEquals(List.of(mistake), proxy.log);
+    assertEquals(mistake, last(proxy.admin("status")));
+  }
+
+  /** The new name is not hidden, and the old one was right when config.yml was read. */
+  @Test
+  void aHiddenServerThatIsRenamedIsNamedAsSoonAsTheProxyKnowsTheNewName() {
+    proxy.start("servers: { pvp: { hidden: true } }", null);
+    proxy.core.checkFiles();
+    assertEquals(List.of(), proxy.log);
+    proxy.servers.put("arena", proxy.servers.remove("pvp"));
+    proxy.core.checkFiles();
+    var mistake = "config.yml names servers this proxy does not have: pvp";
+    assertEquals(List.of(mistake), proxy.log);
+    assertEquals(mistake, last(proxy.admin("status")));
+  }
+
+  private static String last(List<String> lines) {
+    return lines.get(lines.size() - 1);
   }
 
   @Test

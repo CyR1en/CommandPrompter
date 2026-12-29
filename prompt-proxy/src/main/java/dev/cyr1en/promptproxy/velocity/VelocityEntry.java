@@ -18,6 +18,7 @@ import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent.ServerResult;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.event.proxy.ProxyReloadEvent;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
@@ -78,8 +79,13 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     server.getChannelRegistrar().register(CHANNEL);
     var commands = server.getCommandManager();
     commands.register(commands.metaBuilder("cmdpproxy").plugin(this).build(), new AdminCommand());
-    core.started();
+    core.checkFiles();
     logger.info("CommandPrompter network enabled on Velocity");
+  }
+
+  @Subscribe
+  public void onProxyReload(ProxyReloadEvent event) {
+    core.checkFiles();
   }
 
   /** Runs last, so a move that another plugin cancels does not take the place of one that waits. */

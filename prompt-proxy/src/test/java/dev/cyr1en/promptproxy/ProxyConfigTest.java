@@ -108,6 +108,11 @@ class ProxyConfigTest {
             Map.entry("servers: { 1.20: { hidden: true } }", "Put 1.2 in quotes"),
             Map.entry("groups: { old: [1.20] }", "Put 1.2 in quotes"),
             Map.entry("show-unreported-players: 1", "true or false"),
+            Map.entry("menu-commands: server, tpa", "in brackets, as in [server, tpa]"),
+            Map.entry("menu-commands: ['server lobby']", "the first word"),
+            Map.entry("menu-commands: server tpa", "the first word"),
+            Map.entry("groups: { games: factions, lobby }", "groups.lobby names no servers"),
+            Map.entry("groups:\n  games: factions, lobby", "as in [factions, lobby]"),
             Map.entry("servers: {}\nservers: {}", "line 2"),
             Map.entry("a: !!java.net.URL [http://localhost]", "line 1"));
     mistakes.forEach(
