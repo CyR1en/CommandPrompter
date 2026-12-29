@@ -248,6 +248,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
       notifyInterrupted(interrupted.initiators, "command.reload.execution_cancelled");
+      notifyInterrupted(interrupted.waitedForMore, "command.reload.post_cancelled");
       notifyInterrupted(interrupted.atProxy, "network.command.unconfirmed");
       notifyInterrupted(interrupted.approvers, "command.reload.approval_cancelled");
       var loader = prepared.loader();
@@ -420,8 +421,13 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
 
   /** Executions wait for an approval, a delayed post-command or the proxy. */
   private void note(ExecutionPlanInstance instance, Interrupted interrupted) {
-    (isAtProxy(instance) ? interrupted.atProxy : interrupted.initiators)
-        .add(instance.getInitiatorUuid());
+    var players =
+        isAtProxy(instance)
+            ? interrupted.atProxy
+            : instance.getStage() == ExecutionStage.POST_ACTIONS
+                ? interrupted.waitedForMore
+                : interrupted.initiators;
+    players.add(instance.getInitiatorUuid());
     var approvals = plugin.getApprovalCoordinator();
     if (approvals != null) {
       approvals
@@ -444,6 +450,9 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
   private static final class Interrupted {
     /** Their command was cancelled before it ran. */
     final Set<UUID> initiators = ConcurrentHashMap.newKeySet();
+
+    /** Their command was over, but commands that belong to it were still to come. */
+    final Set<UUID> waitedForMore = ConcurrentHashMap.newKeySet();
 
     /** The proxy has their command and can still run it. */
     final Set<UUID> atProxy = ConcurrentHashMap.newKeySet();

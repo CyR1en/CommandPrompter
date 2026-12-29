@@ -351,6 +351,25 @@ class ReloadCommandTest extends MockBukkitTest {
     assertEquals("Cancelled.", alone.nextMessage());
   }
 
+  @Test
+  void aCommandThatHasRunIsNotCalledCancelledBecauseMoreWasToCome() {
+    var paying = createPlayer("WaitingForADelay");
+    var inFlight = List.of(inFlight(paying, ExecutionStage.POST_ACTIONS));
+    var executions = mock(ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(inFlight);
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.post_cancelled"), same(paying)))
+        .thenReturn(Component.text("What was to follow was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("What was to follow was cancelled.", paying.nextMessage());
+    assertNull(paying.nextMessage());
+  }
+
   private static ExecutionPlanInstance inFlight(Player player, ExecutionStage stage) {
     var instance = mock(ExecutionPlanInstance.class);
     when(instance.getInitiatorUuid()).thenReturn(player.getUniqueId());
