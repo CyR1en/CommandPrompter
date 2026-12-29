@@ -172,12 +172,13 @@ public final class Following implements PrimaryCommandDispatcher {
   /** The one to follow came here meanwhile, so nobody has to go anywhere. */
   private void targetCame(Player player, Message.RunHere command) {
     var departure = departures.get(player.getUniqueId());
-    if (departure == null || departure.asked != command.request()) {
+    if (departure == null
+        || departure.asked != command.request()
+        || !departures.remove(player.getUniqueId(), departure)) {
       // It was given up here, and the player may even have started it again.
       plugin.network().tell(player, new Message.RanHere(command.number(), false));
       return;
     }
-    departures.remove(player.getUniqueId(), departure);
     run(
         player,
         command,
