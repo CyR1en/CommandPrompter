@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.cyr1en.promptnetwork.Link;
 import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Order;
 import dev.cyr1en.promptnetwork.Message.Outcome;
 import dev.cyr1en.promptnetwork.Message.Refuse.Reason;
 import java.io.ByteArrayOutputStream;
@@ -110,6 +111,21 @@ class NetworkCoreTest {
     assertEquals("linked", status("lobby"));
   }
 
+  /** Or the owner would only see it in the status. */
+  @Test
+  void theConsoleSaysOnceWhyAServerCannotUseTheFile() {
+    proxy.start(null, PRESETS);
+    var ann = proxy.join("Ann", "lobby");
+    var said = "lobby cannot use the shared presets: prompts/x: type is missing (Ann on lobby)";
+    for (var player : List.of(ann, proxy.join("Bob", "lobby"), ann)) {
+      player.say(new Message.PresetsResult("prompts/x: type is missing"));
+    }
+    assertEquals(List.of(said), proxy.log);
+    proxy.reload();
+    ann.say(new Message.PresetsResult("prompts/x: type is missing"));
+    assertEquals(List.of(said, said), proxy.log, "again for whoever has just tried to fix it");
+  }
+
   @Test
   void aServerThatIsNotLinkedIsNotListenedTo() {
     proxy.start("menu-commands: [send]", null);
@@ -181,9 +197,7 @@ class NetworkCoreTest {
     for (int i = 0; i < 5_000; i++) {
       ann.say(new Message.ListPlayers(i, "", 0, 45, true, true, List.of(), "tt"));
       ann.say(new Message.Ask(i, "Bob", "Trade?", 3600, false));
-      ann.say(
-          new Message.Actions(
-              i, new Message.Orders(ann.greeting.presets(), List.of(CommandsTest.order("slow")))));
+      ann.say(new Message.Actions(i, new Message.Orders(List.of(CommandsTest.order("slow")))));
     }
     assertEquals(
         200 + 50 + 50 + 5, proxy.waiting(), "open ones, searches, commands and lines in the log");
@@ -302,7 +316,8 @@ class NetworkCoreTest {
     assertEquals(
         List.of(
             "Reloaded.",
-            "presets.json shares 4 presets and is new. Every server gets it now.",
+            "presets.json shares 4 presets and is new. Every server gets it now, and /cmdpproxy"
+                + " status names those that cannot use it.",
             "Menus may start: send",
             "Hidden servers: pvp, games (needs a permission)",
             "config.yml names servers this proxy does not have: typo"),
@@ -363,10 +378,12 @@ class NetworkCoreTest {
   @Test
   void aBrokenPresetsFileAtTheStartLeavesTheLastGoodOneInUse() {
     proxy.start("menu-commands: [send]", PRESETS);
-    var hash = proxy.join("Ann", "lobby").greeting.presets();
+    var before = proxy.join("Ann", "lobby");
+    var hash = before.greeting.presets();
     var newer = PRESETS.replace("alert", "msg");
     proxy.write("presets.json", newer);
     proxy.reload();
+    before.say(new Message.PresetsResult(""));
 
     var next = new FakeProxy(folder).start("menu-commands: [msg]", "{ broken");
     assertTrue(next.log.get(0).startsWith("The last presets.json that worked is shared until"));
@@ -375,7 +392,8 @@ class NetworkCoreTest {
     var ann = next.join("Ann", "lobby");
     assertNotEquals(hash, ann.greeting.presets());
     assertEquals(List.of("msg"), ann.greeting.menuCommands(), "config.yml is as it is now");
-    ann.act(CommandsTest.order("tell", "x"));
+    var tell = Order.hashOf("proxy", true, true, 0, "msg {0}");
+    ann.act(new Order("post_commands/tell", tell, null, List.of("x")));
     assertEquals(List.of("console: msg x"), next.ran);
     ann.say(new Message.Presets());
     var sent = ann.next(Message.PresetsPart.class).bytes();
@@ -386,6 +404,24 @@ class NetworkCoreTest {
     next.reload();
     assertEquals(hash, ann.greeting.presets());
     assertFalse(next.admin("status").get(0).contains("until"));
+  }
+
+  /** The proxy reads less of the file than a server does. */
+  @Test
+  void aFileThatNoServerCouldUseDoesNotReplaceTheLastGoodOne() {
+    proxy.start(null, PRESETS);
+    var first = proxy.join("Ann", "lobby");
+    first.say(new Message.PresetsResult(""));
+    var hash = first.greeting.presets();
+    var newer = PRESETS.replace("alert", "msg");
+    for (var problem : List.of("prompts/x: type is missing", "")) {
+      var next = new FakeProxy(folder).start(null, newer);
+      var ann = next.join("Ann", "lobby");
+      assertNotEquals(hash, ann.greeting.presets(), "the others may be able to use it");
+      ann.say(new Message.PresetsResult(problem));
+      var shared = new FakeProxy(folder).start(null, "{ broken").join("Ann", "lobby").greeting;
+      assertEquals(problem.isEmpty(), !hash.equals(shared.presets()), problem);
+    }
   }
 
   @Test

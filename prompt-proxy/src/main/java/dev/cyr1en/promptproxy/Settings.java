@@ -1,5 +1,7 @@
 package dev.cyr1en.promptproxy;
 
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Order;
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.AccessDeniedException;
@@ -13,9 +15,15 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** What the owner's two files say. Both change together, or not at all. */
-record Settings(ProxyConfig config, SharedPresets presets) {
-  static final Settings DEFAULTS = new Settings(ProxyConfig.DEFAULTS, SharedPresets.NONE);
+/**
+ * What the owner's two files say. Both change together, or not at all.
+ *
+ * @param accepted the last presets that a server could use. Only servers find some mistakes. Then
+ *     they go on with the file they had, so its commands have to run here as well.
+ */
+record Settings(ProxyConfig config, SharedPresets presets, SharedPresets accepted) {
+  static final Settings DEFAULTS =
+      new Settings(ProxyConfig.DEFAULTS, SharedPresets.NONE, SharedPresets.NONE);
 
   /** Named so that nobody takes it for the file to edit. */
   private static final String LAST_GOOD = "last-good-presets.cache";
@@ -30,7 +38,11 @@ record Settings(ProxyConfig config, SharedPresets presets) {
    * @throws IOException if one of them cannot be used, with the reason and the file
    */
   static Settings read(Path folder) throws IOException {
-    return new Settings(config(folder), presets(folder.resolve("presets.json")));
+    var config = config(folder);
+    var presets = presets(folder.resolve("presets.json"));
+    // Where nothing is shared, no server could find a mistake.
+    boolean none = presets.hash.equals(Message.NO_PRESETS);
+    return new Settings(config, presets, none ? presets : lastGood(folder));
   }
 
   /**
@@ -38,16 +50,38 @@ record Settings(ProxyConfig config, SharedPresets presets) {
    * presets.json: without them, every server would drop the copy it has.
    */
   static Settings readLastGood(Path folder) throws IOException {
-    var copy = folder.resolve(LAST_GOOD);
-    if (!Files.exists(copy)) throw new IOException("there are no earlier presets");
-    return new Settings(config(folder), presets(copy));
+    if (!Files.exists(folder.resolve(LAST_GOOD))) {
+      throw new IOException("there are no earlier presets");
+    }
+    var presets = presets(folder.resolve(LAST_GOOD));
+    return new Settings(config(folder), presets, presets);
   }
 
-  /** Keeps the presets for {@link #readLastGood}. Sharing none is something to remember too. */
+  private static SharedPresets lastGood(Path folder) {
+    try {
+      return presets(folder.resolve(LAST_GOOD));
+    } catch (IOException e) {
+      // Nobody edits this file. If something broke it, there is only nothing to fall back on.
+      return SharedPresets.NONE;
+    }
+  }
+
+  /** These settings once a server has said that it can use the presets. */
+  Settings accept() {
+    return new Settings(config, presets, presets);
+  }
+
+  /** Keeps the accepted presets for the next time they are read. */
   void keep(Path folder) throws IOException {
     var copy = folder.resolve(LAST_GOOD);
-    if (presets == SharedPresets.NONE) Files.deleteIfExists(copy);
-    else presets.save(copy);
+    if (accepted == SharedPresets.NONE) Files.deleteIfExists(copy);
+    else accepted.save(copy);
+  }
+
+  /** The command that a server means, or null if neither version of the file says the same. */
+  SharedPresets.Action action(Order order) {
+    var action = presets.action(order);
+    return action != null ? action : accepted.action(order);
   }
 
   private static ProxyConfig config(Path folder) throws IOException {
@@ -89,7 +123,8 @@ record Settings(ProxyConfig config, SharedPresets presets) {
               + (presets.count == 1 ? " preset" : " presets")
               + (presets.hash.equals(before.presets.hash)
                   ? " and has not changed."
-                  : " and is new. Every server gets it now."));
+                  : " and is new. Every server gets it now, and /cmdpproxy status names those that"
+                      + " cannot use it."));
     }
     lines.add(
         config.menuCommands().isEmpty()

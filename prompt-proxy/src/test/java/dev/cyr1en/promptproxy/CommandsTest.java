@@ -10,6 +10,7 @@ import dev.cyr1en.promptnetwork.Message.Outcome;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +30,19 @@ class CommandsTest {
             "run_on": "{0.server}", "delay_ticks": 20 }] }
       """;
 
+  /** What a server that read this file calls its commands. */
+  private static final Map<String, String> HASHES =
+      Map.of(
+          "tell", Order.hashOf("proxy", true, true, 0, "alert {0}"),
+          "slow", Order.hashOf("proxy", true, true, 10, "/alert slow"),
+          "self", Order.hashOf("proxy", false, false, 0, "/server {0}"),
+          "there", Order.hashOf("{0.server}", true, true, 20, "say {0} %x%"));
+
   private static final String NOT_THERE =
       "the proxy has no such command, did not allow it, or could not run it";
+
+  private static final String OTHERWISE =
+      "the server's copy of presets.json says something else there";
 
   @TempDir Path folder;
   private FakeProxy proxy;
@@ -43,11 +55,12 @@ class CommandsTest {
   }
 
   static Order order(String id, String... values) {
-    return new Order("post_commands/" + id, null, List.of(values));
+    return new Order("post_commands/" + id, HASHES.get(id), null, List.of(values));
   }
 
   static Order there(String picked, String... values) {
-    return new Order("post_commands/there", FakeProxy.idOf(picked), List.of(values));
+    var id = FakeProxy.idOf(picked);
+    return new Order("post_commands/there", HASHES.get("there"), id, List.of(values));
   }
 
   /** Checks that the console says why this shared command did not run, and nothing else. */
@@ -482,10 +495,30 @@ class CommandsTest {
   void ordersOfACommandThatRanOnTheServerAreCheckedToo() {
     assertEquals(Outcome.ACCEPTED, ann.act(order("tell", "Ann")).outcome());
     assertEquals(List.of("console: alert Ann"), proxy.ran);
-    var refused = ann.act(order("tell", "Ann"), order("nothing"));
+    var refused = ann.act(order("tell", "Ann"), order("tell"));
     assertEquals(Outcome.REFUSED, refused.outcome());
-    assertTrue(refused.reason().contains("post_commands/nothing"));
+    assertTrue(refused.reason().contains("post_commands/tell"));
     assertEquals(1, proxy.ran.size(), "all or nothing");
+  }
+
+  /** The file there is an older one, or has been changed by hand. */
+  @Test
+  void aCommandThatIsNotTheSameHereIsLeftOutAndNamed() {
+    var tell = order("tell", "x");
+    var others =
+        List.of(
+            new Order("post_commands/tell", HASHES.get("self"), null, List.of("x")),
+            new Order("post_commands/other", tell.hash(), null, List.of("x")));
+    for (var other : others) {
+      assertEquals(Outcome.ACCEPTED, ann.act(other, tell).outcome());
+      assertEquals(List.of("console: alert x"), proxy.ran);
+      didNotRun(other.path().substring("post_commands/".length()), OTHERWISE);
+      proxy.ran.clear();
+      assertEquals(Outcome.ACCEPTED, ann.run("send Bob", other, tell).outcome());
+      assertEquals(List.of("Ann: send Bob", "console: alert x"), proxy.ran);
+      didNotRun(other.path().substring("post_commands/".length()), OTHERWISE);
+      proxy.ran.clear();
+    }
   }
 
   @Test
@@ -576,9 +609,9 @@ class CommandsTest {
     proxy.advance(1);
     assertFalse(before.heard(Message.ActionsHere.class));
     var here = now.next(Message.ActionsHere.class);
-    assertEquals(ann.greeting.presets(), here.presets());
-    assertEquals("Ann", here.startedBy());
     assertEquals("post_commands/there", here.path());
+    assertEquals(HASHES.get("there"), here.hash());
+    assertEquals("Ann", here.startedBy());
     assertEquals(List.of("Bob", "two words"), here.values());
     assertEquals(List.of("console: alert x"), proxy.ran);
   }
@@ -591,17 +624,43 @@ class CommandsTest {
   }
 
   @Test
-  void anOlderFileIsRefusedAndOrdersUnderWayKeepTheirs() {
-    var hash = ann.greeting.presets();
+  void ordersUnderWayStayAsTheyWereWhenTheFileChanges() {
     ann.act(order("slow"), order("tell", "old"));
-    proxy.write("presets.json", PRESETS.replace("alert", "msg"));
-    proxy.reload();
-    ann.say(new Message.Actions(1, new Message.Orders(hash, List.of(order("tell", "x")))));
-    var refused = ann.next(Message.ActionsResult.class);
-    assertEquals(Outcome.REFUSED, refused.outcome());
-    assertTrue(refused.reason().contains("another version of presets.json"));
+    share(PRESETS.replace("alert", "msg"), "");
+    ann.act(order("tell", "new"));
+    didNotRun("tell", OTHERWISE);
     proxy.advance(500);
     assertEquals(List.of("console: alert slow", "console: alert old"), proxy.ran);
+  }
+
+  /** The servers find mistakes in the file that the proxy does not. */
+  @Test
+  void theCommandsOfTheFileBeforeRunUntilAServerCanUseTheNewOne() {
+    share(PRESETS, "");
+    share(PRESETS.replace("alert {0}", "msg {0}"), "prompts/x: type is missing");
+    proxy.log.clear();
+    ann.act(order("tell", "x"), order("self", "pvp"));
+    assertEquals(List.of("console: alert x", "Ann: server pvp"), proxy.ran);
+    share(PRESETS.replace("alert {0}", "send {0}"), "prompts/x: type is missing");
+    ann.act(order("tell", "y"));
+    assertEquals("console: alert y", proxy.ran.get(2), "however often it changes");
+
+    proxy.join("Bob", "pvp").say(new Message.PresetsResult(""));
+    proxy.ran.clear();
+    proxy.log.clear();
+    ann.act(order("tell", "x"), order("self", "pvp"));
+    assertEquals(List.of("Ann: server pvp"), proxy.ran, "this one is the same in both files");
+    didNotRun("tell", OTHERWISE);
+    var hash = Order.hashOf("proxy", true, true, 0, "send {0}");
+    ann.act(new Order("post_commands/tell", hash, null, List.of("x")));
+    assertEquals("console: send x", proxy.ran.get(1));
+  }
+
+  /** Has the proxy share another file, and Ann's server say this about it. */
+  private void share(String file, String problem) {
+    proxy.write("presets.json", file);
+    proxy.reload();
+    ann.say(new Message.PresetsResult(problem));
   }
 
   @Test

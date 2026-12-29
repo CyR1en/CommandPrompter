@@ -8,6 +8,7 @@ import argparse
 import asyncio
 from collections import deque, namedtuple
 import contextlib
+import functools
 import hashlib
 import hmac
 from http.client import HTTPException
@@ -218,13 +219,34 @@ def open_sealed(key, direction, session, frame):
     return unpack("BqR", message)
 
 
+@functools.lru_cache
+def command_hashes(presets):
+    """What both sides call the commands of a presets.json that have a run_on, by their path."""
+    file, actions = json.loads(presets), {}
+    for post in file.get("post_commands", ()):
+        actions["post_commands/" + post["id"]] = post
+    for either in file.get("conditional_post_commands", ()):
+        for branch in ("if_true", "if_false"):
+            actions[f"conditional_post_commands/{either['id']}/{branch}"] = either[branch]
+    for gate in file.get("approval_gates", ()):
+        actions[f"approval_gates/{gate['id']}/on_deny"] = gate["on_deny"]
+    hashes = {}
+    for path, action in actions.items():
+        if "run_on" not in action:
+            continue
+        console = action["execute_as"] == "console"
+        guarded = console and not action.get("allow_args", False)
+        words = (action["run_on"], str(console).lower(), str(guarded).lower(),
+                 str(action.get("delay_ticks", 0)), action["command"])
+        hashes[path] = hashlib.sha256("\n".join(words).encode()).digest()
+    return hashes
+
+
 def pack_orders(presets, orders):
     """The run_on commands that go with a line: (path, values) or (path, values, picked name)."""
     body = pack("B", len(orders))
-    if orders:
-        body += hashlib.sha256(presets).digest()
     for path, values, *picked in orders:
-        body += pack("S?", path, bool(picked))
+        body += pack("SH?", path, command_hashes(presets).get(path, bytes(32)), bool(picked))
         body += b"".join(id_of(name).bytes for name in picked) + pack("T", values)
     return body
 
@@ -553,6 +575,10 @@ class Seat:
             expect(part, index, "part of presets.json")
             file, index = file + found, index + 1
         return file
+
+    async def uses_presets(self, problem=""):
+        """Says that this server can use the presets it was offered, or why it cannot."""
+        await self.send(PRESETS_RESULT, pack("S", problem))
 
 
 class Server:
@@ -1671,7 +1697,7 @@ async def other_plugins(proxy):
             there = await proxy.at("Yara", server)
 
 
-@checks(16)
+@checks(18)
 async def actions(proxy):
     """Shared post-commands that run on the proxy or on the picked player's server."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1688,17 +1714,23 @@ async def actions(proxy):
     with proxy.check("runs on the server where the picked player is now"):
         path, values = "post_commands/there", [str(id_of("Cleo")), "VIP", "Al Ice"]
         expect(await here.act((path, values, "Cleo")), (ACCEPTED, ""))
-        expect(unpack("HSST", await cleo.next(ACTIONS_HERE)),
-               [hashlib.sha256(proxy.presets).digest(), "Alice", path, values])
-    with proxy.check("refuses what does not fit its own copy of the file"):
-        expect_refused(await here.act(("post_commands/move", ["Cleo"]), presets=b"{}"))
-        for path, values in (("nothing", ["Cleo"]), ("here", ["Cleo"]), ("move", []),
-                             ("move", ["Cleo lobby"]), ("move", ["@a"])):
-            expect_refused(await here.act(("post_commands/" + path, values)))
+        expect(unpack("SHST", await cleo.next(ACTIONS_HERE)),
+               [path, command_hashes(proxy.presets)[path], "Alice", values])
+    with proxy.check("leaves out a command that is not the same in its own copy of the file"):
+        other = on_complete("send {0} factions", id="move", run_on="proxy")
+        other = json.dumps({"post_commands": [other]}).encode()
+        for path in ("post_commands/move", "post_commands/nothing"):
+            expect(await here.act((path, ["Cleo"]), presets=other), (ACCEPTED, ""))
+            said = f"{path} did not run: the server's copy of presets.json"
+            await proxy.until(lambda: said in proxy.text(), "word about it")
+        await here.quiet()
+    with proxy.check("refuses values that do not fit the command"):
+        for values in ([], ["Cleo lobby"], ["@a"]):
+            expect_refused(await here.act(("post_commands/move", values)))
     with proxy.check("allow_args accepts an answer with several words"):
         outcome = await here.act(("post_commands/note", ["Cleo is here"], "Cleo"))
         expect(outcome, (ACCEPTED, ""))
-        expect(unpack("HSST", await cleo.next(ACTIONS_HERE))[3], ["Cleo is here"])
+        expect(unpack("SHST", await cleo.next(ACTIONS_HERE))[3], ["Cleo is here"])
     with proxy.check("a player's name has to be a single argument too"):
         hostile = "Eve permission set * true --"
         expect_refused(await here.act(("post_commands/named", [hostile])))
@@ -1713,7 +1745,7 @@ async def actions(proxy):
         await here.act(("post_commands/later", ["Hi"], "Cleo"))
         await proxy.clients["Cleo"].command("server factions")
         before, cleo = cleo, await proxy.at("Cleo", "factions")
-        expect(unpack("HSST", await cleo.next(ACTIONS_HERE))[3], ["Hi"])
+        expect(unpack("SHST", await cleo.next(ACTIONS_HERE))[3], ["Hi"])
         expect(before.inbox, [], f"what reached {before}")
         await proxy.clients["Cleo"].command("server lobby")
         cleo = await proxy.at("Cleo", "lobby")
@@ -1782,11 +1814,24 @@ async def actions(proxy):
         await there.act(("post_commands/slow", ["Cleo"]))
         await proxy.at("Cleo", "minigames")
     with proxy.check("a reload hands out the new presets.json"):
-        old, new = proxy.presets, json.dumps(PRESET_FILE | {"filler": 1}).encode()
+        await there.uses_presets()
+        old, moved = proxy.presets, on_complete("send {0} factions", id="move", run_on="proxy")
+        new = json.dumps({"post_commands": [moved]}).encode()
         await proxy.reload(presets=new)
         expect(there.presets, hashlib.sha256(new).digest(), "hash in the greeting")
-        expect_refused(await there.act(("post_commands/move", ["Cleo"]), presets=old))
         expect(await there.shared_presets(), new)
+    with proxy.check("the commands of the old one run until a server can use the new one"):
+        await there.uses_presets("prompts/x: type is missing")
+        said = "lobby cannot use the shared presets: prompts/x: type is missing"
+        await proxy.until(lambda: said in proxy.text(), "word about it")
+        await there.act(("post_commands/move", ["Cleo"]), presets=old)
+        await proxy.at("Cleo", "lobby")
+        await there.uses_presets()
+        await there.act(("post_commands/move", ["Cleo"]), presets=old)
+        said = "post_commands/move did not run: the server's copy of presets.json"
+        await proxy.until(lambda: said in proxy.text(), "word about it")
+        await there.act(("post_commands/move", ["Cleo"]))
+        await proxy.at("Cleo", "factions")
 
 
 @checks(16)
@@ -1957,7 +2002,7 @@ async def owner(proxy):
     bob, _ = await proxy.join("Bob", "factions")
     cleo, bare = await proxy.join("Cleo", "minigames")
     with proxy.check("status explains each server"):
-        await alice.send(PRESETS_RESULT, pack("S", "Syntax.Template differs"))
+        await alice.uses_presets("Syntax.Template differs")
         await proxy.expect_status(
             lobby="linked.*Syntax.Template differs", factions="different version",
             minigames=re.escape("no answer (plugin missing?)"))

@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Order;
-import dev.cyr1en.promptnetwork.Message.Orders;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -35,8 +34,13 @@ class SharedPresetsTest {
   }
 
   private static String problem(SharedPresets presets, String... values) {
-    return presets.problem(
-        new Orders(presets.hash, List.of(new Order("post_commands/x", null, List.of(values)))));
+    return problem(presets, null, values);
+  }
+
+  private static String problem(SharedPresets presets, UUID picked, String... values) {
+    var action = presets.actions.get("post_commands/x");
+    var order = new Order("post_commands/x", action.hash(), picked, List.of(values));
+    return SharedPresets.problem(action, order);
   }
 
   private static void refused(String reason, SharedPresets presets, String... values) {
@@ -102,7 +106,7 @@ class SharedPresetsTest {
         spelled.actions.keySet());
     var action = spelled.actions.get("conditional_post_commands/d/if_false");
     assertEquals(0, action.delayTicks());
-    assertFalse(action.anyArgs());
+    assertTrue(action.guarded());
   }
 
   @Test
@@ -192,16 +196,40 @@ class SharedPresetsTest {
   }
 
   @Test
-  void refusesWhatDoesNotFitItsOwnCopy() {
+  void refusesAnotherNumberOfValues() {
     var presets = command("send {0} {1:upper}", "");
     assertNull(problem(presets, "Bob", "PVP"));
-    assertNull(presets.problem(Orders.NONE));
     refused("number of placeholders", presets, "Bob");
     refused("number of placeholders", presets, "Bob", "PVP", "x");
-    var other = new Orders("00".repeat(32), List.of(new Order("post_commands/x", null, List.of())));
-    assertTrue(presets.problem(other).contains("another version of presets.json"));
-    var path = new Orders(presets.hash, List.of(new Order("post_commands/y", null, List.of())));
-    assertTrue(presets.problem(path).contains("no run_on"));
+  }
+
+  @Test
+  void findsACommandOnlyIfItIsTheSame() {
+    var presets = command("send {0}", "");
+    var hash = Order.hashOf("proxy", true, true, 0, "send {0}");
+    var action = presets.action(new Order("post_commands/x", hash, null, List.of("Bob")));
+    assertEquals("send Bob", action.line(List.of("Bob")));
+    assertNull(presets.action(new Order("post_commands/x", "00".repeat(32), null, List.of())));
+    assertNull(presets.action(new Order("post_commands/y", hash, null, List.of())));
+    assertNull(SharedPresets.NONE.action(new Order("post_commands/x", hash, null, List.of())));
+  }
+
+  /** What a server makes of each spelling. */
+  @Test
+  void aCommandIsTheSameHoweverItIsWritten() {
+    var base = "\"id\":\"x\",\"command\":\" /a  {0} \",\"execute_as\":";
+    var spellings =
+        Map.of(
+            base + "\"Console\",\"run_on\":\"{007.server}\",\"allow_args\":false",
+            Order.hashOf("{7.server}", true, true, 0, " /a  {0} "),
+            base + "\"console\",\"run_on\":\"proxy\",\"allow_args\":true,\"delay_ticks\":1e1",
+            Order.hashOf("proxy", true, false, 10, " /a  {0} "),
+            base + "\"PLAYER\",\"run_on\":\"proxy\",\"delay_ticks\":null",
+            Order.hashOf("proxy", false, false, 0, " /a  {0} "));
+    spellings.forEach(
+        (json, hash) ->
+            assertEquals(
+                hash, presets(one(json)).actions.get("post_commands/x").hash(), () -> json));
   }
 
   @Test
@@ -243,7 +271,6 @@ class SharedPresetsTest {
                 "\"id\":\"x\",\"command\":\"a\",\"execute_as\":\"console\","
                     + "\"run_on\":\"{3.server}\""));
     refused("picked player", presets);
-    var order = new Order("post_commands/x", UUID.randomUUID(), List.of());
-    assertNull(presets.problem(new Orders(presets.hash, List.of(order))));
+    assertNull(problem(presets, UUID.randomUUID()));
   }
 }

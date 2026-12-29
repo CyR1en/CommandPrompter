@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.preset;
 
+import dev.cyr1en.promptnetwork.Message;
 import java.util.regex.Pattern;
 
 /**
@@ -32,6 +33,17 @@ public record RunOn(Integer answer) {
       throw new IllegalArgumentException(
           "run_on \"" + runOn + "\" needs \"execute_as\": \"console\"");
     }
+  }
+
+  /**
+   * What both sides call a command that runs there. By this, the one that runs it knows whether it
+   * has the same command in its own copy of the file.
+   *
+   * @param guarded whether each answer has to be a single argument
+   */
+  public String hash(ExecuteAs executeAs, boolean guarded, int delayTicks, String command) {
+    boolean console = executeAs == ExecuteAs.CONSOLE;
+    return Message.Order.hashOf(toString(), console, guarded, delayTicks, command);
   }
 
   @Override

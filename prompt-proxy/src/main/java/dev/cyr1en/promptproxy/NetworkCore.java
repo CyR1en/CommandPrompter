@@ -421,10 +421,21 @@ public final class NetworkCore<P> {
 
   private void usesPresets(Seat seat, String why) {
     var text = Seats.plain(why);
-    if (text.isEmpty()) presetProblems.remove(seat.server);
-    else {
-      presetProblems.put(seat.server, text.substring(0, Math.min(text.length(), LONGEST_PROBLEM)));
+    if (text.isEmpty()) {
+      presetProblems.remove(seat.server);
+      accept(seat);
+      return;
     }
+    var problem = text.substring(0, Math.min(text.length(), LONGEST_PROBLEM));
+    if (problem.equals(presetProblems.put(seat.server, problem))) return;
+    seats.complain(seat, seat.server + " cannot use the shared presets: " + problem);
+  }
+
+  /** A server can use the presets it was offered, so the ones before them are over. */
+  private synchronized void accept(Seat seat) {
+    var settings = seats.settings();
+    // After a reload, this may still be about the file before it.
+    if (seats.current(seat) && settings.accepted() != settings.presets()) use(settings.accept());
   }
 
   // ---- /cmdpproxy ---------------------------------------------------------------------------

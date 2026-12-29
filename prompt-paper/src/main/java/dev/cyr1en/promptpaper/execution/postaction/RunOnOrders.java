@@ -93,7 +93,7 @@ public final class RunOnOrders {
         skipped(player, post.command(), e.getMessage());
       }
     }
-    return new Decision(orders(player, snapshot.sharedHash(), orders), decided);
+    return new Decision(orders(player, orders), decided);
   }
 
   /** Sends the {@code on_deny} action of a gate. */
@@ -121,8 +121,7 @@ public final class RunOnOrders {
                   gateId)
               .elsewhere(onDeny.runOn(), path);
       var order = order(player, completion, action, placeholders, MathMode.STRICT);
-      var hash = completion.capturedPresetSnapshot().sharedHash();
-      send(player, orders(player, hash, List.of(order)));
+      send(player, orders(player, List.of(order)));
     } catch (RuntimeException e) {
       skipped(player, path, e.getMessage());
     }
@@ -158,19 +157,10 @@ public final class RunOnOrders {
     skipped(player, paths, reason);
   }
 
-  private Message.Orders orders(Player player, String hash, List<Message.Order> list) {
-    if (list.isEmpty()) return Message.Orders.NONE;
-    if (list.size() > Message.Orders.LIMIT) {
-      skipped(player, "run_on", "more than " + Message.Orders.LIMIT + " in one command");
-      return Message.Orders.NONE;
-    }
-    var orders = new Message.Orders(hash, list);
-    var current = network().greeting(player.getUniqueId()).map(Message.Hello::presets);
-    if (current.isPresent() && !current.get().equals(hash)) {
-      notSent(player, orders, "the proxy has another presets.json than this prompt started with");
-      return Message.Orders.NONE;
-    }
-    return orders;
+  private Message.Orders orders(Player player, List<Message.Order> list) {
+    if (list.size() <= Message.Orders.LIMIT) return new Message.Orders(list);
+    skipped(player, "run_on", "more than " + Message.Orders.LIMIT + " in one command");
+    return Message.Orders.NONE;
   }
 
   private static Message.Order order(
@@ -207,9 +197,12 @@ public final class RunOnOrders {
     for (var gap : gaps(action.template())) {
       values.add(value(action.template(), gap, bindings, math));
     }
-    var problem = SharedCommand.problem(action.template().source(), action.guardsAnswers(), values);
+    var command = action.template().source();
+    boolean guarded = action.guardsAnswers();
+    var problem = SharedCommand.problem(command, guarded, values);
     if (problem != null) throw new IllegalArgumentException(problem);
-    return new Message.Order(action.path(), picked, values);
+    var hash = action.runOn().hash(action.executeAs(), guarded, action.delayTicks(), command);
+    return new Message.Order(action.path(), hash, picked, values);
   }
 
   private static String value(

@@ -23,15 +23,13 @@ import java.util.stream.Stream;
  * @param approvalGates immutable map of approval gate definitions keyed by id
  * @param conditionalPostCommands immutable map of conditional post-command definitions keyed by id
  * @param generation monotonic generation number of the server's own file
- * @param sharedHash the hash of the network's file that is part of this snapshot, or empty
  */
 public record PresetSnapshot(
     Map<String, PromptDefinition> prompts,
     Map<String, PostCommand> postCommands,
     Map<String, ApprovalGateDefinition> approvalGates,
     Map<String, ConditionalPostCommandDefinition> conditionalPostCommands,
-    long generation,
-    String sharedHash) {
+    long generation) {
 
   public static final PresetSnapshot EMPTY =
       new PresetSnapshot(Map.of(), Map.of(), Map.of(), Map.of(), 0L);
@@ -55,17 +53,6 @@ public record PresetSnapshot(
     approvalGates = Collections.unmodifiableMap(new LinkedHashMap<>(approvalGates));
     conditionalPostCommands =
         Collections.unmodifiableMap(new LinkedHashMap<>(conditionalPostCommands));
-    Objects.requireNonNull(sharedHash, "sharedHash must not be null");
-  }
-
-  /** A snapshot without anything from the network. */
-  public PresetSnapshot(
-      Map<String, PromptDefinition> prompts,
-      Map<String, PostCommand> postCommands,
-      Map<String, ApprovalGateDefinition> approvalGates,
-      Map<String, ConditionalPostCommandDefinition> conditionalPostCommands,
-      long generation) {
-    this(prompts, postCommands, approvalGates, conditionalPostCommands, generation, "");
   }
 
   /** This snapshot and the shared presets whose id it does not use for anything itself. */
@@ -75,8 +62,7 @@ public record PresetSnapshot(
         merged(postCommands, shared.presets().postCommands()),
         merged(approvalGates, shared.presets().approvalGates()),
         merged(conditionalPostCommands, shared.presets().conditionalPostCommands()),
-        generation,
-        shared.hash());
+        generation);
   }
 
   private <T> Map<String, T> merged(Map<String, T> own, Map<String, T> shared) {

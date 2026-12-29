@@ -256,10 +256,8 @@ final class FakeProxy implements ProxyPlatform<FakeProxy.Player> {
       return next(Message.ServersResult.class);
     }
 
-    private Message.Orders orders(Message.Order... orders) {
-      return orders.length == 0
-          ? Message.Orders.NONE
-          : new Message.Orders(greeting.presets(), List.of(orders));
+    private static Message.Orders orders(Message.Order... orders) {
+      return new Message.Orders(List.of(orders));
     }
   }
 

@@ -160,6 +160,12 @@ class RunOnOrdersTest extends MockBukkitTest {
         .coordinate(player, completion(presets.snapshot(), answers, List.of(), false, posts));
   }
 
+  /** What the proxy calls this console command, which it runs itself at once. */
+  private static Message.Order order(String path, String command, String... values) {
+    var hash = Message.Order.hashOf("proxy", true, true, 0, command);
+    return new Message.Order(path, hash, null, List.of(values));
+  }
+
   private List<Message.Order> sentAfterwards() {
     return network.sent(Message.Actions.class).stream()
         .flatMap(actions -> actions.orders().list().stream())
@@ -183,9 +189,8 @@ class RunOnOrdersTest extends MockBukkitTest {
 
     run(List.of("Bob"), "log");
 
-    assertEquals(presets.shared().hash(), withCommand.presets());
     assertEquals(
-        List.of(new Message.Order("post_commands/log", null, List.of("Bob", "Ann"))),
+        List.of(order("post_commands/log", "log {0} by {player}", "Bob", "Ann")),
         withCommand.list());
     assertEquals(List.of("command"), events);
   }
@@ -234,7 +239,7 @@ class RunOnOrdersTest extends MockBukkitTest {
 
     assertEquals(List.of("orders"), events);
     assertEquals(
-        List.of(new Message.Order("post_commands/gone", null, List.of("Ann"))), sentAfterwards());
+        List.of(order("post_commands/gone", "log {player} left", "Ann")), sentAfterwards());
   }
 
   @Test
@@ -256,8 +261,7 @@ class RunOnOrdersTest extends MockBukkitTest {
 
     assertEquals(List.of("orders"), events);
     assertEquals(
-        List.of(new Message.Order("approval_gates/gate/on_deny", null, List.of("Bob"))),
-        sentAfterwards());
+        List.of(order("approval_gates/gate/on_deny", "log {0} said no", "Bob")), sentAfterwards());
   }
 
   // ---- What an order says -----------------------------------------------------------------------
@@ -278,12 +282,13 @@ class RunOnOrdersTest extends MockBukkitTest {
   void theServerOfAPickedPlayerIsNamedByWhoWasPicked() throws Exception {
     var bob = new PickedPlayer(UUID.randomUUID(), "Bob", "survival");
     picks = Map.of(0, bob);
-    sharePosts(post("give", "give {0} diamond", PICKED));
+    sharePosts(post("give", "give {0} diamond", PICKED + ",\"delay_ticks\":20"));
 
     run(List.of("Bob"), "give");
 
+    var hash = Message.Order.hashOf("{0.server}", true, true, 20, "give {0} diamond");
     assertEquals(
-        List.of(new Message.Order("post_commands/give", bob.id(), List.of("Bob"))),
+        List.of(new Message.Order("post_commands/give", hash, bob.id(), List.of("Bob"))),
         withCommand.list());
   }
 
@@ -411,8 +416,9 @@ class RunOnOrdersTest extends MockBukkitTest {
     assertEquals(List.of("two words"), withCommand.list().getFirst().values());
   }
 
+  /** The proxy leaves out what is not the same any more, and only that. */
   @Test
-  void aPromptThatWasOpenWhileTheFileChangedRunsItsCommandButSendsNoOrders() throws Exception {
+  void aPromptThatWasOpenWhileTheFileChangedOrdersWhatItStartedWith() throws Exception {
     sharePosts(post("log", "log {0}", PROXY), post("local", "say old", CONSOLE));
     var before = presets.snapshot();
     sharePosts(post("log", "ban {0}", PROXY), post("local", "say new", CONSOLE));
@@ -420,9 +426,8 @@ class RunOnOrdersTest extends MockBukkitTest {
     coordinator()
         .coordinate(player, completion(before, List.of("Bob"), List.of(), false, "log", "local"));
 
-    assertTrue(withCommand.isEmpty());
-    assertEquals(List.of("command", "say old"), events);
-    assertSkipped("post_commands/log", "another presets.json");
+    assertEquals(List.of(order("post_commands/log", "log {0}", "Bob")), withCommand.list());
+    assertEquals(List.of("command", "orders", "say old"), events);
   }
 
   // ---- Orders that nobody took ------------------------------------------------------------------

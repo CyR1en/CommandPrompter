@@ -200,12 +200,41 @@ class CommandPrompterEnableTest {
     var ann = shared(proxy, plugin);
     var praised = command("praise");
 
-    plugin.getScreenManager().startSession(ann, "praise <Who?> <@why> <!@log>");
-    plugin.getScreenManager().handleChatInput(ann, "Bob");
-    plugin.getScreenManager().handleChatInput(ann, "he asked");
+    praise(plugin, ann);
 
     assertEquals(List.of("Ann: Bob he asked"), praised);
     assertEquals(List.of("log Bob because he asked"), proxy.console);
+  }
+
+  /** Only a server finds this mistake. It goes on with the file it had, and so does the proxy. */
+  @Test
+  void aMistakeInANewSharedFileDoesNotStopTheCommandsOfTheOneBefore() throws Exception {
+    var plugin = enable("", new ArrayList<>());
+    var proxy = new TestProxy(plugin, folder);
+    var ann = shared(proxy, plugin);
+    command("praise");
+    var fixed = SHARED.replace("log {0}", "write {0}");
+
+    proxy.write("presets.json", fixed.replace("\"chat\"", "\"chatt\""));
+    server.getScheduler().waitAsyncTasksFinished();
+    var problem = proxy.status(TestProxy.HERE);
+    assertTrue(problem.startsWith("linked, ") && problem.contains("chatt"), problem);
+    assertEquals(1, proxy.log.size(), proxy.log::toString);
+    praise(plugin, ann);
+    assertEquals(List.of("log Bob because he asked"), proxy.console);
+
+    proxy.write("presets.json", fixed);
+    server.getScheduler().waitAsyncTasksFinished();
+    assertEquals("linked", proxy.status(TestProxy.HERE));
+    praise(plugin, ann);
+    assertEquals("write Bob because he asked", proxy.console.getLast());
+    assertEquals(1, proxy.log.size(), proxy.log::toString);
+  }
+
+  private static void praise(CommandPrompter plugin, TestPlayerMock player) {
+    plugin.getScreenManager().startSession(player, "praise <Who?> <@why> <!@log>");
+    plugin.getScreenManager().handleChatInput(player, "Bob");
+    plugin.getScreenManager().handleChatInput(player, "he asked");
   }
 
   @Test

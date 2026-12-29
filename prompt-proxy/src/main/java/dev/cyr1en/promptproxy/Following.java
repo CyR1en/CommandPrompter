@@ -3,7 +3,6 @@ package dev.cyr1en.promptproxy;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.FollowResult;
 import dev.cyr1en.promptnetwork.Message.FollowResult.Stayed;
-import dev.cyr1en.promptnetwork.Message.Order;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,6 +18,7 @@ final class Following<P> {
 
   /**
    * @param from where the player was when they asked
+   * @param tasks what runs once the command has
    * @param decided set once, either by giving the command to the server or by giving up
    */
   private record Arrival(
@@ -26,8 +26,7 @@ final class Following<P> {
       long request,
       String server,
       Message.RunHere command,
-      SharedPresets presets,
-      List<Order> orders,
+      List<Commands.Task> tasks,
       AtomicBoolean decided) {}
 
   private final Seats<P> seats;
@@ -62,8 +61,8 @@ final class Following<P> {
       var problem = withoutServerCommand(label);
       if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
     }
-    var presets = seats.settings().presets();
-    var problem = commands.problem(seat, asked.line(), presets, asked.orders());
+    var tasks = commands.tasks(seat, asked.orders());
+    var problem = commands.problem(seat, asked.line(), tasks);
     if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
 
     var arrival =
@@ -73,8 +72,7 @@ final class Following<P> {
             target.server,
             new Message.RunHere(
                 numbers.incrementAndGet(), target.player, asked.line(), asked.sensitive()),
-            presets,
-            asked.orders().list(),
+            tasks,
             new AtomicBoolean());
     var earlier = arrivals.put(seat.player, arrival);
     if (earlier != null) giveUp(earlier);
@@ -165,6 +163,6 @@ final class Following<P> {
       return Seats.DONE;
     }
     if (!running.remove(report.number(), arrival) || !report.succeeded()) return Seats.DONE;
-    return commands.perform(seat, arrival.presets(), arrival.orders());
+    return commands.perform(seat, arrival.tasks());
   }
 }

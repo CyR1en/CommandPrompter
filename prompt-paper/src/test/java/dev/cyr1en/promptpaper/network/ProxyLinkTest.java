@@ -842,7 +842,7 @@ class ProxyLinkTest extends MockBukkitTest {
   void aMessageThatNobodyHandlesIsIgnored() throws IOException {
     var ann = linked("Ann");
     ann.say(new Message.AskCancel(7));
-    ann.say(new Message.ActionsHere(Message.NO_PRESETS, "Bob", "post_commands/x", List.of()));
+    ann.say(new Message.ActionsHere("post_commands/x", "0".repeat(64), "Bob", List.of()));
     ann.say(new Message.PresetsPart(0, 1, new byte[0]));
     assertTrue(ann.sent.isEmpty());
   }

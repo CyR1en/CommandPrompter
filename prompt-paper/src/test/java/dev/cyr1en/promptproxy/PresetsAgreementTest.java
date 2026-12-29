@@ -28,21 +28,27 @@ class PresetsAgreementTest {
   @TempDir Path folder;
   private final Random random = new Random(20_261_228);
 
-  private record Read(boolean onProxy, boolean console, boolean anyArgs, int delay, String text) {}
+  private record Read(
+      boolean onProxy, boolean console, boolean guarded, int delay, String text, String hash) {}
 
   private static Read read(SharedPresets.Action action) {
     var text = action.parts().stream().map(Holes.Part::text).collect(Collectors.joining());
     return new Read(
-        action.onProxy(), action.console(), action.anyArgs(), action.delayTicks(), text);
+        action.onProxy(),
+        action.console(),
+        action.guarded(),
+        action.delayTicks(),
+        text,
+        action.hash());
   }
 
   private static Read read(TrustedPresetAction action) {
-    return new Read(
-        action.runOn().onProxy(),
-        action.executeAs() == ExecuteAs.CONSOLE,
-        action.allowArgs(),
-        action.delayTicks(),
-        action.command().source());
+    var text = action.command().source();
+    int delay = action.delayTicks();
+    boolean console = action.executeAs() == ExecuteAs.CONSOLE;
+    boolean guarded = console && !action.allowArgs();
+    var hash = action.runOn().hash(action.executeAs(), guarded, delay, text);
+    return new Read(action.runOn().onProxy(), console, guarded, delay, text, hash);
   }
 
   @SafeVarargs
@@ -76,6 +82,7 @@ class PresetsAgreementTest {
             ", \"run_on\": \"{0.server}\"",
             mostly(
                 ", \"run_on\": \"{12.server}\"",
+                ", \"run_on\": \"{012.server}\"",
                 ", \"run_on\": null",
                 ", \"run_on\": \"Proxy\"",
                 ", \"run_on\": \"\"",

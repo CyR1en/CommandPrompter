@@ -551,10 +551,9 @@ class FollowCommandTest extends MockBukkitTest {
     proxy.write("presets.json", PRESETS);
     proxy.write("config.yml", "menu-commands: [tpa, broken, unknown]");
     SharedFile.use(presets, PRESETS);
-    var orders =
-        new Message.Orders(
-            presets.shared().hash(),
-            List.of(new Message.Order("post_commands/log", null, List.of("Ann"))));
+    var hash = Message.Order.hashOf("proxy", true, true, 0, "log {0}");
+    var log = new Message.Order("post_commands/log", hash, null, List.of("Ann"));
+    var orders = new Message.Orders(List.of(log));
     survival.say(bob, new Message.Follow(1, ann.getUniqueId(), line, sensitive, orders));
     return bob.player();
   }

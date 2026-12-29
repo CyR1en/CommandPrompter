@@ -79,12 +79,22 @@ class OrdersFromNetworkTest extends MockBukkitTest {
             });
   }
 
+  /** Orders a command as this server knows it. */
   private void order(String path, String... values) {
-    orderFrom(presets.shared().hash(), path, values);
+    orderAs(hash(path), path, values);
   }
 
-  private void orderFrom(String hash, String path, String... values) {
-    network.receive(bob, new Message.ActionsHere(hash, "Ann", path, List.of(values)));
+  private String hash(String path) {
+    var action = presets.shared().elsewhere().get(path);
+    if (action == null) return "0".repeat(64);
+    var command = action.command().source();
+    return action
+        .runOn()
+        .hash(action.executeAs(), !action.allowArgs(), action.delayTicks(), command);
+  }
+
+  private void orderAs(String hash, String path, String... values) {
+    network.receive(bob, new Message.ActionsHere(path, hash, "Ann", List.of(values)));
   }
 
   private void assertRefused(String reason) {
@@ -128,20 +138,22 @@ class OrdersFromNetworkTest extends MockBukkitTest {
     assertEquals(List.of("Bob diamond 5"), ran);
   }
 
+  /** Its copy may be older than the proxy's, for example because it cannot use the new one. */
   @Test
-  void anotherFileIsRefused() {
-    orderFrom("0".repeat(64), "post_commands/give", "Bob", "5");
+  void aCommandThatIsNotTheSameHereIsRefused() {
+    orderAs(hash("post_commands/later"), "post_commands/give", "Bob", "5");
 
-    assertRefused("another presets.json");
+    assertRefused("says something else there");
   }
 
   @Test
   void aServerWithoutSharedPresetsRunsNothing() throws Exception {
+    var hash = hash("post_commands/give");
     SharedFile.use(presets, "");
 
-    orderFrom(Message.NO_PRESETS, "post_commands/give", "Bob", "5");
+    orderAs(hash, "post_commands/give", "Bob", "5");
 
-    assertRefused("");
+    assertRefused("no such command");
   }
 
   @Test
@@ -227,7 +239,7 @@ class OrdersFromNetworkTest extends MockBukkitTest {
     network.receive(
         bob,
         new Message.ActionsHere(
-            presets.shared().hash(), "Ann\nfake", "post_commands/any", List.of("x\ny")));
+            "post_commands/any", hash("post_commands/any"), "Ann\nfake", List.of("x\ny")));
 
     assertEquals(List.of(), ran);
     verify(log)

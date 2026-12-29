@@ -25,10 +25,9 @@ class MessageTest {
   private static final String HASH = "ab".repeat(32);
   private static final Message.Orders ORDERS =
       new Message.Orders(
-          HASH,
           List.of(
-              new Message.Order("post_commands/log", null, List.of("Bob", "")),
-              new Message.Order("approval_gates/ask/on_deny", BOB, List.of())));
+              new Message.Order("post_commands/log", HASH, null, List.of("Bob", "")),
+              new Message.Order("approval_gates/ask/on_deny", HASH, BOB, List.of())));
 
   /** At least one of every kind, and both shapes of the kinds that have two. */
   static final List<Message> SAMPLES =
@@ -61,7 +60,7 @@ class MessageTest {
           new Message.Prompt("server <srv:Where?>"),
           new Message.Actions(14, ORDERS),
           new Message.ActionsResult(15, Message.Outcome.ACCEPTED, ""),
-          new Message.ActionsHere(HASH, "Ann", "post_commands/log", List.of("x y", "é")),
+          new Message.ActionsHere("post_commands/log", HASH, "Ann", List.of("x y", "é")),
           new Message.Follow(16, BOB, "tpa Bob", true, ORDERS),
           new Message.RunHere(16, BOB, "tpa Bob", true),
           new Message.FollowResult(17, Message.FollowResult.Stayed.CANNOT_JOIN, ""),
@@ -159,6 +158,20 @@ class MessageTest {
     assertEquals(
         new Message.Refuse(9, Message.Refuse.Reason.OTHER_VERSION),
         read(Message.REFUSE, new byte[] {9, 42}));
+  }
+
+  @Test
+  void aCommandIsAnotherOneAsSoonAsAnythingAboutItChanges() {
+    var hashes =
+        List.of(
+            Message.Order.hashOf("proxy", true, true, 0, "say {0}"),
+            Message.Order.hashOf("{0.server}", true, true, 0, "say {0}"),
+            Message.Order.hashOf("proxy", false, true, 0, "say {0}"),
+            Message.Order.hashOf("proxy", true, false, 0, "say {0}"),
+            Message.Order.hashOf("proxy", true, true, 1, "say {0}"),
+            Message.Order.hashOf("proxy", true, true, 0, "say {1}"));
+    assertEquals(hashes.size(), new HashSet<>(hashes).size());
+    assertEquals(hashes.get(0), Message.Order.hashOf("proxy", true, true, 0, "say {0}"));
   }
 
   @Test

@@ -4,7 +4,9 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Order;
 import dev.cyr1en.promptnetwork.Message.Orders;
 import dev.cyr1en.promptnetwork.Message.Outcome;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -42,7 +44,14 @@ final class Commands<P> {
   private static final String LEFT_TO_SERVER =
       "another plugin on the proxy left it to the player's server";
 
+  /** Why a shared command is left out. */
+  private static final String OTHER_VERSION =
+      "the server's copy of presets.json says something else there";
+
   private static final CompletionStage<Boolean> NOT_RUN = CompletableFuture.completedFuture(false);
+
+  /** An order and the command it means. That stays the same even if the file changes meanwhile. */
+  record Task(Order order, SharedPresets.Action action) {}
 
   private final Seats<P> seats;
 
@@ -74,8 +83,8 @@ final class Commands<P> {
       seats.send(seat, new Message.RunResult(asked.request(), Outcome.NOT_MINE, ""));
       return Seats.DONE;
     }
-    var presets = seats.settings().presets();
-    var problem = problem(seat, line, presets, asked.orders());
+    var tasks = tasks(seat, asked.orders());
+    var problem = problem(seat, line, tasks);
     var go = new CompletableFuture<Message.Go>();
     if (problem == null) seat.accepted.put(asked.request(), go);
     seats.send(seat, new Message.RunResult(asked.request(), outcome(problem), text(problem)));
@@ -83,7 +92,7 @@ final class Commands<P> {
     var tooLate = seats.after(GO_MILLIS, () -> seat.accepted.remove(asked.request(), go));
     tooLate.thenRun(() -> go.complete(null));
     return go.thenCompose(said -> said == null ? NOT_RUN : start(player, seat, said, line, tooLate))
-        .thenCompose(ran -> ran ? perform(seat, presets, asked.orders().list()) : Seats.DONE);
+        .thenCompose(ran -> ran ? perform(seat, tasks) : Seats.DONE);
   }
 
   /** The server still waits for this command. */
@@ -147,11 +156,35 @@ final class Commands<P> {
   }
 
   CompletionStage<?> actions(Seat seat, Message.Actions asked) {
-    var presets = seats.settings().presets();
-    var problem = presets.problem(asked.orders());
-    if (problem == null) problem = tooMany(seat, asked.orders().list().size());
+    var tasks = tasks(seat, asked.orders());
+    var problem = problem(tasks);
+    if (problem == null) problem = tooMany(seat, tasks.size());
     seats.send(seat, new Message.ActionsResult(asked.request(), outcome(problem), text(problem)));
-    return problem == null ? perform(seat, presets, asked.orders().list()) : Seats.DONE;
+    return problem == null ? perform(seat, tasks) : Seats.DONE;
+  }
+
+  /**
+   * What a server orders, without the commands that it knows otherwise than this proxy. Its file
+   * may be older, for example because it found a mistake in the new one. The player's own command
+   * does not depend on these.
+   */
+  List<Task> tasks(Seat seat, Orders orders) {
+    var settings = seats.settings();
+    var tasks = new ArrayList<Task>();
+    for (var order : orders.list()) {
+      var action = settings.action(order);
+      if (action != null) tasks.add(new Task(order, action));
+      else seats.complain(seat, order.path() + " did not run: " + OTHER_VERSION);
+    }
+    return tasks;
+  }
+
+  private static String problem(List<Task> tasks) {
+    return tasks.stream()
+        .map(task -> SharedPresets.problem(task.action(), task.order()))
+        .filter(Objects::nonNull)
+        .findFirst()
+        .orElse(null);
   }
 
   CompletionStage<?> complete(P player, Seat seat, Message.Complete asked) {
@@ -179,13 +212,13 @@ final class Commands<P> {
   }
 
   /** Why a server may not finish this command, or null. A typed line is used up by a null. */
-  String problem(Seat seat, String line, SharedPresets presets, Orders orders) {
+  String problem(Seat seat, String line, List<Task> tasks) {
     if (line.chars().anyMatch(Character::isISOControl)) {
       return "the command has control characters in it";
     }
     if (line.length() > SharedPresets.LONGEST_COMMAND) return "the command is too long";
-    var problem = presets.problem(orders);
-    if (problem == null) problem = tooMany(seat, 1 + orders.list().size());
+    var problem = problem(tasks);
+    if (problem == null) problem = tooMany(seat, 1 + tasks.size());
     if (problem != null || allowed(seat, line)) return problem;
     return "the player did not type this, and menus can only start it if you add "
         + Typed.label(line)
@@ -205,23 +238,19 @@ final class Commands<P> {
         || seat.typed.finish(line);
   }
 
-  /**
-   * Runs shared commands one after the other. Each waits for the delays before it, then for its
-   * own. They stay the ones that were checked, even if the file changes meanwhile.
-   */
-  CompletionStage<Void> perform(Seat by, SharedPresets presets, List<Order> orders) {
-    if (orders.isEmpty()) return Seats.DONE;
-    var order = orders.get(0);
-    var rest = orders.subList(1, orders.size());
-    var action = presets.actions.get(order.path());
+  /** Runs commands one after the other. Each waits for the delays before it, then for its own. */
+  CompletionStage<Void> perform(Seat by, List<Task> tasks) {
+    if (tasks.isEmpty()) return Seats.DONE;
+    var order = tasks.get(0).order();
+    var action = tasks.get(0).action();
     return pause(action)
-        .thenCompose(x -> action.onProxy() ? onProxy(by, action, order) : there(by, presets, order))
+        .thenCompose(x -> action.onProxy() ? onProxy(by, action, order) : there(by, order))
         .handle((problem, error) -> error == null ? problem : error.toString())
         .thenCompose(
             problem -> {
               // The proxy does not say so itself. The next command does not depend on this one.
               if (problem != null) seats.complain(by, order.path() + " did not run: " + problem);
-              return perform(by, presets, rest);
+              return perform(by, tasks.subList(1, tasks.size()));
             });
   }
 
@@ -258,13 +287,13 @@ final class Commands<P> {
    * Hands a command to the server where the picked player is now, which runs it at once. Completes
    * with why there is none, or with null.
    */
-  private CompletionStage<String> there(Seat by, SharedPresets presets, Order order) {
+  private CompletionStage<String> there(Seat by, Order order) {
     var seat = seats.get(order.picked());
     if (seat == null || !seat.linked()) {
       return CompletableFuture.completedFuture("the picked player is not on a linked server");
     }
-    var action = new Message.ActionsHere(presets.hash, by.name, order.path(), order.values());
-    seats.send(seat, action, by);
+    seats.send(
+        seat, new Message.ActionsHere(order.path(), order.hash(), by.name, order.values()), by);
     return CompletableFuture.completedFuture(null);
   }
 }

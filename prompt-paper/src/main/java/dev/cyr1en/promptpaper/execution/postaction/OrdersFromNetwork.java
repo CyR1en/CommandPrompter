@@ -25,18 +25,19 @@ public final class OrdersFromNetwork {
   }
 
   private void received(Player picked, Message.ActionsHere order) {
-    var shared = plugin.getPresetRegistry().shared();
-    if (!shared.hash().equals(order.presets())) {
-      refuse(order, "this server uses another presets.json");
-      return;
-    }
-    var action = shared.elsewhere().get(order.path());
+    var action = plugin.getPresetRegistry().shared().elsewhere().get(order.path());
     if (action == null || action.runOn().onProxy()) {
-      refuse(order, "it does not run on the server of a picked player");
+      refuse(order, "this server's copy of presets.json has no such command for a picked player");
       return;
     }
     var command = action.command().source();
-    var problem = SharedCommand.problem(command, !action.allowArgs(), order.values());
+    boolean guarded = !action.allowArgs();
+    var hash = action.runOn().hash(action.executeAs(), guarded, action.delayTicks(), command);
+    if (!hash.equals(order.hash())) {
+      refuse(order, "this server's copy of presets.json says something else there");
+      return;
+    }
+    var problem = SharedCommand.problem(command, guarded, order.values());
     if (problem != null) {
       refuse(order, problem);
       return;

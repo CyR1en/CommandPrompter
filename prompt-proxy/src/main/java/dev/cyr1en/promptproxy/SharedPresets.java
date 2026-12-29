@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.cyr1en.promptnetwork.Holes;
 import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.Message.Order;
 import dev.cyr1en.promptnetwork.Message.PresetsPart;
 import dev.cyr1en.promptnetwork.UnknownFields;
 import java.io.IOException;
@@ -35,12 +36,21 @@ final class SharedPresets {
 
   private static final int LONGEST_DELAY = 72_000;
 
-  private static final Pattern PICKED = Pattern.compile("\\{\\d{1,9}\\.server}");
+  private static final Pattern PICKED = Pattern.compile("\\{(\\d{1,9})\\.server}");
 
   static final SharedPresets NONE = new SharedPresets(new byte[0]);
 
+  /**
+   * @param hash the {@link Order#hashOf} of it
+   * @param guarded whether each answer has to be a single argument
+   */
   record Action(
-      boolean onProxy, boolean console, boolean anyArgs, int delayTicks, List<Holes.Part> parts) {
+      String hash,
+      boolean onProxy,
+      boolean console,
+      boolean guarded,
+      int delayTicks,
+      List<Holes.Part> parts) {
 
     /** The command with these values. A server ignores a slash in front of it too. */
     String line(List<String> values) {
@@ -139,10 +149,12 @@ final class SharedPresets {
     if (!console && !as.equalsIgnoreCase("player")) {
       throw new IllegalArgumentException(path + ": execute_as must be console or player");
     }
-    if (!onProxy && !(console && PICKED.matcher(where).matches())) {
+    var picked = PICKED.matcher(where);
+    if (!onProxy && !(console && picked.matches())) {
       throw new IllegalArgumentException(
           path + ": run_on must be \"proxy\", or \"{0.server}\" with execute_as console");
     }
+    if (!onProxy) where = "{" + Integer.parseInt(picked.group(1)) + ".server}"; // not {00.server}
     var command = text(path, action, "command");
     List<Holes.Part> parts;
     try {
@@ -150,8 +162,10 @@ final class SharedPresets {
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(path + ": " + e.getMessage() + " in the command", e);
     }
-    var read = new Action(onProxy, console, anyArgs(path, action), delay(path, action), parts);
-    if (actions.put(path, read) != null) {
+    boolean guarded = !anyArgs(path, action) && console;
+    int delay = delay(path, action);
+    var hash = Order.hashOf(where, console, guarded, delay, command);
+    if (actions.put(path, new Action(hash, onProxy, console, guarded, delay, parts)) != null) {
       throw new IllegalArgumentException(path + " is there twice");
     }
   }
@@ -206,29 +220,23 @@ final class SharedPresets {
     return parts;
   }
 
-  /** Why nothing in this list may run, or null when all of it can. */
-  String problem(Message.Orders orders) {
-    if (orders.isEmpty()) return null;
-    if (!orders.presets().equals(hash)) return "this server has another version of presets.json";
-    for (var order : orders.list()) {
-      var problem = problem(order);
-      if (problem != null) return problem;
-    }
-    return null;
+  /** The command that a server means, or null if there is none here that says the same. */
+  Action action(Order order) {
+    var action = actions.get(order.path());
+    return action != null && action.hash().equals(order.hash()) ? action : null;
   }
 
-  private String problem(Message.Order order) {
+  /** Why a server may not order this command with these values, or null. */
+  static String problem(Action action, Order order) {
     var path = order.path();
     var values = order.values();
-    var action = actions.get(path);
-    if (action == null) return path + " has no run_on in the network's presets.json";
     if (!action.onProxy() && order.picked() == null) return path + " needs a picked player";
     var holes = action.parts().stream().filter(Holes.Part::hole).map(Holes.Part::text).toList();
     if (values.size() != holes.size()) return path + " has a different number of placeholders here";
     var line = action.line(values);
     if (line.length() > LONGEST_COMMAND) return path + " is too long with these values";
     if (line.chars().anyMatch(Character::isISOControl)) return path + " has control characters";
-    if (!action.console() || action.anyArgs()) return null;
+    if (!action.guarded()) return null;
     for (int i = 0; i < holes.size(); i++) {
       // Answers and player names. All of them, because a server can send any text as the name too,
       // and more spellings mean an answer than one would list. PlaceholderAPI values may need

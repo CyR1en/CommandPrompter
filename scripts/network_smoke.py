@@ -1114,7 +1114,7 @@ async def approvals(network):
         await lobby.ran("gift Bob gold", "Alice")
 
 
-@checks(5)
+@checks(6)
 async def shared(network):
     """The presets.json of the network, and where its commands run."""
     lobby, factions = network.lobby, network.factions
@@ -1158,7 +1158,21 @@ async def shared(network):
         await factions.ran("visit Bob gold", "Alice")
         await factions.ran("record fresh", "CONSOLE")
         await network.reload(presets=old)
-        await network.eventually(factions.shared_presets, old)
+        for server in (lobby, factions):
+            await network.eventually(server.shared_presets, old)
+    with network.check("a mistake that only the servers find stops no command either"):
+        slip = PRESETS | {"prompts": [{"type": "chatt", "id": "x", "prompt_text": "What?"}]}
+        await network.reload(presets=json.dumps(slip).encode())
+        for server in (lobby, factions):
+            await network.warns(network, f"{server} cannot use the shared presets: ")
+            await network.warns(server, "The shared presets of the network are not used")
+        await alice.opens("visit <p:n;s:Who?> <What?> <!@there>", "Who?")
+        await alice.clicks("Bob")
+        await alice.reads("What?")
+        await alice.says("gold")
+        await factions.ran("visit Bob gold", "Alice")
+        await lobby.ran("record lobby GOLD", "CONSOLE")
+        await network.reload(presets=old)
 
 
 @checks(3)

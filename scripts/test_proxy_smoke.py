@@ -4,6 +4,7 @@ import asyncio
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -58,12 +59,15 @@ class MessageTest(unittest.TestCase):
         self.assertEqual([["a", True], ["b", False]], smoke.unpack_rows("S?", data))
 
     def test_orders(self):
-        self.assertEqual(b"\x00", smoke.pack_orders(b"file", []))
+        post = {"id": "a", "command": "say {0}", "execute_as": "console", "run_on": "proxy"}
+        presets = json.dumps({"post_commands": [post]}).encode()
+        command = hashlib.sha256(b"proxy\ntrue\ntrue\n0\nsay {0}").digest()
+        self.assertEqual(b"\x00", smoke.pack_orders(presets, []))
         self.assertEqual(
-            b"\x02" + hashlib.sha256(b"file").digest()
-            + b"\x00\x01a" + b"\x00" + b"\x00\x01" + b"\x00\x01x"
-            + b"\x00\x01b" + b"\x01" + smoke.id_of("Bob").bytes + b"\x00\x00",
-            smoke.pack_orders(b"file", [("a", ["x"]), ("b", [], "Bob")]))
+            b"\x02"
+            + b"\x00\x0fpost_commands/a" + command + b"\x00" + b"\x00\x01" + b"\x00\x01x"
+            + b"\x00\x01b" + bytes(32) + b"\x01" + smoke.id_of("Bob").bytes + b"\x00\x00",
+            smoke.pack_orders(presets, [("post_commands/a", ["x"]), ("b", [], "Bob")]))
 
     def test_key_and_signature_match_values_worked_out_by_hand(self):
         self.assertEqual(KEY, smoke.link_key("secret"))

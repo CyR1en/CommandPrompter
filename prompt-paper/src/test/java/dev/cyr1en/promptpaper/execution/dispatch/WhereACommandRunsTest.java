@@ -394,10 +394,8 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
 
   @Test
   void theOrdersOfACommandTravelWithIt() {
-    var orders =
-        new Message.Orders(
-            Message.NO_PRESETS,
-            List.of(new Message.Order("post_commands/log", null, List.of("Bob"))));
+    var order = new Message.Order("post_commands/log", "0".repeat(64), null, List.of("Bob"));
+    var orders = new Message.Orders(List.of(order));
     network.link(player, "lobby");
     proxySays(Outcome.ACCEPTED);
     dispatch("server pvp", DispatchMode.PLAYER, CommandOrigin.PROXY, orders);

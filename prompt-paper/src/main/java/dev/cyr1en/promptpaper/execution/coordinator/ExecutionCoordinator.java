@@ -1191,9 +1191,6 @@ public class ExecutionCoordinator {
    */
   private RunOnOrders.Decision decideRunOn(
       Player player, InputCompletion completion, ExecutionPolicy policy) {
-    if (completion.capturedPresetSnapshot().sharedHash().isEmpty()) {
-      return RunOnOrders.Decision.NONE;
-    }
     try {
       return runOnOrders.decide(
           player, completion, policy, placeholdersFor(player), currentTemplateSyntax());

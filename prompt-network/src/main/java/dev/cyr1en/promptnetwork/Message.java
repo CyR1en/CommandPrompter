@@ -3,6 +3,7 @@ package dev.cyr1en.promptnetwork;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -66,8 +67,12 @@ public sealed interface Message {
    * What both sides call this content of the network's {@code presets.json}: its SHA-256 in hex.
    */
   static String presetsHash(byte[] file) {
+    return sha256(file);
+  }
+
+  private static String sha256(byte[] bytes) {
     try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     } catch (NoSuchAlgorithmException impossible) {
       throw new AssertionError(impossible);
     }
@@ -412,22 +417,34 @@ public sealed interface Message {
    *
    * @param path where the command is in the file, such as {@code post_commands/log_send} or {@code
    *     approval_gates/ask/on_deny}
+   * @param hash the {@link #hashOf} of the command. A side whose copy says something else there
+   *     does not run it, because one of the two files is older.
    * @param picked the player whose server runs it, or null when the proxy does
    * @param values one value for each gap in the command, in order
    */
-  record Order(String path, UUID picked, List<String> values) {
+  record Order(String path, String hash, UUID picked, List<String> values) {
     public Order {
       values = List.copyOf(values);
     }
+
+    /**
+     * What both sides call everything that matters about a command: its SHA-256 in hex. The rest of
+     * the file may differ, so that a mistake in one preset does not stop the others.
+     *
+     * @param runOn where it runs, as it is written in the file
+     * @param console whether it runs as the console there, or else as the player
+     * @param guarded whether each answer has to be a single argument
+     */
+    public static String hashOf(
+        String runOn, boolean console, boolean guarded, int delayTicks, String command) {
+      var all = runOn + "\n" + console + "\n" + guarded + "\n" + delayTicks + "\n" + command;
+      return sha256(all.getBytes(StandardCharsets.UTF_8));
+    }
   }
 
-  /**
-   * The orders that belong to one command.
-   *
-   * @param presets the hash of the file the paths refer to. It says nothing without an order.
-   */
-  record Orders(String presets, List<Order> list) {
-    public static final Orders NONE = new Orders(NO_PRESETS, List.of());
+  /** The orders that belong to one command. */
+  record Orders(List<Order> list) {
+    public static final Orders NONE = new Orders(List.of());
 
     /** The number of orders is one byte. */
     public static final int LIMIT = 255;
@@ -443,10 +460,9 @@ public sealed interface Message {
 
     private void write(DataOutputStream out) throws IOException {
       out.writeByte(list.size());
-      if (list.isEmpty()) return;
-      hash(out, presets);
       for (var order : list) {
         out.writeUTF(order.path());
+        Message.hash(out, order.hash());
         out.writeBoolean(order.picked() != null);
         if (order.picked() != null) id(out, order.picked());
         texts(out, order.values());
@@ -454,14 +470,11 @@ public sealed interface Message {
     }
 
     private static Orders read(DataInputStream in) throws IOException {
-      int count = in.readUnsignedByte();
-      if (count == 0) return NONE;
-      var presets = hash(in);
       var list = new ArrayList<Order>();
-      for (int i = 0; i < count; i++) {
-        list.add(new Order(in.readUTF(), in.readBoolean() ? id(in) : null, texts(in)));
+      for (int count = in.readUnsignedByte(); count > 0; count--) {
+        list.add(new Order(in.readUTF(), hash(in), in.readBoolean() ? id(in) : null, texts(in)));
       }
-      return new Orders(presets, list);
+      return new Orders(list);
     }
   }
 
@@ -606,9 +619,11 @@ public sealed interface Message {
   /**
    * From the proxy: run this one command of the shared presets here, now, as the console.
    *
+   * @param path where it is in the file, as in the {@link Order}
+   * @param hash of the command, as in the {@link Order}
    * @param startedBy the name of the player whose prompt it belongs to
    */
-  record ActionsHere(String presets, String startedBy, String path, List<String> values)
+  record ActionsHere(String path, String hash, String startedBy, List<String> values)
       implements Message {
     public ActionsHere {
       values = List.copyOf(values);
@@ -621,9 +636,9 @@ public sealed interface Message {
 
     @Override
     public void write(DataOutputStream out) throws IOException {
-      hash(out, presets);
-      out.writeUTF(startedBy);
       out.writeUTF(path);
+      Message.hash(out, hash);
+      out.writeUTF(startedBy);
       texts(out, values);
     }
   }
@@ -1019,7 +1034,7 @@ public sealed interface Message {
           case ACTIONS -> new Actions(in.readLong(), Orders.read(in));
           case ACTIONS_RESULT ->
               new ActionsResult(in.readLong(), one(Outcome.values(), in.readByte()), in.readUTF());
-          case ACTIONS_HERE -> new ActionsHere(hash(in), in.readUTF(), in.readUTF(), texts(in));
+          case ACTIONS_HERE -> new ActionsHere(in.readUTF(), hash(in), in.readUTF(), texts(in));
           case FOLLOW ->
               new Follow(in.readLong(), id(in), in.readUTF(), in.readBoolean(), Orders.read(in));
           case RUN_HERE -> new RunHere(in.readLong(), id(in), in.readUTF(), in.readBoolean());
