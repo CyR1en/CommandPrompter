@@ -320,7 +320,7 @@ class CommandPrompterEnableTest {
 
     assertEquals("survival", proxy.person(ann).server());
     assertEquals(
-        List.of(new Message.RunHere(1, elsewhere.id, "tpa Dan hello", false)),
+        List.of(new Message.RunHere(1, 0, elsewhere.id, "tpa Dan hello", false)),
         proxy.server("survival").heard(Message.RunHere.class));
     assertEquals(List.of(), ran);
   }

@@ -675,12 +675,15 @@ public sealed interface Message {
   }
 
   /**
-   * From the proxy: the player followed the target here to run this. Sent once.
+   * From the proxy: the player is where the target is, so run this. Sent once.
    *
    * @param number the proxy's own, for the {@link RanHere}
+   * @param request the {@link Follow} that this answers, because the target came to the player's
+   *     server. 0 if the player came to the target's
    * @param sensitive as in {@link Follow}
    */
-  record RunHere(long number, UUID target, String line, boolean sensitive) implements Message {
+  record RunHere(long number, long request, UUID target, String line, boolean sensitive)
+      implements Message {
     @Override
     public byte type() {
       return RUN_HERE;
@@ -689,6 +692,7 @@ public sealed interface Message {
     @Override
     public void write(DataOutputStream out) throws IOException {
       out.writeLong(number);
+      out.writeLong(request);
       id(out, target);
       out.writeUTF(line);
       out.writeBoolean(sensitive);
@@ -1048,7 +1052,8 @@ public sealed interface Message {
           case ACTIONS_HERE -> new ActionsHere(in.readUTF(), hash(in), in.readUTF(), texts(in));
           case FOLLOW ->
               new Follow(in.readLong(), id(in), in.readUTF(), in.readBoolean(), Orders.read(in));
-          case RUN_HERE -> new RunHere(in.readLong(), id(in), in.readUTF(), in.readBoolean());
+          case RUN_HERE ->
+              new RunHere(in.readLong(), in.readLong(), id(in), in.readUTF(), in.readBoolean());
           case FOLLOW_RESULT ->
               new FollowResult(
                   in.readLong(),

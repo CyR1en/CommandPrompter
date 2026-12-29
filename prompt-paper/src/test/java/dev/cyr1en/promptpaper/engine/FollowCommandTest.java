@@ -199,7 +199,7 @@ class FollowCommandTest extends MockBukkitTest {
 
     assertEquals("survival", proxy.person(ann).server());
     assertEquals(
-        List.of(new RunHere(1, bob.id, first ? "swap Bob Carl" : "swap Carl Bob", false)),
+        List.of(new RunHere(1, 0, bob.id, first ? "swap Bob Carl" : "swap Carl Bob", false)),
         survival.heard(RunHere.class));
   }
 
@@ -211,7 +211,8 @@ class FollowCommandTest extends MockBukkitTest {
     answer(pick(bob));
 
     assertGone();
-    assertEquals(List.of(new RunHere(1, bob.id, "tpa Bob", false)), survival.heard(RunHere.class));
+    assertEquals(
+        List.of(new RunHere(1, 0, bob.id, "tpa Bob", false)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -219,7 +220,8 @@ class FollowCommandTest extends MockBukkitTest {
     type("tpa <p:Who? -follow -sensitive>");
     answer(pick(bob));
 
-    assertEquals(List.of(new RunHere(1, bob.id, "tpa Bob", true)), survival.heard(RunHere.class));
+    assertEquals(
+        List.of(new RunHere(1, 0, bob.id, "tpa Bob", true)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -392,48 +394,85 @@ class FollowCommandTest extends MockBukkitTest {
     assertEquals(1, survival.heard(RunHere.class).size());
   }
 
-  /** Ann has a command under way, and Bob comes here. From then on, this test is the proxy. */
-  private void waitForTheProxy() {
+  /** From here on, the test is the proxy. */
+  private void takeTheProxysPlace() {
     when(plugin.network()).thenReturn(network);
     following.register();
     network.link(ann, "here");
-    start(LINE);
+  }
+
+  /** Has Ann follow Bob. Gives what the proxy says to that if Bob is with her by then. */
+  private RunHere follow(int number) {
+    start("tpa <p:Who? -follow>");
     answer(pick(bob));
-    assertEquals(1, network.sent(Message.Follow.class).size());
-    proxy.move(bob, TestProxy.HERE);
+    var asked = network.sent(Message.Follow.class);
+    assertEquals(number, asked.size());
+    return new RunHere(number, asked.getLast().request(), bob.id, "tpa Bob", false);
   }
 
   @Test
   void aCommandThatAReloadCancelledDoesNotRunWhenItComesBack() {
-    waitForTheProxy();
+    takeTheProxysPlace();
+    var command = follow(1);
+    proxy.move(bob, TestProxy.HERE);
     plugin.getExecutionCoordinator().cancelAll();
-    network.receive(ann, new RunHere(7, bob.id, "tpa Bob", false));
+    network.receive(ann, command);
     performTicks(400);
 
     assertEquals(List.of(), ran);
-    assertEquals(List.of(new RanHere(7, false)), network.sent(RanHere.class));
+    assertEquals(List.of(new RanHere(1, false)), network.sent(RanHere.class));
+  }
+
+  @Test
+  void aCommandThatWasCancelledAndStartedAgainRunsOnce() {
+    takeTheProxysPlace();
+    var cancelled = follow(1);
+    plugin.getExecutionCoordinator().cancel(ann.getUniqueId());
+    var again = follow(2);
+    proxy.move(bob, TestProxy.HERE);
+    network.receive(ann, cancelled);
+    assertEquals(List.of(), ran);
+    network.receive(ann, again);
+    performTicks(400);
+
+    assertEquals(List.of("Ann: tpa Bob"), ran);
+    assertEquals(List.of(new RanHere(1, false), new RanHere(2, true)), network.sent(RanHere.class));
+  }
+
+  @Test
+  void aCommandDoesNotRunOnceThePlayerWasToldThatNobodyKnows() {
+    takeTheProxysPlace();
+    var command = follow(1);
+    performTicks(240);
+    assertEquals("network.command.unconfirmed", ann.nextMessage());
+    proxy.move(bob, TestProxy.HERE);
+    network.receive(ann, command);
+    performTicks(400);
+
+    assertEquals(List.of(), ran);
+    assertEquals(List.of(new RanHere(1, false)), network.sent(RanHere.class));
   }
 
   @Test
   void theCommandThatBroughtThePlayerHereIsNotTakenForTheNextOne() {
-    waitForTheProxy();
-    network.receive(ann, new RunHere(1, bob.id, "note arrived", false));
+    takeTheProxysPlace();
+    var next = follow(1);
+    proxy.move(bob, TestProxy.HERE);
+    network.receive(ann, new RunHere(9, 0, bob.id, "tpa Bob", false));
     assertEquals(List.of(), ran, "it waits for the delay");
     performTicks(10);
-    assertEquals(List.of("Ann: note arrived"), ran);
+    assertEquals(List.of("Ann: tpa Bob"), ran);
 
-    network.receive(ann, new RunHere(1, bob.id, "tpa Bob", false));
-    assertEquals(List.of("Ann: note arrived", "Ann: tpa Bob"), ran, "the next one still waited");
+    network.receive(ann, next);
+    assertEquals(List.of("Ann: tpa Bob", "Ann: tpa Bob"), ran, "the next one still waited");
   }
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void theCommandDoesNotRunOnceTheOneToFollowHasLeftAgain(boolean onlyVanished) {
-    when(plugin.network()).thenReturn(network);
-    following.register();
-    network.link(ann, "here");
+    takeTheProxysPlace();
     proxy.move(bob, TestProxy.HERE);
-    network.receive(ann, new RunHere(1, bob.id, "tpa Bob", false));
+    network.receive(ann, new RunHere(1, 0, bob.id, "tpa Bob", false));
     performTicks(9);
     if (onlyVanished) hooks.replace(VanishProvider.class, one -> one.getName().equals("Bob"));
     else proxy.quit(bob);

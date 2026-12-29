@@ -19,9 +19,16 @@ import org.bukkit.entity.Player;
 public final class Following implements PrimaryCommandDispatcher {
 
   /** A command whose player is about to leave. */
-  private record Departure(PrimaryDispatchRequest request, PrimaryDispatchCallback callback) {
-    String line() {
-      return request.command().strip();
+  private static final class Departure {
+    final PrimaryDispatchRequest request;
+    final PrimaryDispatchCallback callback;
+
+    /** The {@link Message.Follow} for it, once it is sent. Only for the player's scheduler. */
+    long asked;
+
+    Departure(PrimaryDispatchRequest request, PrimaryDispatchCallback callback) {
+      this.request = request;
+      this.callback = callback;
     }
   }
 
@@ -35,7 +42,14 @@ public final class Following implements PrimaryCommandDispatcher {
   }
 
   public void register() {
-    plugin.network().on(Message.RunHere.class, this::arrived);
+    plugin
+        .network()
+        .on(
+            Message.RunHere.class,
+            (player, command) -> {
+              if (command.request() == 0) arrived(player, command);
+              else targetCame(player, command);
+            });
   }
 
   @Override
@@ -87,7 +101,7 @@ public final class Following implements PrimaryCommandDispatcher {
   // ---- Leaving -------------------------------------------------------------------------------
 
   private void depart(Departure departure) {
-    var request = departure.request();
+    var request = departure.request;
     var player = request.player();
     Runnable left =
         () -> stay(departure, DispatchErrorKind.SCHEDULER_RETIRED, "player scheduler retired");
@@ -116,13 +130,15 @@ public final class Following implements PrimaryCommandDispatcher {
             player,
             Network.FOLLOW,
             Message.FollowResult.class,
-            id ->
-                new Message.Follow(
-                    id,
-                    request.follow().id(),
-                    departure.line(),
-                    request.sensitive(),
-                    request.orders()))
+            id -> {
+              departure.asked = id;
+              return new Message.Follow(
+                  id,
+                  request.follow().id(),
+                  request.command().strip(),
+                  request.sensitive(),
+                  request.orders());
+            })
         .thenAccept(answer -> answer.ifPresent(stayed -> stay(departure, stayed)));
   }
 
@@ -144,8 +160,8 @@ public final class Following implements PrimaryCommandDispatcher {
   }
 
   private void stay(Departure departure, DispatchErrorKind why, String detail) {
-    if (departures.remove(departure.request().player().getUniqueId(), departure)) {
-      fail(departure.callback(), why, detail);
+    if (departures.remove(departure.request.player().getUniqueId(), departure)) {
+      fail(departure.callback, why, detail);
     }
   }
 
@@ -153,21 +169,25 @@ public final class Following implements PrimaryCommandDispatcher {
     callback.onComplete(DispatchOutcome.failure(why, detail));
   }
 
+  /** The one to follow came here meanwhile, so nobody has to go anywhere. */
+  private void targetCame(Player player, Message.RunHere command) {
+    var departure = departures.get(player.getUniqueId());
+    if (departure == null || departure.asked != command.request()) {
+      // It was given up here, and the player may even have started it again.
+      plugin.network().tell(player, new Message.RanHere(command.number(), false));
+      return;
+    }
+    departures.remove(player.getUniqueId(), departure);
+    run(
+        player,
+        command,
+        departure.request.canDispatch(),
+        outcome -> departure.callback.onComplete(outcome.withOrdersElsewhere()));
+  }
+
   // ---- Arriving ------------------------------------------------------------------------------
 
   private void arrived(Player player, Message.RunHere command) {
-    var waiting = departures.get(player.getUniqueId());
-    // The command that brought the player here can still come after they have finished another one.
-    if (waiting != null && waiting.line().equals(command.line())) {
-      // The one to follow came here meanwhile, so nobody has to go anywhere.
-      departures.remove(player.getUniqueId(), waiting);
-      run(
-          player,
-          command,
-          waiting.request().canDispatch(),
-          outcome -> waiting.callback().onComplete(outcome.withOrdersElsewhere()));
-      return;
-    }
     int delay = plugin.getConfigLoader().getConfig().networkFollowDelay();
     if (delay == 0) {
       runAfterArrival(player, command);

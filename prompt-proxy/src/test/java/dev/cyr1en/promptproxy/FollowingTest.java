@@ -59,15 +59,16 @@ class FollowingTest {
   @Test
   void theOtherServerLearnsThatTheLineIsSensitive() {
     ann.say(new Message.Follow(5, bob.player.id, "tpa Bob", true, Message.Orders.NONE));
-    assertEquals(new RunHere(1, bob.player.id, "tpa Bob", true), ann.player.at.next(RunHere.class));
+    assertEquals(
+        new RunHere(1, 0, bob.player.id, "tpa Bob", true), ann.player.at.next(RunHere.class));
   }
 
   @Test
   void onTheSameServerItSimplyRuns() {
-    proxy.join("Dan", "lobby");
+    var dan = proxy.join("Dan", "lobby").player;
     ann.follow("Dan", "tpa Dan");
     assertEquals(ann, ann.player.at);
-    assertEquals("tpa Dan", ann.next(RunHere.class).line());
+    assertEquals(new RunHere(1, 5, dan.id, "tpa Dan", false), ann.next(RunHere.class));
   }
 
   @Test

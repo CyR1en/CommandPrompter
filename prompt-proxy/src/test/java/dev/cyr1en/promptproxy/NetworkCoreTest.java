@@ -165,7 +165,7 @@ class NetworkCoreTest {
   void aServerCannotSendWhatOnlyTheProxySays() {
     proxy.start(null, null);
     var ann = proxy.join("Ann", "lobby");
-    ann.say(new Message.RunHere(1, ann.player.id, "stop", false));
+    ann.say(new Message.RunHere(1, 0, ann.player.id, "stop", false));
     ann.say(new Message.Prompt("stop"));
     assertEquals(List.of(), ann.inbox);
     assertTrue(proxy.log.get(0).contains("not a server's to send"));

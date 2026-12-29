@@ -400,7 +400,7 @@ class ProxyLinkTest extends MockBukkitTest {
     link.on(
         Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(1, false)));
     var ann = linked("Ann");
-    var old = ann.say(new Message.RunHere(1, BOB, "tpa Bob", false));
+    var old = ann.say(new Message.RunHere(1, 0, BOB, "tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(1, false)), ann.heard());
 
     link.reload();
@@ -417,7 +417,7 @@ class ProxyLinkTest extends MockBukkitTest {
     ann.state();
     ann.deliver(old);
     assertTrue(ann.sent.isEmpty(), "what was heard before the reload still counts");
-    ann.say(new Message.RunHere(1, BOB, "tpa Bob", false));
+    ann.say(new Message.RunHere(1, 0, BOB, "tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(1, false)), ann.heard());
   }
 
@@ -519,7 +519,7 @@ class ProxyLinkTest extends MockBukkitTest {
     var lines = new ArrayList<String>();
     link.on(Message.RunHere.class, (player, run) -> lines.add(player.getName() + run.line()));
 
-    var frame = ann.say(new Message.RunHere(1, BOB, " one", false));
+    var frame = ann.say(new Message.RunHere(1, 0, BOB, " one", false));
     assertEquals(List.of("Ann one"), lines);
     ann.deliver(frame);
     bob.deliver(frame);
@@ -530,7 +530,7 @@ class ProxyLinkTest extends MockBukkitTest {
     }
     assertEquals(List.of("Ann one"), lines, "repeated, for somebody else, or changed");
 
-    link.tell(ann.player, new Message.RunHere(1, BOB, " back", false));
+    link.tell(ann.player, new Message.RunHere(1, 0, BOB, " back", false));
     ann.deliver(ann.sent.getFirst());
     assertEquals(List.of("Ann one"), lines, "its own words");
     assertTrue(ann.sent.size() == 1 && bob.sent.isEmpty(), "none of them got an answer");
@@ -907,7 +907,7 @@ class ProxyLinkTest extends MockBukkitTest {
         Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(1, false)));
     link.on(
         Message.RunHere.class, (player, run) -> link.tell(player, new Message.RanHere(1, true)));
-    ann.say(new Message.RunHere(1, BOB, "tpa Bob", false));
+    ann.say(new Message.RunHere(1, 0, BOB, "tpa Bob", false));
     assertEquals(List.of(new Message.RanHere(1, true)), ann.heard());
   }
 

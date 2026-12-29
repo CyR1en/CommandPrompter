@@ -56,8 +56,9 @@ final class Following<P> {
     if (seats.proxy.owns(player, label)) {
       return stayed(seat, asked, Stayed.REFUSED, "the proxy runs " + label + ", not a server");
     }
+    boolean here = target.server.equals(seat.server);
     // Before the typed line is used up, so that it still counts once the owner has changed this.
-    if (!target.server.equals(seat.server) && !seats.proxy.mayUseServerCommand(player)) {
+    if (!here && !seats.proxy.mayUseServerCommand(player)) {
       var problem = withoutServerCommand(label);
       if (problem != null) return stayed(seat, asked, Stayed.REFUSED, problem);
     }
@@ -71,13 +72,17 @@ final class Following<P> {
             asked.request(),
             target.server,
             new Message.RunHere(
-                numbers.incrementAndGet(), target.player, asked.line(), asked.sensitive()),
+                numbers.incrementAndGet(),
+                here ? asked.request() : 0,
+                target.player,
+                asked.line(),
+                asked.sensitive()),
             tasks,
             new AtomicBoolean());
     var earlier = arrivals.put(seat.player, arrival);
     if (earlier != null) giveUp(earlier);
     var over = seats.after(ARRIVAL_MILLIS, () -> giveUp(arrival));
-    if (target.server.equals(seat.server)) {
+    if (here) {
       runHere(seat, arrival);
       return over;
     }
