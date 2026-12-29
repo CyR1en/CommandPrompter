@@ -15,6 +15,7 @@ import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.preset.SharedPresets.Status;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import dev.cyr1en.promptpaper.util.Scheduler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -243,6 +244,34 @@ class SharedPresetsTest extends MockBukkitTest {
     send(ann, file);
     assertEquals(1, asked());
     assertEquals(List.of("", ""), results());
+  }
+
+  /** On Folia, two proxies can each greet a player at the same time. */
+  @Test
+  void ofTwoFilesOfferedAtOnceTheLastOneIsFetched() throws Exception {
+    var bob = createPlayer("Bob");
+    var first = prompts(chat("shared", "first"));
+    var last = prompts(chat("shared", "last"));
+    var other = new Thread(() -> greet(bob, last));
+    var offers = spy(registry);
+    doAnswer(
+            call -> {
+              var answer = call.callRealMethod();
+              other.start();
+              // Until it is through, or waits for its turn.
+              while (other.isAlive() && other.getState() != Thread.State.BLOCKED) Thread.sleep(1);
+              return answer;
+            })
+        .when(offers)
+        .offerShared(Message.presetsHash(bytes(first)));
+    when(plugin.getPresetRegistry()).thenReturn(offers);
+    when(plugin.getScheduler()).thenReturn(mock(Scheduler.class));
+    greet(ann, first);
+    other.join();
+    when(plugin.getScheduler()).thenReturn(scheduler);
+    send(bob, last);
+
+    assertEquals("last", text(offers.getPrompt("shared")));
   }
 
   @Test

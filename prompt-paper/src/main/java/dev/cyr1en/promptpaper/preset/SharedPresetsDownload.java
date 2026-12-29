@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.bukkit.entity.Player;
@@ -65,26 +66,30 @@ public final class SharedPresetsDownload {
   /** Also called with the last greeting again after a reload, which may change the answer. */
   private void greeted(Player player, Message.Hello hello) {
     var hash = hello.presets();
-    var known = plugin.getPresetRegistry().offerShared(hash);
-    if (known.isPresent()) {
-      tell(player, hash, known.get());
-      return;
-    }
     var download = new Running(hash, player, new HashSet<>());
     // There is nothing to fetch when the network stops sharing, only a copy to remove.
     download.complete = hash.equals(Message.NO_PRESETS);
+    Optional<String> known;
     synchronized (this) {
-      if (running != null && running.hash.equals(hash)) {
-        // The file is on its way already, and its end answers this player too.
-        if (running.complete || !running.source.getUniqueId().equals(player.getUniqueId())) return;
-        // If the proxy has started over with this connection, it never read what it was asked
-        // before. If this server has, it did, and the parts that are on their way still count.
-        if (running.source == player) download = running;
+      // With the lock, because two proxies can offer two files at once. The one that is fetched has
+      // to be the one that the registry waits for.
+      known = plugin.getPresetRegistry().offerShared(hash);
+      if (known.isEmpty()) {
+        if (running != null && running.hash.equals(hash)) {
+          // The file is on its way already, and its end answers this player too.
+          if (running.complete || !running.source.getUniqueId().equals(player.getUniqueId())) {
+            return;
+          }
+          // If the proxy has started over with this connection, it never read what it was asked
+          // before. If this server has, it did, and the parts that are on their way still count.
+          if (running.source == player) download = running;
+        }
+        running = download;
       }
-      running = download;
     }
     var next = download;
-    if (next.complete) plugin.getScheduler().runAsync(() -> finish(next));
+    if (known.isPresent()) tell(player, hash, known.get());
+    else if (next.complete) plugin.getScheduler().runAsync(() -> finish(next));
     else ask(next);
   }
 
