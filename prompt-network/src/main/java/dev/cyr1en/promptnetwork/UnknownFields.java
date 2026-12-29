@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -19,15 +20,21 @@ import java.util.regex.Pattern;
 public final class UnknownFields {
   private static final JsonObject SCHEMA = schema();
 
+  /** Second names that a server knows, and what the schema calls those fields. */
+  private static final Map<String, String> SECOND_NAMES =
+      Map.of(
+          "then", "if_true",
+          "else", "if_false",
+          "on_deny_action", "on_deny",
+          "output_format", "output",
+          "sound_key", "sound");
+
   /**
-   * What the schema does not offer, although it is no typo. Most of these work too. A server has a
-   * warning of its own for {@code return} on the wrong button. The last ones are how people
-   * comment.
+   * What the schema does not offer, although it is no typo. A server has a warning of its own for
+   * {@code return} on the wrong button. The last ones are how people comment.
    */
   private static final Pattern UNOFFICIAL =
-      Pattern.compile(
-          "[$]schema|then|else|on_deny_action|output_format|sound_key|return|comment|[_/].*",
-          Pattern.DOTALL);
+      Pattern.compile("[$]schema|return|comment|[_/].*", Pattern.DOTALL);
 
   /** The wrong file would have very many. */
   private static final int SHOWN = 10;
@@ -58,8 +65,9 @@ public final class UnknownFields {
     var known = rule.getAsJsonObject("properties");
     for (var field : value.getAsJsonObject().entrySet()) {
       var name = field.getKey();
-      if (known.has(name)) {
-        look(field.getValue(), known.getAsJsonObject(name), at + name + "/", found);
+      var meant = known.getAsJsonObject(SECOND_NAMES.getOrDefault(name, name));
+      if (meant != null) {
+        look(field.getValue(), meant, at + name + "/", found);
       } else if (!UNOFFICIAL.matcher(name).matches()) {
         found.add(at + name);
       }

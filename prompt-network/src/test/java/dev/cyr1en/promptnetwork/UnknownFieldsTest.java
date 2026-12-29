@@ -76,6 +76,32 @@ class UnknownFieldsTest {
   }
 
   @Test
+  void looksIntoAPartThatIsUnderItsSecondName() {
+    assertEquals(
+        "conditional_post_commands/either/then/runon, conditional_post_commands/either/else/delay,"
+            + " approval_gates/ask/on_deny_action/runon",
+        unknown(
+            """
+            {"conditional_post_commands": [
+              {"id": "either", "condition": "{0} == 1", "execution_policy": "on_complete",
+               "then": {"command": "say yes", "execute_as": "console", "runon": "{0.server}"},
+               "else": {"command": "say no", "execute_as": "console", "delay": 20}}],
+             "approval_gates": [
+              {"id": "ask", "target": "Bob", "message": "Yes?",
+               "on_deny_action": {"command": "say no", "execute_as": "console", "runon": "proxy"}}]}
+            """));
+    // It means nothing anywhere else.
+    assertEquals(
+        "post_commands/hi/then",
+        unknown(
+            """
+            {"post_commands": [
+              {"id": "hi", "command": "say hi", "execution_policy": "on_complete",
+               "execute_as": "console", "then": "console: say bye"}]}
+            """));
+  }
+
+  @Test
   void aFieldOfAnotherKindOfPromptMeansNothingEither() {
     assertEquals(
         "prompts/[0]/filter",
