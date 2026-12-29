@@ -442,6 +442,16 @@ class NetworkNameCheckTest extends MockBukkitTest {
   }
 
   @Test
+  void nobodyIsSaidToBeOfflineWhenTheLinkEndsMeanwhile() {
+    var asked = waitForBob();
+    network.standing(player, Network.Standing.ABSENT);
+    asked.silence();
+    performOneTick();
+
+    assertRejected("No answer.");
+  }
+
+  @Test
   void aPlayerWhoCancelsMeanwhileStaysCancelled() {
     var asked = waitForBob();
     screens.cancelAll(player);

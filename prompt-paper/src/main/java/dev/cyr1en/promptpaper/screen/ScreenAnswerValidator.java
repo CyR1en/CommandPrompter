@@ -96,6 +96,8 @@ final class ScreenAnswerValidator {
    */
   CompletableFuture<Optional<Set<String>>> findElsewhere(Player player, Set<String> names) {
     var network = plugin.network();
+    // If this link ends before the answer comes, that does not mean that nobody is elsewhere.
+    boolean linked = network.linked(player);
     var elsewhere = ConcurrentHashMap.<String>newKeySet();
     var silent = new AtomicBoolean();
     var answers =
@@ -121,7 +123,9 @@ final class ScreenAnswerValidator {
     return CompletableFuture.allOf(answers)
         .thenApply(
             done ->
-                silent.get() && network.standing(player.getUniqueId()) != Network.Standing.ABSENT
+                silent.get()
+                        && (linked
+                            || network.standing(player.getUniqueId()) != Network.Standing.ABSENT)
                     ? Optional.empty()
                     : Optional.of(Set.copyOf(elsewhere)));
   }
