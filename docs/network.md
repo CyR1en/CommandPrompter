@@ -140,7 +140,7 @@ Write tags in a command of the proxy as in any other. The player answers them on
 /send <p:Who?> <srv:Where to?>
 ```
 
-There is no list of commands to keep. The server's `Ignored-Commands` count here as well. Other plugins on the proxy, such as a word filter, are asked twice: about what the player typed, with the tags in it, and about the finished command. They can cancel or change both. A spam filter counts both, so set its limits a little higher.
+There is no list of commands to keep. The server's `Ignored-Commands` count here as well. Its `Allowed-Commands-In-Prompt` do not: the server never sees a proxy command without tags, so players can use those while a prompt is open. Other plugins on the proxy, such as a word filter, are asked twice: about what the player typed, with the tags in it, and about the finished command. They can cancel or change both. A spam filter counts both, so set its limits a little higher.
 
 If the finished command has a mistake in it or crashes, it has failed, as on a server: its `on_cancel` commands run, not the `on_complete` ones. BungeeCord never says that a command failed, so there it counts as done.
 
