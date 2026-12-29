@@ -78,7 +78,8 @@ record ProxyConfig(
   }
 
   private static List<String> members(String where, Object value) {
-    if (value != null) return texts(where, value);
+    var members = texts(where, value);
+    if (!members.isEmpty()) return members;
     throw new IllegalArgumentException(where + " names no servers");
   }
 

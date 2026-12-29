@@ -112,6 +112,7 @@ class ProxyConfigTest {
             Map.entry("menu-commands: ['server lobby']", "the first word"),
             Map.entry("menu-commands: server tpa", "the first word"),
             Map.entry("groups: { games: factions, lobby }", "groups.lobby names no servers"),
+            Map.entry("groups: { games: [] }", "groups.games names no servers"),
             Map.entry("groups:\n  games: factions, lobby", "as in [factions, lobby]"),
             Map.entry("servers: {}\nservers: {}", "line 2"),
             Map.entry("a: !!java.net.URL [http://localhost]", "line 1"));
