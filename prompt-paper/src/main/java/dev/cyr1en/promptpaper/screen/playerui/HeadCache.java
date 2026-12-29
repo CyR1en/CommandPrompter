@@ -192,7 +192,7 @@ public class HeadCache implements Listener {
   }
 
   /** Warns the console, unless it was already warned about the same thing since the last reload. */
-  void warnOnce(String about, String warning) {
+  public void warnOnce(String about, String warning) {
     synchronized (cache) {
       forgetOldConfig();
       if (!warned.add(about)) return;

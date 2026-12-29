@@ -114,9 +114,7 @@ public class PaperImmediateActionDispatcher implements ImmediateActionDispatcher
             if (ok) {
               callback.onComplete(DispatchOutcome.success());
             } else {
-              callback.onComplete(
-                  DispatchOutcome.failure(
-                      DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false"));
+              callback.onComplete(DispatchOutcome.notHere(finalCommand));
             }
           } catch (Throwable t) {
             callback.onComplete(DispatchOutcome.failure(DispatchErrorKind.EXCEPTION_THROWN, t));
@@ -147,9 +145,7 @@ public class PaperImmediateActionDispatcher implements ImmediateActionDispatcher
               } else if (Bukkit.dispatchCommand(consoleSender, command)) {
                 outcome = DispatchOutcome.success();
               } else {
-                outcome =
-                    DispatchOutcome.failure(
-                        DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false");
+                outcome = DispatchOutcome.notHere(command);
               }
             } catch (Throwable t) {
               outcome = DispatchOutcome.failure(DispatchErrorKind.EXCEPTION_THROWN, t);

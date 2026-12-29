@@ -1433,6 +1433,21 @@ public class PromptEngine {
       player.sendMessage(i18n.get("command.error.missing_validator", player));
     } else {
       player.sendMessage(i18n.get("command.error.missing_preset", player));
+      explainSharedPresets();
+    }
+  }
+
+  /** A preset may be missing because it is in the proxy's file. */
+  private void explainSharedPresets() {
+    var registry = plugin.getPresetRegistry();
+    switch (registry == null ? null : registry.sharedStatus()) {
+      case OWN_SYNTAX, MISSING, REFUSED ->
+          plugin
+              .getPluginLogger()
+              .warn(
+                  "This server does not use the proxy's current presets.json, which may have it."
+                      + " /cmdp doctor says why.");
+      case null, default -> {}
     }
   }
 

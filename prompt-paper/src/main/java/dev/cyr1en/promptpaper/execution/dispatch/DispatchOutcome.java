@@ -53,6 +53,13 @@ public record DispatchOutcome(
     return failure(DispatchErrorKind.CANCELLED_BY_LISTENER, "cancelled by a command listener");
   }
 
+  /** Bukkit had nothing to run. It does not say which of the two reasons it was. */
+  public static DispatchOutcome notHere(String command) {
+    return failure(
+        DispatchErrorKind.DISPATCH_RETURNED_FALSE,
+        "this server does not know /" + command.split(" ", 2)[0] + ", or did not allow it");
+  }
+
   public static DispatchOutcome failure(DispatchError error) {
     Objects.requireNonNull(error, "error must not be null for failure outcome");
     return new DispatchOutcome(false, error, null);

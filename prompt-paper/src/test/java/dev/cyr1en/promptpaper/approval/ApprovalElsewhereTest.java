@@ -36,6 +36,10 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
       "prompt.error.command_failed [message=Target approver '%s' for gate 'ask' is offline or"
           + " ambiguous]";
 
+  private static final String NOT_HERE =
+      "prompt.error.command_failed [message=Target approver 'Bob' for gate 'ask' is not on this"
+          + " server, and the gate has no \"network\": true]";
+
   private static InputCompletion completion(PlayerMock initiator, ApprovalGateDefinition... gates) {
     var byId = new LinkedHashMap<String, ApprovalGateDefinition>();
     for (var gate : gates) byId.put(gate.id(), gate);
@@ -100,7 +104,7 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
   void anOrdinaryGateLooksOnlyOnThisServer() {
     run(gate("ask", "Bob"));
 
-    assertEquals(List.of(NOT_FOUND.formatted("Bob")), messages(alice));
+    assertEquals(List.of(NOT_HERE), messages(alice));
     assertEquals(List.of(), factions.heard);
   }
 
@@ -134,7 +138,7 @@ class ApprovalElsewhereTest extends LinkedServersTestBase {
             new PickedPlayer(UUID.randomUUID(), "Cleo", "factions"))) {
       executionCoordinator.coordinate(
           alice, completion(alice, gate("ask", "Bob")).withPickedPlayers(Map.of(0, pick)));
-      assertEquals(List.of(NOT_FOUND.formatted("Bob")), messages(alice), pick::toString);
+      assertEquals(List.of(NOT_HERE), messages(alice), pick::toString);
     }
     assertEquals(List.of(), factions.heard);
   }

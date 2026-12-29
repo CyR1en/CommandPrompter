@@ -8,9 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptnetwork.Message.ListServers;
@@ -19,6 +21,7 @@ import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.screen.ScreenManager.DispatchMode;
+import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.gui.Gui;
@@ -142,7 +145,9 @@ class ServerPickerScreenTest extends ServerPromptTest {
   }
 
   @Test
-  void anIconThatThisServerDoesNotKnowBecomesTheDefaultIcon() {
+  void anIconThatThisServerDoesNotKnowBecomesTheDefaultIconAndIsNamed() {
+    var console = mock(HeadCache.class);
+    when(plugin.getHeadCache()).thenReturn(console);
     when(promptConfig.serverUi()).thenReturn(new ServerUiConfig("Clock", "", "", ""));
     proxyHas(
         new Row("a", "", "diamond_sword", true, 0),
@@ -154,10 +159,15 @@ class ServerPickerScreenTest extends ServerPromptTest {
 
     assertEquals(Material.DIAMOND_SWORD, item(0).getType());
     for (int slot = 1; slot < 5; slot++) assertEquals(Material.CLOCK, item(slot).getType());
+    for (var wrong : List.of("not_a_material", "air", "water")) {
+      verify(console).warnOnce(eq("icon " + wrong), contains("no item \"" + wrong + '"'));
+    }
+    verifyNoMoreInteractions(console);
   }
 
   @Test
   void aDefaultIconThatIsNoItemBecomesACompass() {
+    when(plugin.getHeadCache()).thenReturn(mock(HeadCache.class));
     when(promptConfig.serverUi()).thenReturn(new ServerUiConfig("nonsense", "", "", ""));
     proxyHas(LOBBY);
     ask();

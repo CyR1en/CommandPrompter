@@ -273,8 +273,7 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     if (Bukkit.dispatchCommand(player, command)) {
       return DispatchOutcome.success();
     }
-    return DispatchOutcome.failure(
-        DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false");
+    return DispatchOutcome.notHere(command);
   }
 
   private void dispatchConsole(
@@ -293,9 +292,7 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
               } else if (Bukkit.dispatchCommand(consoleSender, command)) {
                 outcome = DispatchOutcome.success();
               } else {
-                outcome =
-                    DispatchOutcome.failure(
-                        DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false");
+                outcome = DispatchOutcome.notHere(command);
               }
             } catch (Throwable t) {
               outcome = DispatchOutcome.failure(DispatchErrorKind.EXCEPTION_THROWN, t);

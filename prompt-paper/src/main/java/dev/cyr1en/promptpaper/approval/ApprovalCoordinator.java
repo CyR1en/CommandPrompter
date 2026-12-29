@@ -447,7 +447,15 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
       boolean anywhere = mayAskElsewhere(initiatorPlayer, completion, gDef, targetStr);
       Player candidate = targetResolver.resolveTarget(targetStr).orElse(null);
       if (candidate == null && !anywhere) {
-        callback.onResult(notFound(targetStr, gId));
+        callback.onResult(
+            initiatorPlayer != null && linked(initiatorPlayer)
+                ? PreDispatchGateResult.error(
+                    "Target approver '"
+                        + targetStr
+                        + "' for gate '"
+                        + gId
+                        + "' is not on this server, and the gate has no \"network\": true")
+                : notFound(targetStr, gId));
         return;
       }
 

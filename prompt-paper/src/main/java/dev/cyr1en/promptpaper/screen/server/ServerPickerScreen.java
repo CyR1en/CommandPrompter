@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.server;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.execution.dispatch.DispatchSanitizer;
 import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
 import dev.cyr1en.promptpaper.screen.AwaitsProxy;
 import dev.cyr1en.promptpaper.screen.ControlRow;
@@ -167,9 +168,21 @@ public final class ServerPickerScreen implements InputScreen, AwaitsProxy {
     return item;
   }
 
-  private static Material material(String name, Material fallback) {
+  private Material material(String name, Material fallback) {
     var material = Material.matchMaterial(name);
-    return material != null && material.isItem() && !material.isAir() ? material : fallback;
+    if (material != null && material.isItem() && !material.isAir()) return material;
+    if (!name.isEmpty()) {
+      var icon = DispatchSanitizer.sanitizeDetail(name);
+      plugin
+          .getHeadCache()
+          .warnOnce(
+              "icon " + icon,
+              "There is no item \""
+                  + icon
+                  + "\", so a server in the menu has another icon. Correct it in the proxy's"
+                  + " config.yml, or in ServerUI.Default-Icon here.");
+    }
+    return fallback;
   }
 
   /** Minecraft shows names and lore in italics unless told otherwise. */
