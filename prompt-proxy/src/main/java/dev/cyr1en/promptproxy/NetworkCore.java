@@ -75,6 +75,9 @@ public final class NetworkCore<P> {
   /** What is wrong with the files as they are now, or null. */
   private volatile String problem;
 
+  /** What was shared before the last reload. Only {@link #accept} asks for it. */
+  private SharedPresets earlier = SharedPresets.NONE;
+
   /**
    * @param forwardingSecret the secret the servers already share with this proxy, or null
    */
@@ -420,12 +423,12 @@ public final class NetworkCore<P> {
   }
 
   private void usesPresets(Seat seat, Message.PresetsResult said) {
+    var text = Seats.plain(said.problem());
+    if (text.isEmpty()) accept(said.presets());
     // After a reload, this may still be about the file before it.
     if (!said.presets().equals(seats.settings().presets().hash)) return;
-    var text = Seats.plain(said.problem());
     if (text.isEmpty()) {
       presetProblems.remove(seat.server);
-      accept(said.presets());
       return;
     }
     var problem = text.substring(0, Math.min(text.length(), LONGEST_PROBLEM));
@@ -433,11 +436,15 @@ public final class NetworkCore<P> {
     seats.complain(seat, seat.server + " cannot use the shared presets: " + problem);
   }
 
-  /** A server can use these presets, so the ones before them are over. */
+  /**
+   * A server can use these presets, so the ones before them are over. If it says so only after a
+   * reload, it keeps them until it can use the newest, so their commands have to run here as well.
+   */
   private synchronized void accept(String hash) {
     var settings = seats.settings();
-    boolean offered = settings.presets().hash.equals(hash);
-    if (offered && settings.accepted() != settings.presets()) use(settings.accept());
+    if (settings.accepted() == settings.presets()) return;
+    if (hash.equals(settings.presets().hash)) use(settings.accept(settings.presets()));
+    else if (hash.equals(earlier.hash)) use(settings.accept(earlier));
   }
 
   // ---- /cmdpproxy ---------------------------------------------------------------------------
@@ -479,6 +486,7 @@ public final class NetworkCore<P> {
     // While the connections the questions went over still count.
     approvals.withdrawAll();
     use(next);
+    earlier = before.presets();
     problem = null;
     presetProblems.clear();
     tagProblems.clear();

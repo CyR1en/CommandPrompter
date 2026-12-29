@@ -66,9 +66,9 @@ record Settings(ProxyConfig config, SharedPresets presets, SharedPresets accepte
     }
   }
 
-  /** These settings once a server has said that it can use the presets. */
-  Settings accept() {
-    return new Settings(config, presets, presets);
+  /** These settings once a server has said that it can use the given presets. */
+  Settings accept(SharedPresets usable) {
+    return new Settings(config, presets, usable);
   }
 
   /** Keeps the accepted presets for the next time they are read. */

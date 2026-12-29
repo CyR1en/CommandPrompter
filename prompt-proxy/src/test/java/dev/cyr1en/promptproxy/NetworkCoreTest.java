@@ -430,18 +430,33 @@ class NetworkCoreTest {
     proxy.start(null, PRESETS);
     var ann = proxy.join("Ann", "lobby");
     ann.usesPresets("");
-    var good = ann.greeting.presets();
-    proxy.write("presets.json", PRESETS.replace("alert", "msg"));
-    proxy.reload();
-    var before = ann.greeting.presets();
-    proxy.write("presets.json", PRESETS.replace("alert", "send"));
-    proxy.reload();
+    var first = ann.greeting.presets();
+    var second = reloaded(ann, "msg");
+    var third = reloaded(ann, "send");
 
-    ann.say(new Message.PresetsResult(before, "prompts/x: type is missing"));
+    ann.say(new Message.PresetsResult(second, "prompts/x: type is missing"));
     assertEquals("linked", status("lobby"));
-    ann.say(new Message.PresetsResult(before, ""));
-    var next = new FakeProxy(folder).start(null, "{ broken").join("Ann", "lobby");
-    assertEquals(good, next.greeting.presets(), "nobody has said that the last one works");
+    assertEquals(first, keptPresets());
+    // The server goes on with the second one if it cannot use the third.
+    ann.say(new Message.PresetsResult(second, ""));
+    assertEquals(second, keptPresets());
+    ann.say(new Message.PresetsResult(first, ""));
+    assertEquals(second, keptPresets(), "the first one is over");
+    ann.say(new Message.PresetsResult(third, ""));
+    ann.say(new Message.PresetsResult(second, ""));
+    assertEquals(third, keptPresets(), "and so is the second");
+  }
+
+  /** The hash of the shared file after a reload with another command in it. */
+  private String reloaded(FakeProxy.Connection server, String command) {
+    proxy.write("presets.json", PRESETS.replace("alert", command));
+    proxy.reload();
+    return server.greeting.presets();
+  }
+
+  /** The hash of what a proxy goes on with if it starts with a broken file. */
+  private String keptPresets() {
+    return new FakeProxy(folder).start(null, "{ broken").join("Eve", "lobby").greeting.presets();
   }
 
   @Test
