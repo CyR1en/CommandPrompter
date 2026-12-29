@@ -81,7 +81,7 @@ record Settings(ProxyConfig config, SharedPresets presets) {
   List<String> describe(Settings before, Collection<String> known) {
     var lines = new ArrayList<String>();
     if (presets.count == 0) {
-      lines.add("No presets are shared: presets.json is missing or empty.");
+      lines.add("No presets are shared: presets.json is missing, or there are none in it.");
     } else {
       lines.add(
           "presets.json shares "
@@ -105,16 +105,22 @@ record Settings(ProxyConfig config, SharedPresets presets) {
     return lines;
   }
 
-  /** A server that is meant to be hidden, but written wrong, is not hidden. */
+  /**
+   * What works, but hardly as the owner wants it. A server that is meant to be hidden, but written
+   * wrong or renamed since, is not hidden.
+   */
   List<String> mistakes(Collection<String> known) {
+    var mistakes = new ArrayList<>(presets.warning.stream().toList());
     var unknown = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
     Stream.concat(
             config.servers().keySet().stream(),
             config.groups().values().stream().flatMap(List::stream))
         .forEach(unknown::add);
     known.forEach(unknown::remove);
-    if (unknown.isEmpty()) return List.of();
-    return List.of(
-        "config.yml names servers this proxy does not have: " + String.join(", ", unknown));
+    if (!unknown.isEmpty()) {
+      mistakes.add(
+          "config.yml names servers this proxy does not have: " + String.join(", ", unknown));
+    }
+    return mistakes;
   }
 }

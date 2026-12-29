@@ -317,7 +317,7 @@ class NetworkCoreTest {
     assertEquals(
         List.of(
             "Reloaded.",
-            "No presets are shared: presets.json is missing or empty.",
+            "No presets are shared: presets.json is missing, or there are none in it.",
             "Menus may not start a proxy command."),
         proxy.admin("reload"));
   }
@@ -505,6 +505,21 @@ class NetworkCoreTest {
     var mistake = "config.yml names servers this proxy does not have: pvp";
     assertEquals(List.of(mistake), proxy.log);
     assertEquals(mistake, last(proxy.admin("status")));
+  }
+
+  @Test
+  void aFieldInThePresetsThatMeansNothingIsNamedEverywhere() {
+    var typo = PRESETS.replaceFirst("\"run_on\"", "\"runon\"");
+    proxy.start(null, typo);
+    proxy.core.checkFiles();
+    assertEquals(1, proxy.log.size());
+    var mistake = proxy.log.get(0);
+    assertTrue(mistake.matches("presets.json has fields that mean nothing: \\S+/runon"), mistake);
+    assertEquals(mistake, last(proxy.admin("status")));
+    assertEquals(mistake, last(proxy.admin("reload")));
+    proxy.write("presets.json", PRESETS);
+    assertFalse(proxy.admin("reload").contains(mistake));
+    assertFalse(proxy.admin("status").contains(mistake));
   }
 
   private static String last(List<String> lines) {

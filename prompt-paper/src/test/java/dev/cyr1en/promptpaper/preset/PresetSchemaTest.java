@@ -6,12 +6,15 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.annotations.SerializedName;
+import dev.cyr1en.promptcore.TitleConfig;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +63,76 @@ class PresetSchemaTest {
     assertFalse(root.has("defs"), "Schema definitions must NOT use bare 'defs' keyword");
   }
 
+  /** Whoever uses a field that the schema does not know is told that it means nothing. */
+  @Test
+  void theSchemaKnowsEveryFieldThatIsRead() throws Exception {
+    var defs =
+        JsonParser.parseString(readResourceSchema()).getAsJsonObject().getAsJsonObject("$defs");
+    var types =
+        Map.ofEntries(
+            Map.entry("chatPrompt", ChatPrompt.class),
+            Map.entry("anvilPrompt", AnvilPrompt.class),
+            Map.entry("playerUiPrompt", PlayerUiPrompt.class),
+            Map.entry("serverUiPrompt", ServerUiPrompt.class),
+            Map.entry("signPrompt", SignPrompt.class),
+            Map.entry("dialogPrompt", DialogPrompt.class),
+            Map.entry("confirmationPrompt", ConfirmationPrompt.class),
+            Map.entry("itemPrompt", ItemPrompt.class),
+            Map.entry("titleDisplay", TitleConfig.class),
+            Map.entry("promptBehavior", PromptBehavior.class),
+            Map.entry("cancelBehavior", CancelBehavior.class),
+            Map.entry("anvilButton", AnvilButton.class),
+            Map.entry("uiButton", UIButton.class),
+            Map.entry("dialogTypeConfig", DialogTypeConfig.class),
+            Map.entry("dialogRow", DialogRow.class),
+            Map.entry("actionButton", ActionButtonConfig.class),
+            Map.entry("postCommand", PostCommand.class),
+            Map.entry("trustedPresetAction", TrustedPresetAction.class),
+            Map.entry("approvalGate", ApprovalGateDefinition.class),
+            Map.entry("conditionalPostCommand", ConditionalPostCommandDefinition.class));
+    for (var type : types.entrySet()) {
+      assertKnowsEveryField(defs.getAsJsonObject(type.getKey()), type.getValue());
+    }
+    var dialog = defs.getAsJsonObject("dialogPrompt").getAsJsonObject("properties");
+    var base = dialog.getAsJsonObject("base");
+    assertKnowsEveryField(base, DialogBaseConfig.class);
+    var body = base.getAsJsonObject("properties").getAsJsonObject("body");
+    assertKnowsEveryField(body.getAsJsonObject("items"), DialogBodyConfig.class);
+  }
+
+  private static void assertKnowsEveryField(JsonObject schema, Class<?> read) throws Exception {
+    var known = schema.getAsJsonObject("properties").keySet();
+    for (var component : read.getRecordComponents()) {
+      if (component.getName().equals("inline")) continue; // never in a file
+      var field = read.getDeclaredField(component.getName());
+      var name = field.getAnnotation(SerializedName.class);
+      assertTrue(
+          known.contains(name == null ? field.getName() : name.value()),
+          read.getSimpleName() + ": the schema has no " + field.getName());
+    }
+  }
+
+  /** The schema has to allow nothing else either, or an editor would not mark a typo. */
+  @Test
+  void theSchemaAllowsNoOtherFields() throws Exception {
+    var open = new ArrayList<String>();
+    findOpenObjects(JsonParser.parseString(readResourceSchema()), "", open);
+    assertEquals(List.of(), open);
+  }
+
+  private static void findOpenObjects(JsonElement schema, String path, List<String> open) {
+    if (schema.isJsonArray()) {
+      schema.getAsJsonArray().forEach(entry -> findOpenObjects(entry, path, open));
+    }
+    if (!schema.isJsonObject()) return;
+    var rule = schema.getAsJsonObject();
+    if (rule.has("properties") && !rule.has("additionalProperties")) open.add(path);
+    for (var entry : rule.entrySet()) {
+      if (entry.getKey().equals("if")) continue; // only asks what kind of dialog it is
+      findOpenObjects(entry.getValue(), path + "/" + entry.getKey(), open);
+    }
+  }
+
   @Test
   void onlyAPlayerPromptAcceptsFollow() throws Exception {
     var defs =
@@ -83,17 +156,13 @@ class PresetSchemaTest {
       assertFalse(dialogButton.getAsJsonObject("properties").has("return"));
       assertFalse(dialogButton.get("additionalProperties").getAsBoolean());
 
-      var branches = defs.getAsJsonObject("dialogTypeConfig").getAsJsonArray("allOf");
       var refs = new java.util.HashMap<String, String>();
-      for (var branch : branches) {
-        var properties =
-            branch.getAsJsonObject().getAsJsonObject("then").getAsJsonObject("properties");
-        for (var entry : properties.entrySet()) {
-          var value = entry.getValue().getAsJsonObject();
-          if (value.has("$ref")) refs.put(entry.getKey(), value.get("$ref").getAsString());
-          if (value.has("items")) {
-            refs.put(entry.getKey(), value.getAsJsonObject("items").get("$ref").getAsString());
-          }
+      for (var entry :
+          defs.getAsJsonObject("dialogTypeConfig").getAsJsonObject("properties").entrySet()) {
+        var value = entry.getValue().getAsJsonObject();
+        if (value.has("$ref")) refs.put(entry.getKey(), value.get("$ref").getAsString());
+        if (value.has("items")) {
+          refs.put(entry.getKey(), value.getAsJsonObject("items").get("$ref").getAsString());
         }
       }
       assertEquals("#/$defs/actionButton", refs.get("actions"));

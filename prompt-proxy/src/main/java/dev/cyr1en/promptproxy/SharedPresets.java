@@ -8,6 +8,7 @@ import com.google.gson.JsonParser;
 import dev.cyr1en.promptnetwork.Holes;
 import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.PresetsPart;
+import dev.cyr1en.promptnetwork.UnknownFields;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -55,6 +57,9 @@ final class SharedPresets {
   /** How many presets of all kinds are in the file. */
   final int count;
 
+  /** What the owner may have meant to write otherwise, if anything. */
+  final Optional<String> warning;
+
   /** The commands with {@code run_on}, by their path in the file. */
   final Map<String, Action> actions = new HashMap<>();
 
@@ -65,7 +70,7 @@ final class SharedPresets {
     if (file.length > LIMIT) throw new IllegalArgumentException("the file is over 1 MiB");
     this.file = file;
     this.hash = Message.presetsHash(file);
-    var root = root(new String(file, StandardCharsets.UTF_8));
+    var root = root(new String(file, StandardCharsets.UTF_8).trim());
     int count = array(root, "prompts").size();
     for (var kind : List.of("post_commands", "conditional_post_commands", "approval_gates")) {
       for (var preset : array(root, kind)) {
@@ -75,11 +80,12 @@ final class SharedPresets {
       }
     }
     this.count = count;
+    this.warning = UnknownFields.warning(root);
   }
 
   private static JsonObject root(String json) {
     // A server takes an empty file for one without presets.
-    if (json.isBlank()) return new JsonObject();
+    if (json.isEmpty()) return new JsonObject();
     JsonElement root;
     try {
       root = JsonParser.parseString(json);

@@ -431,26 +431,27 @@
     },
     "dialogTypeConfig": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["type"],
       "properties": {
+        "type": { "type": "string", "enum": ["multi_action", "confirmation"] },
+        "columns": { "type": "integer", "minimum": 1 },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/actionButton" }
+        },
+        "actions_source": { "type": "string", "const": "tab_completion" },
         "max_buttons": { "type": "integer", "minimum": 1 },
-        "type": { "type": "string", "enum": ["multi_action", "confirmation"] }
+        "exit_action": { "$ref": "#/$defs/dialogButton" },
+        "confirm_action": { "$ref": "#/$defs/dialogButton" },
+        "cancel_action": { "$ref": "#/$defs/dialogButton" }
       },
       "allOf": [
         {
           "if": { "properties": { "type": { "const": "multi_action" } } },
           "then": {
             "required": ["columns"],
-            "properties": {
-              "columns": { "type": "integer", "minimum": 1 },
-              "actions": {
-                "type": "array",
-                "minItems": 1,
-                "items": { "$ref": "#/$defs/actionButton" }
-              },
-              "actions_source": { "type": "string", "const": "tab_completion" },
-              "exit_action": { "$ref": "#/$defs/dialogButton" }
-            },
             "oneOf": [
               { "required": ["actions"] },
               { "required": ["actions_source"] }
@@ -459,13 +460,7 @@
         },
         {
           "if": { "properties": { "type": { "const": "confirmation" } } },
-          "then": {
-            "required": ["confirm_action"],
-            "properties": {
-              "confirm_action": { "$ref": "#/$defs/dialogButton" },
-              "cancel_action": { "$ref": "#/$defs/dialogButton" }
-            }
-          }
+          "then": { "required": ["confirm_action"] }
         }
       ]
     },
@@ -482,11 +477,13 @@
         "title_display": { "$ref": "#/$defs/titleDisplay" },
         "base": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "body": {
               "type": "array",
               "items": {
                 "type": "object",
+                "additionalProperties": false,
                 "required": ["type"],
                 "properties": {
                   "type": { "type": "string", "enum": ["plain_message", "item"] },

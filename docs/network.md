@@ -119,7 +119,7 @@ These filters say who is listed. Put them together as you like: `nlpgvip;s` is e
 - Players cannot use `perm` in a tag they type, because it would tell them who has which permission. Use it in a preset. Operators usually have every permission, so they are listed too.
 - A filter only decides what the menu shows. Players can still type any name by hand, so the command itself has to check who may be its target.
 
-This preset lists the players on `pvp` who have the permission `duels.join`, without yourself. Use it as `/duel <@duel_target>`:
+This preset lists the players on `pvp` who have the permission `duels.join`, without yourself. Put it into the list `prompts` in `presets.json` and use it as `/duel <@duel_target>`:
 
 ```json
 {
@@ -154,7 +154,7 @@ There is no list of commands to keep. The server's `Ignored-Commands` count here
 
 Each item shows the server's name and how many players you can see there. The one you are on and those that do not answer are marked. The answer is the name of the server. Names, icons, order and who may see a server are set [on the proxy](#on-the-proxy).
 
-As a preset, for `/server <@where>`:
+As one of the `prompts` in `presets.json`, for `/server <@where>`:
 
 ```json
 {
@@ -195,6 +195,8 @@ An approval gate asks the player on the server they are on:
 ```text
 /trade <p:n:Trade with?> <!gate:@ask_trade>
 ```
+
+The gate is one of the `approval_gates` in `presets.json`:
 
 ```json
 {

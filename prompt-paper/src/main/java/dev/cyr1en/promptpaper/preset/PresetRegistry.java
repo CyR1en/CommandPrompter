@@ -12,6 +12,7 @@ import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.MalformedJsonException;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptnetwork.UnknownFields;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.CommandPrompterConfig;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
@@ -230,6 +231,7 @@ public class PresetRegistry {
       } catch (IOException ignored) {
         // Not reachable for JSON that parseDocument accepted.
       }
+      warnUnknownFields(bytes);
       warnUnusableIds(prepared);
       warnIgnoredDialogSettings(prepared);
       return prepared;
@@ -984,6 +986,14 @@ public class PresetRegistry {
           gate.onDenyAction() != null && gate.onDenyAction().runOn() != null;
       default -> false;
     };
+  }
+
+  /** The proxy does the same for the network's file. */
+  private void warnUnknownFields(byte[] file) {
+    var text = new String(file, StandardCharsets.UTF_8).trim();
+    if (!text.isEmpty() && JsonParser.parseString(text) instanceof JsonObject root) {
+      UnknownFields.warning(root).ifPresent(this::warn);
+    }
   }
 
   /**

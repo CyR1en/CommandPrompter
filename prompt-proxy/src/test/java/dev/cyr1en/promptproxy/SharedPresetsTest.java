@@ -121,6 +121,15 @@ class SharedPresetsTest {
     }
   }
 
+  /** Old editors end a file with one, and a crash leaves others behind. A server skips them too. */
+  @Test
+  void controlCharactersAroundTheFileAreSkipped() {
+    for (var stray : List.of("\u001a", "\0\0\0")) {
+      assertEquals(1, presets(stray + one("\"id\":\"x\",\"command\":\"a\"") + stray).count);
+      assertEquals(0, presets(stray).count);
+    }
+  }
+
   @Test
   void aMistakeIsNamed() {
     var base = "\"id\":\"x\",\"command\":\"a\",\"execute_as\":\"console\",\"run_on\":\"proxy\"";

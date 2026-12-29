@@ -972,6 +972,20 @@ class Proxy(Console):
 
     # Starting and stopping.
 
+    def own_files(self):
+        """The settings of the proxy itself, by the name of the file."""
+        files = velocity_files if self.kind == "velocity" else bungee_files
+        return files(self.port, self.ports, self.setup)
+
+    async def add_server(self, name, warning):
+        """The owner adds a server while the proxy runs, and is warned. Returns what it prints."""
+        self.servers[name] = Server(self, name)
+        self.ports[name] = await self.servers[name].start()
+        for file, text in self.own_files().items():
+            (self.root / file).write_text(text)
+        command = "velocity reload" if self.kind == "velocity" else "greload"
+        return await self.console(command, lambda t: "reloaded" in t and warning in t)
+
     def write(self, config, presets):
         if config is not None:
             (self.data / "config.yml").write_text(config)
@@ -979,10 +993,9 @@ class Proxy(Console):
             (self.data / "presets.json").write_bytes(presets)
 
     async def start(self, java, jar, plugin, root, log, probe=None):
-        self.port = free_port()
-        ports = {name: await server.start() for name, server in self.servers.items()}
-        velocity, variables = self.kind == "velocity", {}
-        files = (velocity_files if velocity else bungee_files)(self.port, ports, self.setup)
+        self.port, self.root = free_port(), root
+        self.ports = {name: await server.start() for name, server in self.servers.items()}
+        velocity, variables, files = self.kind == "velocity", {}, self.own_files()
         self.data = root / "plugins" / ("commandprompter" if velocity else "CommandPrompter")
         self.data.mkdir(parents=True)
         shutil.copyfile(plugin, root / "plugins/CommandPrompter.jar")
@@ -1877,7 +1890,7 @@ async def broken_start(proxy):
     dave.leave()
 
 
-@checks(15)
+@checks(16)
 async def owner(proxy):
     """Servers that are not linked, the settings, and what the owner is told about them."""
     lobby, factions, minigames = proxy.servers.values()
@@ -1962,6 +1975,23 @@ async def owner(proxy):
         await proxy.expect_reload_refused(config="menu-commands: [")
         await proxy.expect_reload_refused("hiden", config="servers: { factions: { hiden: true } }")
         expect(list((await alice.servers())[0]), ["lobby", "minigames"])
+    with proxy.check("names what looks like a mistake until it is corrected"):
+        lacks = "servers this proxy does not have: survival"
+        typo = "fields that mean nothing: post_commands/note/runon"
+        note = on_complete("say {0}", id="note", runon="proxy")
+        await proxy.reload(config="servers: { survival: { hidden: true } }",
+                           presets=json.dumps({"post_commands": [note]}).encode())
+        # The reload names both as well. Of the status, that comes after the servers.
+        await proxy.console("cmdpproxy status",
+                            lambda t: all(word in t.partition("lobby: linked")[2]
+                                          for word in (typo, lacks)))
+        said = await proxy.add_server("survival", typo)
+        # Once the second status is there, the first one is complete.
+        said += await proxy.console("cmdpproxy status\ncmdpproxy status",
+                                    lambda t: t.count(typo) == 2)
+        expect_in("survival: nobody there, cannot check", said)
+        expect(lacks in said, False, "still says so")
+        expect(list((await alice.servers())[0]), ["factions", "lobby", "minigames"])
     with proxy.check("runs a command that is on menu-commands"):
         expect(alice.menus, ["server"])
         expect(await alice.run("server minigames"), (ACCEPTED, ""))
@@ -1988,8 +2018,8 @@ PRESET_FILE = {
     "conditional_post_commands": [{
         "id": "either",
         "condition": "{0} == 1",
-        "if_true": on_complete("send {0} lobby", run_on="proxy"),
-        "if_false": on_complete("say no"),
+        "if_true": {"command": "send {0} lobby", "execute_as": "console", "run_on": "proxy"},
+        "if_false": {"command": "say no", "execute_as": "console"},
     }],
     "approval_gates": [
         {"id": "ask", "on_deny": on_complete("send {0} lobby", run_on="proxy")},
