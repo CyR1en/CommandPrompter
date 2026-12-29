@@ -598,6 +598,14 @@ class NetworkPlayersTest extends MockBukkitTest {
     assertEquals(new PickedPlayer(bob.id, "Bob", "creative"), confirmed.orElseThrow());
   }
 
+  /** The menu asks for a page first, but a source does not depend on that. */
+  @Test
+  void aClickCanBeCheckedBeforeAnyPageWasAskedFor() throws Exception {
+    startProxy();
+
+    assertEquals(picked(bob), click(preset("n"), bob).orElseThrow());
+  }
+
   @Test
   void aClickOnSomeoneWhoLeftTheNamedServerIsRefused() throws Exception {
     startProxy();

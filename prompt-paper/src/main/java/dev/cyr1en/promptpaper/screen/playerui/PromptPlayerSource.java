@@ -35,7 +35,7 @@ public final class PromptPlayerSource implements PlayerSource {
   private final boolean typed;
   private final boolean mayListNetwork;
 
-  /** Null until the menu opens. */
+  /** Null until {@link #source()} is first asked for it, which is when the menu opens. */
   private PlayerSource source;
 
   /** There is no list, whatever is asked. */
@@ -75,13 +75,17 @@ public final class PromptPlayerSource implements PlayerSource {
 
   @Override
   public CompletionStage<Answer> page(String search, int offset, int limit) {
-    if (source == null) source = choose();
-    return source.page(search, offset, limit);
+    return source().page(search, offset, limit);
   }
 
   @Override
   public CompletionStage<Optional<PickedPlayer>> confirm(PickedPlayer player) {
-    return source.confirm(player);
+    return source().confirm(player);
+  }
+
+  private PlayerSource source() {
+    if (source == null) source = choose();
+    return source;
   }
 
   private PlayerSource choose() {
