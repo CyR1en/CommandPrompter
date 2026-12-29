@@ -204,6 +204,8 @@ public final class LocalPlayerSource implements PlayerSource {
 
   @Override
   public CompletionStage<Optional<PickedPlayer>> confirm(PickedPlayer player) {
+    // Unless the click counts, the list may show someone who can no longer be picked.
+    matching = null;
     var passes = passes();
     var server = server();
     Function<Player, PickedPlayer> pick =
@@ -219,11 +221,7 @@ public final class LocalPlayerSource implements PlayerSource {
                 late -> {
                   throw new CompletionException(new TimeoutException());
                 });
-    return found.thenApply(
-        valid -> {
-          if (valid.isEmpty()) matching = null;
-          return valid.stream().findFirst();
-        });
+    return found.thenApply(valid -> valid.stream().findFirst());
   }
 
   private static PickedPlayer picked(Player player, String server) {

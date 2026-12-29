@@ -308,6 +308,20 @@ class PlayersInRegionsTest extends MockBukkitTest {
     }
 
     @Test
+    void afterSuchAClickTheListIsMadeAnew() throws Exception {
+      var source = new LocalPlayerSource(plugin, ann, "r100", false);
+      ask(() -> source.page(null, 0, 1));
+
+      var click = asAnn(() -> source.confirm(picked(bob)));
+      assertThrows(ExecutionException.class, () -> click.get(10, TimeUnit.SECONDS));
+
+      var second = asAnn(() -> source.page(null, 1, 1)).get(10, TimeUnit.SECONDS);
+      var page = assertInstanceOf(PlayerSource.Page.class, second);
+      assertEquals(List.of(), names(page));
+      assertEquals(List.of(""), page.silentServers());
+    }
+
+    @Test
     void aPluginFindsThemAtOnce() {
       var found = asAnn(() -> new PlayerLookup(plugin).find(ann, "Bob"));
 
