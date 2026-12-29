@@ -545,33 +545,49 @@ class CommandsTest {
   }
 
   @Test
-  void anOrderAsThePlayerIsSkippedOnceTheyLeft() {
-    ann.act(order("slow"), order("self", "pvp"), order("tell", "bye"));
-    ann.player.quit();
-    proxy.advance(500);
-    assertEquals(List.of("console: alert slow", "console: alert bye"), proxy.ran);
-    didNotRun("self", "the player has left");
+  void anOrderAsThePlayerIsSkippedOnceTheyLeftEvenIfTheyComeBack() {
+    for (boolean back : List.of(false, true)) {
+      ann.act(order("slow"), order("self", "pvp"), order("tell", "bye"));
+      ann.player.quit();
+      if (back) proxy.join("Ann", "lobby");
+      proxy.advance(500);
+      assertEquals(List.of("console: alert slow", "console: alert bye"), proxy.ran);
+      didNotRun("self", "the player has left");
+      proxy.ran.clear();
+      ann = proxy.join("Ann", "lobby");
+    }
   }
 
   @Test
-  void anOrderGoesToTheServerWhereThePickedPlayerIsNow() {
-    var bob = proxy.join("Bob", "pvp");
-    bob = bob.player.moveTo("games");
+  void anOrderAsThePlayerRunsAfterTheyChangedServers() {
+    ann.act(order("slow"), order("self", "pvp"));
+    ann.player.moveTo("games");
+    proxy.advance(500);
+    assertEquals(List.of("console: alert slow", "Ann: server pvp"), proxy.ran);
+  }
+
+  @Test
+  void anOrderGoesToTheServerWhereThePickedPlayerIsWhenItsDelayIsOver() {
+    var before = proxy.join("Bob", "pvp");
     ann.act(there("Bob", "Bob", "two words"), order("tell", "x"));
-    var here = bob.next(Message.ActionsHere.class);
+    proxy.advance(999);
+    var now = before.player.moveTo("games");
+    assertEquals(List.of(), proxy.ran, "the next one waits too");
+    proxy.advance(1);
+    assertFalse(before.heard(Message.ActionsHere.class));
+    var here = now.next(Message.ActionsHere.class);
     assertEquals(ann.greeting.presets(), here.presets());
     assertEquals("Ann", here.startedBy());
     assertEquals("post_commands/there", here.path());
     assertEquals(List.of("Bob", "two words"), here.values());
-    assertEquals(List.of(), proxy.ran, "that server waits the second itself, and the next one too");
-    proxy.advance(1_000);
     assertEquals(List.of("console: alert x"), proxy.ran);
   }
 
   @Test
   void anOrderForAPlayerWhoIsGoneIsLogged() {
     assertEquals(Outcome.ACCEPTED, ann.act(there("Bob", "Bob", "x")).outcome());
-    assertTrue(proxy.log.get(0).contains("post_commands/there did not run"), proxy.log::toString);
+    proxy.advance(1_000);
+    didNotRun("there", "the picked player is not on a linked server");
   }
 
   @Test

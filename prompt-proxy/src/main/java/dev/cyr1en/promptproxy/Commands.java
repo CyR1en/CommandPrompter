@@ -214,13 +214,8 @@ final class Commands<P> {
     var order = orders.get(0);
     var rest = orders.subList(1, orders.size());
     var action = presets.actions.get(order.path());
-    if (!action.onProxy()) {
-      there(by, presets, order);
-      // The other server waits out the action's own delay itself, since it has the same file.
-      return pause(action).thenCompose(x -> perform(by, presets, rest));
-    }
     return pause(action)
-        .thenCompose(x -> onProxy(by, action, order))
+        .thenCompose(x -> action.onProxy() ? onProxy(by, action, order) : there(by, presets, order))
         .handle((problem, error) -> error == null ? problem : error.toString())
         .thenCompose(
             problem -> {
@@ -240,7 +235,10 @@ final class Commands<P> {
     var line = action.line(order.values());
     if (action.console()) return seats.proxy.runAsConsole(line).thenApply(Commands::unlessItRan);
     var player = seats.proxy.byId(by.player);
-    if (player == null) return CompletableFuture.completedFuture("the player has left");
+    // They may have come back, but what they do then has nothing to do with this.
+    if (player == null || player != by.owner) {
+      return CompletableFuture.completedFuture("the player has left");
+    }
     return seats
         .proxy
         .vet(player, line)
@@ -256,15 +254,17 @@ final class Commands<P> {
     return ran ? null : "the proxy has no such command, did not allow it, or could not run it";
   }
 
-  /** Hands a command to the server where the picked player is now. */
-  private void there(Seat by, SharedPresets presets, Order order) {
+  /**
+   * Hands a command to the server where the picked player is now, which runs it at once. Completes
+   * with why there is none, or with null.
+   */
+  private CompletionStage<String> there(Seat by, SharedPresets presets, Order order) {
     var seat = seats.get(order.picked());
     if (seat == null || !seat.linked()) {
-      seats.complain(
-          by, order.path() + " did not run: the picked player is not on a linked server");
-      return;
+      return CompletableFuture.completedFuture("the picked player is not on a linked server");
     }
     var action = new Message.ActionsHere(presets.hash, by.name, order.path(), order.values());
     seats.send(seat, action, by);
+    return CompletableFuture.completedFuture(null);
   }
 }

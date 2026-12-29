@@ -898,6 +898,7 @@ class Proxy(Console):
 
     async def join(self, player, server):
         client = self.clients[player] = Client(self, player)
+        self.visits.pop(player, None)
         await client.connect(server)
         return client, await self.at(player, server)
 
@@ -1615,7 +1616,6 @@ async def other_plugins(proxy):
         await here.quiet()
     if bungee:
         return  # its plugins cannot do the rest, or only if a waiting move makes way for them
-    with proxy.check("a command whose plugin leaves it to the server goes there"):
     with proxy.check("a command with an argument that is wrong does not count as run"):
         chat.clear()
         run, _ = await alice.finish("server two words", ("post_commands/note", ["Hi"], "Zoe"))
@@ -1623,6 +1623,7 @@ async def other_plugins(proxy):
         await proxy.until(lambda: b"Incorrect argument" in b"".join(chat), "word to the player")
         await alice.quiet()
         await here.quiet()
+    with proxy.check("a command whose plugin leaves it to the server goes there"):
         await proxy.clients["Alice"].command("onward <Why?>")
         await alice.expect_prompt("onward <Why?>")
         longest = "onward " + "x" * 248  # with the slash, 256 characters
@@ -1668,7 +1669,7 @@ async def other_plugins(proxy):
             there = await proxy.at("Yara", server)
 
 
-@checks(14)
+@checks(16)
 async def actions(proxy):
     """Shared post-commands that run on the proxy or on the picked player's server."""
     alice, lobby = await proxy.join("Alice", "lobby")
@@ -1706,6 +1707,23 @@ async def actions(proxy):
             expect(await here.act((typo, ["Cleo"])), (ACCEPTED, ""))
             await proxy.until(lambda: f"{typo} did not run" in proxy.text(), "word about it")
         await here.quiet()
+    with proxy.check("a command with a delay runs where the picked player is by then"):
+        await here.act(("post_commands/later", ["Hi"], "Cleo"))
+        await proxy.clients["Cleo"].command("server factions")
+        before, cleo = cleo, await proxy.at("Cleo", "factions")
+        expect(unpack("HSST", await cleo.next(ACTIONS_HERE))[3], ["Hi"])
+        expect(before.inbox, [], f"what reached {before}")
+        await proxy.clients["Cleo"].command("server lobby")
+        cleo = await proxy.at("Cleo", "lobby")
+    with proxy.check("a command as the player is not for the next connection of the account"):
+        await here.act(("post_commands/late", ["lobby"]))
+        alice.leave()
+        await proxy.until(lambda: "Alice" not in proxy.seats, "end of Alice's connection")
+        alice, here = await proxy.join("Alice", "factions")
+        said = "post_commands/late did not run: the player has left"
+        await proxy.until(lambda: said in proxy.text(), "word about it")
+        await here.quiet()
+        expect(proxy.seats["Alice"], here, "place of Alice")
     with proxy.check("one server cannot start commands all the time"):
         half = [("post_commands/note", ["Hi"], "Cleo")] * 26
         await here.act(*half)
@@ -2044,11 +2062,13 @@ PRESET_FILE = {
         on_complete("send {0} minigames", id="slow", run_on="proxy", delay_ticks=10),
         on_complete("send {player} minigames", id="named", run_on="proxy"),
         on_complete("server {0}", id="self", run_on="proxy", execute_as="player"),
+        on_complete("server {0}", id="late", run_on="proxy", execute_as="player", delay_ticks=30),
         on_complete("sned {0} lobby", id="typo", run_on="proxy"),
         on_complete("sned {0} lobby", id="slip", run_on="proxy", execute_as="player"),
         on_complete("lp user {0.uuid} parent add {1:upper} %player_name%", id="there",
                     run_on="{0.server}"),
         on_complete("say {0}", id="note", run_on="{0.server}", allow_args=True),
+        on_complete("say {0}", id="later", run_on="{0.server}", delay_ticks=20),
         on_complete("say {0}", id="here"),
     ],
     "conditional_post_commands": [{

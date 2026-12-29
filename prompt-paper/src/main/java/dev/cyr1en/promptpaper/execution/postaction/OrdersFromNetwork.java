@@ -49,8 +49,8 @@ public final class OrdersFromNetwork {
                 + order.path()
                 + ", started by "
                 + DispatchSanitizer.sanitizeDetail(order.startedBy()));
-    if (action.delayTicks() == 0) plugin.getScheduler().runSync(() -> run(order, line));
-    else plugin.getScheduler().runLater(() -> run(order, line), action.delayTicks());
+    // The proxy has waited for the delay, because the player may have moved here meanwhile.
+    plugin.getScheduler().runSync(() -> run(order, line));
   }
 
   private void run(Message.ActionsHere order, String line) {

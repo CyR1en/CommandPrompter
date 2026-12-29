@@ -604,7 +604,7 @@ public sealed interface Message {
   }
 
   /**
-   * From the proxy: run this one command of the shared presets here, as the console.
+   * From the proxy: run this one command of the shared presets here, now, as the console.
    *
    * @param startedBy the name of the player whose prompt it belongs to
    */

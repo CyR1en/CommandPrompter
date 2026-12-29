@@ -102,12 +102,10 @@ class OrdersFromNetworkTest extends MockBukkitTest {
     verify(log).info("Running the shared command post_commands/give, started by Ann");
   }
 
+  /** Until then, the player could have moved on. */
   @Test
-  void theCommandWaitsAsLongAsThePresetSays() {
+  void theProxyHasWaitedForTheDelayAlready() {
     order("post_commands/later", "Bob");
-    performTicks(19);
-    assertEquals(List.of(), ran);
-    performTicks(2);
     assertEquals(List.of("Bob later"), ran);
   }
 
