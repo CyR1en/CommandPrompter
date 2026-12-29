@@ -170,6 +170,8 @@ public class PlayerCommandListener implements Listener {
                 null,
                 false),
             outcome -> {
+              // Nothing else belongs to it, so the player may change servers at once.
+              outcome.whenOver().run();
               var key = outcome.isFailure() ? outcome.error().kind().messageKey() : null;
               if (key != null) {
                 player.sendMessage(plugin.getConfigLoader().getI18n().get(key, player));

@@ -152,6 +152,15 @@ class LateGoAheadTest {
     assertNull(ann.nextMessage());
   }
 
+  /** Such as one with a colour in it. It goes back to the proxy, and nothing here belongs to it. */
+  @Test
+  void nobodyIsKeptForALineWithoutAPrompt() {
+    assertTrue(proxy.type(ann, "server lobby <red>now"));
+    pass(20);
+    assertEquals(List.of("Ann: server lobby <red>now"), proxy.ran);
+    assertEquals("lobby", person.server());
+  }
+
   @Test
   void aPlayerWhoChoosesAnotherServerMeanwhileGoesOnlyThere() {
     finish("<!@log> <!@pay> <!note>");
