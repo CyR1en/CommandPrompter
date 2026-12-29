@@ -21,8 +21,8 @@ import org.bukkit.permissions.PermissionAttachment;
  *
  * <p>It also decides whether a command runs here or on the proxy. The proxy runs one only after it
  * has accepted it and was then told to go. So a command that was given up here never runs there.
- * The proxy answers that word as well, just before it runs the command, because a client can hold
- * it back until the proxy does not take it any more.
+ * Then the proxy says how the command went. It may not have run after all, because a client can
+ * hold that word back until the proxy does not take it any more.
  */
 public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
 

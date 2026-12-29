@@ -25,9 +25,9 @@ public interface Network {
   Duration COMMAND = Duration.ofSeconds(3);
 
   /**
-   * How long a command that was told to go waits for the proxy to say that it runs. This is longer
-   * than the three seconds within which the proxy takes that word. So a command that was given up
-   * here never runs later.
+   * How long a command that was told to go waits for the proxy to say how it went. This is longer
+   * than the three seconds within which the proxy takes that word and the second it then gives the
+   * command. So a command that was given up here never runs later.
    */
   Duration GO = Duration.ofSeconds(5);
 

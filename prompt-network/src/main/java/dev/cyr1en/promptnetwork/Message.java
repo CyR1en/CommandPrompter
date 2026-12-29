@@ -538,8 +538,8 @@ public sealed interface Message {
 
   /**
    * From the server: it still waits for a command the proxy has accepted, so the proxy may run it.
-   * Without this it never runs. The proxy asks its other plugins about the command. Then it answers
-   * just before it runs it, or refuses if this comes too late.
+   * Without this it never runs. The proxy asks its other plugins about the command, runs it, and
+   * then says how it went. If this comes too late, it refuses.
    *
    * @param run the number of the {@link Run}
    */
@@ -557,7 +557,7 @@ public sealed interface Message {
   }
 
   /**
-   * From the server: it knows that the command runs, and what belongs to it has run here as well.
+   * From the server: it knows how the command went, and what belongs to it has run here as well.
    * The proxy keeps the player on this server until then. A server never reads what still waited
    * for it when a connection closed, and drops the commands of a player who has left.
    *

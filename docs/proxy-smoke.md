@@ -10,7 +10,7 @@ Use JDK 25 and Python 3.11 or newer. Neither proxy has an EULA, so there is noth
 ./gradlew :prompt-proxy:proxySmoke
 ```
 
-This builds the shadow JAR and runs five cases on both proxies and four Minecraft versions, so 40 proxies in total. It takes about half a minute on 8 or more cores and about 100 seconds with two at once. To test an existing package, supply a path relative to the repository root or an absolute path.
+This builds the shadow JAR and runs five cases on both proxies and four Minecraft versions, so 40 proxies in total. It takes less than a minute on 8 or more cores and about 100 seconds with two at once. To test an existing package, supply a path relative to the repository root or an absolute path.
 
 ```sh
 ./gradlew :prompt-proxy:proxySmoke -PproxySmokePlugin=/path/to/CommandPrompter.jar
