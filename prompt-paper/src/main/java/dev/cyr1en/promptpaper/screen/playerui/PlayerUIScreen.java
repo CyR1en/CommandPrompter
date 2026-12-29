@@ -88,7 +88,10 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
   private PlayerSource.Page page;
   private int pageIndex;
   private PickedPlayer picked;
+
+  /** What the shown page was searched for, or null. */
   private String searchQuery;
+
   private volatile InputScreen searchScreen;
 
   /** Changes with every question, search and close, so that whatever began before is dropped. */
@@ -135,19 +138,20 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
         .debug("PlayerUI open for " + player.getName() + " filter=" + tag.filter());
     open = false;
     gui = null;
-    showPage(0, 0);
+    showPage(searchQuery, 0, 0);
   }
 
   /**
-   * Asks for a page of the current search and shows it when it is there.
+   * Asks for a page and shows it when it is there.
    *
+   * @param search what the player searches for, or null for everyone
    * @param pauseTicks how long clicks are ignored if the page replaces another in the open menu
    */
-  private void showPage(int index, long pauseTicks) {
+  private void showPage(String search, int index, long pauseTicks) {
     int size = pageSize();
     ask(
-        source.page(searchQuery, index * size, size),
-        answer -> show(index, pauseTicks, answer.orElseGet(this::noAnswer)));
+        source.page(search, index * size, size),
+        answer -> show(search, index, pauseTicks, answer.orElseGet(this::noAnswer)));
   }
 
   /** The heads that fit above the control row. */
@@ -160,7 +164,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
         plugin.getConfigLoader().getI18n().get("player_ui.no_answer", player));
   }
 
-  private void show(int index, long pauseTicks, PlayerSource.Answer answer) {
+  private void show(String search, int index, long pauseTicks, PlayerSource.Answer answer) {
     switch (answer) {
       case PlayerSource.NoPage(var reason) -> {
         player.sendMessage(reason);
@@ -168,9 +172,10 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
       }
       case PlayerSource.Page found when found.rows().isEmpty() && found.total() > 0 && index > 0 ->
           // Players left, and this page with them.
-          showPage(Math.min(index - 1, (found.total() - 1) / pageSize()), pauseTicks);
+          showPage(search, Math.min(index - 1, (found.total() - 1) / pageSize()), pauseTicks);
       case PlayerSource.Page found -> {
         page = found;
+        searchQuery = search;
         // Everyone may have left since this page was asked for.
         pageIndex = Math.min(index, pageCount() - 1);
         if (open) {
@@ -317,7 +322,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
   /** Goes on or back by one page. The last page is followed by the first. */
   private void turnPage(InventoryClickEvent event, int step) {
     if (accepts(event)) {
-      showPage(Math.floorMod(pageIndex + step, pageCount()), DOUBLE_CLICK_TICKS);
+      showPage(searchQuery, Math.floorMod(pageIndex + step, pageCount()), DOUBLE_CLICK_TICKS);
     }
   }
 
@@ -359,9 +364,10 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
     return tag.displayText();
   }
 
-  /** Searches for the text, or shows everyone if it is blank. */
+  /** Shows the first page of a search for the text, or of everyone if it is blank. */
   private void search(String text) {
-    searchQuery = text == null || text.isBlank() ? null : text;
+    var search = text == null || text.isBlank() ? null : text;
+    reportingFailure(() -> showPage(search, 0, 0));
   }
 
   /**
@@ -413,7 +419,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
           }
           var confirmed = answer.flatMap(Function.identity());
           if (confirmed.isEmpty()) {
-            showPage(pageIndex, REFUSED_TICKS);
+            showPage(searchQuery, pageIndex, REFUSED_TICKS);
             return;
           }
           picked = confirmed.get();
@@ -486,10 +492,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
         "search_clear",
         new ControlItem(cfg.searchClearItem(), 0, cfg.searchClearColumn(), cfg.searchClearText()),
         () -> searchQuery != null,
-        event -> {
-          search(null);
-          showPage(0, DOUBLE_CLICK_TICKS);
-        });
+        event -> showPage(null, 0, DOUBLE_CLICK_TICKS));
     row.addNotice(this::silentServersItem);
     return row;
   }
@@ -767,8 +770,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
                   plugin,
                   st -> {
                     if (lifecycleToken.get() != token) return;
-                    if (!result.cancelled()) search(result.answer());
-                    reportingFailure(() -> showPage(0, 0));
+                    search(result.cancelled() ? searchQuery : result.answer());
                   },
                   () -> {});
       if (task == null) discardScreenState(player.getUniqueId());
@@ -806,7 +808,6 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPl
                   st -> {
                     if (lifecycleToken.get() != token) return;
                     search(term);
-                    reportingFailure(() -> showPage(0, 0));
                   },
                   () -> {});
       if (task == null) discardScreenState(playerUuid);

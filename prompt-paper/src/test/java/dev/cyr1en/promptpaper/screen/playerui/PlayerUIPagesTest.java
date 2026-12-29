@@ -815,6 +815,27 @@ class PlayerUIPagesTest extends MockBukkitTest {
     assertEquals(3, heads().size());
   }
 
+  /** The menu goes on with the page it shows, so the next one has to belong to the same search. */
+  @Test
+  void aSearchThatCannotBeClearedGoesOn() {
+    var source = new HeldSource();
+    open(source);
+    source.answerPage(page(1, "P000"));
+    search("P0");
+    source.answerPage(page(90, "P000"));
+
+    click("Clear search");
+    assertNull(source.pages.getLast().search());
+    source.answerPage(new PlayerSource.NoPage(Component.text(NO_ANSWER)));
+    assertEquals(List.of(NO_ANSWER), drainMessages());
+    assertEquals(List.of("P000"), heads());
+
+    click("Next");
+    var next = source.pages.getLast();
+    assertEquals("P0", next.search());
+    assertEquals(45, next.offset());
+  }
+
   @Test
   void aSearchAsksTheSourceForItsFirstPage() {
     var source = new HeldSource();
