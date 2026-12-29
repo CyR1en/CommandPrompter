@@ -343,6 +343,30 @@ class PlayerLookupTest extends MockBukkitTest {
     assertThrows(NullPointerException.class, () -> lookup.find(ann, null));
   }
 
+  /** Both have the same UUID, but nobody answers for the old one any more. */
+  @Test
+  void aPlayerObjectFromBeforeARejoinIsNotLinked() throws Exception {
+    startProxy();
+    var person = proxy.person(ann);
+    assertTrue(lookup.linked(ann));
+    proxy.move(person, "survival");
+    assertFalse(lookup.linked(ann));
+    proxy.move(person, TestProxy.HERE);
+
+    assertTrue(lookup.linked(person.player()));
+    assertFalse(lookup.linked(ann));
+    assertEquals(Reason.NO_ANSWER, failure(find("Al")));
+  }
+
+  @Test
+  void aFilterMayHave256CharactersCountedWithASpaceBetweenItsParts() throws Exception {
+    startProxy();
+    var longest = "srvhere;permab;perm" + "x".repeat(243) + ";";
+    assertEquals(List.of(), ask(longest).get().players());
+    var longer = longest.replace("ab;", "abc;");
+    assertThrows(IllegalArgumentException.class, () -> ask(longer));
+  }
+
   @Test
   void aPageOfTheApiIsAPageOfTheProxy() {
     assertEquals(Message.PAGE, PromptNetwork.Query.MAX_LIMIT);

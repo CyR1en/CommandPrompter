@@ -48,6 +48,12 @@ public interface Network {
 
   Standing standing(UUID player);
 
+  /**
+   * Whether this very object is a player who is {@link Standing#LINKED}. One from before they left
+   * and came back is not, because nothing is answered for it.
+   */
+  boolean linked(Player player);
+
   /** What the proxy said when it greeted this player's connection. Empty unless linked. */
   Optional<Message.Hello> greeting(UUID player);
 
@@ -109,6 +115,11 @@ public interface Network {
         @Override
         public Standing standing(UUID player) {
           return Standing.ABSENT;
+        }
+
+        @Override
+        public boolean linked(Player player) {
+          return false;
         }
 
         @Override

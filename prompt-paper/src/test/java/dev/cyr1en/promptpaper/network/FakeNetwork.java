@@ -102,6 +102,11 @@ public final class FakeNetwork implements Network {
   }
 
   @Override
+  public boolean linked(Player player) {
+    return standing(player.getUniqueId()) == Standing.LINKED;
+  }
+
+  @Override
   public Optional<Message.Hello> greeting(UUID player) {
     return Optional.ofNullable(greetings.get(player));
   }

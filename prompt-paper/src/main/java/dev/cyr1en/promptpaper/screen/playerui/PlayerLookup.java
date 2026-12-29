@@ -46,7 +46,8 @@ public final class PlayerLookup implements PromptNetwork {
 
   @Override
   public boolean linked(Player viewer) {
-    return standing(viewer) == Standing.LINKED;
+    Objects.requireNonNull(viewer, "viewer must not be null");
+    return plugin.network().linked(viewer);
   }
 
   private Standing standing(Player viewer) {

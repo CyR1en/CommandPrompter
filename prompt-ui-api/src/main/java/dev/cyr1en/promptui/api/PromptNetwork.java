@@ -93,8 +93,9 @@ public interface PromptNetwork {
    * @return the page, or a failure with any {@link PromptNetworkException.Reason}
    * @throws NullPointerException if an argument is null
    * @throws IllegalArgumentException if the filter can never work: a part of it does not exist, it
-   *     is too long (over 256 characters without the server names), or it asks for other servers
-   *     and for something that is only known here, such as {@code nw}
+   *     is too long (over 256 characters, counted without the server names and with a space between
+   *     its parts), or it asks for other servers and for something that is only known here, such as
+   *     {@code nw}
    */
   CompletionStage<Page> players(Player viewer, Query query);
 

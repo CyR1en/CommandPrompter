@@ -625,6 +625,12 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
     return c == null ? Standing.ABSENT : standing(c);
   }
 
+  @Override
+  public boolean linked(Player player) {
+    var c = known(player);
+    return c != null && standing(c) == Standing.LINKED;
+  }
+
   private Standing standing(Connection c) {
     // Bukkit refuses messages and tasks of a plugin that is being disabled.
     if (!plugin.isEnabled()) return Standing.ABSENT;
