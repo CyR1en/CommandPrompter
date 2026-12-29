@@ -2,7 +2,6 @@ package dev.cyr1en.promptpaper.network;
 
 import dev.cyr1en.promptnetwork.Message;
 import java.time.Duration;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -61,7 +60,8 @@ public interface Network {
    * Asks the proxy something for this player. While {@link Standing#JOINING}, it first waits for
    * the link, within the same limit.
    *
-   * @param question makes the message from the number that the answer will carry
+   * @param question makes the message from the number that the answer will carry, or null if
+   *     nothing is to be asked once the link is there
    * @return the answer, or empty if there is none: not linked, too large to send, no answer within
    *     the limit, greeted again meanwhile, or the player left. It never fails. When the player
    *     left, it completes on the thread that noticed, after the plugin has cleaned up their
@@ -75,17 +75,8 @@ public interface Network {
    * Standing#JOINING}.
    */
   default void onceGreeted(Player player, Runnable next) {
-    if (standing(player.getUniqueId()) != Standing.JOINING) {
-      next.run();
-      return;
-    }
-    // Any question waits for the greeting, and one about the player themself is harmless.
-    ask(
-            player,
-            REPLY,
-            Message.ConfirmResult.class,
-            id -> new Message.Confirm(id, player.getUniqueId().toString(), List.of(), ""))
-        .thenRun(next);
+    if (standing(player.getUniqueId()) != Standing.JOINING) next.run();
+    else ask(player, REPLY, Message.Reply.class, id -> null).thenRun(next);
   }
 
   /**

@@ -747,6 +747,56 @@ class ProxyLinkTest extends MockBukkitTest {
     assertEquals(Standing.ABSENT, link.standing(ann.player.getUniqueId()));
   }
 
+  /** An answer of the proxy could get lost, or take longer than whoever waits wants to. */
+  @Test
+  void whoeverWaitsForTheGreetingAsksNothing() throws IOException {
+    linked("Bob");
+    var ann = connect("Ann");
+    var found = new ArrayList<Standing>();
+    Runnable look = () -> found.add(link.standing(ann.player.getUniqueId()));
+    link.onceGreeted(ann.player, look);
+    performTicks(20);
+    assertEquals(List.of(), found);
+
+    ann.greet();
+    assertEquals(List.of(Standing.LINKED), found);
+    ann.state();
+    assertTrue(ann.sent.isEmpty());
+    link.onceGreeted(ann.player, look);
+    assertEquals(2, found.size(), "at once");
+  }
+
+  @Test
+  void aCommandThatWaitedForTheGreetingMayMakeThePlayerLeave() throws IOException {
+    linked("Bob");
+    var ann = connect("Ann");
+    link.onceGreeted(ann.player, ann.player::disconnect);
+    ann.greet();
+    performTicks(1);
+
+    assertFalse(ann.player.isOnline());
+    assertEquals(Standing.ABSENT, link.standing(ann.player.getUniqueId()));
+  }
+
+  @Test
+  void theWaitForTheGreetingEndsWithoutALinkToo() throws IOException {
+    linked("Bob");
+    var refused = connect("Ann");
+    var forgotten = connect("Cleo");
+    var found = new ArrayList<String>();
+    for (var one : List.of(refused, forgotten)) {
+      link.onceGreeted(
+          one.player,
+          () -> found.add(one.player.getName() + " " + link.standing(one.player.getUniqueId())));
+    }
+    refused.greet(KEY, UUID.randomUUID());
+    assertEquals(List.of("Ann ABSENT"), found);
+    performTicks(29);
+    assertEquals(1, found.size());
+    performTicks(1);
+    assertEquals(List.of("Ann ABSENT", "Cleo JOINING"), found);
+  }
+
   @Test
   void nobodyWaitsForAProxyThatWasNeverThereOrDoesNotCome() throws IOException {
     var ann = connect("Ann");

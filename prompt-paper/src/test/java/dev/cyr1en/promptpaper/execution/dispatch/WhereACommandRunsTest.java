@@ -271,7 +271,6 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
 
     proxySays(Outcome.ACCEPTED);
     network.link(player, "lobby", "server");
-    network.waiting.getFirst().silence();
 
     assertRanOnlyOnTheProxy("server pvp");
   }
@@ -384,7 +383,6 @@ class WhereACommandRunsTest extends MockBukkitTest implements Listener {
     typedHere("server pvp");
     stillWanted.set(false);
     network.link(player, "lobby", "server");
-    network.waiting.getFirst().silence();
     performOneTick();
 
     assertEquals(DispatchErrorKind.EXECUTION_CANCELLED, outcome().error().kind());

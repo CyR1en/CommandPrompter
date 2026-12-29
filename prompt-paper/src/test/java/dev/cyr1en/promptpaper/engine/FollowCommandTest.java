@@ -477,7 +477,6 @@ class FollowCommandTest extends MockBukkitTest {
     assertEquals(List.of(), network.sent(Message.Follow.class));
 
     network.link(ann, "here");
-    network.waiting.getFirst().silence();
     assertEquals(
         List.of(new Message.Follow(2, bob.id, "tpa Bob", false, Message.Orders.NONE)),
         network.sent(Message.Follow.class));
@@ -495,7 +494,6 @@ class FollowCommandTest extends MockBukkitTest {
     answer(new PickedPlayer(bob.id, "Bob", ""));
     plugin.getExecutionCoordinator().cancelAll();
     network.standing(ann, then);
-    network.waiting.getFirst().silence();
     performTicks(400);
 
     assertEquals(List.of(), network.sent(Message.Follow.class));

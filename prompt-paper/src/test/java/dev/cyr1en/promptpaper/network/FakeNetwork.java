@@ -25,7 +25,10 @@ public final class FakeNetwork implements Network {
   /** A question that waits for {@link #answer(Message.Reply)} or {@link #silence()}. */
   public static final class Waiting {
     public final Player player;
+
+    /** Null for one who only waits for the greeting. */
     public final Message question;
+
     public final Duration limit;
     private final CompletableFuture<Optional<Message.Reply>> result = new CompletableFuture<>();
 
@@ -66,14 +69,18 @@ public final class FakeNetwork implements Network {
 
   /** Links this player's connection, which also runs the handler for a greeting. */
   public void link(Player player, Message.Hello hello) {
-    standings.put(player.getUniqueId(), Standing.LINKED);
     greetings.put(player.getUniqueId(), hello);
+    standing(player, Standing.LINKED);
     receive(player, hello);
   }
 
   public void standing(Player player, Standing standing) {
     standings.put(player.getUniqueId(), standing);
     if (standing != Standing.LINKED) greetings.remove(player.getUniqueId());
+    if (standing == Standing.JOINING) return;
+    var greeted = waiting.stream().filter(w -> w.question == null && w.player == player).toList();
+    waiting.removeAll(greeted);
+    greeted.forEach(Waiting::silence);
   }
 
   /** Answers every question of this kind at once. A null answer means silence. */
@@ -119,9 +126,9 @@ public final class FakeNetwork implements Network {
       return CompletableFuture.completedFuture(Optional.empty());
     }
     var message = question.apply(++number);
-    sent.add(message);
+    if (message != null) sent.add(message);
     var asked = new Waiting(player, message, limit);
-    var known = answers.get(message.getClass());
+    var known = message == null ? null : answers.get(message.getClass());
     if (known == null) {
       waiting.add(asked);
     } else {

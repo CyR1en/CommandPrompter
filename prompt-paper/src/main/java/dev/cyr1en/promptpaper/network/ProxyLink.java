@@ -426,16 +426,17 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
         }
       }
     }
-    unanswered.forEach(Question::silence);
     if (c.hello == null) {
       if (linked) unlinked.accept(c.player);
       explain(c.contact);
-      return;
+    } else {
+      linkedBefore = true;
+      keepFresh(c);
+      reported(c.player, state);
+      handle(c.player, c.hello);
     }
-    linkedBefore = true;
-    keepFresh(c);
-    reported(c.player, state);
-    handle(c.player, c.hello);
+    // Last, because a command that waited for this can make the player leave.
+    unanswered.forEach(Question::silence);
   }
 
   private void refuse(Connection c, Refuse.Reason reason) {
@@ -569,7 +570,8 @@ public final class ProxyLink implements Network, PluginMessageListener, Listener
 
   private boolean send(Connection c, Question<?> question) {
     question.sent = true;
-    return send(c, question.message.apply(question.id));
+    var message = question.message.apply(question.id);
+    return message != null && send(c, message);
   }
 
   @Override
