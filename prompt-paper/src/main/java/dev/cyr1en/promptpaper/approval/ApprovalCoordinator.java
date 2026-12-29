@@ -202,7 +202,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
     /** What to send. The link may wait for the proxy first, and nobody may need it by then. */
     Message question(long id, int millis, boolean justLeft) {
       request = id;
-      return withdrawn
+      return withdrawn || millis == 0
           ? new Message.AskCancel(id)
           : new Message.Ask(id, gate.targetUuid().toString(), message, millis, justLeft);
     }
@@ -802,17 +802,29 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   }
 
   /**
-   * @param millis how long there is to answer. It is asked again when the question is sent, which
-   *     can take a moment on Folia: the asker's region may hang.
+   * @param millis how long there is to answer from now on. It is counted when the question is sent,
+   *     which can take a moment on Folia: the asker's region may hang.
    */
   private void send(AskedElsewhere asked, IntSupplier millis, boolean justLeft) {
-    askProxy(
-        asked.initiator,
-        Duration.ofMillis(millis.getAsInt()),
-        Message.AskResult.class,
-        id -> asked.question(id, millis.getAsInt(), justLeft),
-        asked.callback,
-        reply -> decidedElsewhere(asked, reply.map(Message.AskResult::decision)));
+    Runnable timedOut = () -> decidedElsewhere(asked, Optional.empty());
+    playerExecutorFactory
+        .apply(asked.initiator)
+        .execute(
+            () -> {
+              int left = millis.getAsInt();
+              if (left == 0) {
+                timedOut.run();
+                return;
+              }
+              askProxy(
+                  asked.initiator,
+                  Duration.ofMillis(left),
+                  Message.AskResult.class,
+                  id -> asked.question(id, millis.getAsInt(), justLeft),
+                  asked.callback,
+                  reply -> decidedElsewhere(asked, reply.map(Message.AskResult::decision)));
+            },
+            timedOut);
   }
 
   /**
@@ -1432,7 +1444,7 @@ public class ApprovalCoordinator implements PreDispatchGateHandler {
   private int millisLeft(PendingApproval pending) {
     int timeout = millis(pending.gate());
     long passed = Duration.between(pending.askedAt(), capabilityRegistry.now()).toMillis();
-    return Math.clamp(timeout - passed, 1, timeout);
+    return Math.clamp(timeout - passed, 0, timeout);
   }
 
   /**

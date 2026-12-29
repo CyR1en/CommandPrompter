@@ -11,6 +11,7 @@ import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptnetwork.Message.Decision;
 import dev.cyr1en.promptpaper.command.ApprovalAnswerCommand;
 import dev.cyr1en.promptpaper.command.CancelCommand;
+import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
@@ -24,9 +25,13 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.LongFunction;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockito.ArgumentMatchers;
 
@@ -201,33 +206,13 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
           assertTrue(onScheduler.get());
           return false;
         });
-    approvalCoordinator =
-        new ApprovalCoordinator(
-            plugin,
-            scheduler,
-            registry,
-            screenManager,
-            engine,
-            capabilityRegistry,
-            leaseRegistry,
-            new ChatApprovalPresenter(),
-            player ->
-                (task, retired) -> {
-                  onScheduler.set(true);
-                  task.run();
-                  onScheduler.set(false);
-                },
-            (player, delay, timeout, retired) -> () -> {});
-    when(plugin.getApprovalCoordinator()).thenReturn(approvalCoordinator);
-    executionCoordinator =
-        new ExecutionCoordinator(
-            plugin,
-            engine,
-            registry,
-            new PaperPrimaryCommandDispatcher(plugin, scheduler),
-            new PaperImmediateActionDispatcher(plugin, scheduler),
-            approvalCoordinator,
-            player -> (task, retired) -> task.run());
+    useSchedulers(
+        player ->
+            (task, retired) -> {
+              onScheduler.set(true);
+              task.run();
+              onScheduler.set(false);
+            });
 
     runGated(
         alice,
@@ -241,6 +226,31 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
     assertEquals(List.of(), network.sent(Message.Confirm.class));
   }
 
+  private void useSchedulers(Function<Player, PlayerExecutor> ofPlayer) {
+    approvalCoordinator =
+        new ApprovalCoordinator(
+            plugin,
+            scheduler,
+            registry,
+            screenManager,
+            engine,
+            capabilityRegistry,
+            leaseRegistry,
+            new ChatApprovalPresenter(),
+            ofPlayer,
+            (player, delay, timeout, retired) -> () -> {});
+    when(plugin.getApprovalCoordinator()).thenReturn(approvalCoordinator);
+    executionCoordinator =
+        new ExecutionCoordinator(
+            plugin,
+            engine,
+            registry,
+            new PaperPrimaryCommandDispatcher(plugin, scheduler),
+            new PaperImmediateActionDispatcher(plugin, scheduler),
+            approvalCoordinator,
+            player -> (task, retired) -> task.run());
+  }
+
   @Test
   void aTargetFoundElsewhereIsNotSaidToHaveBeenHere() {
     run("Bob");
@@ -248,9 +258,36 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
     assertEquals(false, ((Message.Ask) asked().question).justLeft());
   }
 
-  /** The real link makes the question on the thread of the asker, which can hang on Folia. */
+  /** On Folia, the region of the asker can hang while the target changes servers. */
+  @ParameterizedTest
+  @CsvSource({"55, 5", "59, 1", "60, 0", "70, 0"})
+  void theTimeGoesOnWhileTheAskerCannotBeReached(int passed, int left) {
+    registerPromptHandlers(screenManager);
+    var hangs = new AtomicBoolean();
+    var waiting = new ArrayList<Runnable>();
+    useSchedulers(
+        player ->
+            (task, retired) -> {
+              if (player == alice && hangs.get()) waiting.add(task);
+              else task.run();
+            });
+    var carol = createPlayer("Carol");
+    run("Carol");
+    hangs.set(true);
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(50)));
+    carol.disconnect();
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(passed)));
+    hangs.set(false);
+    waiting.forEach(Runnable::run);
+
+    var sent = network.sent(Message.Ask.class).stream().map(Message.Ask::millis).toList();
+    assertEquals(left == 0 ? List.of() : List.of(left * 1_000), sent);
+    if (left > 0) assertEquals(Duration.ofSeconds(left), asked().limit);
+    assertEquals(left == 0 ? List.of("refused ask") : List.of(), commandExecutions);
+  }
+
   @Test
-  void theTimeThatIsLeftIsCountedWhenTheQuestionIsSent() {
+  void theTimeThatIsLeftIsCountedWhenTheLinkIsOn() {
     registerPromptHandlers(screenManager);
     var made = questionsOfALinkThatWaits();
     var carol = createPlayer("Carol");
@@ -260,8 +297,11 @@ class ApprovalElsewhereRaceTest extends ApprovalFlowTestBase {
     when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(55)));
 
     var question = assertInstanceOf(Message.Ask.class, made.getFirst().apply(7));
+    when(capabilityClock.instant()).thenReturn(START.plus(Duration.ofSeconds(60)));
+    var tooLate = made.getFirst().apply(8);
 
     assertEquals(5_000, question.millis());
+    assertEquals(new Message.AskCancel(8), tooLate);
   }
 
   @Test
