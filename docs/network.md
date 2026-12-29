@@ -142,6 +142,8 @@ Write tags in a command of the proxy as in any other. The player answers them on
 
 There is no list of commands to keep. The server's `Ignored-Commands` count here as well. Other plugins on the proxy, such as a word filter, are asked twice: about what the player typed, with the tags in it, and about the finished command. They can cancel or change both. A spam filter counts both, so set its limits a little higher.
 
+If the finished command has a mistake in it or crashes, it has failed, as on a server: its `on_cancel` commands run, not the `on_complete` ones. BungeeCord never says that a command failed, so there it counts as done.
+
 **Menus are different.** When a menu plugin runs such a command for a player, the proxy only accepts it if its first word is on `menu-commands` in the [settings of the proxy](#on-the-proxy). `server` is on it from the start. Before you add another one, read [what that allows](#security).
 
 `/consoledelegate` and `/playerdelegate` always run the command on the server they were used on.
@@ -375,7 +377,8 @@ Nothing waits forever:
 | Another server, for a list or a click | 0.75 seconds | The list opens without that server. After a click, the player is told to try again and the list is updated. |
 | The proxy, to open a menu or check a name | 1.5 seconds | The player gets a message. A menu that could not open ends the prompt, and its `on_cancel` commands run. |
 | The proxy, to accept a finished command | 3 seconds | The command does not run, not even later. The player is told to try again, and the `on_cancel` commands run. |
-| The proxy, to confirm that an accepted command now runs | 5 seconds | The player is told that the command may not have run. No `on_complete` or `on_cancel` commands run. |
+| A command on the proxy, to end | 1 second | It counts as done. |
+| The proxy, to say how an accepted command went | 5 seconds | The player is told that the command may not have run. No `on_complete` or `on_cancel` commands run. |
 | A server, to run the `on_complete` commands before a command of the proxy moves the player | 5 seconds | The player moves. Commands that have not run by then may be lost. |
 | A move with `-follow` | About 10 seconds | The command does not run, and the `on_cancel` commands do |
 | The proxy, to say what became of a move with `-follow` | 12 seconds | The player is told that the command may not have run. No `on_complete` or `on_cancel` commands run. |

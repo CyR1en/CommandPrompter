@@ -209,8 +209,8 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     }
     return switch (answer.get().outcome()) {
       case ACCEPTED -> DispatchOutcome.successElsewhere(mayLeave);
-      // Another plugin on the proxy did, which counts as much as one on this server. Or the player
-      // may not use the command there, and the proxy has told them so.
+      // Another plugin on the proxy did, which counts as much as one on this server. Or it failed,
+      // or the player may not use it there. The proxy has told them.
       case CANCELLED -> DispatchOutcome.cancelledByListener();
       case REFUSED ->
           DispatchOutcome.failure(

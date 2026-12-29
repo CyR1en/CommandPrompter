@@ -1568,7 +1568,7 @@ async def secrecy(proxy):
         expect([name for name in offered if name in SERVERS], sorted(servers), "completions")
 
 
-@checks(11, bungee=-5)
+@checks(12, bungee=-6)
 async def other_plugins(proxy):
     """What other plugins say to commands and moves."""
     alice, minigames = proxy.seats["Alice"], proxy.servers["minigames"]
@@ -1597,22 +1597,32 @@ async def other_plugins(proxy):
         await proxy.clients["Alice"].command("server <Where?>")
         await alice.expect_prompt("server <Where?>")
         run, _ = await alice.finish("server <Where?>")
-        expect(await alice.go(run), (ACCEPTED, ""))
+        # For Velocity, no server can have such a name.
+        expect(await alice.go(run), (ACCEPTED if bungee else CANCELLED, ""))
         await alice.quiet()
     with proxy.check("a command that fails is reported as if the player had typed it"):
         chat = proxy.clients["Alice"].chat = []
         await proxy.clients["Alice"].command("broken <Why?>")
         await alice.expect_prompt("broken <Why?>")
         run, _ = await alice.finish("broken today", ("post_commands/note", ["Hi"], "Zoe"))
-        expect(await alice.go(run), (ACCEPTED, ""))
+        # BungeeCord does not say that it failed, so what is for a finished one runs as well.
+        expect(await alice.go(run), (ACCEPTED if bungee else CANCELLED, ""))
         words = b"An internal error occurred" if bungee else b"An error occurred"
         await proxy.until(lambda: words in b"".join(chat), "word to the player")
         await proxy.until(lambda: "broken on purpose" in proxy.text(), "word on the console")
-        # It has run, so what follows it does too.
-        await here.next(ACTIONS_HERE)
+        if bungee:
+            await here.next(ACTIONS_HERE)
+        await here.quiet()
     if bungee:
         return  # its plugins cannot do the rest, or only if a waiting move makes way for them
     with proxy.check("a command whose plugin leaves it to the server goes there"):
+    with proxy.check("a command with an argument that is wrong does not count as run"):
+        chat.clear()
+        run, _ = await alice.finish("server two words", ("post_commands/note", ["Hi"], "Zoe"))
+        expect(await alice.go(run), (CANCELLED, ""))
+        await proxy.until(lambda: b"Incorrect argument" in b"".join(chat), "word to the player")
+        await alice.quiet()
+        await here.quiet()
         await proxy.clients["Alice"].command("onward <Why?>")
         await alice.expect_prompt("onward <Why?>")
         longest = "onward " + "x" * 248  # with the slash, 256 characters
@@ -1624,7 +1634,7 @@ async def other_plugins(proxy):
         await proxy.clients["Alice"].command("onward <Why?>")
         await alice.expect_prompt("onward <Why?>")
         run, _ = await alice.finish(longest + "x", ("post_commands/note", ["Hi"], "Zoe"))
-        expect(await alice.go(run), (ACCEPTED, ""))
+        expect(await alice.go(run), (CANCELLED, ""))
         await proxy.until(lambda: b"An error occurred" in b"".join(chat), "word to the player")
         await proxy.until(lambda: "/onward of Alice is too long" in proxy.text(), "word about it")
         await alice.quiet()

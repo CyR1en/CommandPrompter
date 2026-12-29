@@ -2,6 +2,7 @@ package dev.cyr1en.promptproxy.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.command.BrigadierCommand;
+import com.velocitypowered.api.command.CommandResult;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.PostOrder;
@@ -10,6 +11,7 @@ import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.command.CommandExecuteEvent.InvocationInfo;
 import com.velocitypowered.api.event.command.CommandExecuteEvent.SignedState;
 import com.velocitypowered.api.event.command.CommandExecuteEvent.Source;
+import com.velocitypowered.api.event.command.PostCommandInvocationEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.KickedFromServerEvent;
@@ -40,7 +42,9 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -64,6 +68,15 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
   private final ProxyServer server;
   private final Logger logger;
   private final NetworkCore<Player> core;
+
+  /**
+   * A finished command that runs now.
+   *
+   * @param misread whether Velocity could not make sense of its arguments
+   */
+  private record Running(String line, AtomicBoolean misread) {}
+
+  private final Map<Player, Running> running = new ConcurrentHashMap<>();
 
   /** Where players go now because another server has turned them away. */
   private final Map<Player, RegisteredServer> redirected =
@@ -270,15 +283,31 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
 
   @Override
   public CompletionStage<Boolean> run(Player player, String line) {
+    var now = new Running(line.trim(), new AtomicBoolean());
+    running.put(player, now);
     return server
         .getCommandManager()
         .executeImmediatelyAsync(player, line)
-        .thenApply(ran -> ran || handOn(player, line))
+        .whenComplete((ran, error) -> running.remove(player, now))
+        .thenApply(ran -> !now.misread().get() && (ran || handOn(player, line)))
         .exceptionally(
             error -> {
               tellOfError(player);
-              return failed(error);
+              logger.error("A command failed", error);
+              return false;
             });
+  }
+
+  /**
+   * Velocity tells the player that an argument is wrong, but then says that the command has run.
+   * Only here it says otherwise, before the command is over.
+   */
+  @Subscribe(order = PostOrder.CUSTOM, priority = Short.MAX_VALUE, async = false)
+  public void onRan(PostCommandInvocationEvent event) {
+    if (event.getResult() != CommandResult.SYNTAX_ERROR
+        || !(event.getCommandSource() instanceof Player player)) return;
+    var now = running.get(player);
+    if (now != null && now.line().equalsIgnoreCase(event.getCommand())) now.misread().set(true);
   }
 
   /**
@@ -310,13 +339,12 @@ public final class VelocityEntry implements ProxyPlatform<Player> {
     return server
         .getCommandManager()
         .executeAsync(server.getConsoleCommandSource(), line)
-        .exceptionally(this::failed);
-  }
-
-  /** Velocity says so itself only if somebody typed the command, and BungeeCord always does. */
-  private boolean failed(Throwable error) {
-    logger.error("A command failed", error);
-    return true; // for it has run
+        .exceptionally(
+            error -> {
+              // Velocity says so itself only if somebody typed the command.
+              logger.error("A command failed", error);
+              return true;
+            });
   }
 
   @Override

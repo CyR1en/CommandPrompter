@@ -146,7 +146,7 @@ class RandomPlayTest {
     final Map<String, Integer> ran = new TreeMap<>();
     boolean saidNotRun;
 
-    /** Whether the server it ran on said that it failed. */
+    /** Whether it failed where it ran. */
     boolean failed;
 
     /** Whether the player heard that nobody knows if it ran. */
@@ -161,6 +161,11 @@ class RandomPlayTest {
 
     int count(List<String> labels) {
       return labels.stream().mapToInt(label -> ran.getOrDefault(label, 0)).sum();
+    }
+
+    /** Whether the server with the prompt has to hear of it if the command fails. */
+    boolean isForTheProxy() {
+      return text.startsWith("msg ") || text.startsWith("server ");
     }
 
     @Override
@@ -247,6 +252,7 @@ class RandomPlayTest {
       tasksBefore = tasks();
       proxy.lag = this::lag;
       proxy.others = this::others;
+      proxy.works = this::works;
       sam = proxy.join(id("Sam"), "Sam", "staff");
     }
 
@@ -359,7 +365,9 @@ class RandomPlayTest {
       if (AFTER.contains(label)) {
         expect(main == 1 && !known.failed, () -> label + " ran without a success: " + known);
       }
-      expect(main == 0 || known.count(INSTEAD) == 0, () -> "ran, and was given up: " + known);
+      expect(
+          main == 0 || known.count(INSTEAD) == 0 || known.failed && known.isForTheProxy(),
+          () -> "ran, and was given up: " + known);
       expect(main == 0 || !known.saidNotRun, () -> "was said not to run: " + known);
       nobodyKnew(known);
     }
@@ -405,6 +413,18 @@ class RandomPlayTest {
       var answer = new CompletableFuture<String>();
       proxy.later(() -> answer.complete(line), 50 * random.nextInt(80));
       return answer;
+    }
+
+    /** A command of the proxy may fail, or take longer than the proxy waits with its answer. */
+    private CompletionStage<Boolean> works(String line) {
+      boolean works = !sometimes(20);
+      int ticks = one(List.of(0, 0, 0, 10, 30));
+      // The one that takes too long counts as done.
+      lines.get(number(line)).failed = !works && ticks < 20;
+      var over = new CompletableFuture<Boolean>();
+      if (ticks == 0) over.complete(works);
+      else proxy.later(() -> over.complete(works), 50 * ticks);
+      return over;
     }
 
     private long now() {
@@ -801,8 +821,11 @@ class RandomPlayTest {
         if (line.count(MAIN) == 0 || line.disturbed) continue;
         for (var label : AFTER_HERE) {
           boolean belongs = line.text.contains("<!" + label) || line.text.contains("<!@" + label);
-          assertEquals(belongs ? 1 : 0, line.count(List.of(label)), () -> label + " of " + line);
+          int times = belongs && !line.failed ? 1 : 0;
+          assertEquals(times, line.count(List.of(label)), () -> label + " of " + line);
         }
+        boolean gaveUp = line.failed && line.isForTheProxy() && line.text.contains("<!!pity");
+        assertEquals(gaveUp ? 1 : 0, line.count(List.of("pity")), () -> "pity of " + line);
       }
     }
 

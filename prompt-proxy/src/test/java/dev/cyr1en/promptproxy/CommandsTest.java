@@ -29,7 +29,8 @@ class CommandsTest {
             "run_on": "{0.server}", "delay_ticks": 20 }] }
       """;
 
-  private static final String NOT_THERE = "the proxy has no such command or did not allow it";
+  private static final String NOT_THERE =
+      "the proxy has no such command, did not allow it, or could not run it";
 
   @TempDir Path folder;
   private FakeProxy proxy;
@@ -86,13 +87,35 @@ class CommandsTest {
     assertEquals(List.of("Ann: send Bob", "console: alert x"), proxy.ran);
   }
 
-  /** Only after that may the server run what is for a finished prompt. */
+  /** Only then does the server know whether it may run what is for a finished prompt. */
   @Test
-  void theServerHearsThatACommandRunsBeforeItTakesThePlayerAway() {
-    ann.propose(7, "send Ann");
+  void theServerHearsHowACommandWentOnceItIsOver() {
+    var pending = new CompletableFuture<Boolean>();
+    proxy.slow.put("send", pending);
+    ann.propose(7, "send Bob", order("tell", "x"));
+    ann.say(new Message.Go(8, 7));
+    proxy.advance(999);
+    assertEquals(List.of("Ann: send Bob"), proxy.ran);
+    assertFalse(ann.heard(Message.RunResult.class), "nobody knows yet");
     proxy.onRun = line -> assertTrue(ann.heard(Message.RunResult.class), line);
-    ann.say(new Message.Go(10, 7));
-    assertEquals(List.of("Ann: send Ann"), proxy.ran);
+    pending.complete(true);
+    assertEquals(Outcome.ACCEPTED, ann.next(Message.RunResult.class).outcome());
+    assertEquals(List.of("Ann: send Bob", "console: alert x"), proxy.ran);
+  }
+
+  /** The player may go only after the server has heard of it. A command could wait for that. */
+  @Test
+  void aCommandThatTakesASecondCountsAsOneThatWentWell() {
+    var pending = new CompletableFuture<Boolean>();
+    proxy.slow.put("send", pending);
+    ann.propose(7, "send Bob", order("tell", "x"));
+    ann.say(new Message.Go(8, 7));
+    proxy.advance(1_000);
+    assertEquals(Outcome.ACCEPTED, ann.next(Message.RunResult.class).outcome());
+    assertEquals(List.of("Ann: send Bob"), proxy.ran, "but it is not over yet");
+    pending.complete(false);
+    assertFalse(ann.heard(Message.RunResult.class));
+    assertEquals(List.of("Ann: send Bob", "console: alert x"), proxy.ran, "like on the server");
   }
 
   @Test
@@ -196,14 +219,17 @@ class CommandsTest {
 
   @Test
   void theWordToGoCountsHoweverMuchTheServerHasOpen() {
-    var pending = new CompletableFuture<Boolean>();
-    proxy.slow.put("send", pending);
+    proxy.slow.put("send", new CompletableFuture<>());
     for (int i = 0; i < 199; i++) {
       if (i % 50 == 0) proxy.advance(1_000);
-      ann.run("send " + i);
+      ann.propose(i, "send " + i);
+      ann.say(new Message.Go(1_000 + i, i));
     }
-    assertEquals(Outcome.ACCEPTED, ann.propose(7, "send Bob").outcome());
-    assertEquals(Outcome.ACCEPTED, ann.go(7).outcome());
+    proxy.slow.clear();
+    proxy.advance(1_000);
+    ann.inbox.clear();
+    assertEquals(Outcome.ACCEPTED, ann.propose(200, "send Bob").outcome());
+    assertEquals(Outcome.ACCEPTED, ann.go(200).outcome());
     assertEquals("Ann: send Bob", proxy.ran.get(199));
   }
 
@@ -418,20 +444,29 @@ class CommandsTest {
     var pending = new CompletableFuture<Boolean>();
     proxy.slow.put("server", pending);
     ann.player.types("server <Where?>");
-    ann.run("server pvp", order("tell", "Ann"), order("self", "games"));
+    ann.propose(7, "server pvp", order("tell", "Ann"), order("self", "games"));
+    ann.say(new Message.Go(8, 7));
     assertEquals(List.of("Ann: server pvp"), proxy.ran, "not before it has run");
     ann.player.moveTo("pvp");
     pending.complete(true);
     assertEquals(List.of("Ann: server pvp", "console: alert Ann", "Ann: server games"), proxy.ran);
   }
 
+  /** Such as one with an argument that is wrong. */
   @Test
-  void ordersDoNotRunWhenTheCommandDidNot() {
+  void nothingThatIsForAFinishedPromptRunsWhenTheCommandFails() {
     proxy.slow.put("send", CompletableFuture.completedFuture(false));
-    assertEquals(Outcome.ACCEPTED, ann.run("send Bob", order("tell", "Ann")).outcome());
+    assertEquals(Outcome.CANCELLED, ann.run("send Bob", order("tell", "Ann")).outcome());
     proxy.slow.put("send", CompletableFuture.failedFuture(new IllegalStateException()));
-    ann.run("send Bob", order("tell", "Ann"));
-    assertEquals(List.of("Ann: send Bob", "Ann: send Bob"), proxy.ran);
+    assertEquals(Outcome.CANCELLED, ann.run("send Bob", order("tell", "Ann")).outcome());
+    proxy.slow.clear();
+    proxy.onRun =
+        line -> {
+          throw new IllegalStateException();
+        };
+    assertEquals(Outcome.CANCELLED, ann.run("send Bob", order("tell", "Ann")).outcome());
+    assertEquals(Collections.nCopies(3, "Ann: send Bob"), proxy.ran);
+    assertTrue(proxy.core.mayLeave(ann.player).isDone(), "nobody stays for it");
   }
 
   @Test

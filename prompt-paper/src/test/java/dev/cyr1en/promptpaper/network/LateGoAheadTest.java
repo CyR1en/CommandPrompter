@@ -141,6 +141,17 @@ class LateGoAheadTest {
     assertEquals(TestProxy.HERE, person.server());
   }
 
+  /** The proxy has told the player why. */
+  @Test
+  void whatBelongsToTheCommandDoesNotRunWhenItFails() {
+    proxy.works = line -> CompletableFuture.completedFuture(false);
+    finish("<!note> <!!pity>");
+    pass(20);
+    assertEquals(List.of("Ann: server lobby"), proxy.ran);
+    assertEquals(List.of("pity Ann"), ran);
+    assertNull(ann.nextMessage());
+  }
+
   @Test
   void aPlayerWhoChoosesAnotherServerMeanwhileGoesOnlyThere() {
     finish("<!@log> <!@pay> <!note>");

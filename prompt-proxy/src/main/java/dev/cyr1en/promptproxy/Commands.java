@@ -22,6 +22,13 @@ final class Commands<P> {
    */
   private static final long GO_MILLIS = 3_000;
 
+  /**
+   * A command that takes longer than this counts as one that went well. Most are over at once. One
+   * that waits for the move it has started would not end before the server has heard of it, because
+   * only then the player may go.
+   */
+  private static final long RUN_MILLIS = 1_000;
+
   /** How long a player stays on a server that does not say that they may leave. */
   private static final long STAY_MILLIS = 5_000;
 
@@ -88,9 +95,10 @@ final class Commands<P> {
   }
 
   /**
-   * Runs a command unless another plugin on the proxy cancels it, and completes with whether it
-   * ran. First comes the answer to the server, because the command may take the player away from
-   * it.
+   * Runs a command unless another plugin on the proxy cancels it, and then tells the server whether
+   * it went well. If the command takes the player away, they stay until the server is done with
+   * what comes next. See {@link Leaving}. Completes with what the server was told, after the
+   * command.
    */
   private CompletionStage<Boolean> start(
       P player, Seat seat, Message.Go said, String line, CompletableFuture<?> tooLate) {
@@ -115,18 +123,27 @@ final class Commands<P> {
             answer(seat, said, Outcome.REFUSED, IS_LEAVING);
             return NOT_RUN;
           }
+          // The server would never hear how it went.
+          if (!seats.current(seat)) return NOT_RUN;
           var over = seat.leaving.keep(said.run());
-          if (!answer(seat, said, Outcome.ACCEPTED, "")) {
-            over.run();
-            return NOT_RUN;
-          }
           seats.after(STAY_MILLIS, over);
-          return seats.proxy.run(player, allowed);
+          var ran = Seats.DONE.thenCompose(x -> seats.proxy.run(player, allowed));
+          var known = new CompletableFuture<Boolean>();
+          ran.whenComplete((well, error) -> known.complete(error == null && well));
+          seats.after(RUN_MILLIS, () -> known.complete(true));
+          var told =
+              known.thenApply(
+                  well -> {
+                    answer(seat, said, well ? Outcome.ACCEPTED : Outcome.CANCELLED, "");
+                    if (!well) over.run();
+                    return well;
+                  });
+          return ran.thenCompose(x -> told);
         });
   }
 
-  private boolean answer(Seat seat, Message.Go said, Outcome outcome, String reason) {
-    return seats.send(seat, new Message.RunResult(said.request(), outcome, reason));
+  private void answer(Seat seat, Message.Go said, Outcome outcome, String reason) {
+    seats.send(seat, new Message.RunResult(said.request(), outcome, reason));
   }
 
   CompletionStage<?> actions(Seat seat, Message.Actions asked) {
@@ -236,7 +253,7 @@ final class Commands<P> {
   }
 
   private static String unlessItRan(boolean ran) {
-    return ran ? null : "the proxy has no such command or did not allow it";
+    return ran ? null : "the proxy has no such command, did not allow it, or could not run it";
   }
 
   /** Hands a command to the server where the picked player is now. */

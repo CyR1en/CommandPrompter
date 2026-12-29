@@ -492,12 +492,14 @@ public sealed interface Message {
      */
     NOT_MINE,
     /**
-     * A command waits for the server to say {@link Go}. After that it runs, as orders do at once.
+     * A command waits for the server to say {@link Go}. As the answer to that, it has run. Orders
+     * run at once.
      */
     ACCEPTED,
     REFUSED,
     /**
-     * Another plugin on the proxy does not let the command run, or the player may not use it there.
+     * The command has failed, another plugin on the proxy did not let it run, or the player may not
+     * use it there. They have been told.
      */
     CANCELLED
   }

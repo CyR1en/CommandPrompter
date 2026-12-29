@@ -202,6 +202,10 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
   /** What the other plugins say to a line before a player runs it. A null cancels it. */
   Function<String, CompletionStage<String>> others = CompletableFuture::completedFuture;
 
+  /** Whether a command that a player runs works. It does nothing before this is known. */
+  Function<String, CompletionStage<Boolean>> works =
+      line -> CompletableFuture.completedFuture(true);
+
   /** What the proxy suggests for a line. */
   public Function<String, List<String>> completions = line -> List.of();
 
@@ -578,7 +582,13 @@ public final class TestProxy implements ProxyPlatform<TestProxy.Person> {
     var command = commands.get(label(line));
     if (command == null) return CompletableFuture.completedFuture(false);
     ran.add(person.name + ": " + line);
-    return done(() -> command.accept(person, line));
+    return works
+        .apply(line)
+        .thenCompose(
+            works ->
+                works
+                    ? done(() -> command.accept(person, line))
+                    : CompletableFuture.completedFuture(false));
   }
 
   @Override

@@ -51,12 +51,15 @@ public interface ProxyPlatform<P> {
   CompletionStage<String> vet(P player, String line);
 
   /**
-   * Completes once the command has run, with false if there was none to run. One that fails has run
-   * too, and the console and the player have been told.
+   * Completes once the command has run, with false if there was none to run or it failed. The
+   * player has been told about a failure. BungeeCord never says whether a command failed.
    */
   CompletionStage<Boolean> run(P player, String line);
 
-  /** As {@link #vet} and {@link #run}, with the console's permissions. */
+  /**
+   * As {@link #vet} and {@link #run}, with the console's permissions. One that fails counts as run,
+   * because the console has been told why.
+   */
   CompletionStage<Boolean> runAsConsole(String line);
 
   /**
