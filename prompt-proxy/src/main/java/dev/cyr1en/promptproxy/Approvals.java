@@ -20,6 +20,9 @@ import java.util.function.Predicate;
 final class Approvals<P> {
   private static final int LONGEST_SECONDS = 3600;
 
+  /** An answered question counts as an open request for this long at most. */
+  private static final long LOOK_MILLIS = 60_000;
+
   private static final class Ask {
     final long id;
     final Seat asker;
@@ -66,8 +69,23 @@ final class Approvals<P> {
     var ask = new Ask(id, seat, asked.request(), target.player, asked.text(), until);
     asks.put(id, ask);
     if (target.linked()) show(ask, target);
-    // Holds only the number, because this timer runs on after the question is answered.
-    return seats.after(TimeUnit.SECONDS.toMillis(seconds), () -> timedOut(id));
+    return end(id);
+  }
+
+  /**
+   * Ends a question when its time is up. A timer cannot be stopped, so this looks again and again
+   * whether there still is one. It holds only the number, because it runs on after the answer.
+   */
+  private synchronized CompletionStage<?> end(long id) {
+    var ask = asks.get(id);
+    if (ask == null) return Seats.DONE;
+    long left = TimeUnit.NANOSECONDS.toMillis(ask.until - seats.proxy.nanoTime() + 999_999);
+    if (left <= 0) {
+      tellCancelled(ask);
+      finish(ask, Decision.TIMED_OUT);
+      return Seats.DONE;
+    }
+    return seats.after(Math.min(left, LOOK_MILLIS), () -> {}).thenCompose(x -> end(id));
   }
 
   /**
@@ -159,13 +177,6 @@ final class Approvals<P> {
 
   synchronized void withdrawAll() {
     withdraw(ask -> true);
-  }
-
-  private synchronized void timedOut(long id) {
-    var ask = asks.get(id);
-    if (ask == null) return;
-    tellCancelled(ask);
-    finish(ask, Decision.TIMED_OUT);
   }
 
   private List<Ask> about(Seat target) {

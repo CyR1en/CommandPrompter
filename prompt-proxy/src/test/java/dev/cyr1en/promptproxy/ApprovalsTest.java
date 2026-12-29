@@ -111,6 +111,32 @@ class ApprovalsTest {
   }
 
   @Test
+  void aQuestionThatMayTakeLongTimesOutToo() {
+    ann.ask(1, "Bob", 150);
+    proxy.advance(149_999);
+    assertFalse(ann.heard(AskResult.class));
+    proxy.advance(1);
+    result(1, Decision.TIMED_OUT);
+    assertEquals(0, proxy.waiting());
+  }
+
+  /** A server that has too much open gets no answer to anything. */
+  @Test
+  void anAnsweredQuestionDoesNotCountAsOpenForItsWholeTime() {
+    for (int i = 0; i < 200; i++) {
+      ann.ask(i, "Bob", 3_600);
+      bob.say(new Answer(bob.next(AskTarget.class).question(), Decision.YES));
+      result(i, Decision.YES);
+    }
+    ann.ask(200, "Bob", 3_600);
+    assertFalse(bob.heard(AskTarget.class), "too much is open");
+    proxy.advance(60_000);
+    assertEquals(0, proxy.waiting());
+    ann.ask(201, "Bob", 3_600);
+    assertTrue(bob.heard(AskTarget.class));
+  }
+
+  @Test
   void aLimitNobodyExpectsIsBroughtIntoRange() {
     ann.ask(1, "Bob", -7);
     assertEquals(1, bob.next(AskTarget.class).seconds());
