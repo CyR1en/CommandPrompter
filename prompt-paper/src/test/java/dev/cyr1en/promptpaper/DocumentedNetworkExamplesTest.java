@@ -254,7 +254,7 @@ class DocumentedNetworkExamplesTest {
     click("Bob");
     assertEquals("survival", proxy.person(ann).server());
     assertEquals(
-        List.of(new Message.RunHere(1, "tpa Bob", false)),
+        List.of(new Message.RunHere(1, bob.id, "tpa Bob", false)),
         proxy.server("survival").heard(Message.RunHere.class));
     assertEquals(List.of(), ran);
   }

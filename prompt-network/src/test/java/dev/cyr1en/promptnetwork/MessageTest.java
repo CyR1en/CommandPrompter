@@ -63,7 +63,7 @@ class MessageTest {
           new Message.ActionsResult(15, Message.Outcome.ACCEPTED, ""),
           new Message.ActionsHere(HASH, "Ann", "post_commands/log", List.of("x y", "é")),
           new Message.Follow(16, BOB, "tpa Bob", true, ORDERS),
-          new Message.RunHere(16, "tpa Bob", true),
+          new Message.RunHere(16, BOB, "tpa Bob", true),
           new Message.FollowResult(17, Message.FollowResult.Stayed.CANNOT_JOIN, ""),
           new Message.RanHere(16, false),
           new Message.Ask(18, "Bob", "Trade with Ann?", 30, true),

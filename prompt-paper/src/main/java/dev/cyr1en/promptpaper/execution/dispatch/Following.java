@@ -195,13 +195,15 @@ public final class Following implements PrimaryCommandDispatcher {
       Message.RunHere command,
       BooleanSupplier canDispatch,
       PrimaryDispatchCallback then) {
-    here.runHere(
-        player,
-        command.line(),
-        canDispatch,
+    PrimaryDispatchCallback report =
         outcome -> {
           plugin.network().tell(player, new Message.RanHere(command.number(), outcome.isSuccess()));
           then.onComplete(outcome);
-        });
+        };
+    if (Bukkit.getPlayer(command.target()) == null) {
+      fail(report, DispatchErrorKind.FOLLOW_GONE, "the player to follow has left again");
+      return;
+    }
+    here.runHere(player, command.line(), canDispatch, report);
   }
 }

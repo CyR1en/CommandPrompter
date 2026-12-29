@@ -59,7 +59,7 @@ class FollowingTest {
   @Test
   void theOtherServerLearnsThatTheLineIsSensitive() {
     ann.say(new Message.Follow(5, bob.player.id, "tpa Bob", true, Message.Orders.NONE));
-    assertEquals(new RunHere(1, "tpa Bob", true), ann.player.at.next(RunHere.class));
+    assertEquals(new RunHere(1, bob.player.id, "tpa Bob", true), ann.player.at.next(RunHere.class));
   }
 
   @Test

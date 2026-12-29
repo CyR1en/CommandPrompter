@@ -198,7 +198,7 @@ class FollowCommandTest extends MockBukkitTest {
 
     assertEquals("survival", proxy.person(ann).server());
     assertEquals(
-        List.of(new RunHere(1, first ? "swap Bob Carl" : "swap Carl Bob", false)),
+        List.of(new RunHere(1, bob.id, first ? "swap Bob Carl" : "swap Carl Bob", false)),
         survival.heard(RunHere.class));
   }
 
@@ -210,7 +210,7 @@ class FollowCommandTest extends MockBukkitTest {
     answer(pick(bob));
 
     assertGone();
-    assertEquals(List.of(new RunHere(1, "tpa Bob", false)), survival.heard(RunHere.class));
+    assertEquals(List.of(new RunHere(1, bob.id, "tpa Bob", false)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -218,7 +218,7 @@ class FollowCommandTest extends MockBukkitTest {
     type("tpa <p:Who? -follow -sensitive>");
     answer(pick(bob));
 
-    assertEquals(List.of(new RunHere(1, "tpa Bob", true)), survival.heard(RunHere.class));
+    assertEquals(List.of(new RunHere(1, bob.id, "tpa Bob", true)), survival.heard(RunHere.class));
   }
 
   @Test
@@ -384,7 +384,7 @@ class FollowCommandTest extends MockBukkitTest {
     assertEquals(1, survival.heard(RunHere.class).size());
   }
 
-  /** Ann has a command under way, and this test speaks for the proxy. */
+  /** Ann has a command under way, and Bob comes here. From then on, this test is the proxy. */
   private void waitForTheProxy() {
     when(plugin.network()).thenReturn(network);
     following.register();
@@ -392,13 +392,14 @@ class FollowCommandTest extends MockBukkitTest {
     start(LINE);
     answer(pick(bob));
     assertEquals(1, network.sent(Message.Follow.class).size());
+    proxy.move(bob, TestProxy.HERE);
   }
 
   @Test
   void aCommandThatAReloadCancelledDoesNotRunWhenItComesBack() {
     waitForTheProxy();
     plugin.getExecutionCoordinator().cancelAll();
-    network.receive(ann, new RunHere(7, "tpa Bob", false));
+    network.receive(ann, new RunHere(7, bob.id, "tpa Bob", false));
     performTicks(400);
 
     assertEquals(List.of(), ran);
@@ -408,13 +409,29 @@ class FollowCommandTest extends MockBukkitTest {
   @Test
   void theCommandThatBroughtThePlayerHereIsNotTakenForTheNextOne() {
     waitForTheProxy();
-    network.receive(ann, new RunHere(1, "note arrived", false));
+    network.receive(ann, new RunHere(1, bob.id, "note arrived", false));
     assertEquals(List.of(), ran, "it waits for the delay");
     performTicks(10);
     assertEquals(List.of("Ann: note arrived"), ran);
 
-    network.receive(ann, new RunHere(1, "tpa Bob", false));
+    network.receive(ann, new RunHere(1, bob.id, "tpa Bob", false));
     assertEquals(List.of("Ann: note arrived", "Ann: tpa Bob"), ran, "the next one still waited");
+  }
+
+  @Test
+  void theCommandDoesNotRunOnceTheOneToFollowHasLeftAgain() {
+    when(plugin.network()).thenReturn(network);
+    following.register();
+    network.link(ann, "here");
+    proxy.move(bob, TestProxy.HERE);
+    network.receive(ann, new RunHere(1, bob.id, "tpa Bob", false));
+    performTicks(9);
+    proxy.quit(bob);
+    performTicks(1);
+
+    assertEquals(List.of(), ran);
+    assertEquals("network.follow.gone", ann.nextMessage());
+    assertEquals(List.of(new RanHere(1, false)), network.sent(RanHere.class));
   }
 
   @Test

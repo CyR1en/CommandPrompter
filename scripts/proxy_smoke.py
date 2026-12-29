@@ -1379,13 +1379,13 @@ async def following(proxy):
     with proxy.check("a followed command runs on the picked player's server"):
         await follow_cleo(proxy.seats["Alice"])
         there = await proxy.at("Alice", "minigames")
-        expect(unpack("qS?", await there.next(RUN_HERE))[1:], ["tpa Cleo", False])
+        expect(unpack("qUS?", await there.next(RUN_HERE))[1:], [id_of("Cleo"), "tpa Cleo", False])
     with proxy.check("a followed command is sent once, even after a reload"):
         await proxy.reload()
         await there.quiet()
     with proxy.check("following someone on the same server just runs the command"):
         await follow_cleo(there)
-        expect(unpack("qS?", await there.next(RUN_HERE))[1:], ["tpa Cleo", False])
+        expect(unpack("qUS?", await there.next(RUN_HERE))[1:], [id_of("Cleo"), "tpa Cleo", False])
         expect(proxy.seats["Alice"], there, "place of Alice")
     with proxy.check("a prompt that is open during a reload can still finish"):
         await alice.command("server <Where to?>")
@@ -1456,7 +1456,7 @@ async def filters(proxy):
                 expect_in("may not use /server", reason)
                 continue
             there = await proxy.at(name, "factions")
-            expect(unpack("qS?", await there.next(RUN_HERE))[1:], [result, False])
+            expect(unpack("qUS?", await there.next(RUN_HERE))[1:], [id_of(target), result, False])
         await proxy.clients["Alice"].command("server lobby")
         alice = await proxy.at("Alice", "lobby")
     with proxy.check("menu-commands does not get anyone around that"):
@@ -1764,7 +1764,7 @@ async def actions(proxy):
             await here.expect_typed("tpa <p:n:Who? -follow>")
             await here.follow("Bob", "tpa Bob", ("post_commands/self", ["minigames"]))
             there = await proxy.at("Alice", "lobby")
-            number = unpack("qS?", await there.next(RUN_HERE))[0]
+            number = unpack("qUS?", await there.next(RUN_HERE))[0]
             await there.quiet()
             expect(proxy.seats["Alice"], there, "place of Alice before the command has run")
             await there.send(RAN_HERE, pack("q?", number + 1, True))

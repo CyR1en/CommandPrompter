@@ -188,7 +188,7 @@ In a `player_ui` preset, write `"follow": true`. If both are on the same server 
 - Commands that run after the main one need a [`run_on`](#run-a-command-somewhere-else), because the player has left by then. Commands for a cancelled prompt (`<!!…>`, `on_cancel`) run if the player could not move. If the proxy says nothing at all, nobody knows whether the player still moves, and neither kind runs.
 - If a menu starts the command, its first word has to be on `menu-commands`.
 - It does not work together with an item prompt that answers with an inventory slot (`-out:slot`), because that slot holds something else on the other server.
-- The command waits half a second after the player arrives, so that other plugins there have loaded them. Change it with `Network.Follow-Delay` on the server they arrive at.
+- The command waits half a second after the player arrives, so that other plugins there have loaded them. Change it with `Network.Follow-Delay` on the server they arrive at. If the picked player has left that server by then, the command does not run, and neither do the ones that would come after it.
 
 ### Ask someone on another server for approval
 

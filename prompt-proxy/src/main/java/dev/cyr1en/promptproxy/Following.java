@@ -71,7 +71,8 @@ final class Following<P> {
             seat,
             asked.request(),
             target.server,
-            new Message.RunHere(numbers.incrementAndGet(), asked.line(), asked.sensitive()),
+            new Message.RunHere(
+                numbers.incrementAndGet(), target.player, asked.line(), asked.sensitive()),
             presets,
             asked.orders().list(),
             new AtomicBoolean());
