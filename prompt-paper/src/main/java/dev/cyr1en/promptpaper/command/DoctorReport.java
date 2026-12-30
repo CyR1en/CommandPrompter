@@ -9,8 +9,10 @@ import dev.cyr1en.promptpaper.hook.HookManager;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import io.papermc.paper.ServerBuildInfo;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -34,6 +36,7 @@ record DoctorReport(
     BedrockForms bedrockForms,
     Integer activeSessions,
     Integer pendingApprovals,
+    ProxyLink.Contact network,
     PresetCounts presets,
     Validation validation,
     Configuration activeConfiguration) {
@@ -52,8 +55,17 @@ record DoctorReport(
     INCOMPLETE
   }
 
+  /**
+   * What is active, with the presets of the network, whether those can be used, and how many of
+   * them the server's own ones take the place of.
+   */
   record PresetCounts(
-      int prompts, int postCommands, int approvalGates, int conditionalPostCommands) {}
+      int prompts,
+      int postCommands,
+      int approvalGates,
+      int conditionalPostCommands,
+      SharedPresets.Status shared,
+      Integer sharedReplaced) {}
 
   record Configuration(
       boolean syntaxWarning,
@@ -97,6 +109,7 @@ record DoctorReport(
     var loader = plugin.getConfigLoader();
     var settings = read(loader::snapshot);
     var config = settings == null ? null : settings.config();
+    var link = plugin.getProxyLink();
     var registry = plugin.getPresetRegistry();
     var catalogs = plugin.getItemCatalogRegistry();
     var presets = registry == null ? null : read(registry::getSnapshot);
@@ -128,11 +141,16 @@ record DoctorReport(
         config == null ? null : read(() -> bedrockStatus(config, hooks)),
         engine == null ? null : read(engine::activeSessionCount),
         approvals == null ? null : read(approvals::pendingApprovalCount),
+        link == null ? null : read(link::contact),
         presets == null
             ? null
             : new PresetCounts(
-                presets.promptCount(), presets.postCommandCount(),
-                presets.approvalGateCount(), presets.conditionalPostCommandCount()),
+                presets.promptCount(),
+                presets.postCommandCount(),
+                presets.approvalGateCount(),
+                presets.conditionalPostCommandCount(),
+                read(registry::sharedStatus),
+                read(() -> registry.replacedShared().size())),
         checks == null ? Validation.INCOMPLETE : checks.status(),
         checks);
   }

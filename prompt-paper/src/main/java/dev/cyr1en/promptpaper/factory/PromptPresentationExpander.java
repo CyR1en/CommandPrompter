@@ -16,6 +16,7 @@ import dev.cyr1en.promptpaper.preset.DialogTypeConfig;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
+import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
@@ -40,8 +41,8 @@ import org.bukkit.entity.Player;
  *   <li>{@code AnvilPrompt}: {@code title}, {@code promptText}, both {@code AnvilButton} {@code
  *       buttonText} / {@code buttonHoverText}.
  *   <li>{@code SignPrompt}: {@code promptText}, every {@code defaultLines} entry.
- *   <li>{@code PlayerUiPrompt}: {@code promptText}, every {@code UIButton} {@code buttonText} /
- *       {@code buttonHoverText}.
+ *   <li>{@code PlayerUiPrompt} and {@code ServerUiPrompt}: {@code promptText}, every {@code
+ *       UIButton} {@code buttonText} / {@code buttonHoverText}.
  *   <li>{@code DialogPrompt}: {@code title}, every {@code DialogBodyConfig.content}, every {@code
  *       DialogRow.label}, and the {@code label} / {@code tooltip} of every static / confirm /
  *       cancel / exit {@code ActionButtonConfig}.
@@ -157,6 +158,7 @@ final class PromptPresentationExpander {
       case dev.cyr1en.promptpaper.preset.ConfirmationPrompt confirmation ->
           expandConfirmation(player, confirmation);
       case ItemPrompt item -> expandItem(player, item);
+      case ServerUiPrompt server -> expandServerUi(player, server);
     };
   }
 
@@ -335,7 +337,21 @@ final class PromptPresentationExpander {
         pui.sanitize(),
         expandTitle(player, pui.titleDisplay()),
         pui.behavior(),
+        pui.follow(),
         pui.inline());
+  }
+
+  private ServerUiPrompt expandServerUi(Player player, ServerUiPrompt server) {
+    return new ServerUiPrompt(
+        server.type(),
+        server.id(),
+        expand(player, server.promptText()),
+        expandUiButton(player, server.cancelButton()),
+        expandUiButton(player, server.previousButton()),
+        expandUiButton(player, server.nextButton()),
+        expandTitle(player, server.titleDisplay()),
+        server.behavior(),
+        server.inline());
   }
 
   private UIButton expandUiButton(Player player, UIButton button) {

@@ -15,17 +15,22 @@ import dev.cyr1en.promptpaper.hook.hooks.PapiHook;
 import dev.cyr1en.promptpaper.hook.hooks.SuperVanishSupport;
 import dev.cyr1en.promptpaper.hook.hooks.TownyHook;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
+import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
+import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
 import dev.cyr1en.promptpaper.util.PluginLogger;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.Server;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,7 +76,25 @@ class HookManagerTest {
     assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
     assertTrue(manager.placeholders().isAvailable());
     assertEquals(2, manager.filters().activeFilters().size());
-    assertFalse(manager.filters().reservedPatterns().isEmpty());
+    assertFalse(manager.filters().reservedFilters().isEmpty());
+  }
+
+  @Test
+  void aVanishHookAlsoTellsTheProxyWithOrWithoutAHeadCache() {
+    var network = new FakeNetwork();
+    when(plugin.network()).thenReturn(network);
+    var contexts = new ArrayList<HookContext>();
+    var hook = HookDescriptor.standalone("vanish").activate(contexts::add).build();
+    new HookManager(plugin, List.of(hook), name -> true, (l, p) -> {}, l -> {}).enableAll();
+    var player = mock(Player.class);
+    when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+
+    contexts.getFirst().vanishStateChanged(player, true);
+    var cache = mock(HeadCache.class);
+    when(plugin.getHeadCache()).thenReturn(cache);
+    contexts.getFirst().vanishStateChanged(player, true);
+    verify(cache).invalidate(player);
+    assertEquals(List.of(player.getUniqueId(), player.getUniqueId()), network.refreshed);
   }
 
   @Test
@@ -90,6 +113,42 @@ class HookManagerTest {
     assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
     assertEquals(1, registeredListeners.size());
     assertEquals(1, manager.providers(VanishProvider.class).size());
+  }
+
+  /** The hook would otherwise fail for every player, and nobody would be listed any more. */
+  @Test
+  void anotherPluginNamedSuperVanishIsNotHooked() throws ReflectiveOperationException {
+    var support = SuperVanishSupport.class.getName();
+    var withoutApi =
+        new ClassLoader(getClass().getClassLoader()) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.startsWith("de.myzelyam.")) throw new ClassNotFoundException(name);
+            if (!name.startsWith(support)) return super.loadClass(name, resolve);
+            var file = name.replace('.', '/') + ".class";
+            try (var in = getParent().getResourceAsStream(file)) {
+              var bytes = in.readAllBytes();
+              return defineClass(name, bytes, 0, bytes.length);
+            } catch (IOException e) {
+              throw new ClassNotFoundException(name, e);
+            }
+          }
+        };
+    var hook = (HookDescriptor) withoutApi.loadClass(support).getField("SUPER").get(null);
+    var manager =
+        new HookManager(
+            plugin,
+            List.of(hook),
+            "SuperVanish"::equals,
+            (l, p) -> registeredListeners.add(l),
+            l -> unregisteredListeners.add(l));
+
+    manager.enableAll();
+
+    assertFalse(manager.isActive(SuperVanishSupport.SUPER_ID));
+    assertTrue(registeredListeners.isEmpty());
+    assertFalse(manager.vanish().isVanished(mock(Player.class)));
+    verify(logger).warn(contains("another plugin with the same name"));
   }
 
   @Test
@@ -324,6 +383,34 @@ class HookManagerTest {
     verify(logger, times(2)).warn(contains("treating player as vanished"), any(), any());
   }
 
+  /** The link asks about every player each second, which must not fill the console. */
+  @Test
+  void aBrokenVanishProviderIsLoggedOnce() {
+    VanishProvider broken =
+        p -> {
+          throw new IllegalStateException("did not start");
+        };
+    var vanish = HookManager.forTesting(plugin).with(VanishProvider.class, broken).vanish();
+    for (int i = 0; i < 3; i++) {
+      assertTrue(vanish.isVanished(mock(Player.class)));
+      assertTrue(vanish.isVanished(mock(Player.class)));
+    }
+    verify(logger).warn(contains("Vanish provider failed"), any(), any());
+  }
+
+  /** EssentialsX and many smaller plugins have no hook here, but leave this mark. */
+  @Test
+  void aPlayerWhomAVanishPluginMarkedIsVanished() {
+    var ann = mock(Player.class);
+    var vanish = HookManager.forTesting(plugin).vanish();
+    assertFalse(vanish.isVanished(ann));
+    var no = new FixedMetadataValue(plugin, false);
+    when(ann.getMetadata("vanished")).thenReturn(List.of(no));
+    assertFalse(vanish.isVanished(ann), "they are back");
+    when(ann.getMetadata("vanished")).thenReturn(List.of(no, new FixedMetadataValue(plugin, true)));
+    assertTrue(vanish.isVanished(ann), "one of two plugins still hides them");
+  }
+
   @Test
   void chatInputRouterUsesExternalProviderAndAutoFailsOverOnTargetDisable() {
     var server = mock(Server.class);
@@ -433,7 +520,7 @@ class HookManagerTest {
     var manager = new HookManager(plugin, descriptors, name -> false, (l, p) -> {}, l -> {});
     assertDoesNotThrow(manager::enableAll);
     assertTrue(manager.activeHookIds().isEmpty());
-    assertFalse(manager.filters().reservedPatterns().isEmpty());
+    assertFalse(manager.filters().reservedFilters().isEmpty());
     manager.disableAll();
   }
 

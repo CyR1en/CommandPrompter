@@ -1,21 +1,25 @@
 package dev.cyr1en.promptpaper;
 
+import dev.cyr1en.promptnetwork.Message;
 import dev.cyr1en.promptpaper.approval.ApprovalCoordinator;
 import dev.cyr1en.promptpaper.approval.PlayerInteractionLeaseRegistry;
 import dev.cyr1en.promptpaper.command.CommandRegistrar;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.custom.CommandPrompterAPIFacade;
+import dev.cyr1en.promptpaper.custom.CustomScreenAuditEvent;
 import dev.cyr1en.promptpaper.custom.CustomScreenAuditLogger;
 import dev.cyr1en.promptpaper.custom.CustomScreenRegistry;
 import dev.cyr1en.promptpaper.custom.ScreenKeyResolver;
 import dev.cyr1en.promptpaper.engine.CancellationMode;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
+import dev.cyr1en.promptpaper.execution.dispatch.Following;
 import dev.cyr1en.promptpaper.execution.dispatch.ImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperPrimaryCommandDispatcher;
 import dev.cyr1en.promptpaper.execution.dispatch.PrimaryCommandDispatcher;
+import dev.cyr1en.promptpaper.execution.postaction.OrdersFromNetwork;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.hook.ChatInputRouter;
@@ -27,11 +31,16 @@ import dev.cyr1en.promptpaper.listener.CommandSendListener;
 import dev.cyr1en.promptpaper.listener.PlayerCommandListener;
 import dev.cyr1en.promptpaper.listener.PluginDisableListener;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
+import dev.cyr1en.promptpaper.preset.SharedPresetsDownload;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.screen.confirmation.ConfirmationRateLimiter;
 import dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry;
 import dev.cyr1en.promptpaper.screen.playerui.HeadCache;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerAnswers;
+import dev.cyr1en.promptpaper.screen.playerui.PlayerLookup;
 import dev.cyr1en.promptpaper.studio.StudioBridge;
 import dev.cyr1en.promptpaper.util.PaperScheduler;
 import dev.cyr1en.promptpaper.util.PluginLogger;
@@ -80,7 +89,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private CustomScreenRegistry customScreenRegistry;
   private ScreenKeyResolver screenKeyResolver;
   private ExecutionRegistry executionRegistry;
-  private PaperPrimaryCommandDispatcher primaryCommandDispatcher;
+  private ProxyLink proxyLink;
+  private PlayerLookup playerLookup;
+  private Following primaryCommandDispatcher;
   private PaperImmediateActionDispatcher immediateActionDispatcher;
   private ApprovalCoordinator approvalCoordinator;
   private ExecutionCoordinator executionCoordinator;
@@ -108,12 +119,16 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
       this.hookManager = new HookManager(this, BuiltInHooks.all());
       initLoggerAndConfig();
+      // Before everything that registers a handler for messages from the proxy.
+      this.proxyLink = new ProxyLink(this);
       initPresets();
       initItemCatalogs();
       initCustomScreenRegistryAndResolver();
       initCoreSubsystems();
       initListeners();
       initHooks();
+      initNetworkHandlers();
+      proxyLink.start();
       initCommands();
 
       // Providers can register synchronously when the service becomes available.
@@ -162,7 +177,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   private void initCustomScreenRegistryAndResolver() {
     this.customScreenAuditLogger =
         event -> {
-          if (pluginLogger != null) {
+          if (pluginLogger == null) return;
+          if (event.type() == CustomScreenAuditEvent.Type.REJECTED) {
+            pluginLogger.warn(
+                "Custom screen '%s' of the plugin %s was not registered: %s",
+                event.key(), event.ownerName(), event.detail());
+          } else {
             pluginLogger.info(
                 "[CustomScreenAudit] "
                     + event.type()
@@ -206,7 +226,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
     this.executionRegistry = new ExecutionRegistry();
     this.engine.setExecutionRegistry(executionRegistry);
-    this.primaryCommandDispatcher = new PaperPrimaryCommandDispatcher(this, scheduler);
+    this.primaryCommandDispatcher =
+        new Following(this, new PaperPrimaryCommandDispatcher(this, scheduler));
     this.immediateActionDispatcher = new PaperImmediateActionDispatcher(this, scheduler);
 
     this.nonceResponseRegistry = new NonceResponseRegistry();
@@ -229,6 +250,9 @@ public class CommandPrompter extends JavaPlugin implements Listener {
             null,
             null,
             null);
+    proxyLink.on(Message.AskTarget.class, approvalCoordinator::onAskedFromElsewhere);
+    proxyLink.on(Message.AskCancel.class, approvalCoordinator::onQuestionCancelled);
+    proxyLink.onUnlinked(approvalCoordinator::onUnlinked);
     this.executionCoordinator =
         new ExecutionCoordinator(
             this,
@@ -248,9 +272,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     this.headCache = new HeadCache(this, scheduler);
     this.headCache.registerBuiltInFilters();
     registerEvents(headCache);
+    new PlayerAnswers(this).listen(proxyLink);
     pluginLogger.debug("HeadCache registered");
 
-    registerEvents(new PlayerCommandListener(this, screenManager));
+    var commandListener = new PlayerCommandListener(this, screenManager);
+    registerEvents(commandListener);
+    proxyLink.on(Message.Prompt.class, commandListener::onProxyPrompt);
     registerEvents(new CommandSendListener(this));
     registerEvents(new PluginDisableListener(this, screenManager));
     registerEvents(new PromptInputListener(screenManager));
@@ -259,9 +286,10 @@ public class CommandPrompter extends JavaPlugin implements Listener {
   }
 
   private void registerServices() {
+    playerLookup = new PlayerLookup(this);
     var apiFacade =
         new CommandPrompterAPIFacade(
-            customScreenRegistry, screenManager.getProviderLifecycleCoordinator());
+            customScreenRegistry, screenManager.getProviderLifecycleCoordinator(), playerLookup);
     getServer()
         .getServicesManager()
         .register(CommandPrompterAPI.class, apiFacade, this, ServicePriority.Normal);
@@ -295,6 +323,12 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     hookManager.enableAll();
     this.chatInputRouter = new ChatInputRouter(this, screenManager);
     this.chatInputRouter.attach(hookManager);
+  }
+
+  private void initNetworkHandlers() {
+    new SharedPresetsDownload(this).register();
+    new OrdersFromNetwork(this).register();
+    primaryCommandDispatcher.register();
   }
 
   private void initCommands() {
@@ -406,6 +440,8 @@ public class CommandPrompter extends JavaPlugin implements Listener {
     if (screens != null) {
       screens.teardownBuiltInScreens();
     }
+    if (proxyLink != null) proxyLink.stop();
+    if (playerLookup != null) playerLookup.stop();
     // Backstop for framework GUIs no screen tracks any more: Bukkit unregisters the GUI listener
     // after this method returns, and an open GUI without it lets players take its items.
     try {
@@ -458,6 +494,18 @@ public class CommandPrompter extends JavaPlugin implements Listener {
 
   public ExecutionRegistry getExecutionRegistry() {
     return executionRegistry;
+  }
+
+  /**
+   * The link to the proxy, never null. Without a proxy it does what {@link Network#ABSENT} does.
+   */
+  public Network network() {
+    return proxyLink != null ? proxyLink : Network.ABSENT;
+  }
+
+  /** The same link, for those who reload or inspect it. */
+  public ProxyLink getProxyLink() {
+    return proxyLink;
   }
 
   public PrimaryCommandDispatcher getPrimaryCommandDispatcher() {

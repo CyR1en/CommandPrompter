@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,11 +23,17 @@ import java.lang.reflect.Field;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -118,6 +126,65 @@ class HeadCacheTest extends MockBukkitTest {
         PlainTextComponentSerializer.plainText().serialize(head.getItemMeta().displayName()));
     verify(logger)
         .warn("PlaceholderAPI display expansion failed for player %s (%s)", "Bob", "LinkageError");
+  }
+
+  /** On Folia, every region has a thread of its own. */
+  @Test
+  void othersGetTheirHeadsWhileAPlaceholderTakesItsTime() {
+    var ann = createPlayer("Ann");
+    var bob = createPlayer("Bob");
+    var meanwhile = new ArrayList<Optional<ItemStack>>();
+    whileNaming(
+        bob,
+        () -> {
+          meanwhile.add(onAnotherThread(() -> headCache.getHeadFor(ann)));
+          meanwhile.add(onAnotherThread(() -> headCache.getLastHeadOf(bob)));
+        });
+
+    assertTrue(headCache.getHeadFor(bob).isPresent());
+
+    assertEquals(2, meanwhile.stream().filter(Optional::isPresent).count());
+    assertEquals(2, headCache.size());
+  }
+
+  @Test
+  void aHeadIsNotKeptIfItsPlayerLeftWhileItWasBuilt() {
+    var bob = createPlayer("Bob");
+    whileNaming(bob, () -> headCache.onPlayerQuit(new PlayerQuitEvent(bob, Component.empty())));
+
+    assertTrue(headCache.getHeadFor(bob).isPresent());
+
+    assertEquals(0, headCache.size());
+  }
+
+  @Test
+  void aHeadIsNotKeptIfTheSettingsChangedWhileItWasBuilt() {
+    var bob = createPlayer("Bob");
+    var next = mock(PromptConfig.class);
+    when(next.skullNameFormat()).thenReturn("new %s");
+    whileNaming(bob, () -> when(configLoader.getPromptConfig()).thenReturn(next));
+
+    headCache.getHeadFor(bob);
+
+    assertEquals(0, headCache.size());
+    var name = headCache.getHeadFor(bob).orElseThrow().getItemMeta().displayName();
+    assertEquals("new Bob", PlainTextComponentSerializer.plainText().serialize(name));
+  }
+
+  /** Does something once, while the placeholders in this player's name are filled in. */
+  private void whileNaming(Player player, Runnable task) {
+    when(promptCfg.skullNameFormat()).thenReturn("%a_rank% %s");
+    var done = new AtomicBoolean();
+    when(mockPlaceholders().expand(any(), anyString()))
+        .thenAnswer(
+            call -> {
+              if (call.getArgument(0) == player && !done.getAndSet(true)) task.run();
+              return call.getArgument(1);
+            });
+  }
+
+  private static <T> T onAnotherThread(Supplier<T> question) {
+    return CompletableFuture.supplyAsync(question).orTimeout(10, TimeUnit.SECONDS).join();
   }
 
   @Test
@@ -330,6 +397,21 @@ class HeadCacheTest extends MockBukkitTest {
     org.mockito.Mockito.verify(logger).warn(org.mockito.ArgumentMatchers.contains("Bad:HeadModel"));
   }
 
+  /** Players can type any number of filters that do not exist. */
+  @Test
+  void onlyTheLastWarningsAreRemembered() {
+    var logger = mock(dev.cyr1en.promptpaper.util.PluginLogger.class);
+    when(plugin.getPluginLogger()).thenReturn(logger);
+    for (int i = 0; i < 200; i++) headCache.warnOnce("filter " + i, "warning " + i);
+    headCache.warnOnce("filter 0", "warning 0");
+    verify(logger).warn("warning 0");
+    headCache.warnOnce("filter 200", "warning 200");
+    headCache.warnOnce("filter 0", "warning 0");
+    headCache.warnOnce("filter 200", "warning 200");
+    verify(logger, org.mockito.Mockito.times(2)).warn("warning 0");
+    verify(logger).warn("warning 200");
+  }
+
   @Test
   void buildCacheWaitsForAllBatchedPlayerTasksBeforeCompletion() {
     for (int i = 0; i < 26; i++) createPlayer("Batch" + i);
@@ -452,8 +534,8 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Player relative) {
-            return List.of();
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> false;
           }
         };
     cache.registerFilter(plainWgr);
@@ -466,8 +548,8 @@ class HeadCacheTest extends MockBukkitTest {
           }
 
           @Override
-          public List<Player> filter(Player relative) {
-            return List.of();
+          public Predicate<Player> matcher(Viewer viewer) {
+            return player -> false;
           }
         };
     cache.registerFilter(parameterizedWgrm);
@@ -511,7 +593,8 @@ class HeadCacheTest extends MockBukkitTest {
               || filters.get(0) instanceof CacheFilter.RadialFilter,
           key + " must not be reinterpreted as a built-in filter");
       assertTrue(
-          filters.get(0).filter(other).isEmpty(),
+          server.getOnlinePlayers().stream()
+              .noneMatch(filters.getFirst().matcher(Viewer.of(other))),
           key + " cannot be evaluated without its plugin, so it must match nobody");
     }
 
@@ -531,26 +614,26 @@ class HeadCacheTest extends MockBukkitTest {
     var filters = assertDoesNotThrow(() -> cache.extractFilters("r99999999999"));
 
     assertFilterClasses(filters, CacheFilter.RadialFilter.class);
-    assertTrue(filters.get(0).filter(viewer).contains(far));
+    assertTrue(filters.getFirst().matcher(Viewer.of(viewer)).test(far));
   }
 
-  /** On Folia a player listed in the viewer's world may already be in another one. */
+  /** The distance to someone in another world cannot be measured. */
   @Test
-  void radialFilterSkipsPlayerWhoChangedWorldInsteadOfThrowing() {
+  void radialFilterSkipsPlayersInAnotherWorldInsteadOfThrowing() {
     var world = mock(World.class);
     var nether = mock(World.class);
     var viewer = mock(Player.class);
     var near = mock(Player.class);
     var moved = mock(Player.class);
-    when(viewer.getWorld()).thenReturn(world);
-    when(world.getPlayers()).thenReturn(List.of(viewer, near, moved));
     when(viewer.getLocation()).thenReturn(new Location(world, 0, 64, 0));
     when(near.getLocation()).thenReturn(new Location(world, 3, 64, 0));
     when(moved.getLocation()).thenReturn(new Location(nether, 1, 64, 0));
 
-    var filter = new CacheFilter.RadialFilter(10);
+    var matcher = new CacheFilter.RadialFilter(10).matcher(viewer);
 
-    assertEquals(List.of(viewer, near), assertDoesNotThrow(() -> filter.filter(viewer)));
+    assertTrue(matcher.test(viewer));
+    assertTrue(matcher.test(near));
+    assertFalse(assertDoesNotThrow(() -> matcher.test(moved)));
   }
 
   @Test
@@ -607,8 +690,8 @@ class HeadCacheTest extends MockBukkitTest {
     }
 
     @Override
-    public List<Player> filter(Player relative) {
-      return List.of();
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> false;
     }
 
     String getParam() {

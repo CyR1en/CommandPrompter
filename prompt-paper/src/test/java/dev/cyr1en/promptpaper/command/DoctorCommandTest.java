@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.approval.ApprovalCoordinator;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
@@ -19,9 +20,12 @@ import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedFile;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import io.papermc.paper.ServerBuildInfo;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -51,6 +55,8 @@ import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.yaml.snakeyaml.Yaml;
 
@@ -369,6 +375,28 @@ class DoctorCommandTest extends MockBukkitTest {
     assertFalse(DoctorReport.capture(plugin).placeholderApi());
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "LINKED, Network linked",
+    "SILENT, install this plugin on the proxy",
+    "WRONG_KEY, Copy network.key",
+    "OTHER_VERSION, Update the older side",
+    "OTHER_ID, player forwarding is off",
+    "SWITCHED_OFF, set Network.Enabled to true",
+    "NOBODY, nobody is online",
+  })
+  void saysHowTheServerStandsWithTheProxy(ProxyLink.Contact contact, String expected)
+      throws Exception {
+    load("{}", "{}", "all", "private_unknown");
+    var link = mock(ProxyLink.class);
+    when(link.contact()).thenReturn(contact);
+    when(plugin.getProxyLink()).thenReturn(link);
+    command.execute(sender, true);
+    assertTrue(messages(sender, 2).contains(expected));
+    var json = JsonParser.parseString(Files.readString(exports().getFirst())).getAsJsonObject();
+    assertEquals(contact.name(), json.get("network").getAsString());
+  }
+
   @Test
   void missingOrFailedChecksAreNotReportedAsZeroOrSuccess() throws Exception {
     load("{}", "{}", "private_category", "private_unknown");
@@ -467,6 +495,60 @@ class DoctorCommandTest extends MockBukkitTest {
     try (var files = Files.list(target)) {
       assertTrue(files.findAny().isEmpty());
     }
+  }
+
+  @Test
+  void saysWhetherTheNetworksPresetsAreUsed() throws Exception {
+    load("{}", "{}", "all", "private_number");
+    var registry = plugin.getPresetRegistry();
+    assertFalse(doctorText().contains("proxy"));
+
+    var post =
+        "{\"id\":\"shared\",\"command\":\"say hi\",\"execution_policy\":\"on_complete\","
+            + "\"execute_as\":\"player\"}";
+    var file = "{\"post_commands\":[" + post + "]}";
+    SharedFile.use(registry, file);
+    var text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("Shared presets from the proxy are in use"), text);
+    assertFalse(text.contains("presets.json replaces"), text);
+
+    SharedFile.use(registry, file.replace("shared", "private_command"));
+    text = doctorText();
+    assertTrue(text.contains("this server’s own presets.json replaces: 1"), text);
+    assertFalse(text.contains("private_command"), text);
+    SharedFile.use(registry, file);
+
+    registry.offerShared("another file");
+    text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("has not arrived here yet"), text);
+
+    var broken = "{\"post_commands\":[{\"id\":\"private_id\"}]}";
+    assertThrows(PresetRegistry.PresetLoadException.class, () -> SharedFile.use(registry, broken));
+    assertEquals(SharedPresets.Status.REFUSED, DoctorReport.capture(plugin).presets().shared());
+    text = doctorText();
+    assertTrue(text.contains("post-commands 2"), text);
+    assertTrue(text.contains("has a mistake"), text);
+    assertFalse(text.contains("private_id"), text);
+  }
+
+  /** The network's file is written in the default syntax. */
+  @Test
+  void saysThatAServerWithItsOwnTemplateSyntaxDoesNotUseThem() throws Exception {
+    load("{}", "{}", "all", "private_number");
+    var syntax = new TemplateSyntax("[", "]", ":", "\\");
+    var registry = new PresetRegistry(data.resolve("presets.json").toFile(), null, () -> syntax);
+    registry.reload();
+    when(plugin.getPresetRegistry()).thenReturn(registry);
+    SharedFile.use(registry, "{}");
+    var text = doctorText();
+    assertTrue(text.contains("They need the default Syntax.Template"), text);
+  }
+
+  private String doctorText() {
+    var i18n = plugin.getConfigLoader().getI18n();
+    return plain(DoctorCommand.render(i18n, DoctorReport.capture(plugin)));
   }
 
   @Test

@@ -3,7 +3,9 @@ package dev.cyr1en.promptpaper.execution.runtime;
 import dev.cyr1en.promptcore.PostCommandMeta;
 import dev.cyr1en.promptcore.SessionResult;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +35,9 @@ import java.util.UUID;
  * @param postCommands immutable full PCM source list
  * @param itemSelections the verified snapshots of slot-format item answers picked from the player's
  *     own inventory, by answer index; re-checked right before the primary command runs
+ * @param pickedPlayers who was picked in PlayerUI, by answer index
+ * @param origin who wrote the command line
+ * @param followed the picked player on whose server the command runs, or null
  */
 public record InputCompletion(
     UUID initiatorUuid,
@@ -44,7 +49,10 @@ public record InputCompletion(
     PresetSnapshot capturedPresetSnapshot,
     DispatchContextSnapshot dispatchContext,
     List<PostCommandMeta> postCommands,
-    Map<Integer, ItemSnapshot> itemSelections) {
+    Map<Integer, ItemSnapshot> itemSelections,
+    Map<Integer, PickedPlayer> pickedPlayers,
+    CommandOrigin origin,
+    PickedPlayer followed) {
 
   public InputCompletion {
     Objects.requireNonNull(initiatorUuid, "initiatorUuid must not be null");
@@ -54,6 +62,8 @@ public record InputCompletion(
     answers = List.copyOf(answers);
     postCommands = postCommands != null ? List.copyOf(postCommands) : List.of();
     itemSelections = itemSelections != null ? Map.copyOf(itemSelections) : Map.of();
+    pickedPlayers = pickedPlayers != null ? Map.copyOf(pickedPlayers) : Map.of();
+    Objects.requireNonNull(origin, "origin must not be null");
 
     if (assembledCommand == null && compiledPlan == null) {
       throw new IllegalArgumentException("assembledCommand and compiledPlan cannot both be null");
@@ -80,11 +90,47 @@ public record InputCompletion(
         capturedPresetSnapshot,
         dispatchContext,
         postCommands,
-        Map.of());
+        Map.of(),
+        Map.of(),
+        CommandOrigin.SERVER,
+        null);
+  }
+
+  /** Whether an answer must not be shown when the command has run. */
+  public boolean isSensitive() {
+    return compiledPlan != null && compiledPlan.hasSensitiveInput();
+  }
+
+  /** What the templates and conditions of this completion can refer to. */
+  public SessionAnswers sessionAnswers() {
+    return new SessionAnswers(answers, pickedPlayers);
   }
 
   /** This completion with the given item selections. */
   public InputCompletion withItemSelections(Map<Integer, ItemSnapshot> itemSelections) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  /** This completion with the players picked in PlayerUI. */
+  public InputCompletion withPickedPlayers(Map<Integer, PickedPlayer> pickedPlayers) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  /** This completion for a command line from the given origin. */
+  public InputCompletion withOrigin(CommandOrigin origin) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  /** This completion with the player whose server the command runs on, or null. */
+  public InputCompletion withFollowed(PickedPlayer followed) {
+    return with(itemSelections, pickedPlayers, origin, followed);
+  }
+
+  private InputCompletion with(
+      Map<Integer, ItemSnapshot> itemSelections,
+      Map<Integer, PickedPlayer> pickedPlayers,
+      CommandOrigin origin,
+      PickedPlayer followed) {
     return new InputCompletion(
         initiatorUuid,
         incarnation,
@@ -95,7 +141,10 @@ public record InputCompletion(
         capturedPresetSnapshot,
         dispatchContext,
         postCommands,
-        itemSelections);
+        itemSelections,
+        pickedPlayers,
+        origin,
+        followed);
   }
 
   public InputCompletion(

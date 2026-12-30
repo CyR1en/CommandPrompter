@@ -79,7 +79,8 @@ class ConfigValidationTest {
   @Test
   void screenMappingsRejectsReservedKeyOverrides() {
     for (String key : PromptConfig.RESERVED_SCREEN_KEYS) {
-      if (key.isEmpty()) continue;
+      // An old file can have srv, so it only warns: PaperConfigLoaderTest.
+      if (key.isEmpty() || key.equals("srv")) continue;
       var rawConfig = org.mockito.Mockito.mock(dev.cyr1en.promptcore.config.YamlDocument.class);
       org.mockito.Mockito.when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of(key));
       org.mockito.Mockito.when(rawConfig.getString("screen-mappings." + key)).thenReturn("CHAT");
@@ -108,6 +109,7 @@ class ConfigValidationTest {
               "%s",
               0,
               "",
+              "&8%server%",
               54,
               256,
               1,
@@ -121,6 +123,7 @@ class ConfigValidationTest {
               "",
               7,
               "Next",
+              "&8%page%/%pages%",
               "Barrier",
               0,
               "",
@@ -131,6 +134,9 @@ class ConfigValidationTest {
               "",
               9,
               "Search",
+              "Barrier",
+              8,
+              "&7Clear search",
               "Player Search",
               "PAPER",
               0,
@@ -221,7 +227,11 @@ class ConfigValidationTest {
               "",
               "",
               "",
-              "");
+              "",
+              "Compass",
+              "&7%players% online",
+              "&aYou are here",
+              "&cOffline");
     }
 
     private PromptConfig copy(Map<String, Object> changes) {

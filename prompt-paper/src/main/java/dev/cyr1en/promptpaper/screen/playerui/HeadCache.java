@@ -1,24 +1,31 @@
 package dev.cyr1en.promptpaper.screen.playerui;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
+import com.destroystokyo.paper.profile.ProfileProperty;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptpaper.util.Scheduler;
 import dev.cyr1en.promptui.ComponentUtil;
 import dev.cyr1en.promptui.ItemModelUtil;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -44,15 +51,34 @@ import org.bukkit.persistence.PersistentDataType;
  */
 public class HeadCache implements Listener {
 
+  private static final Pattern SKIN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+  private static final Pattern SEPARATORS = Pattern.compile("[;\\s]*");
+  private static final Pattern UNFINISHED_SERVER = Pattern.compile("srv[^;]*$");
+
+  /** How many warnings are remembered. Players can type any number of filters that do not exist. */
+  private static final int WARNINGS = 200;
+
   private final CommandPrompter plugin;
   private final Scheduler scheduler;
   private final NamespacedKey ownerKey;
-  // Compound operations hold the map's own lock (synchronized (cache)).
+  // Compound operations hold the map's own lock (synchronized (cache)), but not while a head is
+  // built: a placeholder of another plugin may take long, and on Folia every region needs the lock.
   private final Map<UUID, CachedHead> cache;
+  // How often heads were dropped from the cache; guarded by the cache lock.
+  private int drops;
   // The config the cached heads were built with; guarded by the cache lock. A reload publishes a
   // new PromptConfig, and heads built with the old name format or model data are dropped.
   private PromptConfig cachedWith;
   private final List<CacheFilter> filters;
+  // What the console was warned about last, since the last reload; guarded by the cache lock.
+  private final Set<String> warned =
+      Collections.newSetFromMap(
+          new LinkedHashMap<>() {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+              return size() > WARNINGS;
+            }
+          });
 
   /**
    * A built head plus what it was built from: the textures key ({@code null} for a head built
@@ -93,13 +119,17 @@ public class HeadCache implements Listener {
   }
 
   /**
-   * Registers the built-in player-list filters (world, radial, self). Hook-contributed filters and
-   * reserved unavailable-hook patterns are resolved dynamically from {@code plugin.hooks()}.
+   * Registers the built-in player-list filters (world, radial, self, permission, network, server).
+   * Hook-contributed filters and reserved unavailable-hook patterns are resolved dynamically from
+   * {@code plugin.hooks()}.
    */
   public void registerBuiltInFilters() {
     registerFilter(new CacheFilter.WorldFilter());
     registerFilter(new CacheFilter.RadialFilter());
     registerFilter(new CacheFilter.SelfFilter());
+    registerFilter(new CacheFilter.PermissionFilter());
+    registerFilter(new CacheFilter.NetworkFilter());
+    registerFilter(new CacheFilter.ServerFilter());
   }
 
   public void registerFilter(CacheFilter filter) {
@@ -136,26 +166,83 @@ public class HeadCache implements Listener {
    * never returns null.
    */
   public List<CacheFilter> extractFilters(String filterKey) {
-    if (filterKey == null || filterKey.isBlank()) return List.of();
     var result = new ArrayList<CacheFilter>();
+    for (var part : readFilter(filterKey)) {
+      if (part.filter() == null) {
+        plugin
+            .getPluginLogger()
+            .debug("PlayerUI skipping unrecognized filter token: '" + part.text() + "'");
+        continue;
+      }
+      if (part.filter() instanceof UnavailableHookFilter) {
+        warnOnce(
+            "missing " + part.text(),
+            "PlayerUI filter '"
+                + part.text()
+                + "' needs a plugin that is not installed or not hooked; it matches no players");
+      }
+      result.add(part.filter());
+    }
+    return result;
+  }
+
+  /**
+   * One part of a filter.
+   *
+   * @param text the part as written
+   * @param filter what it means, or null if nothing on this server knows it
+   */
+  record FilterPart(String text, CacheFilter filter) {
+
+    /** Whether nobody can match it here, because it is unknown or its plugin is missing. */
+    boolean unusable() {
+      return filter == null || filter instanceof UnavailableHookFilter;
+    }
+
+    /** Whether it would name a server if it ended with a {@code ;}. */
+    boolean unfinishedServer() {
+      return filter == null && UNFINISHED_SERVER.matcher(text).matches();
+    }
+  }
+
+  /**
+   * Warns the console, unless it was already warned about the same thing since the last reload. It
+   * is again after {@value #WARNINGS} other things.
+   */
+  public void warnOnce(String about, String warning) {
+    synchronized (cache) {
+      forgetOldConfig();
+      if (!warned.add(about)) return;
+    }
+    plugin.getPluginLogger().warn(warning);
+  }
+
+  /**
+   * Splits a filter as {@link #extractFilters} does, but logs nothing and keeps what is unknown. A
+   * {@code ;} or space that belongs to no part only separates them and is left out. The name of a
+   * server without its {@code ;} is one unknown part, although its letters could be filters.
+   */
+  List<FilterPart> readFilter(String filterKey) {
+    if (filterKey == null || filterKey.isBlank()) return List.of();
+    var result = new ArrayList<FilterPart>();
     int cursor = 0;
     while (cursor < filterKey.length()) {
+      if (UNFINISHED_SERVER.matcher(filterKey).region(cursor, filterKey.length()).lookingAt()) {
+        result.add(new FilterPart(filterKey.substring(cursor), null));
+        break;
+      }
       var match = longestMatchAt(filterKey, cursor);
       if (match == null) {
         int skipStart = cursor;
         do {
           cursor++;
         } while (cursor < filterKey.length() && longestMatchAt(filterKey, cursor) == null);
-        plugin
-            .getPluginLogger()
-            .debug(
-                "PlayerUI skipping unrecognized filter token: '"
-                    + filterKey.substring(skipStart, cursor)
-                    + "'");
+        var skipped = filterKey.substring(skipStart, cursor);
+        if (!SEPARATORS.matcher(skipped).matches()) result.add(new FilterPart(skipped, null));
         continue;
       }
       var token = filterKey.substring(cursor, match.end());
-      result.add(match.filter().reConstruct(token));
+      result.add(new FilterPart(token, match.filter().reConstruct(token)));
       cursor = match.end();
     }
     return result;
@@ -185,11 +272,11 @@ public class HeadCache implements Listener {
       }
     }
     // A registered filter wins over a reserved key of the same length.
-    for (Pattern reserved : reservedHookFilterPatterns()) {
-      var matcher = reserved.matcher(key);
+    for (var reserved : reservedHookFilters()) {
+      var matcher = reserved.pattern().matcher(key);
       matcher.region(pos, key.length());
       if (matcher.lookingAt() && (best == null || matcher.end() > best.end())) {
-        best = new TokenMatch(new UnavailableHookFilter(reserved, plugin), matcher.end());
+        best = new TokenMatch(new UnavailableHookFilter(reserved), matcher.end());
       }
     }
     return best;
@@ -200,34 +287,33 @@ public class HeadCache implements Listener {
     return hooks != null ? hooks.filters().activeFilters() : List.of();
   }
 
-  private List<Pattern> reservedHookFilterPatterns() {
+  private List<FilterKey> reservedHookFilters() {
     var hooks = plugin.hooks();
-    return hooks != null ? hooks.filters().reservedPatterns() : List.of();
+    return hooks != null ? hooks.filters().reservedFilters() : List.of();
   }
 
   /** Stands in for a hook filter whose plugin is absent: it matches no player. */
   private static final class UnavailableHookFilter extends CacheFilter {
-    private final CommandPrompter plugin;
+    private final FilterKey key;
 
-    UnavailableHookFilter(Pattern key, CommandPrompter plugin) {
-      super(key, "UnavailableHook");
-      this.plugin = plugin;
+    UnavailableHookFilter(FilterKey key) {
+      super(key.pattern(), "UnavailableHook");
+      this.key = key;
     }
 
     @Override
     public CacheFilter reConstruct(String promptKey) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI filter '"
-                  + promptKey
-                  + "' needs a plugin that is not installed or not hooked; it matches no players");
       return this;
     }
 
     @Override
-    public List<Player> filter(Player relativePlayer) {
-      return List.of();
+    public boolean onlyHere() {
+      return key.onlyHere();
+    }
+
+    @Override
+    public Predicate<Player> matcher(Viewer viewer) {
+      return player -> false;
     }
   }
 
@@ -267,29 +353,64 @@ public class HeadCache implements Listener {
     return Optional.of(head);
   }
 
+  /**
+   * Returns a head with the plain name of a player whose own thread is busy: the one that was built
+   * last, or else one without their skin. Any thread may ask.
+   */
+  Optional<ItemStack> getLastHeadOf(Player player) {
+    if (isVanished(player)) return Optional.empty();
+    CachedHead last;
+    synchronized (cache) {
+      forgetOldConfig();
+      last = cache.get(player.getUniqueId());
+    }
+    var name = player.getName();
+    var shownName = Component.text(name).decoration(TextDecoration.ITALIC, false);
+    if (last == null) return Optional.of(remoteHead(player.getUniqueId(), name, "", shownName));
+    var head = last.item().clone();
+    head.editMeta(meta -> meta.displayName(shownName));
+    return Optional.of(head);
+  }
+
+  /**
+   * Returns the text that {@link #getHeadFor(Player, String)} would name the head with, without
+   * building a head.
+   */
+  public String shownName(Player player, String format) {
+    return PlainTextComponentSerializer.plainText()
+        .serialize(displayName(player, formatName(format, player.getName())));
+  }
+
   /** Returns the player's cache entry, built on a miss, or null if they are vanished or offline. */
   private CachedHead cachedHeadFor(Player player) {
     if (isVanished(player)) return null;
     var uuid = player.getUniqueId();
     var liveTextures = texturesOf(player.getPlayerProfile());
+    int dropsBefore;
     synchronized (cache) {
-      dropHeadsFromOldConfig();
+      forgetOldConfig();
       // A head built from other textures (none yet, or a skin changed mid-session, e.g. by a skin
       // plugin after join) is rebuilt. Every other cached head is reused as-is.
       var cached = cache.get(uuid);
-      if (cached != null && !Objects.equals(cached.textures(), liveTextures)) cache.remove(uuid);
-      // Null is not cached: the player is not online, so there is nothing to show and no entry to
-      // clean up.
-      return cache.computeIfAbsent(uuid, ignored -> createHead(player, liveTextures));
+      if (cached != null && Objects.equals(cached.textures(), liveTextures)) return cached;
+      dropsBefore = drops;
     }
+    var head = createHead(player, liveTextures);
+    synchronized (cache) {
+      forgetOldConfig();
+      // The player may have left or the settings may have changed while the head was built.
+      if (head != null && drops == dropsBefore) cache.put(uuid, head);
+    }
+    return head;
   }
 
-  /** Clears the cache when a reload has published a new config. Call with the cache lock held. */
-  private void dropHeadsFromOldConfig() {
+  /** Starts over when a reload has published a new config. Call with the cache lock held. */
+  private void forgetOldConfig() {
     var current = plugin.getConfigLoader().getPromptConfig();
     if (current == cachedWith) return;
     cachedWith = current;
-    cache.clear();
+    reBuildCache();
+    warned.clear();
   }
 
   /**
@@ -332,23 +453,61 @@ public class HeadCache implements Listener {
       } else if (player.getUniqueId().version() == 4) {
         meta.setOwningPlayer(player);
       }
-      meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, player.getName());
-      var cmData = promptConfig.skullCustomModelData();
-      var itemModel = promptConfig.skullItemModel();
-      meta.displayName(displayName(player, nameText));
-      if (cmData != 0) {
-        applyCustomModelData(meta, cmData);
-      }
-      ItemModelUtil.apply(
-          meta,
-          itemModel,
-          "PlayerUI.Skull-Item-Model",
-          msg -> {
-            if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
-          });
+      style(meta, player.getName(), displayName(player, nameText));
       skull.setItemMeta(meta);
     }
     return new CachedHead(skull, textures, nameText);
+  }
+
+  /**
+   * Makes a head for a player who may be on another server. It is not kept, because nothing here
+   * hears of it when that player changes their skin or leaves.
+   *
+   * @param skin the last part of the skin's address on Mojang's texture server. Without one the
+   *     head stays plain, so that this server does not look the profile up.
+   */
+  ItemStack remoteHead(UUID id, String name, String skin, Component shownName) {
+    var skull = new ItemStack(Material.PLAYER_HEAD);
+    skull.editMeta(
+        SkullMeta.class,
+        meta -> {
+          if (SKIN.matcher(skin).matches()) {
+            // Without the name: one with the prefix of a Bedrock player can be too long for it.
+            var profile = Bukkit.createProfile(id);
+            profile.setProperty(textures(skin));
+            meta.setPlayerProfile(profile);
+          }
+          style(meta, name, shownName);
+        });
+    return skull;
+  }
+
+  /**
+   * The skin as a profile carries it. {@code PlayerTextures} does not work for somebody who is
+   * here: their profile has this skin already, and Paper removes one that is set again unchanged.
+   */
+  private static ProfileProperty textures(String skin) {
+    var address = "http://textures.minecraft.net/texture/" + skin;
+    var json = "{\"textures\":{\"SKIN\":{\"url\":\"" + address + "\"}}}";
+    var encoded = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+    return new ProfileProperty("textures", encoded);
+  }
+
+  /** Gives a head its name, its owner and the looks from the settings. */
+  private void style(SkullMeta meta, String owner, Component shownName) {
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    meta.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING, owner);
+    meta.displayName(shownName);
+    if (promptConfig.skullCustomModelData() != 0) {
+      applyCustomModelData(meta, promptConfig.skullCustomModelData());
+    }
+    ItemModelUtil.apply(
+        meta,
+        promptConfig.skullItemModel(),
+        "PlayerUI.Skull-Item-Model",
+        msg -> {
+          if (plugin.getPluginLogger() != null) plugin.getPluginLogger().warn(msg);
+        });
   }
 
   /** Expands the placeholders in a formatted name for the head's owner and parses the result. */
@@ -357,7 +516,7 @@ public class HeadCache implements Listener {
   }
 
   /** Substitutes the owner name and escaped percents while preserving PlaceholderAPI tokens. */
-  static String formatName(String format, String name) {
+  public static String formatName(String format, String name) {
     var result = new StringBuilder(format.length());
     for (int i = 0; i < format.length(); i++) {
       char current = format.charAt(i);
@@ -439,7 +598,10 @@ public class HeadCache implements Listener {
   }
 
   public void invalidate(Player player) {
-    cache.remove(player.getUniqueId());
+    synchronized (cache) {
+      cache.remove(player.getUniqueId());
+      drops++;
+    }
   }
 
   /**
@@ -449,7 +611,7 @@ public class HeadCache implements Listener {
   public List<ItemStack> getHeads() {
     List<Map.Entry<UUID, CachedHead>> entries;
     synchronized (cache) {
-      dropHeadsFromOldConfig();
+      forgetOldConfig();
       entries = cache.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
     }
     return entries.stream()
@@ -486,7 +648,7 @@ public class HeadCache implements Listener {
    * Processing is batched across ticks to avoid blocking the server thread.
    */
   public void buildCache(Runnable callback) {
-    cache.clear();
+    reBuildCache();
     var players = new ArrayList<Player>(Bukkit.getOnlinePlayers());
     players.removeIf(this::isVanished);
     processBatch(players, 0, callback, new AtomicBoolean());
@@ -545,7 +707,10 @@ public class HeadCache implements Listener {
   }
 
   public void reBuildCache() {
-    cache.clear();
+    synchronized (cache) {
+      cache.clear();
+      drops++;
+    }
   }
 
   @EventHandler

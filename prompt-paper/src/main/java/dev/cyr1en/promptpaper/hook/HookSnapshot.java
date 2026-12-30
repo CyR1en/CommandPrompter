@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Immutable read snapshot published atomically by {@link HookManager} via a {@code volatile}
@@ -17,23 +16,23 @@ final class HookSnapshot {
   private final Set<String> activeHookIds;
   private final Map<Class<?>, List<Object>> capabilities;
   private final List<CacheFilter> filters;
-  private final List<Pattern> reservedFilterPatterns;
+  private final List<FilterKey> reservedFilters;
 
   HookSnapshot(
       Set<String> activeHookIds,
       Map<Class<?>, List<Object>> capabilities,
       List<CacheFilter> filters,
-      List<Pattern> reservedFilterPatterns) {
+      List<FilterKey> reservedFilters) {
     this.activeHookIds = Set.copyOf(activeHookIds);
     var copy = new LinkedHashMap<Class<?>, List<Object>>(capabilities.size());
     capabilities.forEach((k, v) -> copy.put(k, List.copyOf(v)));
     this.capabilities = Map.copyOf(copy);
     this.filters = List.copyOf(filters);
-    this.reservedFilterPatterns = List.copyOf(reservedFilterPatterns);
+    this.reservedFilters = List.copyOf(reservedFilters);
   }
 
-  static HookSnapshot empty(List<Pattern> reservedFilterPatterns) {
-    return new HookSnapshot(Set.of(), Map.of(), List.of(), reservedFilterPatterns);
+  static HookSnapshot empty(List<FilterKey> reservedFilters) {
+    return new HookSnapshot(Set.of(), Map.of(), List.of(), reservedFilters);
   }
 
   boolean isActive(String hookId) {
@@ -60,7 +59,7 @@ final class HookSnapshot {
     return filters;
   }
 
-  List<Pattern> reservedFilterPatterns() {
-    return reservedFilterPatterns;
+  List<FilterKey> reservedFilters() {
+    return reservedFilters;
   }
 }

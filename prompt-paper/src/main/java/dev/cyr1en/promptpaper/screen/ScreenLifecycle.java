@@ -7,7 +7,6 @@ import dev.cyr1en.promptpaper.custom.CustomScreenAdapter;
 import dev.cyr1en.promptpaper.custom.CustomScreenHandle;
 import dev.cyr1en.promptpaper.custom.SessionVerificationSnapshot;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
-import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.InputScreen;
 import java.util.List;
 import java.util.Map;
@@ -137,14 +136,14 @@ final class ScreenLifecycle {
       }
     } else if (detachCustomProvider && screen instanceof CustomScreenAdapter adapter) {
       adapter.teardownDetach();
-    } else if (screen instanceof PlayerUIScreen playerUIScreen) {
-      playerUIScreen.invalidateCallbacks();
     } else if (screen instanceof DialogPromptScreen dialogPromptScreen) {
       dialogPromptScreen.invalidateCallbacks();
     } else if (screen
         instanceof
         dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation) {
       confirmation.invalidateCallbacks();
+    } else if (screen instanceof AwaitsProxy waiting) {
+      waiting.stopWaiting();
     }
   }
 

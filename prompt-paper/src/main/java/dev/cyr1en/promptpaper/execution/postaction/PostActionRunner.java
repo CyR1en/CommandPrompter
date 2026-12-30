@@ -66,6 +66,7 @@ public final class PostActionRunner {
   private final PostActionCallback callback;
   private final TemplateSyntax syntax;
   private final BooleanSupplier executionRegistered;
+  private final RunOnOrders.Decision decision;
 
   private final ExecutionId capturedExecutionId;
   private final UUID capturedInitiatorUuid;
@@ -99,6 +100,7 @@ public final class PostActionRunner {
       PapiReferenceResolver papiResolver,
       TemplateSyntax syntax,
       BooleanSupplier executionRegistered,
+      RunOnOrders.Decision decision,
       PostActionCallback callback) {
     this.player = Objects.requireNonNull(player, "player must not be null");
     this.initiatorExecutor =
@@ -111,6 +113,7 @@ public final class PostActionRunner {
     this.papiResolver = papiResolver != null ? papiResolver : PapiReferenceResolver.empty();
     this.syntax = syntax != null ? syntax : TemplateSyntax.DEFAULT;
     this.executionRegistered = executionRegistered;
+    this.decision = Objects.requireNonNull(decision, "decision must not be null");
     this.callback = Objects.requireNonNull(callback, "callback must not be null");
 
     this.inputCompletion = instance.getInputCompletion();
@@ -152,6 +155,7 @@ public final class PostActionRunner {
         papiResolver,
         TemplateSyntax.DEFAULT,
         () -> true,
+        RunOnOrders.Decision.NONE,
         callback);
   }
 
@@ -170,6 +174,7 @@ public final class PostActionRunner {
    * @param papiResolver placeholder resolver for PAPI references
    * @param syntax template syntax delimiters
    * @param executionRegistered whether the coordinator still owns the execution
+   * @param decision what was decided about shared presets before this run
    * @param callback completion callback invoked exactly once
    */
   public static void execute(
@@ -183,6 +188,7 @@ public final class PostActionRunner {
       PapiReferenceResolver papiResolver,
       TemplateSyntax syntax,
       BooleanSupplier executionRegistered,
+      RunOnOrders.Decision decision,
       PostActionCallback callback) {
     PostActionRunner runner =
         new PostActionRunner(
@@ -196,6 +202,7 @@ public final class PostActionRunner {
             papiResolver,
             syntax,
             executionRegistered,
+            decision,
             callback);
     runner.start();
   }
@@ -278,8 +285,11 @@ public final class PostActionRunner {
     PostCommandMeta pcm = postCommands.get(index);
     ResolvedPostAction resolved;
     try {
-      resolved =
-          PostActionResolver.resolve(pcm, lifecyclePolicy, inputCompletion, papiResolver, syntax);
+      resolved = decision.of(index);
+      if (resolved == null) {
+        resolved =
+            PostActionResolver.resolve(pcm, lifecyclePolicy, inputCompletion, papiResolver, syntax);
+      }
     } catch (PostActionResolutionException e) {
       instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);
       notifyComplete(PostActionResult.failure(e.getError()));
@@ -300,14 +310,16 @@ public final class PostActionRunner {
       return;
     }
 
-    if (resolved.isNoOp()) {
+    // An action that runs elsewhere has already left as an order.
+    if (resolved.isNoOp() || resolved.runOn() != null) {
       executeStep(index + 1);
       return;
     }
 
     if (resolved.guardsAnswers()) {
       var unsafe =
-          ConsoleAnswerRule.firstUnsafeAnswer(resolved.template(), inputCompletion.answers());
+          ConsoleAnswerRule.firstUnsafeAnswer(
+              resolved.template(), inputCompletion.sessionAnswers());
       if (unsafe.isPresent()) {
         instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);
         notifyComplete(
@@ -325,7 +337,8 @@ public final class PostActionRunner {
     ActionTemplateResult renderResult;
     try {
       ActionTemplateBindings bindings =
-          ActionTemplateBindings.of(inputCompletion.answers(), player.getName(), papiResolver);
+          ActionTemplateBindings.of(
+              inputCompletion.sessionAnswers(), player.getName(), papiResolver);
       renderResult = resolved.template().render(bindings, MathMode.LEGACY);
     } catch (Throwable t) {
       instance.recordNotice(NoticeFlag.POST_ACTION_FAILED);

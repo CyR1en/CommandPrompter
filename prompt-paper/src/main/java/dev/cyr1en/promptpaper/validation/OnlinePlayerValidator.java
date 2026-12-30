@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.validation;
 
 import dev.cyr1en.promptpaper.CommandPrompter;
+import java.util.Set;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -20,13 +21,27 @@ public class OnlinePlayerValidator implements InputValidator, CompoundableValida
   private final String messageOnFail;
   private final Player inputPlayer;
   private final CommandPrompter plugin;
+  private final Set<String> elsewhere;
 
   public OnlinePlayerValidator(
       String alias, String messageOnFail, Player inputPlayer, CommandPrompter plugin) {
+    this(alias, messageOnFail, inputPlayer, plugin, Set.of());
+  }
+
+  /**
+   * @param elsewhere the inputs that are names of players on other servers, as the proxy said
+   */
+  public OnlinePlayerValidator(
+      String alias,
+      String messageOnFail,
+      Player inputPlayer,
+      CommandPrompter plugin,
+      Set<String> elsewhere) {
     this.alias = alias;
     this.messageOnFail = messageOnFail;
     this.inputPlayer = inputPlayer;
     this.plugin = plugin;
+    this.elsewhere = Set.copyOf(elsewhere);
   }
 
   /** Returns {@code true} if the input matches the name of an online, non-vanished player. */
@@ -34,7 +49,8 @@ public class OnlinePlayerValidator implements InputValidator, CompoundableValida
   public boolean validate(String input) {
     if (input == null || input.isBlank()) return false;
     var player = Bukkit.getPlayerExact(input);
-    return player != null && player.isOnline() && !plugin.getHeadCache().isVanished(player);
+    if (player == null) return elsewhere.contains(input);
+    return player.isOnline() && !plugin.getHeadCache().isVanished(player);
   }
 
   @Override

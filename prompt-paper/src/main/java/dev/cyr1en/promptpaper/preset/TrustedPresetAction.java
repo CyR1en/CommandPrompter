@@ -24,12 +24,14 @@ import java.util.regex.Pattern;
  * @param delayTicks the dispatch delay in server ticks (0..72000)
  * @param allowArgs whether an answer this action inserts may be several arguments or a selector
  *     when it runs as console; defaults to {@code false}
+ * @param runOn where it runs instead of here, or null; only in the network's file
  */
 public record TrustedPresetAction(
     CompiledTemplate command,
     @SerializedName("execute_as") ExecuteAs executeAs,
     @SerializedName("delay_ticks") int delayTicks,
-    @SerializedName("allow_args") boolean allowArgs) {
+    @SerializedName("allow_args") boolean allowArgs,
+    @SerializedName("run_on") RunOn runOn) {
 
   public static final int MAX_COMMAND_LENGTH = 1024;
   public static final int MAX_DELAY_TICKS = 72000;
@@ -53,15 +55,21 @@ public record TrustedPresetAction(
       throw new IllegalArgumentException(
           "delay_ticks must be between 0 and " + MAX_DELAY_TICKS + ", got: " + delayTicks);
     }
+    RunOn.check(runOn, executeAs);
   }
 
   public TrustedPresetAction(CompiledTemplate command, ExecuteAs executeAs, int delayTicks) {
-    this(command, executeAs, delayTicks, false);
+    this(command, executeAs, delayTicks, false, null);
   }
 
   /** This action with {@code allow_args} set as given. */
   public TrustedPresetAction withAllowArgs(boolean allowArgs) {
-    return new TrustedPresetAction(command, executeAs, delayTicks, allowArgs);
+    return new TrustedPresetAction(command, executeAs, delayTicks, allowArgs, runOn);
+  }
+
+  /** This action with {@code run_on} set as given. */
+  public TrustedPresetAction withRunOn(RunOn runOn) {
+    return new TrustedPresetAction(command, executeAs, delayTicks, allowArgs, runOn);
   }
 
   public static TrustedPresetAction of(

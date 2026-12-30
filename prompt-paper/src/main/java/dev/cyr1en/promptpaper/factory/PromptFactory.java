@@ -6,6 +6,7 @@ import dev.cyr1en.promptcore.TitleConfig;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
 import dev.cyr1en.promptpaper.preset.ChatPrompt;
@@ -14,6 +15,7 @@ import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
+import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.preset.UIButton;
 import dev.cyr1en.promptpaper.screen.AnvilPromptScreen;
@@ -27,6 +29,8 @@ import dev.cyr1en.promptpaper.screen.dialog.DialogCompletionContext;
 import dev.cyr1en.promptpaper.screen.dialog.DialogInputKind;
 import dev.cyr1en.promptpaper.screen.item.ItemPromptScreen;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
+import dev.cyr1en.promptpaper.screen.playerui.PromptPlayerSource;
+import dev.cyr1en.promptpaper.screen.server.ServerPickerScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ItemModelUtil;
 import dev.cyr1en.promptui.ScreenProvider;
@@ -49,6 +53,9 @@ import org.bukkit.entity.Player;
  * version. The material mapper validates configured button icons.
  */
 public class PromptFactory {
+
+  /** Lets a tag that a player typed list more than the server they are on. */
+  static final String INLINE_NETWORK_PERMISSION = "promptpaper.inline.network";
 
   private final CommandPrompter plugin;
   private final List<ScreenProvider> providers;
@@ -176,7 +183,7 @@ public class PromptFactory {
                 + def.type()
                 + " id="
                 + def.id());
-    return createExpanded(player, presentationExpander.expand(player, def), context);
+    return createExpanded(player, presentationExpander.expand(player, def), context, false);
   }
 
   /**
@@ -189,25 +196,36 @@ public class PromptFactory {
         .getPluginLogger()
         .debug("PromptFactory.createInline: player=" + player.getName() + " type=" + def.type());
     return createExpanded(
-        player, presentationExpander.expandInline(player, def, trustedOrigin), context);
+        player,
+        presentationExpander.expandInline(player, def, trustedOrigin),
+        context,
+        !trustedOrigin);
+  }
+
+  /** Whether a prompt may list more than the server the player is on. */
+  private static boolean listsNetwork(Player player, boolean typed) {
+    return !typed || player.hasPermission(INLINE_NETWORK_PERMISSION);
   }
 
   /**
    * Builds the screen from an already-expanded definition. Never expands again — the public {@link
    * #create(Player, PromptDefinition, DialogCompletionContext)} is the only entry point allowed to
    * materialize placeholders.
+   *
+   * @param typed whether a player typed the tag that the definition comes from
    */
   private InputScreen createExpanded(
-      Player player, PromptDefinition def, DialogCompletionContext context) {
+      Player player, PromptDefinition def, DialogCompletionContext context, boolean typed) {
     var screen =
         switch (def) {
           case ChatPrompt chat -> createChat(player, chat);
           case AnvilPrompt anvil -> createAnvil(player, anvil);
           case SignPrompt sign -> createSign(player, sign);
-          case PlayerUiPrompt pui -> createPlayerUi(player, pui);
+          case PlayerUiPrompt pui -> createPlayerUi(player, pui, typed);
           case DialogPrompt dialog -> createDialog(player, dialog, context);
           case ConfirmationPrompt confirmation -> createConfirmation(player, confirmation);
           case ItemPrompt item -> createItem(player, item);
+          case ServerUiPrompt server -> createServerUi(player, server, listsNetwork(player, typed));
         };
     return wrapWithTitle(player, def, screen);
   }
@@ -289,7 +307,14 @@ public class PromptFactory {
       // Expand the presentation-only copy of the tag, then build the dialog screen directly so
       // the expanded fields are materialized exactly once.
       var expandedTag = presentationExpander.expandInlineDialog(player, tag, trustedOrigin);
-      var dialogScreen = new DialogPromptScreen(plugin, player, expandedTag, promptConfig, context);
+      var dialogScreen =
+          new DialogPromptScreen(
+              plugin,
+              player,
+              expandedTag,
+              promptConfig,
+              context,
+              listsNetwork(player, !trustedOrigin));
       return wrapWithTagTitle(player, expandedTag, dialogScreen, promptConfig);
     }
     var def = InlineTagMapper.toPromptDefinition(tag, mappings);
@@ -321,7 +346,7 @@ public class PromptFactory {
     return new SignPromptScreen(plugin, player, sign);
   }
 
-  private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui) {
+  private PlayerUIScreen createPlayerUi(Player player, PlayerUiPrompt pui, boolean typed) {
     var tag =
         new PromptTag(
             "<p:" + pui.promptText() + ">",
@@ -331,10 +356,26 @@ public class PromptFactory {
             pui.sanitize(),
             null);
     // Resolve navigation button icons to warn about invalid names.
-    resolveUiButton(pui.cancelButton(), pui.id(), "cancel_button");
-    resolveUiButton(pui.previousButton(), pui.id(), "previous_button");
-    resolveUiButton(pui.nextButton(), pui.id(), "next_button");
-    return new PlayerUIScreen(plugin, player, tag, pui, providers);
+    resolveUiButton(pui.cancelButton(), pui, "cancel_button");
+    resolveUiButton(pui.previousButton(), pui, "previous_button");
+    resolveUiButton(pui.nextButton(), pui, "next_button");
+    var engine = plugin.getEngine();
+    var origin = engine == null ? CommandOrigin.SERVER : engine.originOf(player);
+    return new PlayerUIScreen(
+        plugin,
+        player,
+        tag,
+        pui,
+        providers,
+        new PromptPlayerSource(plugin, player, pui, origin, typed, listsNetwork(player, typed)));
+  }
+
+  private ServerPickerScreen createServerUi(
+      Player player, ServerUiPrompt server, boolean wholeNetwork) {
+    resolveUiButton(server.cancelButton(), server, "cancel_button");
+    resolveUiButton(server.previousButton(), server, "previous_button");
+    resolveUiButton(server.nextButton(), server, "next_button");
+    return new ServerPickerScreen(plugin, player, server, wholeNetwork);
   }
 
   /**
@@ -349,9 +390,9 @@ public class PromptFactory {
     return new DialogPromptScreen(plugin, player, dialog, promptConfig, context);
   }
 
-  private void resolveUiButton(UIButton button, String promptId, String which) {
+  private void resolveUiButton(UIButton button, PromptDefinition prompt, String which) {
     if (button == null) return;
-    var ctx = "player_ui prompt '" + promptId + "' " + which;
+    var ctx = prompt.type() + " prompt '" + prompt.id() + "' " + which;
     materialMapper.resolveOrDefault(button.buttonIcon(), ctx);
     ItemModelUtil.resolve(button.itemModel(), ctx, this::warn);
   }
@@ -450,6 +491,7 @@ public class PromptFactory {
       case DialogPrompt dialog -> dialog.title();
       case ConfirmationPrompt confirmation -> confirmation.promptText();
       case ItemPrompt item -> item.promptText();
+      case ServerUiPrompt server -> server.promptText();
     };
   }
 }

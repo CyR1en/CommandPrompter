@@ -2,7 +2,10 @@ package dev.cyr1en.promptpaper.approval;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.PostCommandMeta;
@@ -11,6 +14,8 @@ import dev.cyr1en.promptcore.logic.transform.TemplateCompiler;
 import dev.cyr1en.promptcore.plan.ExecutionPlanDefinition;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.command.ReloadCommand;
+import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
@@ -180,6 +185,23 @@ abstract class ApprovalFlowTestBase extends MockBukkitTest {
             DispatchContextSnapshot.player(),
             postCommands);
     return executionCoordinator.coordinate(initiator, completion).orElseThrow();
+  }
+
+  /**
+   * Starts a reload that finds nothing wrong with the files. It clears each player's state in the
+   * next tick.
+   */
+  protected void startReload() {
+    var prepared = new PaperConfigLoader.PreparedReload(config, promptConfig, i18n, validators);
+    doReturn(prepared).when(configLoader).prepareReload();
+    doAnswer(
+            call -> {
+              call.<Runnable>getArgument(1).run();
+              return null;
+            })
+        .when(configLoader)
+        .publishReload(any(), any(Runnable.class));
+    new ReloadCommand(plugin).executeReload(mock(CommandSender.class));
   }
 
   /** Every message the player has received since the last call, as plain text. */

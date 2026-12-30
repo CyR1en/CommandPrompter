@@ -91,6 +91,29 @@ class PromptDefinitionDeserializerTest {
   }
 
   @Test
+  void followMustBeABooleanInAPlayerPrompt() {
+    var prompt =
+        """
+        {"type":"%s","id":"who","prompt_text":"Who?","follow":%s}
+        """;
+    for (var value : List.of("\"true\"", "1", "null", "{}")) {
+      var error =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> gson.fromJson(prompt.formatted("player_ui", value), PromptDefinition.class),
+              value);
+      assertTrue(error.getMessage().contains("follow"), value);
+    }
+    var loaded = gson.fromJson(prompt.formatted("player_ui", true), PromptDefinition.class);
+    assertTrue(((PlayerUiPrompt) loaded).follow());
+    var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> gson.fromJson(prompt.formatted("sign", true), PromptDefinition.class));
+    assertTrue(error.getMessage().contains("player_ui"));
+  }
+
+  @Test
   void sanitizeMustBeABoolean() {
     for (String value :
         List.of("\"yes\"", "\"on\"", "\"1\"", "\"true \"", "\"TRUE\"", "1", "null")) {
@@ -1606,5 +1629,62 @@ class PromptDefinitionDeserializerTest {
             .formatted("c".repeat(65));
     assertThrows(
         IllegalArgumentException.class, () -> gson.fromJson(jsonOver, PromptDefinition.class));
+  }
+
+  @Test
+  void serverUiPromptDeserialize() {
+    var full =
+        assertInstanceOf(
+            ServerUiPrompt.class,
+            gson.fromJson(
+                """
+                {
+                  "type": "server_ui",
+                  "id": "travel",
+                  "prompt_text": "Where to?",
+                  "next_button": {
+                    "show": true,
+                    "slot": 8,
+                    "button_text": "Next",
+                    "button_icon": "ARROW",
+                    "button_hover_text": "",
+                    "custom_model_data": 0
+                  }
+                }
+                """,
+                PromptDefinition.class));
+    assertEquals("Where to?", full.promptText());
+    assertEquals(8, full.nextButton().slot());
+    // The answer is a name that was offered, so it is never changed.
+    assertFalse(full.sanitize());
+
+    var small =
+        assertInstanceOf(
+            ServerUiPrompt.class,
+            gson.fromJson(
+                "{\"type\": \"server_ui\", \"id\": \"travel\", \"prompt_text\": \"Where?\"}",
+                PromptDefinition.class));
+    assertNull(small.cancelButton());
+    assertNull(small.previousButton());
+    assertNull(small.nextButton());
+  }
+
+  @Test
+  void aDialogRowCanAskForAServer() {
+    var dialog =
+        assertInstanceOf(
+            DialogPrompt.class,
+            gson.fromJson(
+                """
+                {
+                  "type": "dialog",
+                  "id": "travel",
+                  "title": "Travel",
+                  "base": {"inputs": [{"label": "Where to?", "input_type": "server"}]},
+                  "dialog_type": {"type": "confirmation"}
+                }
+                """,
+                PromptDefinition.class));
+    assertEquals(InputType.SERVER, dialog.renderedInputs().getFirst().inputType());
   }
 }

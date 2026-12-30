@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import dev.cyr1en.promptcore.config.YamlDocument;
+import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
 import java.util.List;
 import java.util.Set;
@@ -27,6 +28,7 @@ class PromptConfigTest {
         "%s",
         0,
         "",
+        "&8%server%",
         54,
         256,
         1,
@@ -40,6 +42,7 @@ class PromptConfigTest {
         "",
         7,
         "Next ▶▶",
+        "&8%page%/%pages%",
         "Barrier",
         0,
         "",
@@ -50,6 +53,9 @@ class PromptConfigTest {
         "",
         9,
         "&6Search ⌕",
+        "Barrier",
+        8,
+        "&7Clear search",
         "&6&lPlayer Search",
         "PAPER",
         0,
@@ -140,7 +146,11 @@ class PromptConfigTest {
         "",
         "",
         "",
-        "");
+        "",
+        "Compass",
+        "&7%players% online",
+        "&aYou are here",
+        "&cOffline");
   }
 
   @Test
@@ -248,6 +258,7 @@ class PromptConfigTest {
             "%s",
             0,
             "",
+            "&8%server%",
             54,
             256,
             1,
@@ -261,6 +272,7 @@ class PromptConfigTest {
             "",
             7,
             "Next ▶▶",
+            "&8%page%/%pages%",
             "Barrier",
             0,
             "",
@@ -271,6 +283,9 @@ class PromptConfigTest {
             "",
             9,
             "&6Search ⌕",
+            "Barrier",
+            8,
+            "&7Clear search",
             "&6&lPlayer Search",
             "PAPER",
             0,
@@ -361,7 +376,11 @@ class PromptConfigTest {
             "",
             "",
             "",
-            "");
+            "",
+            "Compass",
+            "&7%players% online",
+            "&aYou are here",
+            "&cOffline");
 
     var dialog = cfg.dialogConfig();
     assertEquals("Custom Title", dialog.title());
@@ -409,6 +428,7 @@ class PromptConfigTest {
             "%s",
             0,
             "",
+            "&8%server%",
             54,
             256,
             1,
@@ -422,6 +442,7 @@ class PromptConfigTest {
             "",
             7,
             "Next ▶▶",
+            "&8%page%/%pages%",
             "Barrier",
             0,
             "",
@@ -432,6 +453,9 @@ class PromptConfigTest {
             "",
             9,
             "&6Search ⌕",
+            "Barrier",
+            8,
+            "&7Clear search",
             "&6&lPlayer Search",
             "PAPER",
             0,
@@ -522,7 +546,11 @@ class PromptConfigTest {
             "",
             "",
             "",
-            "");
+            "",
+            "Compass",
+            "&7%players% online",
+            "&aYou are here",
+            "&cOffline");
 
     var customConfirm = customCfg.confirmationConfig();
     assertEquals(dev.cyr1en.promptcore.ConfirmationMode.DIALOG, customConfirm.defaultMode());
@@ -560,19 +588,19 @@ class PromptConfigTest {
     var cfg0 =
         new CommandPrompterConfig(
             sections, "[P] ", 0, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(0, cfg0.promptTimeout());
 
     var cfg1 =
         new CommandPrompterConfig(
             sections, "[P] ", 1, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(1, cfg1.promptTimeout());
 
     var cfg3600 =
         new CommandPrompterConfig(
             sections, "[P] ", 3600, "cancel", 256, true, false, true, true, true, "<.*?>", "<", ">",
-            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false);
+            "{", "}", ":", "\\", true, List.of(), List.of(), true, 0, "en_US", false, true, 10);
     assertEquals(3600, cfg3600.promptTimeout());
 
     // A file cannot reach the constructor with -1 or 3601: the loader clamps the value and warns
@@ -719,5 +747,39 @@ class PromptConfigTest {
     assertEquals("mypack:item/page_info", custom.itemUi().pageInfoItemModel());
     assertEquals("mypack:item/filler", custom.itemUi().fillerItemModel());
     assertEquals("mypack:item/empty", custom.itemUi().emptyItemModel());
+  }
+
+  @Test
+  void theServerPickerHasItsKeyAndCanGetOthers() {
+    var rawConfig = mock(YamlDocument.class);
+    when(rawConfig.getKeys("screen-mappings")).thenReturn(Set.of("hop"));
+    when(rawConfig.getString("screen-mappings.hop")).thenReturn("Server");
+
+    var mappings = makeDefaultCfg(rawConfig).getScreenMappings();
+    assertEquals(ScreenType.SERVER, mappings.get("srv"));
+    assertEquals(ScreenType.SERVER, mappings.get("hop"));
+    assertFalse(mappings.containsKey("server"));
+  }
+
+  @Test
+  void theServerPickerSettingsHaveDefaultsAndLoadFromYaml(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+    var loader = new dev.cyr1en.promptcore.config.RecordConfigLoader(dir.toFile());
+    assertEquals(
+        new ServerUiConfig("Compass", "&7%players% online", "&aYou are here", "&cOffline"),
+        loader.getConfig(PromptConfig.class, PromptConfigTest::sections).serverUi());
+
+    java.nio.file.Files.writeString(
+        dir.resolve("prompt-config.yml"),
+        """
+        ServerUI:
+          Default-Icon: Clock
+          Players-Line: ''
+          Here-Line: Here
+          Offline-Line: Down
+        """);
+    assertEquals(
+        new ServerUiConfig("Clock", "", "Here", "Down"),
+        loader.getConfig(PromptConfig.class, PromptConfigTest::sections).serverUi());
   }
 }

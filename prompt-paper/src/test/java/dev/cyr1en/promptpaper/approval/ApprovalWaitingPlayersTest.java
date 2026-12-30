@@ -12,6 +12,7 @@ import dev.cyr1en.promptpaper.engine.InterceptResult;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.SelfApprovalPolicy;
+import dev.cyr1en.promptpaper.testutil.QueuedPlayerMock;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -178,5 +179,38 @@ class ApprovalWaitingPlayersTest extends ApprovalFlowTestBase {
     assertEquals(List.of("command.cancel.approval_withdrawn"), messages(alice));
     assertEquals(0, leaseRegistry.size());
     assertTrue(commandExecutions.isEmpty());
+  }
+
+  @Test
+  @DisplayName(
+      "A reload tells the waiting initiator and the approver that it took the request back")
+  void reloadTellsBothThatTheRequestIsGone() {
+    startTwoGateCommand();
+
+    startReload();
+    performTicks(5);
+
+    assertEquals(List.of("command.reload.execution_cancelled"), messages(alice));
+    assertEquals(List.of("command.reload.approval_cancelled"), messages(carol));
+    assertEquals(List.of(), messages(bob));
+    assertEquals(List.of(), commandExecutions);
+  }
+
+  @Test
+  @DisplayName("A command approved before the reload gets to its player is not called cancelled")
+  void approvalBeforeTheReloadClearsThePlayerCounts() {
+    alice = new QueuedPlayerMock(server, "Alma");
+    server.addPlayer(alice);
+    runGated(alice, "give Alice diamond", List.of(), gate("g0", "Carol"));
+    messages(alice);
+    messages(carol);
+
+    startReload();
+    ApprovalAnswerCommand.approve(plugin).executeAnswer(carol);
+    performTicks(5);
+
+    assertEquals(List.of("give Alice diamond"), commandExecutions);
+    assertFalse(messages(alice).contains("command.reload.execution_cancelled"));
+    assertFalse(messages(carol).contains("command.reload.approval_cancelled"));
   }
 }

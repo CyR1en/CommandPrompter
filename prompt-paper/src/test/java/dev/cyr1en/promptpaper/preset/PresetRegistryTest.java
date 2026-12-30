@@ -648,6 +648,37 @@ class PresetRegistryTest {
     assertTrue(warnings.stream().noneMatch(w -> w.contains("'inline-reason'")));
   }
 
+  /** Old editors end a file with one, and a crash leaves others behind. */
+  @Test
+  void controlCharactersAroundTheFileAreSkipped() throws IOException {
+    for (var stray : List.of("\u001a", "\0\0\0")) {
+      var typo = "{\"prompts\": [], \"post_command\": []}";
+      var warnings = reloadCapturingWarnings(stray + typo + stray, 0);
+      assertEquals(List.of("presets.json has fields that mean nothing: post_command"), warnings);
+      assertEquals(List.of(), reloadCapturingWarnings(stray, 0));
+    }
+  }
+
+  @Test
+  void aFieldThatMeansNothingIsNamed() throws IOException {
+    var warnings =
+        reloadCapturingWarnings(
+            """
+            {
+              "prompts": [{"type": "player_ui", "id": "who", "prompt_text": "Who?", "folow": true}],
+              "post_commands": [
+                {"id": "alert", "command": "say hi", "execution_policy": "on_complete",
+                 "execute_as": "console", "allow_arg": true}]
+            }
+            """,
+            1);
+    assertEquals(
+        List.of(
+            "presets.json has fields that mean nothing: prompts/who/folow,"
+                + " post_commands/alert/allow_arg"),
+        warnings);
+  }
+
   @Test
   void multiActionDialogWithInputsLoadsWithAWarning() throws IOException {
     var warnings =

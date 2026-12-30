@@ -1,5 +1,6 @@
 package dev.cyr1en.promptcore.logic.condition;
 
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,6 +22,16 @@ public interface ConditionBindings {
    * @return optional containing the answer string, or empty if unresolvable/not present
    */
   Optional<String> getAnswer(int index);
+
+  /**
+   * Resolves {@code {N}}, {@code {N.uuid}} or {@code {N.server}}. Bindings that know nothing about
+   * picked players resolve only the answer itself.
+   *
+   * @return the value, or empty if there is none
+   */
+  default Optional<String> getAnswer(AnswerRef ref) {
+    return ref.part() == AnswerRef.Part.ANSWER ? getAnswer(ref.index()) : Optional.empty();
+  }
 
   /**
    * Resolves the PlaceholderAPI value for the given placeholder key (without enclosing % signs).

@@ -26,6 +26,7 @@ import dev.cyr1en.promptpaper.execution.dispatch.PrimaryDispatchRequest;
 import dev.cyr1en.promptpaper.execution.postaction.ConsoleAnswerRule;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionRunner;
 import dev.cyr1en.promptpaper.execution.postaction.PostActionScheduler;
+import dev.cyr1en.promptpaper.execution.postaction.RunOnOrders;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateBindings;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateErrorCode;
@@ -37,6 +38,7 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSelectionVerifier;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
@@ -92,6 +94,7 @@ public class ExecutionCoordinator {
   private final Function<Player, PapiReferenceResolver> papiResolverFactory;
   private final Function<Player, PlayerExecutor> playerExecutorFactory;
   private final Predicate<Player> ownsPlayer;
+  private final RunOnOrders runOnOrders;
 
   public ExecutionCoordinator(
       CommandPrompter plugin,
@@ -228,6 +231,7 @@ public class ExecutionCoordinator {
             ? playerExecutorFactory
             : p -> PlayerExecutor.forPlayer(plugin, p);
     this.ownsPlayer = ownsPlayer != null ? ownsPlayer : PlayerExecutor::isCurrentThreadOwningPlayer;
+    this.runOnOrders = new RunOnOrders(plugin);
   }
 
   /** Returns the underlying execution registry. */
@@ -777,6 +781,18 @@ public class ExecutionCoordinator {
     }
 
     InputCompletion completion = instance.getInputCompletion();
+    if (onDenyAction.runOn() != null) {
+      runOnOrders.sendOnDeny(
+          player,
+          completion,
+          gateId,
+          onDenyAction,
+          placeholdersFor(player),
+          currentTemplateSyntax());
+      runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
+      return;
+    }
+
     // Rendered like the other trusted preset actions, so {input}, {input:N} and %papi% resolve.
     ActionTemplateResult renderResult;
     try {
@@ -788,7 +804,7 @@ public class ExecutionCoordinator {
               ActionTrustLevel.TRUSTED_PRESET);
       var unsafeAnswer =
           onDenyAction.executeAs() == ExecuteAs.CONSOLE && !onDenyAction.allowArgs()
-              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.answers())
+              ? ConsoleAnswerRule.firstUnsafeAnswer(onDenyTemplate, completion.sessionAnswers())
               : java.util.OptionalInt.empty();
       renderResult =
           unsafeAnswer.isPresent()
@@ -799,7 +815,7 @@ public class ExecutionCoordinator {
                       + " is not a single argument; the console action was not dispatched")
               : onDenyTemplate.render(
                   ActionTemplateBindings.of(
-                      completion.answers(),
+                      completion.sessionAnswers(),
                       player.getName(),
                       papiResolver != null ? papiResolver : PapiReferenceResolver.empty()),
                   MathMode.STRICT);
@@ -1052,6 +1068,7 @@ public class ExecutionCoordinator {
     // thread that owns the player: Folia runs console commands on its global region thread, which
     // must not read a player's inventory, and there the check above is the last one.
     AtomicBoolean itemChangedAtDispatch = new AtomicBoolean();
+    var decision = decideRunOn(player, completion, ExecutionPolicy.ON_COMPLETE);
     PrimaryDispatchRequest request =
         new PrimaryDispatchRequest(
             player,
@@ -1072,7 +1089,11 @@ public class ExecutionCoordinator {
                 return false;
               }
               return true;
-            });
+            },
+            completion.origin(),
+            decision.orders(),
+            completion.followed(),
+            completion.isSensitive());
 
     long expectedIncarnation = completion.incarnation();
 
@@ -1080,6 +1101,8 @@ public class ExecutionCoordinator {
       primaryDispatcher.dispatch(
           request,
           outcome -> {
+            // At once if the execution has already ended.
+            if (outcome != null) instance.registerCleanupHook(outcome.whenOver());
             try {
               initiatorExecutor.execute(
                   () -> {
@@ -1093,6 +1116,7 @@ public class ExecutionCoordinator {
                           command,
                           outcome,
                           itemChangedAtDispatch.get(),
+                          decision,
                           completion,
                           initiatorExecutor);
                     } catch (Throwable t) {
@@ -1105,7 +1129,12 @@ public class ExecutionCoordinator {
                           "primary dispatch callback error");
                     }
                   },
-                  () -> handleInitiatorRetired(instance, executionId, initiatorUuid));
+                  () -> {
+                    handleInitiatorRetired(instance, executionId, initiatorUuid);
+                    if (outcome != null && outcome.isSuccess() && !outcome.elsewhere()) {
+                      runOnOrders.notSent(player, decision.orders(), "the player has left");
+                    }
+                  });
             } catch (Throwable t) {
               handleInitiatorRetired(instance, executionId, initiatorUuid);
             }
@@ -1156,11 +1185,63 @@ public class ExecutionCoordinator {
     runGateCancellationPostActions(player, instance, initiatorExecutor, ExecutionStage.CANCELLED);
   }
 
+  /**
+   * Decides which post-commands run on the proxy or another server. Their orders travel with the
+   * command, so this happens before it runs.
+   */
+  private RunOnOrders.Decision decideRunOn(
+      Player player, InputCompletion completion, ExecutionPolicy policy) {
+    try {
+      return runOnOrders.decide(
+          player, completion, policy, placeholdersFor(player), currentTemplateSyntax());
+    } catch (RuntimeException e) {
+      // The player's own command does not depend on these.
+      if (plugin != null && plugin.getPluginLogger() != null) {
+        plugin
+            .getPluginLogger()
+            .err(
+                "The run_on commands of "
+                    + player.getName()
+                    + " did not run: "
+                    + DispatchSanitizer.sanitizeDetail(e.getMessage()));
+      }
+      return RunOnOrders.Decision.NONE;
+    }
+  }
+
+  private PapiReferenceResolver placeholdersFor(Player player) {
+    var resolver = papiResolverFactory.apply(player);
+    return resolver != null ? resolver : PapiReferenceResolver.empty();
+  }
+
+  /** Runs the post-commands of a session that has no command, or none that succeeded. */
   private void runPostActions(
       Player player,
       ExecutionPlanInstance instance,
       PlayerExecutor initiatorExecutor,
       ExecutionPolicy lifecyclePolicy,
+      Runnable onSuccess,
+      Consumer<DispatchError> onFailure) {
+    var decision = decideRunOn(player, instance.getInputCompletion(), lifecyclePolicy);
+    runOnOrders.send(player, decision.orders());
+    runPostActions(
+        player,
+        instance,
+        initiatorExecutor,
+        lifecyclePolicy,
+        postActionScheduler,
+        decision,
+        onSuccess,
+        onFailure);
+  }
+
+  private void runPostActions(
+      Player player,
+      ExecutionPlanInstance instance,
+      PlayerExecutor initiatorExecutor,
+      ExecutionPolicy lifecyclePolicy,
+      PostActionScheduler scheduler,
+      RunOnOrders.Decision decision,
       Runnable onSuccess,
       Consumer<DispatchError> onFailure) {
     InputCompletion completion = instance.getInputCompletion();
@@ -1170,13 +1251,7 @@ public class ExecutionCoordinator {
 
     PapiReferenceResolver papiResolver;
     try {
-      papiResolver =
-          papiResolverFactory != null
-              ? papiResolverFactory.apply(player)
-              : defaultPapiResolver(plugin, player);
-      if (papiResolver == null) {
-        papiResolver = PapiReferenceResolver.empty();
-      }
+      papiResolver = placeholdersFor(player);
     } catch (Throwable t) {
       if (plugin != null && plugin.getPluginLogger() != null) {
         plugin
@@ -1208,10 +1283,11 @@ public class ExecutionCoordinator {
           completion,
           lifecyclePolicy,
           immediateActionDispatcher,
-          postActionScheduler,
+          scheduler,
           papiResolver,
           templateSyntax,
           () -> registry.getByExecutionId(executionId).orElse(null) == instance,
+          decision,
           result -> {
             try {
               initiatorExecutor.execute(
@@ -1323,6 +1399,7 @@ public class ExecutionCoordinator {
       String command,
       DispatchOutcome outcome,
       boolean itemChangedAtDispatch,
+      RunOnOrders.Decision decision,
       InputCompletion completion,
       PlayerExecutor initiatorExecutor) {
     Optional<ExecutionPlanInstance> verifiedOpt =
@@ -1368,17 +1445,22 @@ public class ExecutionCoordinator {
         return;
       }
 
-      // A listener may have rewritten the command. Redacting individual arguments is unreliable.
-      if (completion.compiledPlan() == null || !completion.compiledPlan().hasSensitiveInput()) {
-        sendCompletedCommand(
-            player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
-      }
+      report(player, executionId, command, completion.isSensitive(), outcome);
+      if (!outcome.elsewhere()) runOnOrders.send(player, decision.orders());
 
+      PostActionScheduler scheduler =
+          (who, task, retired, ticks) -> {
+            // Nobody is kept here for a delay.
+            outcome.whenOver().run();
+            return postActionScheduler.scheduleDelayed(who, task, retired, ticks);
+          };
       runPostActions(
           player,
           instance,
           initiatorExecutor,
           ExecutionPolicy.ON_COMPLETE,
+          scheduler,
+          decision,
           () -> {
             instance.tryTransitionTo(ExecutionStage.COMPLETED);
             registry.removeIfExact(initiatorUuid, executionId);
@@ -1393,19 +1475,17 @@ public class ExecutionCoordinator {
                 error != null && error.detail() != null ? error.detail() : "post-action failed");
           });
     } else {
-      // A listener cancelling the command is not an error, so the player gets no error message.
-      boolean cancelledByListener = outcome != null && outcome.isCancelledByListener();
+      var failure =
+          outcome != null
+              ? outcome
+              : DispatchOutcome.failure(
+                  DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch failed");
       ExecutionStage terminalStage =
-          cancelledByListener ? ExecutionStage.CANCELLED : ExecutionStage.ERROR;
-      if (!cancelledByListener) {
-        String detail =
-            outcome != null && outcome.error() != null
-                ? outcome.error().detail()
-                : "dispatch failed";
-        reportCommandFailure(player, executionId, initiatorUuid, detail);
-      }
+          failure.isCancelledByListener() ? ExecutionStage.CANCELLED : ExecutionStage.ERROR;
+      report(player, executionId, command, completion.isSensitive(), failure);
 
-      if (!instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
+      if (failure.error().kind().mayHaveRun()
+          || !instance.tryTransitionTo(ExecutionStage.POST_ACTIONS)) {
         instance.tryTransitionTo(terminalStage);
         registry.removeIfExact(initiatorUuid, executionId);
         return;
@@ -1427,20 +1507,13 @@ public class ExecutionCoordinator {
     }
   }
 
-  public static TemplateBindings createTemplateBindings(Player player, List<String> answers) {
+  public static TemplateBindings createTemplateBindings(Player player, SessionAnswers answers) {
     String playerName = player != null ? player.getName() : "";
     return key -> {
       if ("player".equalsIgnoreCase(key)) {
         return playerName;
       }
-      try {
-        int idx = Integer.parseInt(key);
-        if (idx >= 0 && idx < answers.size()) {
-          return answers.get(idx);
-        }
-      } catch (NumberFormatException ignored) {
-      }
-      return null;
+      return answers.get(key);
     };
   }
 
@@ -1458,6 +1531,31 @@ public class ExecutionCoordinator {
     return new PermissionAttachmentContext(context.permissionKey(), context.permissionSnapshot());
   }
 
+  /**
+   * Tells the player how their command went.
+   *
+   * @param executionId what the log calls it, or null if it started on another server
+   */
+  public void report(
+      Player player,
+      ExecutionId executionId,
+      String command,
+      boolean sensitive,
+      DispatchOutcome outcome) {
+    if (outcome.isSuccess()) {
+      // A listener may have rewritten the command. Redacting individual arguments is unreliable.
+      if (!sensitive) {
+        sendCompletedCommand(
+            player, outcome.rewrittenCommand() != null ? outcome.rewrittenCommand() : command);
+      }
+    } else if (!outcome.isCancelledByListener()) {
+      // A listener cancelling the command is not an error, so the player gets no error message.
+      var error = outcome.error();
+      reportCommandFailure(
+          player, executionId, player.getUniqueId(), error.detail(), error.kind().messageKey());
+    }
+  }
+
   private void sendCompletedCommand(Player player, String command) {
     if (player != null
         && plugin != null
@@ -1473,6 +1571,18 @@ public class ExecutionCoordinator {
 
   private void reportCommandFailure(
       Player player, ExecutionId executionId, UUID initiatorUuid, String detail) {
+    reportCommandFailure(player, executionId, initiatorUuid, detail, null);
+  }
+
+  /**
+   * @param messageKey what the player is told, or null for the general message with the detail
+   */
+  private void reportCommandFailure(
+      Player player,
+      ExecutionId executionId,
+      UUID initiatorUuid,
+      String detail,
+      String messageKey) {
     // The log takes the detail as literal text; the player's message is MiniMessage, so only
     // there are its tags escaped.
     String logDetail = DispatchSanitizer.sanitizeDetail(detail);
@@ -1503,11 +1613,11 @@ public class ExecutionCoordinator {
         executor.execute(
             () -> {
               try {
+                var i18n = plugin.getConfigLoader().getI18n();
                 player.sendMessage(
-                    plugin
-                        .getConfigLoader()
-                        .getI18n()
-                        .get(
+                    messageKey != null
+                        ? i18n.get(messageKey, player)
+                        : i18n.get(
                             "prompt.error.command_failed",
                             player,
                             Placeholder.of("message", safeDetail)));

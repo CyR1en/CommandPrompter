@@ -21,7 +21,8 @@ public sealed interface PromptDefinition
         SignPrompt,
         DialogPrompt,
         ConfirmationPrompt,
-        ItemPrompt {
+        ItemPrompt,
+        ServerUiPrompt {
 
   /** The discriminator value as it appears in the JSON {@code type} field. */
   String type();

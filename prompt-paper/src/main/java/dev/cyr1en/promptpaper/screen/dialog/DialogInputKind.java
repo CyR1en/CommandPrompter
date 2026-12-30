@@ -11,13 +11,15 @@ public enum DialogInputKind {
   NUMBER,
   CHOICE,
   TAB,
+  /** One of the servers behind the proxy. */
+  SERVER,
   TITLE,
   BODY;
 
   /**
    * Parses a raw filter string into a kind, stripping trailing bracket constraints. Accepts {@code
-   * "num"}, {@code "choice"}, {@code "tab"} (case-insensitive); unknown/empty inputs return {@link
-   * #TEXT}.
+   * "num"}, {@code "choice"}, {@code "tab"}, {@code "server"} (case-insensitive); unknown/empty
+   * inputs return {@link #TEXT}.
    */
   public static DialogInputKind parse(String filter) {
     if (filter == null) return TEXT;
@@ -29,6 +31,7 @@ public enum DialogInputKind {
       case "num", "number", "numberrange" -> NUMBER;
       case "choice" -> CHOICE;
       case "tab" -> TAB;
+      case "server" -> SERVER;
       case "title" -> TITLE;
       case "body" -> BODY;
       // `text` is silently treated as TEXT — the user-facing default.

@@ -146,7 +146,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             0L,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
 
     // Directly put newer artifacts in map (simulating a race where a newer session's artifacts are
     // in map)
@@ -187,7 +188,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             newerGeneration,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifacts);
 
     // Cancel session (which has session.generation() != newerGeneration)
@@ -343,7 +345,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             0L,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifacts);
 
     // Answer chat input for the first session (which will finish with firstInc)
@@ -379,7 +382,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             newerGen,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifacts);
 
     // Answer chat input for the session (which completes with expectedGeneration = 0)
@@ -522,7 +526,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             0L,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifact);
 
     var result = engine.submit(player, "ans1");
@@ -612,7 +617,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             0L,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifact);
 
     var result = engine.submitAnswers(player, List.of("ans1", "ans2"));
@@ -698,7 +704,8 @@ class SessionInceptionArtifactSecurityTest extends MockBukkitTest {
             0L,
             ExecutionPlanAdapter.fromParsedCommand(newerParsed),
             PresetSnapshot.empty(),
-            List.copyOf(newerParsed.postCmds()));
+            List.copyOf(newerParsed.postCmds()),
+            CommandOrigin.SERVER);
     getArtifactsMap().put(player.getUniqueId(), newerArtifact);
 
     var result = engine.submitAnswers(player, List.of("ans1"), 1);

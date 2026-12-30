@@ -3,8 +3,9 @@ package dev.cyr1en.promptpaper.hook.hooks;
 import dev.cyr1en.promptpaper.hook.FilterKey;
 import dev.cyr1en.promptpaper.hook.HookContext;
 import dev.cyr1en.promptpaper.hook.HookDescriptor;
-import java.util.List;
 import java.util.ServiceConfigurationError;
+import java.util.UUID;
+import java.util.function.Predicate;
 import net.luckperms.api.LuckPerms;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -35,11 +36,14 @@ public final class LuckPermsHook {
 
     ctx.provideFilter(
         OWN_GROUP,
-        relative -> {
-          var group = getPrimaryGroup(api, relative);
-          return group == null ? List.of() : getPlayersWithGroup(api, group);
+        viewer -> inGroup(api, getPrimaryGroup(api, viewer.id())),
+        viewer -> {
+          var group = getPrimaryGroup(api, viewer.id());
+          var filter = "lpg" + group + ";";
+          // LuckPerms allows a ; in the name of a group, which would start another filter.
+          return group != null && GROUP.pattern().matcher(filter).matches() ? filter : null;
         });
-    ctx.provideFilter(GROUP, (groupName, relative) -> getPlayersWithGroup(api, groupName));
+    ctx.provideFilter(GROUP, (group, viewer) -> inGroup(api, group));
     return true;
   }
 
@@ -54,20 +58,15 @@ public final class LuckPermsHook {
     }
   }
 
-  private static List<Player> getPlayersWithGroup(LuckPerms api, String groupName) {
-    if (groupName == null || groupName.isBlank()) return List.of();
-    if (api.getUserManager() == null) return List.of();
-    return Bukkit.getOnlinePlayers().stream()
-        .<Player>map(p -> p)
-        .filter(p -> groupName.equals(getPrimaryGroup(api, p)))
-        .toList();
+  private static Predicate<Player> inGroup(LuckPerms api, String group) {
+    if (group == null || group.isBlank()) return player -> false;
+    return player -> group.equals(getPrimaryGroup(api, player.getUniqueId()));
   }
 
-  private static String getPrimaryGroup(LuckPerms api, Player player) {
-    if (player == null) return null;
+  private static String getPrimaryGroup(LuckPerms api, UUID player) {
     var userManager = api.getUserManager();
     if (userManager == null) return null;
-    var user = userManager.getUser(player.getUniqueId());
+    var user = userManager.getUser(player);
     return user == null ? null : user.getPrimaryGroup();
   }
 }

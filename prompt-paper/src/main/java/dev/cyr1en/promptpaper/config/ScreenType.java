@@ -14,7 +14,8 @@ public enum ScreenType {
   DIALOG,
   PLAYER,
   CONFIRMATION,
-  ITEM;
+  ITEM,
+  SERVER;
 
   /** Resolves a canonical built-in prompt key, or returns {@code null} for a custom key. */
   public static ScreenType fromBuiltInKey(String key) {

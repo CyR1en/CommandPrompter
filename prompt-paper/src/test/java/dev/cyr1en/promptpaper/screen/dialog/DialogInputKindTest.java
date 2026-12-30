@@ -34,7 +34,10 @@ class DialogInputKindTest {
         "tab[5] | TAB",
         "Tab | TAB",
         "TAB | TAB",
-        "Tab[42] | TAB"
+        "Tab[42] | TAB",
+        "server | SERVER",
+        "Server | SERVER",
+        "servers | TEXT"
       })
   void parsesFilterTokensCaseInsensitivelyAndBracketAware(String filter, DialogInputKind expected) {
     assertEquals(expected, DialogInputKind.parse(filter));

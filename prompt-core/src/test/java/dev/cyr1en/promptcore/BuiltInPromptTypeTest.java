@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Locale;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BuiltInPromptTypeTest {
@@ -16,5 +17,12 @@ class BuiltInPromptTypeTest {
         assertTrue(BuiltInPromptType.allAliases().contains(alias));
       }
     }
+  }
+
+  /** Every built-in key can clash with a custom screen, so this one has no long form. */
+  @Test
+  void theServerPickerReservesOneKeyOnly() {
+    assertEquals(Set.of("srv"), BuiltInPromptType.SERVER.aliases());
+    assertTrue(BuiltInPromptType.resolve("server").isEmpty());
   }
 }

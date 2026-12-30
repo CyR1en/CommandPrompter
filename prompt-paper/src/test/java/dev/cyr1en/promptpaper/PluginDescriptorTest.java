@@ -94,4 +94,17 @@ class PluginDescriptorTest {
       }
     }
   }
+
+  @Test
+  void everyoneMayListTheNetworkInATypedTagByDefault() throws IOException {
+    try (var descriptorStream = getClass().getResourceAsStream("/paper-plugin.yml")) {
+      assertNotNull(descriptorStream, "processed paper-plugin.yml should be on the test classpath");
+
+      var descriptor =
+          YamlConfiguration.loadConfiguration(
+              new InputStreamReader(descriptorStream, StandardCharsets.UTF_8));
+
+      assertTrue(descriptor.getBoolean("permissions.promptpaper.inline.network.default"));
+    }
+  }
 }

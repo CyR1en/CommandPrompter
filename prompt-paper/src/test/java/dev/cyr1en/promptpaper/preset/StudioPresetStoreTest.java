@@ -277,6 +277,60 @@ class StudioPresetStoreTest {
   }
 
   @Test
+  void publishesTheNetworkFieldsThatAServersOwnFileMayHave() throws IOException {
+    var document =
+        """
+        {"prompts":[
+          {"type":"server_ui","id":"where","prompt_text":"Where to?"},
+          {"type":"player_ui","id":"who","prompt_text":"Who?","filter":"srvpvp;permduels.join;s"},
+          {"type":"dialog","id":"send","title":"Send",
+           "dialog_type":{"type":"confirmation","confirm_action":{"label":"Go"}},
+           "base":{"inputs":[{"label":"Where to?","input_type":"server"}]}}],
+         "post_commands":[],
+         "approval_gates":[{"id":"ask","target":"{0}","message":"Trade?","network":true}]}
+        """;
+    var change = store.prepare(store.revision(), document);
+    assertTrue(change.changesActions());
+    store.commit(change, lease, () -> true);
+    assertEquals(document, store.read().text());
+    assertInstanceOf(ServerUiPrompt.class, registry.getPrompt("where").orElseThrow());
+    assertTrue(registry.getApprovalGate("ask").orElseThrow().network());
+  }
+
+  @Test
+  void sayingWhereACommandRunsIsRefusedInAServersOwnFile() throws IOException {
+    var action = "\"command\":\"say hi\",\"execute_as\":\"console\",\"run_on\":\"proxy\"";
+    var lists =
+        List.of(
+            "\"post_commands\":[{\"id\":\"a\",\"execution_policy\":\"on_complete\","
+                + action
+                + "}]",
+            "\"post_commands\":[],\"approval_gates\":[{\"id\":\"a\",\"target\":\"{0}\",\"message\":\"?\","
+                + "\"on_deny\":{"
+                + action
+                + "}}]",
+            "\"post_commands\":[],\"conditional_post_commands\":[{\"id\":\"a\",\"condition\":\"{0} == 1\","
+                + "\"execution_policy\":\"on_complete\",\"if_false\":{"
+                + action
+                + "}}]");
+    for (var list : lists) {
+      var document = "{\"prompts\":[]," + list + "}";
+      var revision = store.revision();
+      var refused =
+          assertThrows(RuntimeException.class, () -> store.prepare(revision, document), list);
+      // Studio shows this text in the browser.
+      var message = store.validationMessage(refused);
+      assertTrue(message.contains("in the plugin folder of the proxy"), message);
+      assertFalse(message.contains(directory.toString()), message);
+
+      Files.writeString(file, document);
+      assertThrows(RuntimeException.class, store::read, list);
+      assertEquals(document, Files.readString(file));
+      Files.writeString(file, EMPTY);
+    }
+  }
+
+  @Test
   void refusesUnsafeSourcesAndNeverFollowsFileLinks() throws IOException {
     Files.writeString(file, "/* remember me */" + EMPTY);
     assertThrows(IllegalArgumentException.class, store::read);

@@ -107,6 +107,8 @@ bin/
 prompt-paper/build/
 prompt-ui-api/build/
 prompt-ui-26.1/build/
+prompt-network/build/
+prompt-proxy/build/
 
 # Paperweight runtime caches (regenerated on build)
 cache/
@@ -127,7 +129,10 @@ testserver/
 AGENTS.md
 docs/*
 !docs/custom-screens.md
+!docs/network-smoke.md
+!docs/network.md
 !docs/paper-smoke.md
+!docs/proxy-smoke.md
 !docs/studio.md
 __pycache__/
 

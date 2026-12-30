@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNull;
  * <p>A pattern is a series of lines where '1' means enabled and '0' means disabled. The pattern can
  * repeat naturally or be wrapped to fit a target container size.
  *
- * <h3>Example</h3>
+ * <h2>Example</h2>
  *
  * <pre>{@code
  * Pattern pattern = new Pattern(

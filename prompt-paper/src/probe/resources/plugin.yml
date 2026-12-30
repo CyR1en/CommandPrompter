@@ -1,0 +1,19 @@
+name: SmokeProbe
+version: '1'
+main: dev.cyr1en.smokeprobe.SmokeProbe
+api-version: '26.1.2'
+folia-supported: true
+# As the API's Javadoc asks of other plugins. Soft, because one server runs without CommandPrompter.
+softdepend: [CommandPrompterPaper]
+commands:
+  probe: {}
+  visit: {}
+  gift: {}
+  record: {}
+permissions:
+  # What an owner gives to everyone who may use prompts and presets.
+  smoke.player:
+    default: true
+    children:
+      promptpaper.use: true
+      promptpaper.pcm.console: true

@@ -1,0 +1,4 @@
+name: ServerProbe
+main: dev.cyr1en.smokeprobe.ServerProbe
+version: 1
+depends: [cmd_server]

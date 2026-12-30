@@ -2,6 +2,7 @@ package dev.cyr1en.promptpaper.screen.dialog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -12,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.event.ClickCallback;
 import org.bukkit.entity.Player;
@@ -213,5 +215,93 @@ class DialogLifecycleTest {
     assertTrue(shown.isOpen());
     assertTrue(shown.close(() -> shownEvents.add("close")));
     assertEquals(List.of("close"), shownEvents);
+  }
+
+  /** Shows text in {@code shown} and collects what went wrong in {@code failures}. */
+  private static void show(
+      DialogLifecycle lifecycle,
+      CompletableFuture<String> content,
+      List<String> shown,
+      List<Throwable> failures) {
+    lifecycle.beginRender();
+    lifecycle.showWhenReady(
+        content,
+        Runnable::run,
+        text -> {
+          if (text.equals("broken")) throw new IllegalStateException(text);
+          shown.add(text);
+          lifecycle.opened();
+        },
+        failures::add);
+  }
+
+  @Test
+  void contentThatIsReadyIsShownAtOnceAndAFailureIsThrown() {
+    var shown = new ArrayList<String>();
+    var failures = new ArrayList<Throwable>();
+    show(new DialogLifecycle(), CompletableFuture.completedFuture("now"), shown, failures);
+    assertEquals(List.of("now"), shown);
+
+    var broken = CompletableFuture.completedFuture("broken");
+    assertThrows(
+        IllegalStateException.class, () -> show(new DialogLifecycle(), broken, shown, failures));
+    assertEquals(List.of(), failures);
+  }
+
+  @Test
+  void theDialogIsNotOpenUntilItsContentArrives() {
+    var lifecycle = new DialogLifecycle();
+    var shown = new ArrayList<String>();
+    var content = new CompletableFuture<String>();
+    show(lifecycle, content, shown, new ArrayList<>());
+    assertFalse(lifecycle.isOpen());
+
+    content.complete("later");
+    assertTrue(lifecycle.isOpen());
+    assertEquals(List.of("later"), shown);
+  }
+
+  @Test
+  void contentForAClosedOrReplacedDialogIsDropped() {
+    var lifecycle = new DialogLifecycle();
+    var shown = new ArrayList<String>();
+    var closed = new CompletableFuture<String>();
+    show(lifecycle, closed, shown, new ArrayList<>());
+    assertFalse(lifecycle.close(() -> shown.add("closed")));
+    closed.complete("for the closed one");
+    assertFalse(lifecycle.isOpen());
+
+    var replaced = new CompletableFuture<String>();
+    show(lifecycle, replaced, shown, new ArrayList<>());
+    show(lifecycle, CompletableFuture.completedFuture("new"), shown, new ArrayList<>());
+    replaced.complete("for the old one");
+    assertEquals(List.of("new"), shown);
+  }
+
+  @Test
+  void aDialogThatCannotBeShownLaterReportsIt() {
+    var failures = new ArrayList<Throwable>();
+    var content = new CompletableFuture<String>();
+    show(new DialogLifecycle(), content, new ArrayList<>(), failures);
+    content.complete("broken");
+
+    assertEquals(1, failures.size());
+  }
+
+  @Test
+  void contentThatCannotBeHadIsReportedUnlessNobodyWaitsForItAnyMore() {
+    var lifecycle = new DialogLifecycle();
+    var failures = new ArrayList<Throwable>();
+    var content = new CompletableFuture<String>();
+    show(lifecycle, content, new ArrayList<>(), failures);
+    var failure = new IllegalStateException("no content");
+    content.completeExceptionally(failure);
+    assertEquals(List.of(failure), failures);
+
+    var closed = new CompletableFuture<String>();
+    show(lifecycle, closed, new ArrayList<>(), failures);
+    lifecycle.close(() -> {});
+    closed.completeExceptionally(failure);
+    assertEquals(1, failures.size());
   }
 }

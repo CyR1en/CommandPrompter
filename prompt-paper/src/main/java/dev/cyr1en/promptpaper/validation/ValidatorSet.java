@@ -3,6 +3,7 @@ package dev.cyr1en.promptpaper.validation;
 import dev.cyr1en.promptcore.config.ConfigurationException;
 import dev.cyr1en.promptcore.config.YamlDocument;
 import dev.cyr1en.promptpaper.CommandPrompter;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -93,7 +94,7 @@ public final class ValidatorSet {
   private static boolean isConfigured(YamlDocument raw, String path) {
     return isSet(raw.getString(path + ".JS-Expression"))
         || isSet(raw.getString(path + ".Regex"))
-        || isOnlinePlayer(raw, path);
+        || readOnline(raw, path) != Online.NOT_CHECKED;
   }
 
   /** The order of the reads decides which error a section with several mistakes reports. */
@@ -111,9 +112,9 @@ public final class ValidatorSet {
       pattern = Pattern.compile(regex);
       message = readMessage(raw, path);
     }
-    var onlinePlayer = isOnlinePlayer(raw, path);
-    if (onlinePlayer) message = readMessage(raw, path);
-    return new Rules(script, pattern, onlinePlayer, message);
+    var online = readOnline(raw, path);
+    if (online != Online.NOT_CHECKED) message = readMessage(raw, path);
+    return new Rules(script, pattern, online, message);
   }
 
   private static String readMessage(YamlDocument raw, String path) {
@@ -123,11 +124,15 @@ public final class ValidatorSet {
 
   /**
    * Reads the typed value, so every YAML spelling of true ({@code true}, {@code yes}, {@code on})
-   * counts. A text value counts only when it reads {@code true}.
+   * counts. A text value counts only when it reads {@code true} or {@code network}.
    */
-  private static boolean isOnlinePlayer(YamlDocument raw, String path) {
+  private static Online readOnline(YamlDocument raw, String path) {
     var node = path + ".Online-Player";
-    return raw.get(node) instanceof Boolean flag ? flag : Boolean.parseBoolean(raw.getString(node));
+    if (raw.get(node) instanceof Boolean flag)
+      return flag ? Online.LIKE_COMMAND : Online.NOT_CHECKED;
+    var text = raw.getString(node);
+    if ("network".equalsIgnoreCase(text)) return Online.NETWORK;
+    return Boolean.parseBoolean(text) ? Online.LIKE_COMMAND : Online.NOT_CHECKED;
   }
 
   private static boolean isSet(String value) {
@@ -146,8 +151,18 @@ public final class ValidatorSet {
   }
 
   /**
+   * Whether a player on another server passes the online-player check of this alias. Then find out
+   * who is there, and bind the validator with the names that were found.
+   *
+   * @param origin who wrote the command line that the answer belongs to
+   */
+  public boolean checksNetwork(String alias, CommandOrigin origin) {
+    return isSet(alias) && find(alias) instanceof Rules rules && rules.checksNetwork(origin);
+  }
+
+  /**
    * Returns the validator for the alias, combining its regex, JS expression and online-player
-   * checks.
+   * checks. The last one knows only the players on this server.
    *
    * @param alias the validator alias (e.g. {@code "is"}, {@code "ss"})
    * @param player the player being validated (used by JS-expression and player validators)
@@ -157,7 +172,18 @@ public final class ValidatorSet {
    * @throws ConfigurationException if the validator's section has a value of the wrong kind
    */
   public InputValidator bind(String alias, Player player, CommandPrompter plugin) {
-    return isSet(alias) ? find(alias).bind(alias, player, plugin) : new NoopValidator();
+    return bind(alias, player, plugin, Set.of());
+  }
+
+  /**
+   * Like {@link #bind(String, Player, CommandPrompter)}.
+   *
+   * @param elsewhere the answers that are names of players on other servers, for an alias that
+   *     {@link #checksNetwork}
+   */
+  public InputValidator bind(
+      String alias, Player player, CommandPrompter plugin, Set<String> elsewhere) {
+    return isSet(alias) ? find(alias).bind(alias, player, plugin, elsewhere) : new NoopValidator();
   }
 
   /** Compiles every JS expression that is not compiled yet. The first one builds the engine. */
@@ -198,23 +224,39 @@ public final class ValidatorSet {
   private sealed interface Entry {
     boolean has();
 
-    InputValidator bind(String alias, Player player, CommandPrompter plugin);
+    InputValidator bind(String alias, Player player, CommandPrompter plugin, Set<String> elsewhere);
+  }
+
+  /** What {@code Online-Player} says. */
+  private enum Online {
+    NOT_CHECKED,
+    /** The whole network in a command that belongs to the proxy, otherwise this server. */
+    LIKE_COMMAND,
+    NETWORK
   }
 
   /** At least one rule. {@code script} and {@code regex} are null when that rule is not set. */
-  private record Rules(JsExpression script, Pattern regex, boolean onlinePlayer, String message)
+  private record Rules(JsExpression script, Pattern regex, Online online, String message)
       implements Entry {
+    boolean checksNetwork(CommandOrigin origin) {
+      return online == Online.NETWORK
+          || (online == Online.LIKE_COMMAND && origin == CommandOrigin.PROXY);
+    }
+
     @Override
     public boolean has() {
       return true;
     }
 
     @Override
-    public InputValidator bind(String alias, Player player, CommandPrompter plugin) {
+    public InputValidator bind(
+        String alias, Player player, CommandPrompter plugin, Set<String> elsewhere) {
       var checks = new ArrayList<InputValidator>(3);
       if (script != null) checks.add(new JSExprValidator(script, message, player, plugin));
       if (regex != null) checks.add(new RegexValidator(alias, regex, message, player));
-      if (onlinePlayer) checks.add(new OnlinePlayerValidator(alias, message, player, plugin));
+      if (online != Online.NOT_CHECKED) {
+        checks.add(new OnlinePlayerValidator(alias, message, player, plugin, elsewhere));
+      }
       return checks.size() == 1
           ? checks.getFirst()
           : new CompoundedValidator(alias, message, player, checks.toArray(new InputValidator[0]));
@@ -229,7 +271,8 @@ public final class ValidatorSet {
     }
 
     @Override
-    public InputValidator bind(String alias, Player player, CommandPrompter plugin) {
+    public InputValidator bind(
+        String alias, Player player, CommandPrompter plugin, Set<String> elsewhere) {
       throw new IllegalArgumentException("Unknown validator alias: " + alias);
     }
   }
@@ -238,7 +281,8 @@ public final class ValidatorSet {
     RuntimeException error();
 
     @Override
-    default InputValidator bind(String alias, Player player, CommandPrompter plugin) {
+    default InputValidator bind(
+        String alias, Player player, CommandPrompter plugin, Set<String> elsewhere) {
       throw error();
     }
   }

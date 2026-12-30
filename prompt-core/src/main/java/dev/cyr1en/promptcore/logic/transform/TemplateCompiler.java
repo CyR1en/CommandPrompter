@@ -22,6 +22,9 @@ public final class TemplateCompiler {
 
   private static final Pattern KEY_PATTERN = Pattern.compile("^[a-zA-Z0-9_.-]+$");
 
+  /** {@code {N.uuid}} or {@code {N.server}}, with the space that may follow it. */
+  private static final Pattern PICKED_KEY = Pattern.compile("\\s*\\d+\\.(?:uuid|server)\\s*");
+
   private TemplateCompiler() {}
 
   /**
@@ -299,7 +302,13 @@ public final class TemplateCompiler {
     boolean inQuotes = false;
     String sep = syntax.transformSeparator();
 
+    // A configured separator may be part of ".uuid" or ".server", so such a key is read first.
+    var picked = PICKED_KEY.matcher(body);
     int i = 0;
+    if (picked.lookingAt()) {
+      int next = picked.end();
+      if (next == body.length() || body.startsWith(sep, next)) i = next;
+    }
     while (i < body.length()) {
       if (body.charAt(i) == '\\' && inQuotes && i + 1 < body.length()) {
         i += 2;

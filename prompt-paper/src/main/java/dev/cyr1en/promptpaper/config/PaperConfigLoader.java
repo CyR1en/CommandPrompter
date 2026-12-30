@@ -224,11 +224,11 @@ public class PaperConfigLoader {
             parserConfig.opening(), parserConfig.closing(), parserConfig.escape())) {
       plugin.getLogger().warning(warning);
     }
-    var validatorWarnings = new ArrayList<String>();
+    var sectionWarnings = new ArrayList<String>();
     var newPromptConfig =
         load(
             PromptConfig.class,
-            document -> PromptConfig.Sections.read(document, js, validatorWarnings::add),
+            document -> PromptConfig.Sections.read(document, js, sectionWarnings::add),
             PROMPT_CONFIG_SAMPLES);
     for (var warning : newPromptConfig.itemModelWarnings()) {
       plugin.getLogger().warning(warning);
@@ -237,7 +237,7 @@ public class PaperConfigLoader {
         .getLogger()
         .fine("prompt-config.yml loaded: mappings=" + newPromptConfig.getScreenMappings().size());
 
-    for (var warning : validatorWarnings) {
+    for (var warning : sectionWarnings) {
       plugin.getLogger().warning(warning);
     }
 

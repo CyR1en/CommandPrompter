@@ -9,6 +9,7 @@ import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.preset.*;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -70,6 +71,15 @@ class InlinePresetConversionTest {
     assertTrue(tag.allowsArgs());
     assertEquals(10, tag.timeout());
     assertFalse(convert("<ask:Public -allowargs>").behavior().sensitive());
+  }
+
+  @Test
+  void aSavedPlayerPromptStillFollows() {
+    var saved = assertInstanceOf(PlayerUiPrompt.class, convert("<p:Who? -follow>"));
+    assertTrue(saved.follow());
+    assertEquals("Who?", saved.promptText());
+    assertNull(saved.behavior(), "it has a field of its own");
+    assertFalse(((PlayerUiPrompt) convert("<p:Who? -allowargs>")).follow());
   }
 
   @Test
@@ -260,5 +270,26 @@ class InlinePresetConversionTest {
             convert("<d:body[item_model=mypack:ui/badge,width=200]:PAPER && d:text:Name>"));
     assertEquals(DialogBodyType.ITEM, reordered.base().body().getFirst().type());
     assertEquals("mypack:ui/badge", reordered.base().body().getFirst().itemModel());
+  }
+
+  @Test
+  void aServerTagBecomesAServerPrompt() {
+    var saved = assertInstanceOf(ServerUiPrompt.class, convert("<srv:Where to? -timeout:10>"));
+    assertEquals("server_ui", saved.type());
+    assertEquals("Where to?", saved.promptText());
+    assertFalse(saved.sanitize());
+    assertEquals(10, saved.behavior().timeout());
+    assertNull(saved.nextButton());
+  }
+
+  @Test
+  void aServerFieldKeepsItsKindAndItsValidator() {
+    var saved =
+        assertInstanceOf(
+            DialogPrompt.class, convert("<d:server:Where to? -field-iv:open && d:text:Why?>"));
+    var row = saved.renderedInputs().getFirst();
+    assertEquals(InputType.SERVER, row.inputType());
+    assertEquals("Where to?", row.label());
+    assertEquals(List.of("open"), saved.validatorAliases());
   }
 }

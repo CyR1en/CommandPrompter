@@ -27,6 +27,7 @@ import dev.cyr1en.promptpaper.preset.ItemPrompt;
 import dev.cyr1en.promptpaper.preset.PlayerUiPrompt;
 import dev.cyr1en.promptpaper.preset.PromptBehavior;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
+import dev.cyr1en.promptpaper.preset.ServerUiPrompt;
 import dev.cyr1en.promptpaper.preset.SignPrompt;
 import dev.cyr1en.promptpaper.screen.dialog.DialogConstraints;
 import java.util.ArrayList;
@@ -70,6 +71,7 @@ public final class InlineTagMapper {
    *   <tr><td>{@code "d"}</td><td>{@link DialogPrompt}</td></tr>
    *   <tr><td>{@code "c"}</td><td>{@link ConfirmationPrompt}</td></tr>
    *   <tr><td>{@code "i"}</td><td>{@link ItemPrompt}</td></tr>
+   *   <tr><td>{@code "srv"}</td><td>{@link ServerUiPrompt}</td></tr>
    * </table>
    *
    * @param tag the parsed inline tag
@@ -152,10 +154,13 @@ public final class InlineTagMapper {
               sanitize,
               title,
               behavior,
+              tag.follows(),
               inline);
       case DIALOG -> toDialogPrompt(tag, id, sanitize, dialogDefaults, inline);
       case CONFIRMATION -> toConfirmationPrompt(tag, id, sanitize, inline);
       case ITEM -> toItemPrompt(tag, id, sanitize, inline);
+      case SERVER ->
+          new ServerUiPrompt("server_ui", id, text, null, null, null, title, behavior, inline);
     };
   }
 
@@ -266,6 +271,7 @@ public final class InlineTagMapper {
                         InputType.CHOICE,
                         c.options().stream().<JsonElement>map(JsonPrimitive::new).toList(),
                         validator));
+        case SERVER -> rows.add(new DialogRow(label, InputType.SERVER, List.of(), validator));
         case TAB -> {
           tab = true;
           tabMaxButtons = c.maxButtons();

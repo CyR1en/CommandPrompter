@@ -1,5 +1,6 @@
 package dev.cyr1en.promptcore.logic.condition;
 
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,8 @@ public final class ConditionCompiler {
   public static final int MAX_PARSE_NESTING = 64;
 
   private static final Pattern C0_CONTROLS = Pattern.compile("[\\u0000-\\u001F\\u007F]");
+
+  private static final Pattern CUSTOM_ANSWER_REF = Pattern.compile("[0-9]+(?:\\.(?:uuid|server))?");
 
   private ConditionCompiler() {}
 
@@ -109,20 +112,20 @@ public final class ConditionCompiler {
       if (options.hasCustomAnswerRefDelimiters()) {
         int end = customAnswerRefEnd(source, i, options);
         if (end != -1) {
-          String indexStr = source.substring(i + options.answerRefOpen().length(), end).trim();
-          int index;
-          try {
-            index = Integer.parseInt(indexStr);
-          } catch (NumberFormatException e) {
-            throw new ConditionParseException(
-                "Invalid answer index in "
-                    + options.answerRefOpen()
-                    + indexStr
-                    + options.answerRefClose()
-                    + " at position "
-                    + i);
-          }
-          tokens.add(new Token(TokenType.ANSWER_REF, index, i));
+          String body = source.substring(i + options.answerRefOpen().length(), end).trim();
+          int position = i;
+          AnswerRef ref =
+              AnswerRef.parse(body)
+                  .orElseThrow(
+                      () ->
+                          new ConditionParseException(
+                              "Invalid answer index in "
+                                  + options.answerRefOpen()
+                                  + body
+                                  + options.answerRefClose()
+                                  + " at position "
+                                  + position));
+          tokens.add(new Token(TokenType.ANSWER_REF, ref, i));
           i = end + options.answerRefClose().length();
           continue;
         }
@@ -201,7 +204,7 @@ public final class ConditionCompiler {
         continue;
       }
 
-      // Answer reference: {N}
+      // Answer reference: {N}, {N.uuid} or {N.server}
       if (c == '{') {
         int start = i;
         int end = source.indexOf('}', start);
@@ -213,17 +216,13 @@ public final class ConditionCompiler {
         if (indexStr.isEmpty()) {
           throw new ConditionParseException("Empty answer reference '{}' at position " + start);
         }
-        int index;
-        try {
-          index = Integer.parseInt(indexStr);
-          if (index < 0) {
-            throw new NumberFormatException();
-          }
-        } catch (NumberFormatException e) {
-          throw new ConditionParseException(
-              "Invalid answer index in {" + indexStr + "} at position " + start);
-        }
-        tokens.add(new Token(TokenType.ANSWER_REF, index, start));
+        AnswerRef ref =
+            AnswerRef.parse(indexStr)
+                .orElseThrow(
+                    () ->
+                        new ConditionParseException(
+                            "Invalid answer index in {" + indexStr + "} at position " + start));
+        tokens.add(new Token(TokenType.ANSWER_REF, ref, start));
         i = end + 1;
         continue;
       }
@@ -361,8 +360,9 @@ public final class ConditionCompiler {
   }
 
   /**
-   * Returns the index of the closing delimiter when a custom answer reference whose body is only
-   * digits starts at {@code start}, or -1 so ordinary tokenization handles the text instead.
+   * Returns the index of the closing delimiter when a custom answer reference whose body is digits,
+   * with {@code .uuid} or {@code .server} if wanted, starts at {@code start}, or -1 so ordinary
+   * tokenization handles the text instead.
    */
   private static int customAnswerRefEnd(String source, int start, ConditionCompileOptions options) {
     if (!source.startsWith(options.answerRefOpen(), start)) return -1;
@@ -370,11 +370,7 @@ public final class ConditionCompiler {
     int end = source.indexOf(options.answerRefClose(), bodyStart);
     if (end == -1) return -1;
     String body = source.substring(bodyStart, end).trim();
-    if (body.isEmpty()) return -1;
-    for (int j = 0; j < body.length(); j++) {
-      if (!isDigit(body.charAt(j))) return -1;
-    }
-    return end;
+    return CUSTOM_ANSWER_REF.matcher(body).matches() ? end : -1;
   }
 
   private static boolean isDigit(char c) {
@@ -501,8 +497,7 @@ public final class ConditionCompiler {
 
     private ValueOperand parseValueOperand() {
       if (match(TokenType.ANSWER_REF)) {
-        int index = (Integer) previous().value;
-        return new AnswerRefOperand(index);
+        return new AnswerRefOperand((AnswerRef) previous().value);
       }
 
       if (match(TokenType.PAPI_REF)) {
