@@ -4,8 +4,8 @@ import dev.cyr1en.promptui.gui.Slot;
 import java.util.Comparator;
 
 /**
- * Associates a {@link Pane} with a display priority and grid offset, used by {@link GuiComponent}
- * for sorted rendering and click dispatch.
+ * Associates a {@link Pane} with a display priority and grid offset, used by {@link
+ * dev.cyr1en.promptui.gui.GuiComponent} for sorted rendering and click dispatch.
  *
  * <p>Lower priority values render first (background), higher values render later (foreground). The
  * {@code offset} determines where within the parent component the pane begins.

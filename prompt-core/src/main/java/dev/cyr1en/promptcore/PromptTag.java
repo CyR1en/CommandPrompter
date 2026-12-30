@@ -87,6 +87,12 @@ public record PromptTag(
   /** Opt out of echoing the completed command when this prompt contributes an answer. */
   public static final String SENSITIVE_FLAG = "sensitive";
 
+  /**
+   * Flag name ({@code -follow}) stored in {@link #flags()} when the player goes to the server of
+   * the player they pick, and the command runs there. Only for a player prompt.
+   */
+  public static final String FOLLOW_FLAG = "follow";
+
   /** Describes an optional type constraint on the answer value. */
   public enum AnswerType {
     /** No type constraint — accept any string. */
@@ -348,6 +354,14 @@ public record PromptTag(
   /** Whether the completed command could disclose sensitive input. */
   public boolean sensitive() {
     return "true".equalsIgnoreCase(flags.get(SENSITIVE_FLAG));
+  }
+
+  /**
+   * Whether the player goes to the server of the player they pick here. A tag of a custom screen
+   * may have a flag of its own with this name.
+   */
+  public boolean follows() {
+    return "true".equalsIgnoreCase(flags.get(FOLLOW_FLAG));
   }
 
   /** Whether this tag has an attached breakIf condition. */

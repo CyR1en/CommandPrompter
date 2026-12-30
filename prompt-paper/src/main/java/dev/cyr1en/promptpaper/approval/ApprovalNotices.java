@@ -76,10 +76,11 @@ public final class ApprovalNotices {
       return Optional.empty();
     }
     var i18n = plugin.getConfigLoader().getI18n();
-    return plugin
-        .getApprovalCoordinator()
-        .reservingInitiator(player.getUniqueId())
-        .flatMap(ApprovalNotices::playerName)
+    var approvals = plugin.getApprovalCoordinator();
+    var uuid = player.getUniqueId();
+    return approvals
+        .askerElsewhere(uuid)
+        .or(() -> approvals.reservingInitiator(uuid).flatMap(ApprovalNotices::playerName))
         .map(
             name ->
                 i18n.get(

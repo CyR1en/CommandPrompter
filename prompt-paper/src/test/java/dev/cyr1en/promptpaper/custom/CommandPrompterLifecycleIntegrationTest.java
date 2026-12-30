@@ -17,6 +17,7 @@ import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
+import dev.cyr1en.promptui.api.PromptNetwork;
 import dev.cyr1en.promptui.api.ScreenContext;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -107,7 +108,9 @@ class CommandPrompterLifecycleIntegrationTest extends MockBukkitTest {
 
     apiFacade =
         new CommandPrompterAPIFacade(
-            customRegistry, screenManager.getProviderLifecycleCoordinator());
+            customRegistry,
+            screenManager.getProviderLifecycleCoordinator(),
+            mock(PromptNetwork.class));
     disableListener = new PluginDisableListener(plugin, screenManager);
 
     when(plugin.getEngine()).thenReturn(engine);

@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.cyr1en.promptcore.DispatchTarget;
 import dev.cyr1en.promptcore.PostCommandMeta;
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import dev.cyr1en.promptpaper.preset.ApprovalGateDefinition;
 import dev.cyr1en.promptpaper.preset.ConditionalPostCommandDefinition;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
@@ -19,6 +21,7 @@ import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -33,8 +36,24 @@ class ConsoleAnswerRuleTest {
     return new PostCommand(id, command, ExecutionPolicy.ON_COMPLETE, as, 0, allowArgs);
   }
 
+  /** The guarded references to answers. */
+  private static Set<Integer> guardedAnswerIndices(
+      PresetSnapshot snapshot,
+      List<PostCommandMeta> postCommands,
+      List<PreDispatchGateSpec> gates,
+      TemplateSyntax syntax) {
+    return ConsoleAnswerRule.guardedReferences(snapshot, postCommands, gates, syntax).stream()
+        .filter(ref -> ref.part() == AnswerRef.Part.ANSWER)
+        .map(AnswerRef::index)
+        .collect(Collectors.toSet());
+  }
+
+  private static SessionAnswers answers(String... answers) {
+    return new SessionAnswers(List.of(answers), Map.of());
+  }
+
   private static Set<Integer> guarded(PresetSnapshot snapshot, String... pcmIds) {
-    return ConsoleAnswerRule.guardedAnswerIndices(
+    return guardedAnswerIndices(
         snapshot,
         java.util.Arrays.stream(pcmIds).map(ConsoleAnswerRuleTest::preset).toList(),
         List.of(),
@@ -150,7 +169,7 @@ class ConsoleAnswerRuleTest {
 
     assertEquals(
         Set.of(1),
-        ConsoleAnswerRule.guardedAnswerIndices(
+        guardedAnswerIndices(
             snapshot,
             List.of(),
             List.of(new PreDispatchGateSpec.Approval("gate")),
@@ -164,8 +183,8 @@ class ConsoleAnswerRuleTest {
             "give {1} diamond", TemplateSyntax.DEFAULT, ActionTrustLevel.TRUSTED_PRESET);
 
     assertTrue(
-        ConsoleAnswerRule.firstUnsafeAnswer(template, List.of("free text", "Steve")).isEmpty());
+        ConsoleAnswerRule.firstUnsafeAnswer(template, answers("free text", "Steve")).isEmpty());
     assertEquals(
-        1, ConsoleAnswerRule.firstUnsafeAnswer(template, List.of("Steve", "@a")).getAsInt());
+        1, ConsoleAnswerRule.firstUnsafeAnswer(template, answers("Steve", "@a")).getAsInt());
   }
 }

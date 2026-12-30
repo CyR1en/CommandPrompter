@@ -10,7 +10,7 @@ plugins {
 
 allprojects {
     group = "dev.cyr1en"
-    version = "3.4.0"
+    version = "3.5.0"
 }
 
 tasks.register("printVersion") {
@@ -66,6 +66,10 @@ subprojects {
                 removeUnusedImports()
                 target("src/**/*.java")
             }
+        }
+        // Every module's clean closes the class loader of the formatter, which all modules share.
+        tasks.named("spotlessJava") {
+            mustRunAfter(rootProject.subprojects.map { "${it.path}:clean" })
         }
     }
 

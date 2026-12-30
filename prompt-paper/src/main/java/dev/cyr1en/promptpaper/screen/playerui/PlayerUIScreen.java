@@ -3,9 +3,16 @@ package dev.cyr1en.promptpaper.screen.playerui;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PromptConfig;
+import dev.cyr1en.promptpaper.config.sub.ControlItem;
+import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
+import dev.cyr1en.promptpaper.network.Network;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
+import dev.cyr1en.promptpaper.network.PicksPlayer;
+import dev.cyr1en.promptpaper.screen.AwaitsProxy;
 import dev.cyr1en.promptpaper.screen.BedrockFormInputScreen;
 import dev.cyr1en.promptpaper.screen.BedrockFormText;
+import dev.cyr1en.promptpaper.screen.ControlRow;
 import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.util.PapiTextUtil;
 import dev.cyr1en.promptui.AnvilInputScreen;
@@ -18,38 +25,56 @@ import dev.cyr1en.promptui.gui.ChestGui;
 import dev.cyr1en.promptui.gui.Gui;
 import dev.cyr1en.promptui.gui.GuiItem;
 import dev.cyr1en.promptui.gui.Slot;
-import dev.cyr1en.promptui.pane.PaginatedPane;
 import dev.cyr1en.promptui.pane.StaticPane;
 import dev.cyr1en.promptui.util.BedrockUtil;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 
 /**
- * Prompt screen that displays online players as clickable heads in a paginated chest GUI, with
- * search and navigation controls.
+ * Prompt screen that displays players as clickable heads in a paginated chest GUI, with search and
+ * navigation controls.
+ *
+ * <p>The players come from a {@link PlayerSource}, one page at a time. The screen is not open until
+ * the first page is there. While it waits for another page, it keeps showing the one it has.
  */
-public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
+public class PlayerUIScreen implements InputScreen, PromptInputReceiver, PicksPlayer, AwaitsProxy {
 
   /** Stands for no chat search. A lifecycle token is never negative. */
   private static final long NO_CHAT_SEARCH = -1;
+
+  /** How long the source may take to answer. */
+  static final long REPLY_TICKS = Network.REPLY.toMillis() / 50;
+
+  /** How far apart the two clicks of a double click can be. */
+  static final long DOUBLE_CLICK_TICKS = 5;
+
+  /** How long nobody can be picked after the one who was clicked turned out to be gone. */
+  static final long REFUSED_TICKS = 10;
+
+  /** How many servers without an answer are named. */
+  private static final int SILENT_SERVERS_SHOWN = 10;
 
   private final CommandPrompter plugin;
   private final Player player;
@@ -59,13 +84,30 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
   private Consumer<ScreenResult> callback;
   private Consumer<Throwable> openFailureCallback;
   private ChestGui gui;
-  private PaginatedPane headPane;
+  private final PlayerSource source;
+  private PlayerSource.Page page;
+  private int pageIndex;
+  private PickedPlayer picked;
+
+  /** What the shown page was searched for, or null. */
   private String searchQuery;
+
   private volatile InputScreen searchScreen;
+
+  /** Changes with every question, search and close, so that whatever began before is dropped. */
   private final AtomicLong lifecycleToken = new AtomicLong();
 
   /** The lifecycle token of the search that waits for a chat message. */
   private final AtomicLong chatSearchToken = new AtomicLong(NO_CHAT_SEARCH);
+
+  /** The lifecycle token of the last question whose answer was not there at once. */
+  private long waitingToken = -1;
+
+  /** Set while clicks on heads and page buttons are ignored, to a new object each time. */
+  private Object clickPause;
+
+  /** Null until the first page is shown. */
+  private ControlRow controls;
 
   private boolean open;
 
@@ -74,69 +116,138 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
       Player player,
       PromptTag tag,
       dev.cyr1en.promptpaper.preset.PlayerUiPrompt puiPrompt,
-      List<ScreenProvider> providers) {
+      List<ScreenProvider> providers,
+      PlayerSource source) {
     this.plugin = plugin;
     this.player = player;
     this.tag = tag;
     this.puiPrompt = puiPrompt;
     this.providers = providers;
+    this.source = source;
   }
 
   /**
-   * Opens the chest GUI with the player's filtered head list.
-   *
-   * <p>The display list comes from Bukkit; the head cache only memoizes rendered head items.
+   * Asks for the first page and opens the chest GUI with it. If the page is there at once, the GUI
+   * is open when this returns, and a failure to open it is thrown. Otherwise a failure is reported
+   * through the open-failure callback.
    */
   @Override
   public void open() {
-    var token = lifecycleToken.get();
     plugin
         .getPluginLogger()
-        .debug(
-            "PlayerUI open for "
-                + player.getName()
-                + " filter="
-                + tag.filter()
-                + " (display decoupled from head cache)");
-    openInternal(token);
+        .debug("PlayerUI open for " + player.getName() + " filter=" + tag.filter());
+    open = false;
+    gui = null;
+    showPage(searchQuery, 0, 0);
   }
 
-  private void openInternal(long token) {
-    if (lifecycleToken.get() != token) return;
-    var heads = getFilteredHeads();
-    if (searchQuery != null) {
-      var term = searchQuery.toLowerCase(Locale.ROOT);
-      var serializer = PlainTextComponentSerializer.plainText();
-      heads =
-          heads.stream()
-              .filter(
-                  head -> {
-                    var meta = head.getItemMeta();
-                    return meta != null
-                        && meta.displayName() != null
-                        && serializer
-                            .serialize(meta.displayName())
-                            .toLowerCase(Locale.ROOT)
-                            .contains(term);
-                  })
-              .toList();
+  /**
+   * Asks for a page and shows it when it is there.
+   *
+   * @param search what the player searches for, or null for everyone
+   * @param pauseTicks how long clicks are ignored if the page replaces another in the open menu
+   */
+  private void showPage(String search, int index, long pauseTicks) {
+    int size = pageSize();
+    ask(
+        source.page(search, index * size, size),
+        answer -> show(search, index, pauseTicks, answer.orElseGet(this::noAnswer)));
+  }
+
+  /** The heads that fit above the control row. */
+  private int pageSize() {
+    return plugin.getConfigLoader().getPromptConfig().playerUISize() - 9;
+  }
+
+  private PlayerSource.Answer noAnswer() {
+    return new PlayerSource.NoPage(
+        plugin.getConfigLoader().getI18n().get("player_ui.no_answer", player));
+  }
+
+  private void show(String search, int index, long pauseTicks, PlayerSource.Answer answer) {
+    switch (answer) {
+      case PlayerSource.NoPage(var reason) -> {
+        player.sendMessage(reason);
+        if (!open) failOpen(new IllegalStateException("There is no list of players to show"));
+      }
+      case PlayerSource.Page found when found.rows().isEmpty() && found.total() > 0 && index > 0 ->
+          // Players left, and this page with them.
+          showPage(search, Math.min(index - 1, (found.total() - 1) / pageSize()), pauseTicks);
+      case PlayerSource.Page found -> {
+        page = found;
+        searchQuery = search;
+        // Everyone may have left since this page was asked for.
+        pageIndex = Math.min(index, pageCount() - 1);
+        if (open) {
+          gui.getGuiComponent().clearPanes();
+          fillGui();
+          gui.update();
+          pauseClicks(pauseTicks);
+        } else {
+          openGui();
+        }
+      }
     }
+  }
 
-    plugin
-        .getPluginLogger()
-        .debug(
-            "Opening PlayerUI for "
-                + player.getName()
-                + " heads="
-                + heads.size()
-                + " filter="
-                + tag.filter());
+  /**
+   * Hands the source's answer to {@code then}: at once if it is there already, otherwise on the
+   * player's scheduler. It is empty if the source failed or took too long. A newer question, a
+   * search and a close drop it.
+   */
+  private <T> void ask(CompletionStage<T> question, Consumer<Optional<T>> then) {
+    var token = lifecycleToken.incrementAndGet();
+    var answer = question.toCompletableFuture();
+    if (answer.isDone()) {
+      then.accept(resultOf(answer));
+      return;
+    }
+    waitingToken = token;
+    var uuid = player.getUniqueId();
+    var timeout =
+        player
+            .getScheduler()
+            .runDelayed(
+                plugin,
+                task -> settle(token, () -> then.accept(Optional.empty())),
+                null,
+                REPLY_TICKS);
+    if (timeout == null) {
+      discardScreenState(uuid);
+      return;
+    }
+    answer.whenComplete(
+        (value, failure) -> {
+          timeout.cancel();
+          PlayerExecutor.forPlayer(plugin, player)
+              .execute(
+                  () -> settle(token, () -> then.accept(resultOf(answer))),
+                  () -> {
+                    // After a quit this may already be someone else's state: the next session's.
+                    if (lifecycleToken.get() == token) discardScreenState(uuid);
+                  });
+        });
+  }
 
+  /** Runs what follows a late answer, unless something else happened since the question. */
+  private void settle(long token, Runnable then) {
+    if (lifecycleToken.compareAndSet(token, token + 1)) reportingFailure(then);
+  }
+
+  private <T> Optional<T> resultOf(CompletableFuture<T> answer) {
+    try {
+      return Optional.ofNullable(answer.join());
+    } catch (CompletionException | CancellationException failure) {
+      if (!(failure.getCause() instanceof TimeoutException)) {
+        plugin.getPluginLogger().warn("PlayerUI could not get its players: %s", failure);
+      }
+      return Optional.empty();
+    }
+  }
+
+  private void openGui() {
     var promptConfig = plugin.getConfigLoader().getPromptConfig();
-    var size = promptConfig.playerUISize();
-    int rows = size / 9;
-
-    var openingGui = new ChestGui(plugin, rows);
+    var openingGui = new ChestGui(plugin, promptConfig.playerUISize() / 9);
     gui = openingGui;
     gui.setTitle(ComponentUtil.mini(resolveTitle(promptConfig)));
     gui.setPlayerInventoryUsed(false);
@@ -144,33 +255,13 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
     // Cancel top clicks to prevent item theft from empty slots.
     gui.setOnTopClick(event -> event.setCancelled(true));
 
-    headPane = new PaginatedPane(9, rows - 1);
-    int pageSize = 9 * (rows - 1);
-    if (heads.isEmpty()) {
-      var emptyPane = new StaticPane(9, rows - 1);
-      emptyPane.addItem(buildEmptyStateItem(promptConfig), 4, Math.max(0, (rows - 2) / 2));
-      headPane.addPane(emptyPane);
-    } else {
-      for (int i = 0; i < heads.size(); i += pageSize) {
-        StaticPane page = new StaticPane(9, rows - 1);
-        for (int j = i; j < Math.min(i + pageSize, heads.size()); j++) {
-          ItemStack head = heads.get(j);
-          int x = (j - i) % 9;
-          int y = (j - i) / 9;
-          page.addItem(new GuiItem(head, event -> selectHead(head)), x, y);
-        }
-        headPane.addPane(page);
-      }
-    }
-    gui.addPane(Slot.of(0, 0), headPane);
-
-    var controlY = rows - 1;
-    var controlPane = buildControlPane(promptConfig);
-    gui.addPane(Slot.of(0, controlY), controlPane);
+    fillGui();
 
     gui.setOnClose(
         event -> {
           if (gui == openingGui && open) {
+            // Also drops a page or a check of a click that is still on its way.
+            lifecycleToken.incrementAndGet();
             open = false;
             gui = null;
             if (callback != null) {
@@ -198,6 +289,69 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
     open = true;
   }
 
+  /** Puts the heads of the current page and the control row into the empty GUI. */
+  private void fillGui() {
+    var promptConfig = plugin.getConfigLoader().getPromptConfig();
+    int headRows = gui.getRows() - 1;
+    var heads = new StaticPane(9, headRows);
+    int shown = 0;
+    for (var row : page.rows()) {
+      var head = row.head().get();
+      if (head == null) continue;
+      heads.addItem(
+          new GuiItem(
+              head,
+              event -> {
+                if (accepts(event)) pick(row.player());
+              }),
+          shown % 9,
+          shown / 9);
+      shown++;
+    }
+    if (shown == 0) {
+      heads.addItem(buildEmptyStateItem(promptConfig), 4, Math.max(0, (headRows - 1) / 2));
+    }
+    gui.addPane(Slot.of(0, 0), heads);
+    gui.addPane(Slot.of(0, headRows), buildControlPane(promptConfig));
+  }
+
+  private int pageCount() {
+    return Math.max(1, Math.ceilDiv(page.total(), pageSize()));
+  }
+
+  /** Goes on or back by one page. The last page is followed by the first. */
+  private void turnPage(InventoryClickEvent event, int step) {
+    if (accepts(event)) {
+      showPage(searchQuery, Math.floorMod(pageIndex + step, pageCount()), DOUBLE_CLICK_TICKS);
+    }
+  }
+
+  /**
+   * Whether a click on a head or a page button counts. It does not while an answer is on its way,
+   * nor right after the page changed: the second click of a double click would meet something else
+   * than the player saw. {@link ClickType#DOUBLE_CLICK} only follows two clicks that were already
+   * reported.
+   */
+  private boolean accepts(InventoryClickEvent event) {
+    return event.getClick() != ClickType.DOUBLE_CLICK
+        && clickPause == null
+        && lifecycleToken.get() != waitingToken;
+  }
+
+  private void pauseClicks(long ticks) {
+    var pause = new Object();
+    clickPause = pause;
+    player
+        .getScheduler()
+        .runDelayed(
+            plugin,
+            task -> {
+              if (clickPause == pause) clickPause = null;
+            },
+            null,
+            ticks);
+  }
+
   private String resolveTitle(PromptConfig promptConfig) {
     boolean isPreset = puiPrompt != null && !puiPrompt.inline();
     if (!isPreset) {
@@ -210,20 +364,28 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
     return tag.displayText();
   }
 
+  /** Shows the first page of a search for the text, or of everyone if it is blank. */
+  private void search(String text) {
+    var search = text == null || text.isBlank() ? null : text;
+    reportingFailure(() -> showPage(search, 0, 0));
+  }
+
   /**
-   * Reopens the head list after a search. A failure here happens outside the screen manager's open,
-   * so it is reported through the open-failure callback instead of thrown.
+   * Runs work that happens outside the screen manager's open, so a failure is reported through the
+   * open-failure callback instead of thrown.
    */
-  private void reopenAfterSearch(long token) {
+  private void reportingFailure(Runnable work) {
     try {
-      openInternal(token);
+      work.run();
     } catch (RuntimeException | Error failure) {
-      var failureCallback = openFailureCallback;
-      if (lifecycleToken.get() != token) return;
-      invalidateCallbacks();
-      if (failureCallback != null) failureCallback.accept(failure);
-      else discardScreenState(player.getUniqueId());
+      failOpen(failure);
     }
+  }
+
+  private void failOpen(Throwable failure) {
+    stopWaiting();
+    if (openFailureCallback != null) openFailureCallback.accept(failure);
+    else discardScreenState(player.getUniqueId());
   }
 
   /**
@@ -244,264 +406,124 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
   }
 
   /**
-   * Applies the tag's filter (world, radial, self, or custom) to the head cache, returning the
-   * matching player heads.
+   * Answers the prompt with the player if the source still agrees. If not, nothing is answered and
+   * the page is fetched again, because it may show someone who can no longer be picked.
    */
-  private List<ItemStack> getFilteredHeads() {
-    var headCache = plugin.getHeadCache();
-    var promptConfig = plugin.getConfigLoader().getPromptConfig();
-
-    var filters = headCache.extractFilters(tag.filter());
-    var filteredPlayers =
-        new ArrayList<Player>(
-            Bukkit.getOnlinePlayers().stream().filter(p -> !headCache.isVanished(p)).toList());
-    for (var filter : filters) {
-      filteredPlayers.retainAll(filter.filter(player));
-    }
-
-    var format = filters.isEmpty() ? null : filters.getFirst().getFormat(promptConfig);
-    if (format == null || format.isBlank() || "%s".equals(format)) {
-      format = promptConfig.skullNameFormat();
-    }
-
-    var result = new ArrayList<ItemStack>(filteredPlayers.size());
-    for (var owner : filteredPlayers) {
-      headCache.getHeadFor(owner, format).ifPresent(result::add);
-    }
-    plugin.getPluginLogger().debug("PlayerUI filter=" + tag.filter() + " heads=" + result.size());
-    if (promptConfig.sorted()) sortHeads(result);
-    return result;
+  private void pick(PickedPlayer clicked) {
+    ask(
+        source.confirm(clicked),
+        answer -> {
+          if (answer.isEmpty()) {
+            player.sendMessage(
+                plugin.getConfigLoader().getI18n().get("network.check.no_answer", player));
+          }
+          var confirmed = answer.flatMap(Function.identity());
+          if (confirmed.isEmpty()) {
+            showPage(searchQuery, pageIndex, REFUSED_TICKS);
+            return;
+          }
+          picked = confirmed.get();
+          close();
+          if (callback != null) callback.accept(ScreenResult.answer(picked.name()));
+        });
   }
 
-  private static void sortHeads(List<ItemStack> heads) {
-    var serializer = PlainTextComponentSerializer.plainText();
-    heads.sort(
-        Comparator.comparing(
-            (ItemStack head) -> {
-              var meta = head.getItemMeta();
-              var displayName = meta != null ? meta.displayName() : null;
-              return displayName != null ? serializer.serialize(displayName) : "";
-            },
-            String.CASE_INSENSITIVE_ORDER));
-  }
-
-  /** Answers the prompt with the player the clicked head belongs to, if it belongs to one. */
-  void selectHead(ItemStack head) {
-    var headCache = plugin.getHeadCache();
-    var name = headCache.getOwnerName(head);
-    if (name == null) return;
-    var target = Bukkit.getPlayerExact(name);
-    if (target == null
-        || !target.isOnline()
-        || headCache.isVanished(target)
-        || headCache.extractFilters(tag.filter()).stream()
-            .anyMatch(filter -> !filter.filter(player).contains(target))) return;
-    close();
-    if (callback != null) callback.accept(ScreenResult.answer(name));
-  }
-
-  private int validateSlot(int slot, String buttonName) {
-    if (slot < 0 || slot > 8) {
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI slot for "
-                  + buttonName
-                  + " out of bounds (0-8): "
-                  + slot
-                  + ", clamping to range");
-      return Math.max(0, Math.min(8, slot));
-    }
-    return slot;
-  }
-
-  /** A control button already placed in a slot, and whether a preset set it explicitly. */
-  private record PlacedControl(String name, boolean explicit) {}
-
-  /**
-   * Adds a control button. A pane slot holds one item, so when two buttons share a slot one of them
-   * is dropped, and that is logged so a preset or config with clashing slots is visible. A button
-   * set explicitly in a preset wins over one from the config defaults (including search); among
-   * buttons of the same origin the later one wins.
-   */
-  private void addControl(
-      StaticPane control,
-      Map<Integer, PlacedControl> placed,
-      GuiItem item,
-      int slot,
-      String name,
-      boolean explicit) {
-    var existing = placed.get(slot);
-    if (existing != null) {
-      boolean keepExisting = existing.explicit() && !explicit;
-      plugin
-          .getPluginLogger()
-          .warn(
-              "PlayerUI "
-                  + name
-                  + " uses slot "
-                  + slot
-                  + (keepExisting ? " already taken by " : " and replaces ")
-                  + existing.name()
-                  + (keepExisting ? ", so it is not shown" : "")
-                  + "; give the control buttons different slots");
-      if (keepExisting) {
-        return;
-      }
-    }
-    placed.put(slot, new PlacedControl(name, explicit));
-    control.addItem(item, slot, 0);
+  @Override
+  public PickedPlayer picked() {
+    return picked;
   }
 
   private StaticPane buildControlPane(PromptConfig cfg) {
-    var control = new StaticPane(9, 1);
-    var placed = new HashMap<Integer, PlacedControl>();
+    if (controls == null) controls = controls(cfg);
+    return controls.pane(pageIndex + 1, page == null ? 1 : pageCount());
+  }
 
-    boolean isPreset = puiPrompt != null && !puiPrompt.inline();
-
-    if (isPreset && puiPrompt.previousButton() != null) {
-      var btn = puiPrompt.previousButton();
-      if (btn.show()) {
-        int slot = validateSlot(btn.slot(), "previous_button");
-        addControl(
-            control,
-            placed,
-            buildItem(
-                btn.buttonIcon(),
-                btn.customModelData(),
-                btn.itemModel(),
-                btn.buttonText(),
-                btn.buttonHoverText(),
-                event -> {
-                  headPane.previous();
-                  gui.update();
-                }),
-            slot,
-            "previous_button",
-            true);
-      }
-    } else {
-      int slot = validateSlot(cfg.previousColumn() - 1, "previous_column");
-      addControl(
-          control,
-          placed,
-          buildItem(
-              cfg.previousItem(),
-              cfg.previousCustomModelData(),
-              cfg.previousItemModel(),
-              PapiTextUtil.expandForPlayer(plugin, player, cfg.previousText()),
-              null,
-              event -> {
-                headPane.previous();
-                gui.update();
-              }),
-          slot,
-          "previous_column",
-          false);
-    }
-
-    if (isPreset && puiPrompt.nextButton() != null) {
-      var btn = puiPrompt.nextButton();
-      if (btn.show()) {
-        int slot = validateSlot(btn.slot(), "next_button");
-        addControl(
-            control,
-            placed,
-            buildItem(
-                btn.buttonIcon(),
-                btn.customModelData(),
-                btn.itemModel(),
-                btn.buttonText(),
-                btn.buttonHoverText(),
-                event -> {
-                  headPane.next();
-                  gui.update();
-                }),
-            slot,
-            "next_button",
-            true);
-      }
-    } else {
-      int slot = validateSlot(cfg.nextColumn() - 1, "next_column");
-      addControl(
-          control,
-          placed,
-          buildItem(
-              cfg.nextItem(),
-              cfg.nextCustomModelData(),
-              cfg.nextItemModel(),
-              PapiTextUtil.expandForPlayer(plugin, player, cfg.nextText()),
-              null,
-              event -> {
-                headPane.next();
-                gui.update();
-              }),
-          slot,
-          "next_column",
-          false);
-    }
-
-    if (isPreset && puiPrompt.cancelButton() != null) {
-      var btn = puiPrompt.cancelButton();
-      if (btn.show()) {
-        int slot = validateSlot(btn.slot(), "cancel_button");
-        addControl(
-            control,
-            placed,
-            buildItem(
-                btn.buttonIcon(),
-                btn.customModelData(),
-                btn.itemModel(),
-                btn.buttonText(),
-                btn.buttonHoverText(),
-                event -> {
-                  close();
-                  if (callback != null) {
-                    callback.accept(ScreenResult.manualCancel());
-                  }
-                }),
-            slot,
-            "cancel_button",
-            true);
-      }
-    } else {
-      int slot = validateSlot(cfg.cancelColumn() - 1, "cancel_column");
-      addControl(
-          control,
-          placed,
-          buildItem(
-              cfg.cancelItem(),
-              cfg.cancelCustomModelData(),
-              cfg.cancelItemModel(),
-              PapiTextUtil.expandForPlayer(plugin, player, cfg.cancelText()),
-              null,
-              event -> {
-                close();
-                if (callback != null) {
-                  callback.accept(ScreenResult.manualCancel());
-                }
-              }),
-          slot,
-          "cancel_column",
-          false);
-    }
-
-    int searchSlot = validateSlot(cfg.searchColumn() - 1, "search_column");
-    addControl(
-        control,
-        placed,
-        buildItem(
+  private ControlRow controls(PromptConfig cfg) {
+    var preset = puiPrompt != null && !puiPrompt.inline() ? puiPrompt : null;
+    var row = new ControlRow(plugin, player);
+    row.add(
+        "previous",
+        preset == null ? null : preset.previousButton(),
+        new ControlItem(
+            cfg.previousItem(),
+            cfg.previousCustomModelData(),
+            cfg.previousColumn(),
+            cfg.previousText(),
+            cfg.previousItemModel()),
+        true,
+        event -> turnPage(event, -1));
+    row.add(
+        "next",
+        preset == null ? null : preset.nextButton(),
+        new ControlItem(
+            cfg.nextItem(),
+            cfg.nextCustomModelData(),
+            cfg.nextColumn(),
+            cfg.nextText(),
+            cfg.nextItemModel()),
+        true,
+        event -> turnPage(event, 1));
+    row.add(
+        "cancel",
+        preset == null ? null : preset.cancelButton(),
+        new ControlItem(
+            cfg.cancelItem(),
+            cfg.cancelCustomModelData(),
+            cfg.cancelColumn(),
+            cfg.cancelText(),
+            cfg.cancelItemModel()),
+        false,
+        event -> {
+          close();
+          if (callback != null) callback.accept(ScreenResult.manualCancel());
+        });
+    row.add(
+        "search",
+        null,
+        new ControlItem(
             cfg.searchItem(),
             cfg.searchCustomModelData(),
-            cfg.searchItemModel(),
-            PapiTextUtil.expandForPlayer(plugin, player, cfg.searchText()),
-            null,
-            event -> startSearch()),
-        searchSlot,
-        "search_column",
-        false);
+            cfg.searchColumn(),
+            cfg.searchText(),
+            cfg.searchItemModel()),
+        false,
+        event -> startSearch());
+    row.addOptional(
+        "search_clear",
+        new ControlItem(cfg.searchClearItem(), 0, cfg.searchClearColumn(), cfg.searchClearText()),
+        () -> searchQuery != null,
+        event -> showPage(null, 0, DOUBLE_CLICK_TICKS));
+    row.addNotice(this::silentServersItem);
+    return row;
+  }
 
-    return control;
+  /**
+   * Names the servers whose players are missing, or returns null if every one answered. The only
+   * one without a proxy has no name, so then the item only says that players are missing.
+   */
+  private ItemStack silentServersItem() {
+    if (page == null || page.silentServers().isEmpty()) return null;
+    var silent = page.silentServers().stream().filter(name -> !name.isEmpty()).toList();
+    var names =
+        Stream.concat(
+                silent.stream().limit(SILENT_SERVERS_SHOWN),
+                silent.size() > SILENT_SERVERS_SHOWN ? Stream.of("…") : Stream.empty())
+            .map(name -> upright(Component.text(name, NamedTextColor.GRAY)))
+            .toList();
+    var key = silent.isEmpty() ? "player_ui.players_missing" : "player_ui.silent_servers";
+    var title = plugin.getConfigLoader().getI18n().get(key, player);
+    var item = new ItemStack(Material.CLOCK);
+    item.editMeta(
+        meta -> {
+          meta.displayName(upright(title));
+          meta.lore(names);
+        });
+    return item;
+  }
+
+  /** Minecraft shows names and lore in italics unless told otherwise. */
+  private static Component upright(Component text) {
+    return text.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
   }
 
   /**
@@ -579,13 +601,13 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
             // A fatal Error already unwound the form screen; tear this screen down completely
             // and report through onOpenFailure — never fall back to anvil/chat search.
             var failureCallback = openFailureCallback;
-            invalidateCallbacks();
+            stopWaiting();
             if (failureCallback != null) failureCallback.accept(failure);
             else discardScreenState(playerUuid);
             return;
           }
           if (!player.isOnline()) {
-            invalidateCallbacks();
+            stopWaiting();
             discardScreenState(playerUuid);
             return;
           }
@@ -748,8 +770,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
                   plugin,
                   st -> {
                     if (lifecycleToken.get() != token) return;
-                    if (!result.cancelled()) searchQuery = result.answer();
-                    reopenAfterSearch(token);
+                    search(result.cancelled() ? searchQuery : result.answer());
                   },
                   () -> {});
       if (task == null) discardScreenState(player.getUniqueId());
@@ -776,7 +797,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
   public boolean onChat(Component message) {
     var token = lifecycleToken.get();
     if (!chatSearchToken.compareAndSet(token, NO_CHAT_SEARCH)) return false;
-    var search = PlainTextComponentSerializer.plainText().serialize(message);
+    var term = PlainTextComponentSerializer.plainText().serialize(message);
     var playerUuid = player.getUniqueId();
     try {
       var task =
@@ -786,8 +807,7 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
                   plugin,
                   st -> {
                     if (lifecycleToken.get() != token) return;
-                    searchQuery = search;
-                    reopenAfterSearch(token);
+                    search(term);
                   },
                   () -> {});
       if (task == null) discardScreenState(playerUuid);
@@ -808,43 +828,6 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
           .getPluginLogger()
           .debug("PlayerUI search screen cleanup failed: " + failure.getMessage());
     }
-  }
-
-  @SuppressWarnings("deprecation")
-  private void applyCustomModelData(ItemMeta meta, int cmd) {
-    try {
-      var comp = meta.getCustomModelDataComponent();
-      comp.setFloats(List.of((float) cmd));
-      meta.setCustomModelDataComponent(comp);
-    } catch (NoSuchMethodError e) {
-      meta.setCustomModelData(cmd);
-    }
-  }
-
-  private GuiItem buildItem(
-      String materialName,
-      int cmd,
-      String itemModel,
-      String displayName,
-      String hoverText,
-      Consumer<InventoryClickEvent> action) {
-    var mat = Material.matchMaterial(materialName);
-    if (mat == null) mat = Material.PAPER;
-    var item = new ItemStack(mat);
-    var meta = item.getItemMeta();
-    if (meta != null) {
-      meta.displayName(ComponentUtil.mini("<!italic>" + displayName));
-      if (hoverText != null && !hoverText.isBlank()) {
-        var lines = hoverText.split("\\{br\\}|\\r?\\n|\\\\n");
-        var loreComponents =
-            Arrays.stream(lines).map(line -> ComponentUtil.mini("<!italic>" + line)).toList();
-        meta.lore(loreComponents);
-      }
-      if (cmd != 0) applyCustomModelData(meta, cmd);
-      ItemModelUtil.apply(meta, itemModel, null, null);
-      item.setItemMeta(meta);
-    }
-    return new GuiItem(item, action);
   }
 
   private static String validItemModelOrEmpty(String raw) {
@@ -877,7 +860,8 @@ public class PlayerUIScreen implements InputScreen, PromptInputReceiver {
     }
   }
 
-  public void invalidateCallbacks() {
+  @Override
+  public void stopWaiting() {
     lifecycleToken.incrementAndGet();
     open = false;
   }

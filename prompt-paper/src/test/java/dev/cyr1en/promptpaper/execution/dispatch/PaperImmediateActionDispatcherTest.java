@@ -294,6 +294,22 @@ class PaperImmediateActionDispatcherTest extends MockBukkitTest {
   }
 
   @Test
+  @DisplayName("CONSOLE action: a command that this server does not have does not count as run")
+  void returnsFailureOnUnknownConsoleCommand() {
+    var player = createPlayer("ConsoleTypo");
+    player.setOp(true);
+
+    var outcomeRef = new AtomicReference<DispatchOutcome>();
+    dispatcher.dispatch(
+        ImmediateActionRequest.trustedPreset(player, "actypo now", ExecuteAs.CONSOLE, "typo"),
+        outcomeRef::set);
+
+    var error = outcomeRef.get().error();
+    assertEquals(DispatchErrorKind.DISPATCH_RETURNED_FALSE, error.kind());
+    assertTrue(error.detail().contains("does not know /actypo,"), error.detail());
+  }
+
+  @Test
   @DisplayName("PLAYER action: returns typed failure on exception")
   void returnsFailureOnException() {
     var player = createPlayer("ThrowPlayer");

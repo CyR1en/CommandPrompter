@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -23,10 +24,14 @@ import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.MockBukkitTest;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogException;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.network.ProxyLink;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -120,6 +125,25 @@ class ReloadCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void theLinkToTheProxyIsReloadedOnceTheNewConfigIsActive() {
+    var link = mock(ProxyLink.class);
+    when(plugin.getProxyLink()).thenReturn(link);
+    cmd.executeReload(mock(CommandSender.class));
+    var order = inOrder(loader, link);
+    order.verify(loader).publishReload(same(preparedConfig), any(Runnable.class));
+    order.verify(link).reload();
+  }
+
+  @Test
+  void aRejectedReloadLeavesTheLinkAlone() {
+    var link = mock(ProxyLink.class);
+    when(plugin.getProxyLink()).thenReturn(link);
+    when(loader.prepareReload()).thenThrow(new IllegalArgumentException("broken"));
+    cmd.executeReload(mock(CommandSender.class));
+    verify(link, never()).reload();
+  }
+
+  @Test
   void reloadReRegistersFallbackChatListenerAtChangedPriority()
       throws ReflectiveOperationException {
     doCallRealMethod().when(plugin).refreshChatListenerPriority();
@@ -167,6 +191,15 @@ class ReloadCommandTest extends MockBukkitTest {
     verify(catalogRegistry).publishReload(preparedCatalog);
     verify(sender, times(1)).sendMessage(any(Component.class));
     verify(engine, times(1)).endReload();
+  }
+
+  @Test
+  void sharedPresetsAreCheckedAgainstTheSettingsThatWereJustLoaded() {
+    cmd.executeReload(mock(CommandSender.class));
+
+    var order = org.mockito.Mockito.inOrder(loader, registry);
+    order.verify(loader).publishReload(same(preparedConfig), any(Runnable.class));
+    order.verify(registry).mergeShared();
   }
 
   @Test
@@ -285,6 +318,63 @@ class ReloadCommandTest extends MockBukkitTest {
 
     assertEquals("Your pending command was cancelled.", waiting.nextMessage());
     assertNull(bystander.nextMessage());
+  }
+
+  @Test
+  void aCommandThatTheProxyMayStillRunIsNotCalledCancelled() {
+    var atProxy = createPlayer("AtProxy");
+    var gated = createPlayer("WaitingOnApproval");
+    var alone = createPlayer("WithoutProxy");
+    network.link(atProxy, "lobby");
+    network.link(gated, "lobby");
+    var inFlight =
+        List.of(
+            inFlight(atProxy, ExecutionStage.PRIMARY_DISPATCH),
+            inFlight(gated, ExecutionStage.PRE_DISPATCH_GATES),
+            inFlight(alone, ExecutionStage.PRIMARY_DISPATCH));
+    var executions = mock(ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(inFlight);
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.execution_cancelled"), any(Player.class)))
+        .thenReturn(Component.text("Cancelled."));
+    when(reloadI18n.get(eq("network.command.unconfirmed"), any(Player.class)))
+        .thenReturn(Component.text("Unconfirmed."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("Unconfirmed.", atProxy.nextMessage());
+    assertNull(atProxy.nextMessage());
+    assertEquals("Cancelled.", gated.nextMessage());
+    assertEquals("Cancelled.", alone.nextMessage());
+  }
+
+  @Test
+  void aCommandThatHasRunIsNotCalledCancelledBecauseMoreWasToCome() {
+    var paying = createPlayer("WaitingForADelay");
+    var inFlight = List.of(inFlight(paying, ExecutionStage.POST_ACTIONS));
+    var executions = mock(ExecutionRegistry.class);
+    when(executions.getAllActive()).thenReturn(inFlight);
+    when(plugin.getExecutionRegistry()).thenReturn(executions);
+    when(reloadI18n.get(eq("command.reload.post_cancelled"), same(paying)))
+        .thenReturn(Component.text("What was to follow was cancelled."));
+    var sender = mock(CommandSender.class);
+    when(sender.getName()).thenReturn("TestUser");
+
+    cmd.executeReload(sender);
+    server.getScheduler().performTicks(2);
+
+    assertEquals("What was to follow was cancelled.", paying.nextMessage());
+    assertNull(paying.nextMessage());
+  }
+
+  private static ExecutionPlanInstance inFlight(Player player, ExecutionStage stage) {
+    var instance = mock(ExecutionPlanInstance.class);
+    when(instance.getInitiatorUuid()).thenReturn(player.getUniqueId());
+    when(instance.getStage()).thenReturn(stage);
+    return instance;
   }
 
   @Test

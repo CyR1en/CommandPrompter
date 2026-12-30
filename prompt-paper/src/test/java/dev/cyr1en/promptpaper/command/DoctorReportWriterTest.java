@@ -141,6 +141,7 @@ class DoctorReportWriterTest {
         sessions,
         0,
         null,
+        null,
         DoctorReport.Validation.INCOMPLETE,
         null);
   }

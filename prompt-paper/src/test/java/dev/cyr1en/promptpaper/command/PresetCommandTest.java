@@ -68,6 +68,23 @@ class PresetCommandTest extends MockBukkitTest {
   }
 
   @Test
+  void onlyTheServersOwnPresetsAreSuggestedAndASharedOneIsNotRemoved() throws Exception {
+    assertEquals(1, run("add mine <Name?>"));
+    var file = directory.resolve("presets.json");
+    SharedFile.use(registry, Files.readString(file).replace("mine", "shared"));
+    assertTrue(registry.getPrompt("shared").isPresent());
+
+    var typed = dispatcher.parse("commandprompter preset remove ", source);
+    var suggested = dispatcher.getCompletionSuggestions(typed).get().getList();
+    assertEquals(java.util.List.of("mine"), suggested.stream().map(s -> s.getText()).toList());
+
+    var before = Files.readString(file);
+    assertEquals(0, run("remove shared"));
+    assertEquals(before, Files.readString(file));
+    assertTrue(registry.getPrompt("shared").isPresent());
+  }
+
+  @Test
   void fieldValidatorsMustExistBeforeSavingAndRoundTripInInputOrder() throws Exception {
     var source =
         "add form <d:title:Order && d:text:Name -field-iv:name && d:body:Note && d:num[1,3]:Count -field-iv:count && d:choice[A,B]:Kind -field-iv:kind -iv:common>";
@@ -238,5 +255,17 @@ class PresetCommandTest extends MockBukkitTest {
             .get();
     assertEquals(
         java.util.List.of("reason"), results.getList().stream().map(s -> s.getText()).toList());
+  }
+
+  @Test
+  void aServerPickerCanBeSaved() throws Exception {
+    assertEquals(1, run("add travel <srv:Where to?>"));
+    assertEquals(1, run("add form <d:server:Where to?>"));
+    registry.reload();
+
+    var picker = assertInstanceOf(ServerUiPrompt.class, registry.getPrompt("travel").orElseThrow());
+    assertEquals("Where to?", picker.promptText());
+    var form = assertInstanceOf(DialogPrompt.class, registry.getPrompt("form").orElseThrow());
+    assertEquals(InputType.SERVER, form.renderedInputs().getFirst().inputType());
   }
 }

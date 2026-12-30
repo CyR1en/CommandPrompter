@@ -14,9 +14,10 @@ import java.util.Objects;
  * JsonElement#getAsString()} or {@link JsonElement#getAsNumber()}.
  *
  * @param label the row label shown to the player
- * @param inputType the kind of input ({@code text}, {@code number}, or {@code choice})
+ * @param inputType the kind of input ({@code text}, {@code number}, {@code choice}, or {@code
+ *     server})
  * @param constraints the optional constraint list (choices for {@code choice}, range for {@code
- *     number}, ignored for {@code text}); may be {@code null} when not provided
+ *     number}, ignored for {@code text} and {@code server}); may be {@code null} when not provided
  * @param validatorAlias optional additional check for this input after block validation
  */
 public record DialogRow(

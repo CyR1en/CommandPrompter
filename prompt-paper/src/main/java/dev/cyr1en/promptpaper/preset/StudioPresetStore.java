@@ -145,7 +145,7 @@ public final class StudioPresetStore {
 
   // Publishing a whole document can also activate actions previously changed only on disk.
   private boolean matchesActiveActions(PresetSnapshot candidate) {
-    var active = registry.snapshot();
+    var active = registry.ownPresets();
     if (!active.postCommands().equals(candidate.postCommands())
         || !active.approvalGates().equals(candidate.approvalGates())
         || !active
@@ -170,7 +170,7 @@ public final class StudioPresetStore {
       throws IOException {
     synchronized (registry) {
       lease.check(withinDeadline);
-      if (change.snapshot.generation() != registry.snapshot().generation() + 1
+      if (change.snapshot.generation() != registry.ownPresets().generation() + 1
           || !Arrays.equals(change.original, readBytes())) {
         throw new PresetRegistry.EditConflict();
       }

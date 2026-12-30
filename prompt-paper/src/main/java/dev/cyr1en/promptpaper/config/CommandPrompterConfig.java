@@ -46,6 +46,12 @@ import java.util.Objects;
       path = "Permission-Attachment",
       comments = {"Permission Attachment Config"}),
   @SectionComment(
+      path = "Network",
+      comments = {
+        "Prompts across the servers behind a Velocity or BungeeCord proxy.",
+        "Does nothing until this plugin runs on the proxy as well."
+      }),
+  @SectionComment(
       path = "Permission-Attachment.Permissions",
       comments = {"Permissions to temporarily attach to the player."}),
   @SectionComment(
@@ -212,7 +218,21 @@ public record CommandPrompterConfig(
           "Falls back to the standard Bedrock anvil (or chat) when disabled or unavailable.",
           "Changes take effect on /commandprompter reload."
         })
-        boolean geyserAnvilForms) {
+        boolean geyserAnvilForms,
+    @ConfigNode
+        @NodeName("Network.Enabled")
+        @NodeDefault("true")
+        @NodeComment({"Set this to false to keep this server on its own."})
+        boolean networkEnabled,
+    @ConfigNode
+        @NodeName("Network.Follow-Delay")
+        @NodeDefault("10")
+        @IntegerConstraint(min = 0, max = 100)
+        @NodeComment({
+          "How many ticks a command with -follow waits after the player arrives here,",
+          "so that other plugins have loaded the player."
+        })
+        int networkFollowDelay) {
 
   /**
    * What {@code config.yml} holds besides the nodes of the record, read once while the file loads.

@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.execution.postaction;
 
 import dev.cyr1en.promptcore.PostCommandMeta;
+import dev.cyr1en.promptcore.logic.AnswerRef;
 import dev.cyr1en.promptcore.logic.transform.TemplateSyntax;
 import dev.cyr1en.promptcore.plan.PreDispatchGateSpec;
 import dev.cyr1en.promptcore.session.PromptSession;
@@ -8,14 +9,15 @@ import dev.cyr1en.promptpaper.execution.dispatch.ActionTrustLevel;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateCompiler;
 import dev.cyr1en.promptpaper.execution.postaction.template.ActionTemplateSegment;
 import dev.cyr1en.promptpaper.execution.postaction.template.CompiledActionTemplate;
+import dev.cyr1en.promptpaper.execution.runtime.SessionAnswers;
 import dev.cyr1en.promptpaper.preset.ExecuteAs;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import dev.cyr1en.promptpaper.preset.TrustedPresetAction;
-import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * The single-argument rule for answers that a command run as console receives.
@@ -55,32 +57,33 @@ public final class ConsoleAnswerRule {
   }
 
   /**
-   * The answer indices ({@code {N}}, {@code {input:N}}) that the rule protects in a session: those
-   * referenced by a preset post-command, a conditional post-command branch or an approval gate's
-   * on-deny action that runs as console without {@code allow_args}. Unknown presets and templates
-   * that do not compile are skipped; they fail on their own before anything is dispatched.
+   * What the rule protects in a session: the answers ({@code {N}}, {@code {input:N}}), and what is
+   * known about picked players ({@code {N.uuid}}, {@code {N.server}}), that are referenced by a
+   * preset post-command, a conditional post-command branch or an approval gate's on-deny action
+   * that runs as console without {@code allow_args}. Unknown presets and templates that do not
+   * compile are skipped; they fail on their own before anything is dispatched.
    */
-  public static Set<Integer> guardedAnswerIndices(
+  public static Set<AnswerRef> guardedReferences(
       PresetSnapshot snapshot,
       List<PostCommandMeta> postCommands,
       List<PreDispatchGateSpec> gates,
       TemplateSyntax syntax) {
     if (snapshot == null) return Set.of();
     var effectiveSyntax = syntax != null ? syntax : TemplateSyntax.DEFAULT;
-    var indices = new TreeSet<Integer>();
+    var references = new HashSet<AnswerRef>();
     if (postCommands != null) {
       for (var pcm : postCommands) {
         if (pcm == null || !pcm.isPreset()) continue;
         snapshot
             .getPostCommand(pcm.command())
             .filter(def -> def.executeAs() == ExecuteAs.CONSOLE && !def.allowArgs())
-            .ifPresent(def -> addReferencedIndices(def.command(), effectiveSyntax, indices));
+            .ifPresent(def -> addReferences(def.command(), effectiveSyntax, references));
         snapshot
             .getConditionalPostCommand(pcm.command())
             .ifPresent(
                 def -> {
-                  addGuarded(def.ifTrueAction(), effectiveSyntax, indices);
-                  addGuarded(def.ifFalseAction(), effectiveSyntax, indices);
+                  addGuarded(def.ifTrueAction(), effectiveSyntax, references);
+                  addGuarded(def.ifFalseAction(), effectiveSyntax, references);
                 });
       }
     }
@@ -89,53 +92,65 @@ public final class ConsoleAnswerRule {
         if (gate instanceof PreDispatchGateSpec.Approval approval) {
           snapshot
               .getApprovalGate(approval.presetId())
-              .ifPresent(def -> addGuarded(def.onDenyAction(), effectiveSyntax, indices));
+              .ifPresent(def -> addGuarded(def.onDenyAction(), effectiveSyntax, references));
         }
       }
     }
-    return Collections.unmodifiableSet(indices);
+    return references;
+  }
+
+  /**
+   * What the post-commands written in the command line itself reference. A delegate command runs
+   * them as console.
+   */
+  public static Set<AnswerRef> inlineReferences(
+      List<PostCommandMeta> postCommands, TemplateSyntax syntax) {
+    var references = new HashSet<AnswerRef>();
+    for (var pcm : postCommands) {
+      if (!pcm.isPreset()) addReferences(pcm.command(), syntax, references);
+    }
+    return references;
   }
 
   private static void addGuarded(
-      TrustedPresetAction action, TemplateSyntax syntax, Set<Integer> indices) {
+      TrustedPresetAction action, TemplateSyntax syntax, Set<AnswerRef> references) {
     if (action == null || action.executeAs() != ExecuteAs.CONSOLE || action.allowArgs()) return;
-    addReferencedIndices(action.command().source(), syntax, indices);
+    addReferences(action.command().source(), syntax, references);
   }
 
-  private static void addReferencedIndices(
-      String source, TemplateSyntax syntax, Set<Integer> indices) {
+  private static void addReferences(
+      String source, TemplateSyntax syntax, Set<AnswerRef> references) {
     try {
-      indices.addAll(
-          referencedAnswerIndices(
+      references.addAll(
+          references(
               ActionTemplateCompiler.compile(source, syntax, ActionTrustLevel.TRUSTED_PRESET)));
     } catch (RuntimeException e) {
       // A template that does not compile is refused when the action is resolved.
     }
   }
 
-  /** The answer indices a compiled template references; {@code {input}} is index 0. */
-  public static Set<Integer> referencedAnswerIndices(CompiledActionTemplate template) {
-    var indices = new TreeSet<Integer>();
+  /** What a compiled template references of the answers; {@code {input}} is answer 0. */
+  private static Set<AnswerRef> references(CompiledActionTemplate template) {
+    var references = new LinkedHashSet<AnswerRef>();
     for (var segment : template.segments()) {
       if (segment instanceof ActionTemplateSegment.Reference reference) {
-        reference.reference().numericIndex().ifPresent(indices::add);
+        reference.reference().answerRef().ifPresent(references::add);
       }
     }
-    return indices;
+    return references;
   }
 
   /**
-   * The first answer index the template references whose bound answer breaks the rule, checked
-   * right before a console action is dispatched.
+   * The first answer index for which the template would insert a value that breaks the rule, be it
+   * the answer or something about the player picked for it. Checked right before a console action
+   * is dispatched.
    */
   public static OptionalInt firstUnsafeAnswer(
-      CompiledActionTemplate template, List<String> answers) {
-    if (template == null || answers == null) return OptionalInt.empty();
-    for (int index : referencedAnswerIndices(template)) {
-      if (index < answers.size() && isUnsafe(answers.get(index), false)) {
-        return OptionalInt.of(index);
-      }
-    }
-    return OptionalInt.empty();
+      CompiledActionTemplate template, SessionAnswers answers) {
+    if (template == null) return OptionalInt.empty();
+    return references(template).stream()
+        .filter(ref -> isUnsafe(answers.get(ref), false))
+        .mapToInt(AnswerRef::index)
+        .findFirst();
   }
 }

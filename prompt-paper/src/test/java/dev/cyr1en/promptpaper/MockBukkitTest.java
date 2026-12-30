@@ -20,20 +20,25 @@ import dev.cyr1en.promptpaper.hook.capability.PlaceholderProvider;
 import dev.cyr1en.promptpaper.hook.hooks.BuiltInHooks;
 import dev.cyr1en.promptpaper.i18n.PaperI18n;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
+import dev.cyr1en.promptpaper.network.FakeNetwork;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptpaper.testutil.MockScheduler;
 import dev.cyr1en.promptpaper.testutil.TestPlayerMock;
 import dev.cyr1en.promptpaper.testutil.TestServerMock;
 import dev.cyr1en.promptpaper.util.PluginLogger;
 import dev.cyr1en.promptpaper.validation.ValidatorSet;
+import java.util.function.BiConsumer;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -52,6 +57,10 @@ public abstract class MockBukkitTest {
   protected ValidatorSet validators;
   protected PaperI18n i18n;
   protected HookManager.TestHookManager hooks;
+
+  /** A server on its own, until a test links a player. */
+  protected FakeNetwork network;
+
   private PromptInputListener promptInputListener;
 
   protected PlaceholderProvider mockPlaceholders() {
@@ -60,9 +69,14 @@ public abstract class MockBukkitTest {
     return provider;
   }
 
+  /** The server of the next test. */
+  protected TestServerMock newServer() {
+    return new TestServerMock();
+  }
+
   @BeforeEach
   void setUp() {
-    server = MockBukkit.mock(new TestServerMock());
+    server = MockBukkit.mock(newServer());
 
     plugin = mock(CommandPrompter.class);
     when(plugin.getServer()).thenReturn(server);
@@ -96,6 +110,8 @@ public abstract class MockBukkitTest {
         .thenReturn(dev.cyr1en.promptcore.logic.transform.TemplateSyntax.DEFAULT);
     when(config.ignoreMiniMessage()).thenReturn(false);
     when(config.geyserAnvilForms()).thenReturn(false);
+    when(config.networkEnabled()).thenReturn(true);
+    when(config.networkFollowDelay()).thenReturn(10);
 
     configLoader = mock(PaperConfigLoader.class);
     when(configLoader.getConfig()).thenReturn(config);
@@ -109,6 +125,10 @@ public abstract class MockBukkitTest {
                 "Confirm this action",
                 "<red>Cancel</red>",
                 "Cancel this action"));
+
+    when(promptConfig.searchClearItem()).thenReturn("Barrier");
+    when(promptConfig.searchClearColumn()).thenReturn(8);
+    when(promptConfig.searchClearText()).thenReturn("&7Clear search");
 
     when(configLoader.getPromptConfig()).thenReturn(promptConfig);
     validators = mock(ValidatorSet.class);
@@ -165,7 +185,7 @@ public abstract class MockBukkitTest {
     when(i18n.get(eq("command.reload.failed"), any(Placeholder[].class)))
         .thenReturn(Component.text("Failed to reload."));
     when(i18n.get(eq("command.version"), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.5.0-test"));
     when(i18n.get(eq("dialog.too_many_options"), any(Placeholder[].class)))
         .thenReturn(Component.text("Too many options, enter argument manually."));
     when(i18n.get(eq("validation.answer_too_long"), any(Placeholder[].class)))
@@ -180,9 +200,9 @@ public abstract class MockBukkitTest {
     when(i18n.get(eq("command.delegate.unknown_permission"), isNull(), any(Placeholder[].class)))
         .thenReturn(Component.text("Unknown permission key."));
     when(i18n.get(eq("command.version"), any(Player.class), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.5.0-test"));
     when(i18n.get(eq("command.version"), isNull(), any(Placeholder[].class)))
-        .thenReturn(Component.text("CommandPrompterPaper v3.4.0-test"));
+        .thenReturn(Component.text("CommandPrompterPaper v3.5.0-test"));
     when(i18n.get(eq("dialog.no_options"), any(Player.class)))
         .thenReturn(Component.text("No options available, enter argument manually."));
     when(i18n.get(eq("dialog.too_many_options"), any(Player.class), any(Placeholder[].class)))
@@ -220,6 +240,10 @@ public abstract class MockBukkitTest {
         .thenReturn(Component.text("Configuration reloaded."));
     when(i18n.get(eq("player_ui.search_instruction"), any(Player.class)))
         .thenReturn(Component.text("Type your search term in chat."));
+    when(i18n.get(eq("player_ui.no_answer"), any(Player.class)))
+        .thenReturn(Component.text("The list of players did not load."));
+    when(i18n.get(eq("player_ui.permission_filter"), any(Player.class)))
+        .thenReturn(Component.text("A typed filter cannot use perm."));
     when(i18n.get(eq("command.reload.failed"), any(Player.class), any(Placeholder[].class)))
         .thenReturn(Component.text("Failed to reload."));
 
@@ -246,6 +270,9 @@ public abstract class MockBukkitTest {
     scheduler = new MockScheduler(plugin);
     when(plugin.getScheduler()).thenReturn(scheduler);
 
+    network = new FakeNetwork();
+    when(plugin.network()).thenReturn(network);
+
     var nonceRegistry = new dev.cyr1en.promptpaper.screen.confirmation.NonceResponseRegistry();
     when(plugin.getNonceRegistry()).thenReturn(nonceRegistry);
 
@@ -257,6 +284,7 @@ public abstract class MockBukkitTest {
   void tearDown() {
     dev.cyr1en.promptui.ItemModelUtil.reset();
     unregisterPromptHandlers();
+    HandlerList.unregisterAll((Plugin) plugin);
     MockBukkit.unmock();
   }
 
@@ -285,6 +313,21 @@ public abstract class MockBukkitTest {
     if (promptInputListener == null) return;
     HandlerList.unregisterAll(promptInputListener);
     HandlerList.unregisterAll((Listener) plugin);
+  }
+
+  /** Registers a command that hands who ran it, and the line as they ran it, to the test. */
+  protected void registerCommand(String name, BiConsumer<CommandSender, String> ran) {
+    server
+        .getCommandMap()
+        .register(
+            "test",
+            new Command(name) {
+              @Override
+              public boolean execute(CommandSender sender, String label, String[] args) {
+                ran.accept(sender, label + " " + String.join(" ", args));
+                return true;
+              }
+            });
   }
 
   /** How many handlers the plugin has on the server's events. */

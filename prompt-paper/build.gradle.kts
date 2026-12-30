@@ -49,6 +49,7 @@ repositories {
 dependencies {
     implementation(project(":prompt-core"))
     implementation(project(":prompt-ui-api"))
+    implementation(project(":prompt-network"))
     compileOnly("io.papermc.paper:paper-api:26.1.2.build.74-stable")
     compileOnly("net.kyori:adventure-text-minimessage:4.26.1")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.26.1")
@@ -71,7 +72,13 @@ dependencies {
     compileOnly("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     compileOnly("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
     testImplementation("net.luckperms:api:5.4")
+    testRuntimeOnly("com.github.LeonMangler:SuperVanish:6.2.18-3") { isTransitive = false }
     testImplementation("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
+    testImplementation("com.palmergames.bukkit.towny:towny:0.100.3.0")
+    testImplementation("net.william278.husktowns:husktowns-common:3.0.5")
+    testImplementation("com.sk89q.worldguard:worldguard-bukkit:7.1.0-SNAPSHOT") {
+        exclude("org.bstats") // A newer one, which would replace the one in the plugin jar.
+    }
     testImplementation("org.geysermc.geyser:api:2.8.3-SNAPSHOT")
     testImplementation("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
 
@@ -82,6 +89,8 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     // The provider that ships in the plugin jar, without the server classes its screens need.
     testRuntimeOnly(project(":prompt-ui-26.1"))
+    // The real proxy logic, so tests can link the plugin to it without a proxy.
+    testImplementation(project(":prompt-proxy"))
 }
 
 tasks.withType<JavaCompile> {
@@ -97,10 +106,14 @@ tasks.processResources {
 
 tasks.named<Test>("test") {
     jvmArgs("-Dnet.bytebuddy.experimental=true")
+    // Tests run the examples of these pages, so a change to a page has to run the tests again.
+    inputs.files("../docs/custom-screens.md", "../docs/network.md")
+        .withPropertyName("documentedExamples")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.shadowJar {
-    archiveBaseName.set("CommandPrompterPaper")
+    archiveBaseName.set("CommandPrompter")
     archiveClassifier.set("")
     archiveVersion.set(project.version.toString())
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
@@ -113,6 +126,9 @@ tasks.shadowJar {
         exclude(screenProviderService)
     }
 
+    // The same file goes on the proxy: Velocity reads velocity-plugin.json, BungeeCord bungee.yml.
+    from(project(":prompt-proxy").tasks.named("jar", Jar::class).map { zipTree(it.archiveFile) })
+
     // Paper supplies Adventure. Keep those API/serializer classes out of the plugin jar and
     // isolate bStats from other plugins that may ship a different bStats version.
     relocate("org.bstats", "dev.cyr1en.promptpaper.libs.bstats")
@@ -123,6 +139,87 @@ tasks.shadowJar {
 // disabled prevents it from being mistaken for a release plugin by local tooling or CI uploads.
 tasks.named<Jar>("jar") {
     enabled = false
+}
+
+// A mistake in the packaged jar builds without an error, and neither a development build nor a release
+// runs a smoke test before it is published.
+val checkPluginJar by tasks.registering {
+    group = "verification"
+    description = "Check that the plugin jar has everything once and the right descriptors."
+    val archive = tasks.shadowJar.flatMap { it.archiveFile }
+    val version = project.version.toString()
+    inputs.file(archive)
+    inputs.property("version", version)
+    doLast {
+        val problems = mutableListOf<String>()
+        JarFile(archive.get().asFile).use { jar ->
+            val files = jar.entries().asSequence().filter { !it.isDirectory }.toList()
+            val names = files.map { it.name }.toSet()
+            files.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach { problems += "$it is there twice" }
+
+            for (descriptor in listOf("paper-plugin.yml", "velocity-plugin.json", "bungee.yml")) {
+                val entry = jar.getEntry(descriptor)
+                if (entry == null) {
+                    problems += "$descriptor is missing"
+                    continue
+                }
+                val text = jar.getInputStream(entry).reader().readText()
+                fun value(key: String) =
+                    Regex("""(?m)^\s*"?$key"?\s*:\s*['"]?([^'",\s]+)""").find(text)?.groupValues?.get(1)
+                if (value("version") != version) problems += "$descriptor has the version ${value("version")}"
+                if (value("main") == null) problems += "$descriptor names no main class"
+                listOf("main", "bootstrapper", "loader").mapNotNull { value(it) }
+                    .filter { "${it.replace('.', '/')}.class" !in names }
+                    .forEach { problems += "$descriptor names $it, which is missing" }
+            }
+            // Without its provider an anvil prompt opens in chat, and only a debug line says so.
+            val service = "META-INF/services/dev.cyr1en.promptui.ScreenProvider"
+            val providers = jar.getEntry(service)?.let { jar.getInputStream(it).reader().readLines() }.orEmpty()
+                .map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+            if (providers.isEmpty()) problems += "$service is missing or names no class"
+            providers.filter { "${it.replace('.', '/')}.class" !in names }
+                .forEach { problems += "$service names $it, which is missing" }
+            // The proxy part copies its settings file from here on the first start.
+            val proxyConfig = "dev/cyr1en/promptproxy/config.yml"
+            if (proxyConfig !in names) problems += "$proxyConfig is missing"
+
+            // Spigot would load a plugin.yml, and Java a class from META-INF/versions or a signature.
+            names.filter { it == "plugin.yml" || it.startsWith("META-INF/versions/") || it.endsWith(".SF") }
+                .forEach { problems += "$it does not belong in the jar" }
+            // A library under its own name can clash with the server's copy or another plugin's.
+            names.filter { it.endsWith(".class") && !it.startsWith("dev/cyr1en/") }
+                .forEach { problems += "$it is not relocated" }
+            // Bytes 6 and 7 of a class file are its version. BungeeCord still runs on Java 17, which is 61.
+            files.filter { it.name.matches(Regex("dev/cyr1en/prompt(proxy|network)/.*\\.class")) }
+                .filter { entry -> jar.getInputStream(entry).use { it.readNBytes(8) }[7] > 61 }
+                .forEach { problems += "${it.name} needs a newer Java than 17" }
+        }
+        check(problems.isEmpty()) { "${archive.get().asFile.name}:\n  ${problems.joinToString("\n  ")}" }
+    }
+}
+
+tasks.check {
+    dependsOn(checkPluginJar)
+}
+
+// A plugin that tells scripts/network_smoke.py what happens inside a server. It is not a part of
+// CommandPrompter and uses only what every other plugin can: the Paper API and prompt-ui-api.
+val probe: SourceSet by sourceSets.creating
+dependencies {
+    "probeCompileOnly"("io.papermc.paper:paper-api:26.1.2.build.74-stable")
+    "probeCompileOnly"(project(":prompt-ui-api"))
+}
+val probeJar by tasks.registering(Jar::class) {
+    description = "Build the plugin that networkSmoke puts next to CommandPrompter."
+    from(probe.output)
+    archiveFileName.set("SmokeProbe.jar")
+    // Not in build/libs, where everything is for a release.
+    destinationDirectory.set(layout.buildDirectory.dir("network-smoke"))
+}
+
+// So that a change of the API that breaks it is noticed without a server.
+tasks.check {
+    dependsOn("probeClasses")
 }
 
 tasks.build {
@@ -479,6 +576,40 @@ tasks.register<Exec>("paperSmoke") {
     }
 }
 
+tasks.register<Exec>("networkSmoke") {
+    group = "verification"
+    description = "Run the packaged plugin on loopback networks of a proxy and two servers. " +
+        "Requires PAPER_SMOKE_EULA=true."
+    val pluginOverride = providers.gradleProperty("networkSmokePlugin").orNull?.let { rootProject.file(it) }
+    val packagedPlugin = tasks.shadowJar.flatMap { it.archiveFile }
+    if (pluginOverride == null) dependsOn(tasks.shadowJar)
+    val probeJar = tasks.named<Jar>("probeJar").flatMap { it.archiveFile }
+    dependsOn("probeJar")
+
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val harness = rootProject.file("scripts/network_smoke.py")
+    val logs = layout.buildDirectory.dir("reports/network-smoke")
+    val cache = gradle.gradleUserHomeDir.resolve("caches/commandprompter")
+    val offline = gradle.startParameter.isOffline
+    val only = providers.gradleProperty("networkSmokeOnly").orNull
+    val optIn = providers.environmentVariable("PAPER_SMOKE_EULA")
+    doFirst {
+        check(optIn.orNull == "true") { "Live Paper runs require PAPER_SMOKE_EULA=true. See docs/network-smoke.md." }
+        commandLine(
+            "python3", harness,
+            "--java", launcher.get().executablePath.asFile,
+            "--plugin", pluginOverride ?: packagedPlugin.get().asFile,
+            "--probe", probeJar.get().asFile,
+            "--logs", logs.get().asFile,
+            // The same folders as paperSmoke and proxySmoke.
+            "--servers", cache.resolve("paper-smoke"),
+            "--proxies", cache.resolve("proxy-smoke"),
+        )
+        if (offline) args("--offline")
+        args(only?.split(" ")?.filter(String::isNotBlank).orEmpty())
+    }
+}
+
 fun resolveVersionProperty(): String =
     (project.findProperty("paperVersion") as? String) ?: resolveLatestVersion(
         (project.findProperty("paperChannel") as? String) ?: "stable",
@@ -774,10 +905,12 @@ tasks.register("copyPlugin") {
                 .archiveFile
                 .get()
                 .asFile
+        // The server could run an old jar that stays there. Up to 3.4.0 the file was named
+        // CommandPrompterPaper-<version>.jar. Version 2 is another plugin, which can run next to this one.
+        val pluginJar = Regex("""CommandPrompter(Paper)?-([3-9]|[1-9]\d+)\..*\.jar""")
         pluginsDir
-            .listFiles { f ->
-                f.isFile && f.name.startsWith("CommandPrompterPaper-") && f.name != shadowJarFile.name
-            }?.forEach { it.delete() }
+            .listFiles { f -> f.isFile && pluginJar.matches(f.name) && f.name != shadowJarFile.name }
+            ?.forEach { if (it.delete()) println("Deleted $it") else error("Could not delete $it") }
         val dest = File(pluginsDir, shadowJarFile.name)
         if (dest.exists()) dest.delete()
         shadowJarFile.copyTo(dest, overwrite = true)

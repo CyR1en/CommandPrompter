@@ -12,5 +12,8 @@ public enum InputType {
   NUMBER,
   /** Pick one of the supplied constraint values. */
   @SerializedName("choice")
-  CHOICE
+  CHOICE,
+  /** Pick one of the servers behind the proxy. */
+  @SerializedName("server")
+  SERVER
 }

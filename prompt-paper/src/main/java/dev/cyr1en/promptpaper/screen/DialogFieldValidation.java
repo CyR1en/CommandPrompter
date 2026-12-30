@@ -49,8 +49,14 @@ final class DialogFieldValidation {
     return fields.isEmpty() || fields.size() == count;
   }
 
+  /** The validator of one field, or null. */
+  String alias(int index) {
+    return fields.isEmpty() ? null : fields.get(index).alias();
+  }
+
   /** A null answer means the shared check already reported its reason. Identify the row too. */
-  boolean validate(CommandPrompter plugin, Player player, int index, String answer) {
+  boolean validate(
+      CommandPrompter plugin, Player player, int index, String answer, NetworkNames names) {
     var snapshot = plugin.getConfigLoader().snapshot();
     if (answer == null) {
       if (fields.size() > 1) player.sendMessage(fieldError(snapshot.i18n(), player, index));
@@ -60,7 +66,7 @@ final class DialogFieldValidation {
     var field = fields.get(index);
     if (field.alias() == null || field.alias().equals(blockAlias)) return true;
 
-    var validator = snapshot.validators().bind(field.alias(), player, plugin);
+    var validator = names.bind(snapshot.validators(), field.alias(), player, plugin);
     if (validator.validate(answer)) return true;
 
     var error = fieldError(snapshot.i18n(), player, index);

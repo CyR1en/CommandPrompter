@@ -24,7 +24,8 @@ public class ApprovalGateDefinitionDeserializer
           "timeout",
           "self_approval_policy",
           "on_deny",
-          "on_deny_action");
+          "on_deny_action",
+          "network");
 
   private final TemplateSyntax syntax;
 
@@ -92,8 +93,12 @@ public class ApprovalGateDefinitionDeserializer
       onDenyAction = context.deserialize(obj.get("on_deny_action"), TrustedPresetAction.class);
     }
 
+    boolean network =
+        obj.has("network") && PresetGson.readBoolean(obj.get("network"), "Approval gate network");
+
     return ApprovalGateDefinition.of(
-        id, targetStr, messageStr, timeout, policy, onDenyAction, syntax);
+            id, targetStr, messageStr, timeout, policy, onDenyAction, syntax)
+        .withNetwork(network);
   }
 
   @Override
@@ -110,6 +115,7 @@ public class ApprovalGateDefinitionDeserializer
     if (src.onDenyAction() != null) {
       obj.add("on_deny", context.serialize(src.onDenyAction(), TrustedPresetAction.class));
     }
+    if (src.network()) obj.addProperty("network", true);
     return obj;
   }
 }

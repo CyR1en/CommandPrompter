@@ -9,17 +9,20 @@ import dev.cyr1en.promptcore.parser.CommandLineParser;
 import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.config.PaperConfigLoader;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionPlanInstance;
+import dev.cyr1en.promptpaper.execution.runtime.ExecutionStage;
 import dev.cyr1en.promptpaper.item.catalog.CatalogSnapshot;
 import dev.cyr1en.promptpaper.item.catalog.ItemCatalogRegistry;
+import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
@@ -99,8 +102,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       }
       return;
     }
-    // Collected before the per-player teardown, which already cancels online players' executions.
-    var interrupted = new Interrupted(pendingInitiators(), pendingApprovers());
+    var interrupted = new Interrupted();
     ArrayList<Player> players;
     try {
       players = new ArrayList<>(plugin.getServer().getOnlinePlayers());
@@ -139,6 +141,7 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
                     plugin,
                     scheduledTask -> {
                       try {
+                        noteInterrupted(uuid, interrupted);
                         plugin
                             .getScreenManager()
                             .cancelAll(
@@ -149,15 +152,15 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
                         finish.run();
                       }
                     },
-                    () -> discardPlayerState(uuid, finish));
+                    () -> discardPlayerState(uuid, interrupted, finish));
         if (task == null) {
-          discardPlayerState(uuid, finish);
+          discardPlayerState(uuid, interrupted, finish);
         }
       } catch (Throwable t) {
         plugin
             .getPluginLogger()
             .debug("Player teardown scheduling failed for " + uuid + ": " + t.getMessage());
-        discardPlayerState(uuid, finish);
+        discardPlayerState(uuid, interrupted, finish);
       }
     }
   }
@@ -241,10 +244,13 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
       PreparedGeneration prepared,
       Interrupted interrupted) {
     try {
+      noteInterrupted(interrupted);
       if (plugin.getExecutionCoordinator() != null) plugin.getExecutionCoordinator().cancelAll();
       if (plugin.getEngine() != null) plugin.getEngine().discardAll();
-      notifyInterrupted(interrupted.initiators(), "command.reload.execution_cancelled");
-      notifyInterrupted(interrupted.approvers(), "command.reload.approval_cancelled");
+      notifyInterrupted(interrupted.initiators, "command.reload.execution_cancelled");
+      notifyInterrupted(interrupted.waitedForMore, "command.reload.post_cancelled");
+      notifyInterrupted(interrupted.atProxy, "network.command.unconfirmed");
+      notifyInterrupted(interrupted.approvers, "command.reload.approval_cancelled");
       var loader = prepared.loader();
       var registry = prepared.registry();
       synchronized (registry != null ? registry : loader) {
@@ -263,8 +269,11 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
               if (catalogRegistry != null) catalogRegistry.publishReload(preparedCatalog);
               if (engine != null) engine.publishParser(preparedParser);
             });
+        // Whether the shared presets can be used depends on the syntax that was just published.
+        if (registry != null) registry.mergeShared();
 
         plugin.refreshChatListenerPriority();
+        if (plugin.getProxyLink() != null) plugin.getProxyLink().reload();
 
         try {
           plugin.getPluginLogger().reload(preparedConfig.config());
@@ -381,32 +390,76 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
         "error", MiniMessage.miniMessage().escapeTags(detail != null ? detail : ""));
   }
 
-  /** Initiators of executions still in flight: waiting on an approval or a delayed post-command. */
-  private Set<UUID> pendingInitiators() {
-    var initiators = new HashSet<UUID>();
+  /**
+   * Notes that this player's execution is about to be cancelled. Call this just before that, on
+   * their thread: until then it can still go on, and nobody may be told that it did not.
+   */
+  private void noteInterrupted(UUID initiator, Interrupted interrupted) {
     try {
       var registry = plugin.getExecutionRegistry();
-      if (registry == null) return initiators;
-      for (var instance : registry.getAllActive()) initiators.add(instance.getInitiatorUuid());
+      if (registry != null) {
+        registry.getByInitiator(initiator).ifPresent(instance -> note(instance, interrupted));
+      }
+    } catch (Exception e) {
+      plugin.getPluginLogger().debug("Unable to look up an execution: " + e.getMessage());
+    }
+  }
+
+  /** Notes what is still there once every player's own state has been cleared. */
+  private void noteInterrupted(Interrupted interrupted) {
+    try {
+      var registry = plugin.getExecutionRegistry();
+      if (registry != null) {
+        registry.getAllActive().forEach(instance -> note(instance, interrupted));
+      }
+      var approvals = plugin.getApprovalCoordinator();
+      if (approvals != null) interrupted.approvers.addAll(approvals.pendingApprovalTargets());
     } catch (Exception e) {
       plugin.getPluginLogger().debug("Unable to list in-flight executions: " + e.getMessage());
     }
-    return initiators;
   }
 
-  /** Players who approve a pending request; the reload drops the request without an outcome. */
-  private Set<UUID> pendingApprovers() {
-    try {
-      var approvals = plugin.getApprovalCoordinator();
-      return approvals != null ? approvals.pendingApprovalTargets() : Set.of();
-    } catch (Exception e) {
-      plugin.getPluginLogger().debug("Unable to list pending approvals: " + e.getMessage());
-      return Set.of();
+  /** Executions wait for an approval, a delayed post-command or the proxy. */
+  private void note(ExecutionPlanInstance instance, Interrupted interrupted) {
+    var players =
+        isAtProxy(instance)
+            ? interrupted.atProxy
+            : instance.getStage() == ExecutionStage.POST_ACTIONS
+                ? interrupted.waitedForMore
+                : interrupted.initiators;
+    players.add(instance.getInitiatorUuid());
+    var approvals = plugin.getApprovalCoordinator();
+    if (approvals != null) {
+      approvals
+          .pendingApprovalTarget(instance.getExecutionId())
+          .ifPresent(interrupted.approvers::add);
     }
   }
 
-  /** Whom the reload interrupted: initiators of in-flight commands and their pending approvers. */
-  private record Interrupted(Set<UUID> initiators, Set<UUID> approvers) {}
+  /**
+   * Whether the proxy has the command and may run it, or take the player along for it. For a moment
+   * this is also true for one that the proxy has not accepted yet, and that will not run. A command
+   * that runs on this server leaves this stage at once.
+   */
+  private boolean isAtProxy(ExecutionPlanInstance instance) {
+    return instance.getStage() == ExecutionStage.PRIMARY_DISPATCH
+        && plugin.network().standing(instance.getInitiatorUuid()) != Network.Standing.ABSENT;
+  }
+
+  /** Whom the reload interrupted. Every player's own thread adds to it. */
+  private static final class Interrupted {
+    /** Their command was cancelled before it ran. */
+    final Set<UUID> initiators = ConcurrentHashMap.newKeySet();
+
+    /** Their command was over, but commands that belong to it were still to come. */
+    final Set<UUID> waitedForMore = ConcurrentHashMap.newKeySet();
+
+    /** The proxy has their command and can still run it. */
+    final Set<UUID> atProxy = ConcurrentHashMap.newKeySet();
+
+    /** They were asked to approve somebody's command, and the request ends without an outcome. */
+    final Set<UUID> approvers = ConcurrentHashMap.newKeySet();
+  }
 
   /** Tells each online player that the reload cancelled something they were waiting on. */
   private void notifyInterrupted(Set<UUID> players, String messageKey) {
@@ -442,8 +495,9 @@ public class ReloadCommand extends PromptCommand implements Command<CommandSourc
     }
   }
 
-  private void discardPlayerState(UUID uuid, Runnable finish) {
+  private void discardPlayerState(UUID uuid, Interrupted interrupted, Runnable finish) {
     try {
+      noteInterrupted(uuid, interrupted);
       plugin.getScreenManager().discardState(uuid);
       plugin.getEngine().discard(uuid);
     } catch (Throwable t) {

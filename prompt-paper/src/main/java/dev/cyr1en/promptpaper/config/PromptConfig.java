@@ -21,6 +21,7 @@ import dev.cyr1en.promptpaper.config.sub.DialogConfig;
 import dev.cyr1en.promptpaper.config.sub.ItemUiConfig;
 import dev.cyr1en.promptpaper.config.sub.PlayerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SearchAnvilItem;
+import dev.cyr1en.promptpaper.config.sub.ServerUiConfig;
 import dev.cyr1en.promptpaper.config.sub.SignUiConfig;
 import dev.cyr1en.promptpaper.config.sub.TextPromptConfig;
 import dev.cyr1en.promptpaper.validation.JsRuntime;
@@ -84,7 +85,11 @@ import org.bukkit.Material;
         "The first server start with one downloads the JavaScript engine from Maven Central.",
         "The engine is loaded when the server starts with one in this file. On a server that",
         "started without one, a reload refuses a new one until a restart.",
-        "Without the engine, JS validators reject every answer. Everything else works."
+        "Without the engine, JS validators reject every answer. Everything else works.",
+        "",
+        "Online-Player: true accepts only the name of a player who is online. In a command that",
+        "belongs to the proxy, that is anyone on the network, otherwise anyone on this server.",
+        "Online-Player: network accepts anyone on the network in every command."
       }),
   @SectionComment(
       path = "Input-Validation.Integer-Sample.Alias",
@@ -108,6 +113,7 @@ import org.bukkit.Material;
         "Available kinds",
         "  <d:num[a,b]:Display>, <d:num[a,b,s]:Display>, <d:num[a,b,s,i]:Display>",
         "  <d:choice[opt1,opt2,...]:Display> - single-select dropdown",
+        "  <d:server:Display> - dropdown of the servers behind the proxy",
         "Compound form split sub-tags with ' && ' inside a single <d:...> block",
         "  <d:choice[set,add]:Sub && d:num[0,24]:Value>",
         "  renders ONE dialog with TWO input rows; block-level flags (-ds, -iv:alias, ...)",
@@ -124,7 +130,13 @@ import org.bukkit.Material;
       comments = {"Confirmation UI Settings"}),
   @SectionComment(
       path = "ItemUI",
-      comments = {"Item Selector UI Settings"})
+      comments = {"Item Selector UI Settings"}),
+  @SectionComment(
+      path = "ServerUI",
+      comments = {
+        "Server picker <srv:...>, which needs CommandPrompter on the proxy.",
+        "Its size and its buttons come from PlayerUI. An empty line is not shown."
+      })
 })
 public record PromptConfig(
     Sections sections,
@@ -152,6 +164,13 @@ public record PromptConfig(
           "Overrides player skin rendering unless the custom model delegates to minecraft:head."
         })
         String skullItemModel,
+    @ConfigNode
+        @NodeName("PlayerUI.Server-Line")
+        @NodeDefault("&8%server%")
+        @NodeComment({
+          "The line under a head in a list with players of other servers; leave empty to hide it"
+        })
+        String serverLine,
     @ConfigNode
         @NodeName("PlayerUI.Size")
         @NodeDefault("54")
@@ -193,6 +212,11 @@ public record PromptConfig(
         String nextItemModel,
     @ConfigNode @NodeName("PlayerUI.Next.Column") @NodeDefault("7") int nextColumn,
     @ConfigNode @NodeName("PlayerUI.Next.Text") @NodeDefault("Next ▶▶") String nextText,
+    @ConfigNode
+        @NodeName("PlayerUI.Page-Line")
+        @NodeDefault("&8%page%/%pages%")
+        @NodeComment({"The line under Previous and Next; leave empty to hide it"})
+        String pageLine,
     @ConfigNode @NodeName("PlayerUI.Cancel.Item") @NodeDefault("Barrier") String cancelItem,
     @ConfigNode @NodeName("PlayerUI.Cancel.Custom-Model-Data") @NodeDefault("0")
         int cancelCustomModelData,
@@ -219,6 +243,17 @@ public record PromptConfig(
         String searchItemModel,
     @ConfigNode @NodeName("PlayerUI.Search.Column") @NodeDefault("9") int searchColumn,
     @ConfigNode @NodeName("PlayerUI.Search.Text") @NodeDefault("&6Search ⌕") String searchText,
+    @ConfigNode
+        @NodeName("PlayerUI.Search.Clear.Item")
+        @NodeDefault("Barrier")
+        @NodeComment({
+          "The button that ends a search. It is there only while searching, and moves aside",
+          "if another button has its column."
+        })
+        String searchClearItem,
+    @ConfigNode @NodeName("PlayerUI.Search.Clear.Column") @NodeDefault("8") int searchClearColumn,
+    @ConfigNode @NodeName("PlayerUI.Search.Clear.Text") @NodeDefault("&7Clear search")
+        String searchClearText,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Title") @NodeDefault("&6&lPlayer Search")
         String searchAnvilItemTitle,
     @ConfigNode @NodeName("PlayerUI.Search.AnvilItem.Material") @NodeDefault("PAPER")
@@ -647,7 +682,20 @@ public record PromptConfig(
           "Optional item_model key for the empty-catalog item; leave empty to disable (do not use"
               + " '0')."
         })
-        String itemUiEmptyItemModel) {
+        String itemUiEmptyItemModel,
+
+    // ============================== Server picker ==============================
+    @ConfigNode
+        @NodeName("ServerUI.Default-Icon")
+        @NodeDefault("Compass")
+        @NodeComment({"For servers without an icon in the config.yml of the proxy"})
+        String serverUiDefaultIcon,
+    @ConfigNode @NodeName("ServerUI.Players-Line") @NodeDefault("&7%players% online")
+        String serverUiPlayersLine,
+    @ConfigNode @NodeName("ServerUI.Here-Line") @NodeDefault("&aYou are here")
+        String serverUiHereLine,
+    @ConfigNode @NodeName("ServerUI.Offline-Line") @NodeDefault("&cOffline")
+        String serverUiOfflineLine) {
 
   /**
    * What {@code prompt-config.yml} holds besides the nodes of the record, read once while the file
@@ -673,7 +721,7 @@ public record PromptConfig(
      * Reads the sections of a document that has its defaults. No script is compiled here.
      *
      * @param js the runtime of the {@code JS-Expression} validators
-     * @param warn receives one message for each validator that cannot be used as written
+     * @param warn receives one message for each entry that cannot be used as written
      */
     public static Sections read(YamlDocument document, JsRuntime js, Consumer<String> warn) {
       Map<String, ScreenType> screenMappings = Map.of();
@@ -682,7 +730,7 @@ public record PromptConfig(
       try {
         validateConfiguredRegexes(document);
         validateUniqueValidatorAliases(document);
-        screenMappings = readScreenMappings(document);
+        screenMappings = readScreenMappings(document, warn);
         validators = ValidatorSet.read(document, js, warn);
       } catch (RuntimeException e) {
         mistake = e;
@@ -818,7 +866,8 @@ public record PromptConfig(
 
   public static final Set<String> RESERVED_SCREEN_KEYS = BuiltInPromptType.allAliases();
 
-  private static Map<String, ScreenType> readScreenMappings(YamlDocument rawConfig) {
+  private static Map<String, ScreenType> readScreenMappings(
+      YamlDocument rawConfig, Consumer<String> warn) {
     var map = new HashMap<String, ScreenType>();
     map.put("", ScreenType.CHAT);
     map.put("a", ScreenType.ANVIL);
@@ -834,12 +883,22 @@ public record PromptConfig(
     map.put("confirmation", ScreenType.CONFIRMATION);
     map.put("i", ScreenType.ITEM);
     map.put("item", ScreenType.ITEM);
+    map.put("srv", ScreenType.SERVER);
 
     Set<String> keys = rawConfig.getKeys("screen-mappings");
     if (keys == null || keys.isEmpty()) return Map.copyOf(map);
     for (String key : keys) {
       if (key == null) continue;
       String normalized = key.trim().toLowerCase(Locale.ROOT);
+      if (normalized.equals("srv")) {
+        // Files from before the server picker can have this key, and must still load.
+        warn.accept(
+            "Ignoring the screen-mappings entry '"
+                + key
+                + "' in prompt-config.yml: <srv:...> is the server picker now. Rename the entry, and"
+                + " its tags in your commands.");
+        continue;
+      }
       if (RESERVED_SCREEN_KEYS.contains(normalized)) {
         throw new IllegalArgumentException(
             "Cannot override reserved screen mapping key: '" + key + "'");
@@ -932,8 +991,8 @@ public record PromptConfig(
    * Returns the immutable prefix-to-type map of the {@code screen-mappings} section.
    *
    * <p>Preserves all built-in mappings (empty→CHAT, a/anvil→ANVIL, s/sign→SIGN, d/dialog→DIALOG,
-   * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION) while allowing partial custom mappings.
-   * Reserved built-in keys cannot be overridden in any case variant.
+   * p/player→PLAYER, c/confirm/confirmation→CONFIRMATION, i/item→ITEM, srv→SERVER) while allowing
+   * partial custom mappings. Reserved built-in keys cannot be overridden in any case variant.
    */
   public Map<String, ScreenType> getScreenMappings() {
     return sections.screenMappings();
@@ -1086,6 +1145,12 @@ public record PromptConfig(
         itemUiPageInfoItemModel,
         itemUiFillerItemModel,
         itemUiEmptyItemModel);
+  }
+
+  /** Grouped server picker configuration. Reads from the {@code ServerUI:} section. */
+  public ServerUiConfig serverUi() {
+    return new ServerUiConfig(
+        serverUiDefaultIcon, serverUiPlayersLine, serverUiHereLine, serverUiOfflineLine);
   }
 
   /**

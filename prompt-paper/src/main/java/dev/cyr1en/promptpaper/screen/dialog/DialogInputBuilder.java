@@ -5,6 +5,7 @@ import io.papermc.paper.registry.data.dialog.input.SingleOptionDialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import net.kyori.adventure.text.Component;
 
 /**
@@ -77,6 +78,26 @@ public final class DialogInputBuilder {
       entries.add(SingleOptionDialogInput.OptionEntry.create(option, null, first));
       first = false;
     }
+    return singleOption(entries, label, key);
+  }
+
+  /**
+   * Build a single-option input whose answers have a label of their own.
+   *
+   * @param options the label of each answer, in the order to show them. The first one is selected.
+   */
+  public static DialogInput buildLabelledChoice(
+      Map<String, Component> options, Component label, String key) {
+    var entries = new ArrayList<SingleOptionDialogInput.OptionEntry>();
+    options.forEach(
+        (id, display) ->
+            entries.add(
+                SingleOptionDialogInput.OptionEntry.create(id, display, entries.isEmpty())));
+    return singleOption(entries, label, key);
+  }
+
+  private static DialogInput singleOption(
+      List<SingleOptionDialogInput.OptionEntry> entries, Component label, String key) {
     return DialogInput.singleOption(key, label, List.copyOf(entries))
         .width(DEFAULT_WIDTH)
         .labelVisible(true)

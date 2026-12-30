@@ -13,6 +13,7 @@ import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.hook.capability.BedrockFormProvider;
 import dev.cyr1en.promptpaper.preset.AnvilButton;
 import dev.cyr1en.promptpaper.preset.AnvilPrompt;
+import dev.cyr1en.promptpaper.screen.playerui.LocalPlayerSource;
 import dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen;
 import dev.cyr1en.promptui.AnvilInputScreen;
 import dev.cyr1en.promptui.ScreenProvider;
@@ -428,7 +429,14 @@ class BedrockFormIntegrationTest extends MockBukkitTest {
     var screenProvider = mock(ScreenProvider.class);
     when(screenProvider.createAnvil(any(), any(), anyString())).thenReturn(anvil);
     var tag = new PromptTag("<p:Choose>", "p", null, "Choose");
-    var screen = new PlayerUIScreen(plugin, player, tag, null, List.of(screenProvider));
+    var screen =
+        new PlayerUIScreen(
+            plugin,
+            player,
+            tag,
+            null,
+            List.of(screenProvider),
+            new LocalPlayerSource(plugin, player, null, true));
     var failureRef = new AtomicReference<Throwable>();
     screen.onOpenFailure(failureRef::set);
 

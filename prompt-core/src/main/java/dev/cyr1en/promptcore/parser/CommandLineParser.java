@@ -210,6 +210,7 @@ public class CommandLineParser {
       Pattern strFlag,
       Pattern allowArgs,
       Pattern sensitive,
+      Pattern follow,
       Pattern timeout,
       Pattern title) {}
 
@@ -239,6 +240,7 @@ public class CommandLineParser {
         Pattern.compile(before + "-str" + after),
         Pattern.compile(before + "-" + PromptTag.ALLOW_ARGS_FLAG + after),
         Pattern.compile(before + "-" + PromptTag.SENSITIVE_FLAG + after),
+        Pattern.compile(before + "-" + PromptTag.FOLLOW_FLAG + after),
         Pattern.compile(before + "-timeout(?![A-Za-z0-9_])" + value),
         Pattern.compile("(?<!\\S)-t(?:" + after + "|:(?:" + unquoted + "|" + quoted + ")*+)"));
   }
@@ -804,11 +806,13 @@ public class CommandLineParser {
 
     var flagSet = promptType == BuiltInPromptType.CONFIRMATION ? confirmationFlags : standardFlags;
     var newRemainder = stripFlags(flagSet.ds(), remainder, false);
-    var sanitize = remainder.length() == newRemainder.length();
+    // A picked server is always one that was offered, and its name must arrive unchanged.
+    var sanitize =
+        remainder.length() == newRemainder.length() && promptType != BuiltInPromptType.SERVER;
     remainder = newRemainder;
     Map<String, String> flags = Map.of();
     if (builtIn) {
-      var extracted = extractInputFlags(remainder, flagSet);
+      var extracted = extractInputFlags(remainder, flagSet, promptType);
       flags = extracted.flags();
       remainder = extracted.remainingContent();
     }
@@ -1165,7 +1169,7 @@ public class CommandLineParser {
     var flagSet = standardFlags;
     var contentWithoutDs = stripFlags(flagSet.ds(), contentWithoutBreakIf, false);
     var sanitize = contentWithoutBreakIf.length() == contentWithoutDs.length();
-    var inputFlags = extractInputFlags(contentWithoutDs, flagSet);
+    var inputFlags = extractInputFlags(contentWithoutDs, flagSet, BuiltInPromptType.DIALOG);
     contentWithoutDs = inputFlags.remainingContent();
     var timeout = extractTimeout(contentWithoutDs, flagSet);
     if (timeout != null) {
@@ -1419,14 +1423,23 @@ public class CommandLineParser {
     return val;
   }
 
-  private CustomFlagsResult extractInputFlags(String content, FlagSet flagSet) {
-    var withoutAllowArgs = stripFlags(flagSet.allowArgs(), content, false);
-    var stripped = stripFlags(flagSet.sensitive(), withoutAllowArgs, false);
-    if (stripped.length() == content.length()) return new CustomFlagsResult(content, Map.of());
+  private CustomFlagsResult extractInputFlags(
+      String content, FlagSet flagSet, BuiltInPromptType type) {
     var flags = new LinkedHashMap<String, String>();
-    if (withoutAllowArgs.length() != content.length()) flags.put(PromptTag.ALLOW_ARGS_FLAG, "true");
-    if (stripped.length() != withoutAllowArgs.length()) flags.put(PromptTag.SENSITIVE_FLAG, "true");
-    return new CustomFlagsResult(stripped, Map.copyOf(flags));
+    var rest = takeFlag(flagSet.allowArgs(), PromptTag.ALLOW_ARGS_FLAG, content, flags);
+    rest = takeFlag(flagSet.sensitive(), PromptTag.SENSITIVE_FLAG, rest, flags);
+    rest = takeFlag(flagSet.follow(), PromptTag.FOLLOW_FLAG, rest, flags);
+    if (type != BuiltInPromptType.PLAYER && flags.containsKey(PromptTag.FOLLOW_FLAG)) {
+      throw new IllegalArgumentException("-follow only works in a player prompt, such as <p:Who?>");
+    }
+    return new CustomFlagsResult(rest, Map.copyOf(flags));
+  }
+
+  /** Notes a flag that has no value if the content has it, and returns the content without it. */
+  private String takeFlag(Pattern flag, String name, String content, Map<String, String> flags) {
+    var stripped = stripFlags(flag, content, false);
+    if (stripped.length() != content.length()) flags.put(name, "true");
+    return stripped;
   }
 
   private String extractValidator(String content, FlagSet flagSet) {

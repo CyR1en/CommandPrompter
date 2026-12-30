@@ -137,11 +137,37 @@ public final class DoctorCommand extends PromptCommand {
             value("posts", presets == null ? null : presets.postCommands()),
             value("gates", presets == null ? null : presets.approvalGates()),
             value("conditional", presets == null ? null : presets.conditionalPostCommands())));
+    switch (presets == null ? null : presets.shared()) {
+      case USED -> {
+        lines.add(i18n.get("command.doctor.shared.used"));
+        warning(lines, i18n, "shared.replaced", presets.sharedReplaced());
+      }
+      case OWN_SYNTAX -> lines.add(i18n.get("command.doctor.shared.syntax"));
+      case MISSING -> lines.add(i18n.get("command.doctor.shared.missing"));
+      case REFUSED -> lines.add(i18n.get("command.doctor.shared.refused"));
+      case NONE -> {}
+      case null -> {}
+    }
     lines.add(
         i18n.get(
             "command.doctor.activity",
             value("sessions", report.activeSessions()),
             value("approvals", report.pendingApprovals())));
+    var network =
+        switch (report.network()) {
+          case LINKED -> "linked";
+          case SILENT -> "silent";
+          case WRONG_KEY -> "key";
+          case OTHER_VERSION -> "version";
+          case OTHER_ID -> "forwarding";
+          case SWITCHED_OFF -> "off";
+          case NOBODY -> "nobody";
+          case null -> null;
+        };
+    lines.add(
+        network == null
+            ? Component.text("Network ?")
+            : i18n.get("command.doctor.network." + network));
 
     var checks = report.activeConfiguration();
     var statusKey =

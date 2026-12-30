@@ -144,6 +144,19 @@ class PaperConfigLoaderTest {
   }
 
   @Test
+  void thePickerTellsPagesAndOffersToClearASearchByDefault() {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+
+    var prompts = new PaperConfigLoader(plugin).getPromptConfig();
+
+    assertEquals("&8%page%/%pages%", prompts.pageLine());
+    assertEquals("&8%server%", prompts.serverLine());
+    assertEquals("Barrier", prompts.searchClearItem());
+    assertEquals(8, prompts.searchClearColumn());
+    assertEquals("&7Clear search", prompts.searchClearText());
+  }
+
+  @Test
   void outOfRangeConfirmationSlotIsClampedAndWarned() throws Exception {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var warnings = captureWarnings();
@@ -847,6 +860,30 @@ class PaperConfigLoaderTest {
     var loader = new PaperConfigLoader(plugin);
     assertEquals(1, warnings.size(), warnings::toString);
     assertTrue(warnings.getFirst().contains("'broken'"), warnings::toString);
+    loader.reload();
+    assertEquals(2, warnings.size(), warnings::toString);
+  }
+
+  /** The key was free before the server picker, so a file that has it must not stop the plugin. */
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"srv", "Srv", "SRV"})
+  void anOldMappingForTheServerPickersKeyIsSkippedWithAWarningOnEveryLoad(String key)
+      throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    Files.writeString(
+        tempDir.resolve("prompt-config.yml"),
+        "screen-mappings:\n  " + key + ": PLAYER\n  who: PLAYER\n",
+        StandardCharsets.UTF_8);
+    var warnings = captureWarnings();
+    var loader = new PaperConfigLoader(plugin);
+
+    var mappings = loader.getPromptConfig().getScreenMappings();
+    assertEquals(ScreenType.SERVER, mappings.get("srv"));
+    assertEquals(ScreenType.PLAYER, mappings.get("who"));
+    assertEquals(1, warnings.size(), warnings::toString);
+    assertTrue(warnings.getFirst().contains("'" + key + "'"), warnings::toString);
+    assertTrue(warnings.getFirst().contains("Rename"), warnings::toString);
+
     loader.reload();
     assertEquals(2, warnings.size(), warnings::toString);
   }

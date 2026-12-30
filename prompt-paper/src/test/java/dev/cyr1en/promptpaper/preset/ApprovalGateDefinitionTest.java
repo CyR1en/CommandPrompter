@@ -295,6 +295,24 @@ class ApprovalGateDefinitionTest {
   }
 
   @Test
+  void jsonReadsAndWritesWhetherAGateLooksOnTheNetwork() {
+    String json =
+        """
+        {"id": "trade", "target": "{0}", "message": "Trade?", "network": true}
+        """;
+    var gate = gson.fromJson(json, ApprovalGateDefinition.class);
+    assertTrue(gate.network());
+    assertTrue(gson.fromJson(gson.toJson(gate), ApprovalGateDefinition.class).network());
+
+    var local = gson.fromJson(json.replace("true", "false"), ApprovalGateDefinition.class);
+    assertFalse(local.network());
+    assertFalse(gson.toJson(local).contains("network"));
+    assertThrows(
+        RuntimeException.class,
+        () -> gson.fromJson(json.replace("true", "\"yes\""), ApprovalGateDefinition.class));
+  }
+
+  @Test
   void jsonDeserializeMinimalDefaults() {
     String json =
         """

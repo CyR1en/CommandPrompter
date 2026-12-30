@@ -38,12 +38,14 @@ public record PromptBehavior(
   }
 
   public static PromptBehavior fromTag(PromptTag tag) {
+    var flags = new HashMap<>(tag.flags());
+    // Has a field of its own in the definition of a player prompt.
+    flags.remove(PromptTag.FOLLOW_FLAG);
     if (tag.validatorAlias() == null
         && tag.type() == PromptTag.AnswerType.NONE
         && tag.timeout() == null
-        && tag.flags().isEmpty()
+        && flags.isEmpty()
         && tag.breakIf() == null) return null;
-    var flags = new HashMap<>(tag.flags());
     if (tag.sensitive()) flags.remove(PromptTag.SENSITIVE_FLAG);
     return new PromptBehavior(
         tag.validatorAlias(),

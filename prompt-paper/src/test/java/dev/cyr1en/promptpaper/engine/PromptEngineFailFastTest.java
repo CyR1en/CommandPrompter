@@ -1,7 +1,11 @@
 package dev.cyr1en.promptpaper.engine;
 
+import static dev.cyr1en.promptpaper.preset.SharedPresets.Status.MISSING;
+import static dev.cyr1en.promptpaper.preset.SharedPresets.Status.OWN_SYNTAX;
+import static dev.cyr1en.promptpaper.preset.SharedPresets.Status.REFUSED;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.clearInvocations;
@@ -21,9 +25,12 @@ import dev.cyr1en.promptpaper.preset.ExecutionPolicy;
 import dev.cyr1en.promptpaper.preset.PostCommand;
 import dev.cyr1en.promptpaper.preset.PresetRegistry;
 import dev.cyr1en.promptpaper.preset.PresetSnapshot;
+import dev.cyr1en.promptpaper.preset.SharedPresets;
+import dev.cyr1en.promptpaper.util.PluginLogger;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
@@ -103,6 +110,19 @@ class PromptEngineFailFastTest extends MockBukkitTest {
     assertTrue(result.get().promptTags().get(0).isPreset());
     assertEquals(1, result.get().postCmds().size());
     assertTrue(result.get().postCmds().get(0).isPreset());
+  }
+
+  @Test
+  void theConsoleSaysThatAMissingPresetMayBeInTheFileOfTheProxy() {
+    for (var status : SharedPresets.Status.values()) {
+      var log = mock(PluginLogger.class);
+      when(plugin.getPluginLogger()).thenReturn(log);
+      when(registry.sharedStatus()).thenReturn(status);
+      assertTrue(engine.intercept(createPlayer(), "/cmd <@gone>").isEmpty());
+      verify(log).err(contains("references unknown element"), any(), eq("prompts=[gone]"));
+      boolean notUsed = Set.of(OWN_SYNTAX, MISSING, REFUSED).contains(status);
+      verify(log, times(notUsed ? 1 : 0)).warn(contains("does not use the proxy's current"));
+    }
   }
 
   @Test

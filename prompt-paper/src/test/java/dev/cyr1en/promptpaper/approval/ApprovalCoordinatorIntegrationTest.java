@@ -1634,6 +1634,65 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(approver));
   }
 
+  /** On Folia the two can have different threads, and a placeholder may look around its player. */
+  @Test
+  void theMessageOfAGateIsWrittenOnTheThreadOfWhoeverAsks() {
+    var initiator = createPlayer("Alice");
+    var approver = createPlayer("Bob");
+    var owner = new AtomicReference<Player>();
+    var papi = mockPlaceholders();
+    when(papi.expand(any(), anyString()))
+        .thenAnswer(
+            call -> {
+              assertSame(initiator, owner.get());
+              return "Admin";
+            });
+    var coordinator =
+        new ApprovalCoordinator(
+            plugin,
+            scheduler,
+            registry,
+            screenManager,
+            engine,
+            capabilityRegistry,
+            leaseRegistry,
+            new ChatApprovalPresenter(),
+            player ->
+                (task, retired) -> {
+                  var before = owner.getAndSet(player);
+                  task.run();
+                  owner.set(before);
+                },
+            (player, delayTicks, onTimeout, onRetired) -> () -> {});
+    var gate =
+        new ApprovalGateDefinition(
+            "trade",
+            TemplateCompiler.compile("Bob"),
+            TemplateCompiler.compile("{player} is %player_rank%"));
+    var request = new PreDispatchGateSpec.Approval("trade");
+    var completion =
+        new InputCompletion(
+            initiator.getUniqueId(),
+            1L,
+            1L,
+            List.of(),
+            "say trade",
+            new ExecutionPlanDefinition(
+                TemplateCompiler.compile("say trade"), List.of(request), List.of()),
+            new PresetSnapshot(Map.of(), Map.of(), Map.of("trade", gate), Map.of(), 1L),
+            DispatchContextSnapshot.player());
+    var instance =
+        new ExecutionPlanInstance(
+            ExecutionId.create(), completion, ExecutionStage.PRE_DISPATCH_GATES);
+    registry.register(instance);
+    var results = new ArrayList<PreDispatchGateResult>();
+
+    coordinator.evaluateGate(initiator, instance, request, 0, results::add);
+
+    assertEquals(List.of(), results);
+    assertTrue(approver.nextMessage().contains("Alice is Admin"));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"valid", "unexpanded", "over_limit", "control", "throw", "missing_hook"})
   void gateMessageExpandsOnlyTrustedTokensAndFailsClosedOnInvalidPapi(String result) {
@@ -2084,9 +2143,9 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
             null);
 
     ApprovalCoordinator.BoundGate boundGate1 =
-        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Bob");
+        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Bob", false);
     ApprovalCoordinator.BoundGate boundGate2 =
-        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Charlie");
+        new ApprovalCoordinator.BoundGate(0, "gate1", gate, UUID.randomUUID(), "Charlie", false);
 
     ApprovalCoordinator.BoundApprovalPlan stalePlan =
         new ApprovalCoordinator.BoundApprovalPlan(execId, List.of(boundGate1));
@@ -2627,7 +2686,8 @@ class ApprovalCoordinatorIntegrationTest extends MockBukkitTest {
     // Target executor enforces exact-name match; case mismatch fails closed
     assertEquals(1, results.size());
     assertEquals(PreDispatchGateResult.Status.ERROR, results.get(0).status());
-    assertTrue(results.get(0).detail().contains("mismatch on owner thread"));
+    assertEquals(
+        "Target approver 'bobmaster' must be written as 'BobMaster'", results.get(0).detail());
     assertEquals(0, capabilityRegistry.size());
     assertEquals(0, leaseRegistry.size());
     assertEquals(0, coordinator.boundPlansCount());

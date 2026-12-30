@@ -21,6 +21,7 @@ import java.lang.reflect.Type;
  *   <li>{@code "dialog"} → {@link DialogPrompt}
  *   <li>{@code "confirmation"} → {@link ConfirmationPrompt}
  *   <li>{@code "item"} → {@link ItemPrompt}
+ *   <li>{@code "server_ui"} → {@link ServerUiPrompt}
  * </ul>
  *
  * <p>The deserializer also injects the schema-declared default of {@code true} for the
@@ -54,6 +55,12 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
     }
     String type = obj.get("type").getAsString();
     validateBehavior(obj);
+    if (obj.has("follow")) {
+      if (!type.equals("player_ui")) {
+        throw new IllegalArgumentException("follow only works in a player_ui prompt");
+      }
+      PresetGson.readBoolean(obj.get("follow"), "follow");
+    }
     if (obj.has("dialog_type") && obj.get("dialog_type").isJsonObject()) {
       var dt = obj.getAsJsonObject("dialog_type");
       if (dt.has("max_buttons")) PresetGson.readInteger(dt.get("max_buttons"), "max_buttons");
@@ -78,6 +85,7 @@ public class PromptDefinitionDeserializer implements JsonDeserializer<PromptDefi
       case "dialog" -> deserializeDialog(obj, context);
       case "confirmation" -> deserializeConfirmation(obj, context);
       case "item" -> deserializeItem(obj, context);
+      case "server_ui" -> context.deserialize(obj, ServerUiPrompt.class);
       default -> throw new JsonParseException("Unknown PromptDefinition type: " + type);
     };
   }

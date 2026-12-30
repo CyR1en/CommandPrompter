@@ -14,6 +14,8 @@ import dev.cyr1en.promptpaper.custom.PlayerExecutor;
 import dev.cyr1en.promptpaper.custom.ProviderLifecycleCoordinator;
 import dev.cyr1en.promptpaper.custom.ScreenResolution;
 import dev.cyr1en.promptpaper.custom.SessionVerificationSnapshot;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
+import dev.cyr1en.promptpaper.engine.InterceptResult;
 import dev.cyr1en.promptpaper.engine.PromptEngine;
 import dev.cyr1en.promptpaper.execution.coordinator.ExecutionCoordinator;
 import dev.cyr1en.promptpaper.execution.dispatch.PaperImmediateActionDispatcher;
@@ -23,6 +25,8 @@ import dev.cyr1en.promptpaper.execution.runtime.ExecutionRegistry;
 import dev.cyr1en.promptpaper.execution.runtime.InputCompletion;
 import dev.cyr1en.promptpaper.factory.PromptFactory;
 import dev.cyr1en.promptpaper.item.snapshot.ItemSnapshot;
+import dev.cyr1en.promptpaper.network.PickedPlayer;
+import dev.cyr1en.promptpaper.network.PicksPlayer;
 import dev.cyr1en.promptpaper.preset.ActionsSource;
 import dev.cyr1en.promptpaper.preset.DialogPrompt;
 import dev.cyr1en.promptpaper.preset.PromptDefinition;
@@ -36,8 +40,10 @@ import dev.cyr1en.promptui.DialogScreen;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -109,6 +115,17 @@ public class ScreenManager {
   private record ItemSelections(long incarnation, Map<Integer, ItemSnapshot> byAnswerIndex) {}
 
   private final Map<UUID, ItemSelections> itemSelections = new ConcurrentHashMap<>();
+
+  /** Who a session's player picked in PlayerUI, by answer index. */
+  private record PlayerPicks(
+      long incarnation, Map<Integer, PickedPlayer> byAnswerIndex, PickedPlayer followed) {}
+
+  private final Map<UUID, PlayerPicks> playerPicks = new ConcurrentHashMap<>();
+
+  /** A session that waits to hear which players named in an answer are on other servers. */
+  private record NameCheck(PromptSession session, boolean inChat) {}
+
+  private final Map<UUID, NameCheck> nameChecks = new ConcurrentHashMap<>();
   private final PromptTimeoutWarnings timeoutWarnings = new PromptTimeoutWarnings();
 
   private final ProviderLifecycleCoordinator providerLifecycleCoordinator;
@@ -253,14 +270,18 @@ public class ScreenManager {
   /**
    * Intercepts the command line for prompt tags and begins showing the first prompt to the player.
    *
-   * @return how the engine classified this command, or null when it recorded nothing. It is read
-   *     before any screen starts: a screen that fails to start tears the session down and erases
-   *     the engine's per-player record, but the command was still claimed and must not run.
+   * @return how the engine classified this command. A screen that fails to start tears the session
+   *     down and erases the engine's per-player record, but the command was still claimed and must
+   *     not run.
    */
-  public dev.cyr1en.promptpaper.engine.InterceptResult startSession(
-      Player player, String commandLine) {
-    var parsed = engine.intercept(player, commandLine);
-    var result = engine.lastInterceptResult(player).orElse(null);
+  public InterceptResult startSession(Player player, String commandLine) {
+    return startSession(player, commandLine, CommandOrigin.SERVER);
+  }
+
+  /** Like {@link #startSession(Player, String)}, for a line from the given origin. */
+  public InterceptResult startSession(Player player, String commandLine, CommandOrigin origin) {
+    var result = engine.interceptResult(player, commandLine, origin);
+    var parsed = result.toOptional();
     if (parsed.isEmpty()) {
       plugin.getPluginLogger().debug("No prompts to show for " + player.getName());
       return result;
@@ -432,7 +453,8 @@ public class ScreenManager {
     var sessionResult =
         new dev.cyr1en.promptcore.SessionResult(commandLine, List.of(), List.of(), List.of());
     var completion =
-        InputCompletion.of(uuid, 1L, 0L, sessionResult, plan, snapshot, dispatchSnapshot);
+        InputCompletion.of(uuid, 1L, 0L, sessionResult, plan, snapshot, dispatchSnapshot)
+            .withOrigin(CommandOrigin.DELEGATE);
     executionCoordinator.coordinate(target, completion, sessionResult);
   }
 
@@ -582,6 +604,7 @@ public class ScreenManager {
         cancelTimeout(uuid);
         lifecycle.unlink(uuid);
         var dispatchContext = takeDispatchContext(uuid);
+        var picks = currentPicks(player);
         // As in teardown: release before the cancel, which starts the on-cancel actions that a
         // later executionCoordinator.cancel would stop again.
         releaseDerivedResources(uuid);
@@ -589,7 +612,12 @@ public class ScreenManager {
           player.closeInventory();
         } catch (Throwable ignored) {
         }
-        engine.cancel(player, CancelReason.MANUAL, dispatchContext);
+        engine.cancel(
+            player,
+            CancelReason.MANUAL,
+            dispatchContext,
+            dev.cyr1en.promptpaper.engine.CancellationMode.USER_ACTIONS,
+            picks);
         return;
       }
 
@@ -670,7 +698,7 @@ public class ScreenManager {
             var session = engine.getSession(player).orElse(null);
             if (session == null) return null;
             var partial = session.buildPartialCommand();
-            return new DialogCompletionContext(player, partial);
+            return new DialogCompletionContext(player, partial, engine.originOf(player));
           }
         }
       }
@@ -684,7 +712,7 @@ public class ScreenManager {
     var session = engine.getSession(player).orElse(null);
     if (session == null) return null;
     var partial = session.buildPartialCommand();
-    return new DialogCompletionContext(player, partial);
+    return new DialogCompletionContext(player, partial, engine.originOf(player));
   }
 
   /** Routes chat on the player's executor, retaining the attempt that received the message. */
@@ -713,25 +741,7 @@ public class ScreenManager {
           .execute(
               () -> {
                 var current = lifecycle.currentSession(player, snapshot);
-                if (current == null) return;
-                if (isDisconnecting(player)) {
-                  discardDisconnecting(player);
-                  return;
-                }
-                try {
-                  callback.accept(current);
-                } catch (RuntimeException failure) {
-                  // Validation may have already consumed the handle. Drop only the failed session.
-                  if (engine.getSession(player).orElse(null) == current)
-                    discardState(snapshot.playerUuid());
-                  plugin
-                      .getPluginLogger()
-                      .debug(
-                          "Unable to process screen callback for "
-                              + snapshot.playerUuid()
-                              + ": "
-                              + safeMessage(failure));
-                }
+                if (current != null) runInSession(player, current, callback);
               },
               () -> discardAttempt(snapshot));
     } catch (Exception e) {
@@ -744,6 +754,36 @@ public class ScreenManager {
                   + safeMessage(e));
       discardAttempt(snapshot);
     }
+  }
+
+  /** Runs on the player's scheduler. A failure ends the session. */
+  private void runInSession(
+      Player player, PromptSession session, Consumer<PromptSession> callback) {
+    if (isDisconnecting(player)) {
+      discardDisconnecting(player);
+      return;
+    }
+    try {
+      callback.accept(session);
+    } catch (RuntimeException failure) {
+      // Validation may have already consumed the handle. Drop only the failed session.
+      discardIfCurrent(player, session);
+      plugin
+          .getPluginLogger()
+          .debug(
+              "Unable to process screen callback for "
+                  + player.getUniqueId()
+                  + ": "
+                  + safeMessage(failure));
+    }
+  }
+
+  private void discardIfCurrent(Player player, PromptSession session) {
+    if (isCurrent(player, session)) discardState(player.getUniqueId());
+  }
+
+  private boolean isCurrent(Player player, PromptSession session) {
+    return engine.getSession(player).orElse(null) == session;
   }
 
   private static String safeMessage(Throwable error) {
@@ -804,27 +844,121 @@ public class ScreenManager {
       }
       case ScreenResultRouter.Batch(var expected) ->
           handleBatchResult(
-              player, tag, result.answer(), expected, expectedIncarnation, expectedGeneration);
+              player,
+              session,
+              tag,
+              result.answer(),
+              expected,
+              expectedIncarnation,
+              expectedGeneration);
       case ScreenResultRouter.Single ignored ->
-          handleSingleResult(player, tag, screen, result, expectedIncarnation, expectedGeneration);
+          handleSingleResult(
+              player, session, tag, screen, result, expectedIncarnation, expectedGeneration);
     }
+  }
+
+  /**
+   * Finds out which players named in a prompt's answers are on other servers, then goes on. That is
+   * at once when there is nobody to ask about.
+   *
+   * <p>While the proxy is asked, the player has no screen and no timeout, because both ended with
+   * the answer, so another answer or a late timeout finds nothing to act on. They still count as
+   * being in a prompt. A session that was cancelled or replaced meanwhile is left alone.
+   *
+   * @param inChat whether the answer was typed in chat
+   */
+  private void lookUpNames(
+      Player player,
+      PromptSession session,
+      PromptTag tag,
+      boolean inChat,
+      Set<String> names,
+      Consumer<NetworkNames> next) {
+    var origin = engine.originOf(player);
+    Consumer<Optional<Set<String>>> goOn =
+        elsewhere -> {
+          if (elsewhere.isPresent()) {
+            next.accept(new NetworkNames(origin, elsewhere.get()));
+            return;
+          }
+          player.sendMessage(
+              plugin.getConfigLoader().getI18n().get("network.check.no_answer", player));
+          reshowAfterRejectedAnswer(player, tag);
+        };
+    var lookup = validator.findElsewhere(player, names);
+    if (lookup.isDone()) {
+      goOn.accept(lookup.join());
+      return;
+    }
+    var uuid = player.getUniqueId();
+    var check = new NameCheck(session, inChat);
+    nameChecks.put(uuid, check);
+    lookup.thenAccept(
+        elsewhere ->
+            playerExecutorFactory
+                .apply(player)
+                .execute(
+                    () -> {
+                      nameChecks.remove(uuid, check);
+                      if (!isCurrent(player, session)) return;
+                      runInSession(player, session, current -> goOn.accept(elsewhere));
+                    },
+                    () -> {
+                      nameChecks.remove(uuid, check);
+                      discardIfCurrent(player, session);
+                    }));
   }
 
   private void handleSingleResult(
       Player player,
+      PromptSession session,
       PromptTag tag,
       InputScreen screen,
       ScreenResult result,
       long expectedIncarnation,
       long expectedGeneration) {
+    Consumer<NetworkNames> submit =
+        names ->
+            submitSingleAnswer(
+                player, tag, screen, result, names, expectedIncarnation, expectedGeneration);
+    var origin = engine.originOf(player);
+    var name = validator.nameToLookUp(player, result.answer(), tag, null, origin);
+    var picked = pickedIn(screen);
+    if (picked != null && name.isPresent() && name.get().equals(picked.name())) {
+      // The proxy confirmed the pick a moment ago.
+      submit.accept(new NetworkNames(origin, Set.of(picked.name())));
+      return;
+    }
+    var inChat = withoutWrappers(screen) instanceof ChatPromptScreen;
+    lookUpNames(player, session, tag, inChat, name.map(Set::of).orElseGet(Set::of), submit);
+  }
+
+  private void submitSingleAnswer(
+      Player player,
+      PromptTag tag,
+      InputScreen screen,
+      ScreenResult result,
+      NetworkNames names,
+      long expectedIncarnation,
+      long expectedGeneration) {
     int answerIndex = nextAnswerIndex(player);
-    var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex);
-    if (cleanAnswer == null) {
+    var picked = pickedIn(screen);
+    var cleanAnswer = validateAnswer(player, result.answer(), tag, answerIndex, names);
+    if (cleanAnswer == null
+        || (picked != null
+            && !validator.acceptsPick(
+                player,
+                picked,
+                tag,
+                answerIndex,
+                dispatchModes.containsKey(player.getUniqueId())))) {
       plugin.getPluginLogger().debug("Validation failed for " + player.getName());
       reshowAfterRejectedAnswer(player, tag);
       return;
     }
 
+    // Before the break condition, which may ask about the player just picked.
+    recordPick(player, tag, picked, answerIndex);
     if (checkBreakIf(player, tag, List.of(cleanAnswer))) {
       return;
     }
@@ -917,10 +1051,12 @@ public class ScreenManager {
           }
         }
         itemSelections.remove(uuid);
+        playerPicks.remove(uuid);
         return;
       }
 
       var artifacts = artifactsOpt.get();
+      var picks = takePicks(uuid, artifacts.incarnation());
       var completion =
           InputCompletion.of(
                   uuid,
@@ -931,7 +1067,10 @@ public class ScreenManager {
                   artifacts.presetSnapshot(),
                   dispatchSnapshot,
                   artifacts.originalPostCommands())
-              .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()));
+              .withItemSelections(takeItemSelections(uuid, artifacts.incarnation()))
+              .withPickedPlayers(picks.byAnswerIndex())
+              .withFollowed(picks.followed())
+              .withOrigin(artifacts.origin());
 
       executionCoordinator.coordinate(player, completion, sessionResult);
     } else {
@@ -1002,6 +1141,7 @@ public class ScreenManager {
   /** Validates all answer-bearing dialog rows before submitting the batch. */
   private void handleBatchResult(
       Player player,
+      PromptSession session,
       PromptTag tag,
       String rawPayload,
       int expected,
@@ -1015,11 +1155,37 @@ public class ScreenManager {
       reshowAfterRejectedAnswer(player, tag);
       return;
     }
-    var answers = new ArrayList<String>(expected);
+    var origin = engine.originOf(player);
+    var toLookUp = new HashSet<String>();
+    for (int i = 0; i < rawAnswers.size(); i++) {
+      validator
+          .nameToLookUp(player, rawAnswers.get(i), tag, fields.alias(i), origin)
+          .ifPresent(toLookUp::add);
+    }
+    lookUpNames(
+        player,
+        session,
+        tag,
+        false,
+        toLookUp,
+        names ->
+            submitBatch(
+                player, tag, rawAnswers, fields, names, expectedIncarnation, expectedGeneration));
+  }
+
+  private void submitBatch(
+      Player player,
+      PromptTag tag,
+      List<String> rawAnswers,
+      DialogFieldValidation fields,
+      NetworkNames names,
+      long expectedIncarnation,
+      long expectedGeneration) {
+    var answers = new ArrayList<String>(rawAnswers.size());
     int firstIndex = nextAnswerIndex(player);
     for (var rawAnswer : rawAnswers) {
-      var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size());
-      if (!fields.validate(plugin, player, answers.size(), answer)) {
+      var answer = validateAnswer(player, rawAnswer, tag, firstIndex + answers.size(), names);
+      if (!fields.validate(plugin, player, answers.size(), answer, names)) {
         reshowAfterRejectedAnswer(player, tag);
         return;
       }
@@ -1027,12 +1193,12 @@ public class ScreenManager {
     }
     if (checkBreakIf(player, tag, answers)) return;
 
-    var submitted = engine.submitAnswers(player, answers, expected);
+    var submitted = engine.submitAnswers(player, answers, answers.size());
     handleSubmitted(player, submitted, expectedIncarnation, expectedGeneration);
   }
 
   private boolean checkBreakIf(Player player, PromptTag tag, List<String> candidateAnswers) {
-    var reason = validator.breakReason(player, tag, candidateAnswers);
+    var reason = validator.breakReason(player, tag, candidateAnswers, currentPicks(player));
     reason.ifPresent(cancel -> teardown(player, cancel, false, true));
     return reason.isPresent();
   }
@@ -1087,6 +1253,51 @@ public class ScreenManager {
         : Map.of();
   }
 
+  /** Who was picked in PlayerUI, or null if this screen is another one or gave a typed answer. */
+  private static PickedPlayer pickedIn(InputScreen screen) {
+    return ScreenResultRouter.unwrap(screen) instanceof PicksPlayer picker ? picker.picked() : null;
+  }
+
+  /** Keeps who was picked in PlayerUI, because the answer is only a name. */
+  private void recordPick(Player player, PromptTag tag, PickedPlayer picked, int answerIndex) {
+    var session = engine.getSession(player).orElse(null);
+    if (picked == null || session == null) return;
+    playerPicks.compute(
+        player.getUniqueId(),
+        (uuid, existing) -> {
+          var earlier =
+              existing != null && existing.incarnation() == session.incarnation()
+                  ? existing
+                  : new PlayerPicks(session.incarnation(), Map.of(), null);
+          var picks = new java.util.HashMap<>(earlier.byAnswerIndex());
+          picks.put(answerIndex, picked);
+          return new PlayerPicks(
+              session.incarnation(),
+              Map.copyOf(picks),
+              tag.follows() ? picked : earlier.followed());
+        });
+  }
+
+  /** The players picked so far in the player's session. */
+  private Map<Integer, PickedPlayer> currentPicks(Player player) {
+    var picks = playerPicks.get(player.getUniqueId());
+    return picks != null
+            && engine
+                .getSession(player)
+                .filter(session -> session.incarnation() == picks.incarnation())
+                .isPresent()
+        ? picks.byAnswerIndex()
+        : Map.of();
+  }
+
+  /** The players picked in the session with this incarnation, removing them. */
+  private PlayerPicks takePicks(UUID uuid, long incarnation) {
+    var picks = playerPicks.remove(uuid);
+    return picks != null && picks.incarnation() == incarnation
+        ? picks
+        : new PlayerPicks(incarnation, Map.of(), null);
+  }
+
   /** The index the session's next answer gets, as {@code {N}} in a template refers to it. */
   private int nextAnswerIndex(Player player) {
     return engine.getSession(player).map(session -> session.answers().size()).orElse(0);
@@ -1097,13 +1308,26 @@ public class ScreenManager {
    *
    * @param answerIndex the index this answer gets in the session's answers
    */
-  private String validateAnswer(Player player, String rawAnswer, PromptTag tag, int answerIndex) {
+  private String validateAnswer(
+      Player player, String rawAnswer, PromptTag tag, int answerIndex, NetworkNames names) {
     return validator.validate(
-        player, rawAnswer, tag, answerIndex, dispatchModes.containsKey(player.getUniqueId()));
+        player,
+        rawAnswer,
+        tag,
+        answerIndex,
+        dispatchModes.containsKey(player.getUniqueId()),
+        names);
   }
 
+  /** Whether the player is in a prompt: one is open, or the names in its answer are checked. */
   public boolean hasActiveScreen(Player player) {
-    return getActiveScreenHandle(player.getUniqueId()) != null;
+    return getActiveScreenHandle(player.getUniqueId()) != null || nameCheck(player) != null;
+  }
+
+  /** The check that the player's session waits for, otherwise {@code null}. */
+  private NameCheck nameCheck(Player player) {
+    var check = nameChecks.get(player.getUniqueId());
+    return check != null && isCurrent(player, check.session()) ? check : null;
   }
 
   public InputScreen getActiveScreen(Player player) {
@@ -1119,20 +1343,29 @@ public class ScreenManager {
         : null;
   }
 
+  /**
+   * Whether chat from this player belongs to a prompt and must stay private. While the names in an
+   * answer from chat are checked, {@link #handleChatInput} drops what the player types.
+   */
   public boolean hasChatScreen(Player player) {
-    return chatScreen(getActiveScreen(player)) != null;
+    if (chatScreen(getActiveScreen(player)) != null) return true;
+    var check = nameCheck(player);
+    return check != null && check.inChat();
   }
 
   private static ChatPromptScreen chatScreen(InputScreen screen) {
+    // A chat screen that is not open yet (a title wrapper still showing its title) does not take
+    // chat, so the player's messages reach chat normally until the prompt appears.
+    return withoutWrappers(screen) instanceof ChatPromptScreen chatScreen && chatScreen.isOpen()
+        ? chatScreen
+        : null;
+  }
+
+  private static InputScreen withoutWrappers(InputScreen screen) {
     if (screen instanceof TitleWrapperScreen wrapper) {
       screen = wrapper.delegate();
     }
-    if (screen instanceof AbstractWrapperPromptScreen wrapper) {
-      screen = wrapper.wrapped;
-    }
-    // A chat screen that is not open yet (a title wrapper still showing its title) does not take
-    // chat, so the player's messages reach chat normally until the prompt appears.
-    return screen instanceof ChatPromptScreen chatScreen && chatScreen.isOpen() ? chatScreen : null;
+    return screen instanceof AbstractWrapperPromptScreen wrapper ? wrapper.wrapped : screen;
   }
 
   /** Cancels the active screen, timeout, and session for the player. */
@@ -1202,6 +1435,7 @@ public class ScreenManager {
   private void releaseDerivedResources(UUID uuid) {
     lifecycle.clearRetries(uuid);
     itemSelections.remove(uuid);
+    playerPicks.remove(uuid);
     timeoutWarnings.cancel(uuid);
     if (plugin.getNonceRegistry() != null) {
       plugin.getNonceRegistry().invalidatePlayer(uuid);
@@ -1325,6 +1559,7 @@ public class ScreenManager {
     try {
       var screen = unlinkAndInvalidateScreen(uuid, false);
       var dispatchContext = takeDispatchContext(uuid);
+      var picks = currentPicks(player);
       releaseDerivedResources(uuid);
       // Close before the on-cancel actions run: one of them may open a menu or dialog, which the
       // prompt screen's close would dismiss. The attempt is already unlinked, so a result that
@@ -1338,7 +1573,7 @@ public class ScreenManager {
               .debug("Unable to close screen for " + uuid + ": " + e.getMessage());
         }
       }
-      engine.cancel(player, reason, dispatchContext, mode);
+      engine.cancel(player, reason, dispatchContext, mode, picks);
       if (notifyCancelled
           && plugin.getConfigLoader() != null
           && plugin.getConfigLoader().getConfig() != null

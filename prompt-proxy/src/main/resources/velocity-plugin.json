@@ -1,0 +1,8 @@
+{
+  "id": "commandprompter",
+  "name": "CommandPrompter",
+  "version": "${version}",
+  "description": "Prompts across every server on the proxy.",
+  "authors": ["CyR1en"],
+  "main": "dev.cyr1en.promptproxy.velocity.VelocityEntry"
+}

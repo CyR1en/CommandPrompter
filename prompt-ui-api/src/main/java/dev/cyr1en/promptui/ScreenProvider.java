@@ -21,7 +21,7 @@ public interface ScreenProvider {
   /**
    * Create an anvil input screen for the given player.
    *
-   * @param plugin the owning plugin (used for event registration & scheduler calls)
+   * @param plugin the owning plugin (used for event registration and scheduler calls)
    * @param player the player that will interact with the screen
    * @param text the display text shown above the anvil
    * @return the new screen; the caller will configure and open it
@@ -31,7 +31,7 @@ public interface ScreenProvider {
   /**
    * Create a sign input screen for the given player.
    *
-   * @param plugin the owning plugin (used for event registration & scheduler calls)
+   * @param plugin the owning plugin (used for event registration and scheduler calls)
    * @param player the player that will interact with the screen
    * @param lines the default lines to display on the virtual sign
    * @return the new screen; the caller will configure and open it

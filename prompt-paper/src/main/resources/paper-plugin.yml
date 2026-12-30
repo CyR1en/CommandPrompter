@@ -56,6 +56,9 @@ permissions:
   promptpaper.inline.placeholders:
     description: Resolves PlaceholderAPI placeholders in inline prompt text typed by the player
     default: false
+  promptpaper.inline.network:
+    description: Lets prompt tags typed by the player list other servers behind the proxy
+    default: true
   promptpaper.consoledelegate:
     description: Allows using /consoledelegate
   promptpaper.playerdelegate:

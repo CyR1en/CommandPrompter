@@ -19,7 +19,8 @@
           { "$ref": "#/$defs/signPrompt" },
           { "$ref": "#/$defs/dialogPrompt" },
           { "$ref": "#/$defs/confirmationPrompt" },
-          { "$ref": "#/$defs/itemPrompt" }
+          { "$ref": "#/$defs/itemPrompt" },
+          { "$ref": "#/$defs/serverUiPrompt" }
         ]
       }
     },
@@ -181,6 +182,27 @@
         "filter": { "type": "string" },
         "cancel_button": { "$ref": "#/$defs/uiButton" },
         "previous_button": { "$ref": "#/$defs/uiButton" },
+        "next_button": { "$ref": "#/$defs/uiButton" },
+        "follow": {
+          "type": "boolean",
+          "default": false,
+          "description": "First moves the player to the server of the player they pick, and runs the command there. Without a proxy, or on the same server, the command simply runs."
+        }
+      }
+    },
+    "serverUiPrompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Lets the player pick a server behind the proxy. The answer is the server's name. Needs CommandPrompter on the proxy.",
+      "required": ["type", "id", "prompt_text"],
+      "properties": {
+        "behavior": { "$ref": "#/$defs/promptBehavior" },
+        "type": { "const": "server_ui" },
+        "id": { "type": "string", "minLength": 1 },
+        "prompt_text": { "type": "string", "minLength": 1 },
+        "title_display": { "$ref": "#/$defs/titleDisplay" },
+        "cancel_button": { "$ref": "#/$defs/uiButton" },
+        "previous_button": { "$ref": "#/$defs/uiButton" },
         "next_button": { "$ref": "#/$defs/uiButton" }
       }
     },
@@ -266,8 +288,11 @@
         "execution_policy": { "type": "string", "enum": ["on_complete", "on_cancel"], "description": "Execution policy determining when this post-command runs." },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
         "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
-        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
-      }
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
+        "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
+      },
+      "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+      "then": { "properties": { "execute_as": { "const": "console" } } }
     },
     "trustedPresetAction": {
       "type": "object",
@@ -283,8 +308,11 @@
         },
         "execute_as": { "type": "string", "enum": ["console", "player"], "description": "Execution privilege context." },
         "delay_ticks": { "type": "integer", "minimum": 0, "maximum": 72000, "default": 0, "description": "Execution delay in server ticks (0 to 72000)." },
-        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
-      }
+        "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
+        "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
+      },
+      "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+      "then": { "properties": { "execute_as": { "const": "console" } } }
     },
     "approvalGate": {
       "type": "object",
@@ -317,6 +345,11 @@
           "default": "auto_approve",
           "description": "Self-approval policy when the initiating player is also the target."
         },
+        "network": {
+          "type": "boolean",
+          "default": false,
+          "description": "Look for the target on the other servers of the network if they are not on this one. Without it, the gate looks there only if the proxy owns the command or the target was picked from another server."
+        },
         "on_deny": {
           "type": "object",
           "additionalProperties": false,
@@ -332,8 +365,11 @@
             },
             "execute_as": { "type": "string", "enum": ["console", "player"] },
             "delay_ticks": { "type": "integer", "enum": [0], "default": 0 },
-            "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." }
-          }
+            "allow_args": { "type": "boolean", "default": false, "description": "When the command runs as console, let an answer it inserts ({0}, {input:N}) contain spaces or start with @. By default such an answer must be a single argument, and the player is asked again otherwise." },
+            "run_on": { "type": "string", "pattern": "^(proxy|\\{[0-9]{1,9}\\.server\\})$", "description": "Only in the network's presets.json on the proxy. Runs the command on the proxy ('proxy'), or as console on the server of the player picked in an answer ('{0.server}'). Without it the command runs on the server that prompted. A default with several words ({0:default=\"no reason\"}) then needs allow_args if the command runs as console, because the other side sees only the finished value.", "examples": ["proxy", "{0.server}"] }
+          },
+          "if": { "required": ["run_on"], "properties": { "run_on": { "not": { "const": "proxy" } } } },
+          "then": { "properties": { "execute_as": { "const": "console" } } }
         }
       }
     },
@@ -369,7 +405,7 @@
       "required": ["label", "input_type"],
       "properties": {
         "label": { "type": "string", "minLength": 1 },
-        "input_type": { "type": "string", "enum": ["text", "number", "choice"] },
+        "input_type": { "type": "string", "enum": ["text", "number", "choice", "server"] },
         "validator": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Input-Validation alias for this field, in addition to the prompt's behavior.validator." },
         "constraints": {
           "type": "array",
@@ -401,26 +437,27 @@
     },
     "dialogTypeConfig": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["type"],
       "properties": {
+        "type": { "type": "string", "enum": ["multi_action", "confirmation"] },
+        "columns": { "type": "integer", "minimum": 1 },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/actionButton" }
+        },
+        "actions_source": { "type": "string", "const": "tab_completion" },
         "max_buttons": { "type": "integer", "minimum": 1 },
-        "type": { "type": "string", "enum": ["multi_action", "confirmation"] }
+        "exit_action": { "$ref": "#/$defs/dialogButton" },
+        "confirm_action": { "$ref": "#/$defs/dialogButton" },
+        "cancel_action": { "$ref": "#/$defs/dialogButton" }
       },
       "allOf": [
         {
           "if": { "properties": { "type": { "const": "multi_action" } } },
           "then": {
             "required": ["columns"],
-            "properties": {
-              "columns": { "type": "integer", "minimum": 1 },
-              "actions": {
-                "type": "array",
-                "minItems": 1,
-                "items": { "$ref": "#/$defs/actionButton" }
-              },
-              "actions_source": { "type": "string", "const": "tab_completion" },
-              "exit_action": { "$ref": "#/$defs/dialogButton" }
-            },
             "oneOf": [
               { "required": ["actions"] },
               { "required": ["actions_source"] }
@@ -429,13 +466,7 @@
         },
         {
           "if": { "properties": { "type": { "const": "confirmation" } } },
-          "then": {
-            "required": ["confirm_action"],
-            "properties": {
-              "confirm_action": { "$ref": "#/$defs/dialogButton" },
-              "cancel_action": { "$ref": "#/$defs/dialogButton" }
-            }
-          }
+          "then": { "required": ["confirm_action"] }
         }
       ]
     },
@@ -452,11 +483,13 @@
         "title_display": { "$ref": "#/$defs/titleDisplay" },
         "base": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "body": {
               "type": "array",
               "items": {
                 "type": "object",
+                "additionalProperties": false,
                 "required": ["type"],
                 "properties": {
                   "type": { "type": "string", "enum": ["plain_message", "item"] },

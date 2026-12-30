@@ -2,6 +2,8 @@ package dev.cyr1en.promptpaper.screen.dialog;
 
 import dev.cyr1en.promptui.ScreenResult;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.event.ClickCallback;
@@ -58,6 +60,37 @@ public final class DialogLifecycle {
     return open && render == expectedRender;
   }
 
+  /**
+   * Shows the current render as soon as its content is there, which may be now. Content that comes
+   * after the dialog was closed or rendered again is dropped.
+   *
+   * @param player runs what it is given on the player's scheduler
+   * @param failed receives why the content or the dialog cannot be shown, if that turns out later.
+   *     Otherwise it is thrown.
+   */
+  public <T> void showWhenReady(
+      CompletableFuture<T> content, Executor player, Consumer<T> show, Consumer<Throwable> failed) {
+    if (content.isDone()) {
+      show.accept(content.join());
+      return;
+    }
+    long expected = render;
+    content.whenCompleteAsync(
+        (value, missing) -> {
+          if (render != expected) return;
+          if (missing != null) {
+            failed.accept(missing);
+            return;
+          }
+          try {
+            show.accept(value);
+          } catch (Throwable error) {
+            failed.accept(error);
+          }
+        },
+        player);
+  }
+
   /** Marks the client dialog as open. */
   public void opened() {
     open = true;
@@ -74,11 +107,13 @@ public final class DialogLifecycle {
   }
 
   /**
-   * Closes the dialog without delivering a result.
+   * Closes the dialog without delivering a result. One that still waits for its content never
+   * opens.
    *
    * @return whether this call transitioned an open dialog to closed
    */
   public boolean close(Runnable closeDialog) {
+    beginRender();
     if (!open) return false;
     open = false;
     callback = null;

@@ -24,7 +24,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
-import java.util.regex.Pattern;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
@@ -64,7 +63,7 @@ public class HookManager {
 
   private final CommandPrompter plugin;
   private final List<HookDescriptor> descriptors;
-  private final List<Pattern> reservedFilterPatterns;
+  private final List<FilterKey> reservedFilters;
   private final Predicate<String> pluginEnabledCheck;
   private final BiConsumer<Listener, CommandPrompter> listenerRegistrar;
   private final Consumer<Listener> listenerUnregistrar;
@@ -104,11 +103,11 @@ public class HookManager {
         throw new IllegalArgumentException("Duplicate hook descriptor ID: " + id);
       }
     }
-    this.reservedFilterPatterns = collectReservedPatterns(this.descriptors);
+    this.reservedFilters = collectReservedFilters(this.descriptors);
     this.pluginEnabledCheck = Objects.requireNonNull(pluginEnabledCheck, "pluginEnabledCheck");
     this.listenerRegistrar = Objects.requireNonNull(listenerRegistrar, "listenerRegistrar");
     this.listenerUnregistrar = Objects.requireNonNull(listenerUnregistrar, "listenerUnregistrar");
-    this.snapshot = HookSnapshot.empty(this.reservedFilterPatterns);
+    this.snapshot = HookSnapshot.empty(this.reservedFilters);
 
     this.placeholderService =
         new PlaceholderService(
@@ -121,7 +120,7 @@ public class HookManager {
         new BedrockFormService(
             () -> snapshot.providers(BedrockFormProvider.class), this::pluginLogger);
     this.playerFilterService =
-        new PlayerFilterService(() -> snapshot.filters(), () -> snapshot.reservedFilterPatterns());
+        new PlayerFilterService(() -> snapshot.filters(), () -> snapshot.reservedFilters());
   }
 
   /** Creates a lightweight, mutable {@link TestHookManager} for unit tests without Bukkit mocks. */
@@ -285,7 +284,7 @@ public class HookManager {
       debug("Disabling all hooks...");
       toDisable = new ArrayList<>(activeHooks.values());
       activeHooks.clear();
-      snapshot = HookSnapshot.empty(reservedFilterPatterns);
+      snapshot = HookSnapshot.empty(reservedFilters);
     }
     for (var hook : toDisable.reversed()) {
       hook.scope().close();
@@ -353,8 +352,7 @@ public class HookManager {
                   capabilities.computeIfAbsent(type, k -> new ArrayList<>()).addAll(impls));
       filters.addAll(active.filters());
     }
-    this.snapshot =
-        new HookSnapshot(activeHooks.keySet(), capabilities, filters, reservedFilterPatterns);
+    this.snapshot = new HookSnapshot(activeHooks.keySet(), capabilities, filters, reservedFilters);
   }
 
   private void notifyChangeListeners() {
@@ -367,14 +365,10 @@ public class HookManager {
     }
   }
 
-  private static List<Pattern> collectReservedPatterns(List<HookDescriptor> descriptors) {
-    var patterns = new ArrayList<Pattern>();
-    for (var descriptor : descriptors) {
-      for (var key : descriptor.reservedFilters()) {
-        patterns.add(key.pattern());
-      }
-    }
-    return List.copyOf(patterns);
+  private static List<FilterKey> collectReservedFilters(List<HookDescriptor> descriptors) {
+    return descriptors.stream()
+        .flatMap(descriptor -> descriptor.reservedFilters().stream())
+        .toList();
   }
 
   private PluginLogger pluginLogger() {
@@ -418,7 +412,7 @@ public class HookManager {
   public static final class TestHookManager extends HookManager {
     private final Map<Class<?>, List<Object>> testCapabilities = new LinkedHashMap<>();
     private final List<CacheFilter> testFilters = new ArrayList<>();
-    private final List<Pattern> testReserved = new ArrayList<>();
+    private final List<FilterKey> testReserved = new ArrayList<>();
 
     TestHookManager(CommandPrompter plugin) {
       super(plugin, List.of(), name -> false, (l, p) -> {}, l -> {});
@@ -458,16 +452,9 @@ public class HookManager {
       return this;
     }
 
-    /** Adds reserved filter patterns (representing unavailable hooks) to {@link #filters()}. */
-    public TestHookManager withReservedFilters(Pattern... patterns) {
-      testReserved.addAll(List.of(patterns));
-      republish();
-      return this;
-    }
-
     /** Adds reserved filter keys (representing unavailable hooks) to {@link #filters()}. */
     public TestHookManager withReservedFilters(FilterKey... keys) {
-      for (var key : keys) testReserved.add(key.pattern());
+      testReserved.addAll(List.of(keys));
       republish();
       return this;
     }

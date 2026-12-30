@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.custom;
 
+import dev.cyr1en.promptcore.BuiltInPromptType;
 import dev.cyr1en.promptpaper.config.PromptConfig;
 import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptui.api.CommandPrompterAPI;
@@ -105,6 +106,17 @@ public class CustomScreenRegistry implements CommandPrompterAPI {
     }
 
     String canonicalKey = key.toLowerCase(Locale.ROOT);
+    if (BuiltInPromptType.SERVER.aliases().contains(canonicalKey)) {
+      // Plugins from before the server picker can use this key. An exception in their onEnable()
+      // would make the server disable them, so they only lose this screen.
+      String reason =
+          "<"
+              + key
+              + ":...> is the server picker now. The plugin has to register its screen under another"
+              + " key, and the tags in your commands have to use that key.";
+      auditLogger.onAuditEvent(CustomScreenAuditEvent.rejected(key, safeOwnerName, reason));
+      return;
+    }
     if (canonicalKey.startsWith("@")
         || reservedKeys.contains(canonicalKey)
         || reservedKeys.contains(key)) {

@@ -41,6 +41,12 @@ public record ConditionalPostCommandDefinition(
     }
   }
 
+  /** Whether one of the branches has a {@code run_on}. */
+  boolean runsElsewhere() {
+    return (ifTrueAction != null && ifTrueAction.runOn() != null)
+        || (ifFalseAction != null && ifFalseAction.runOn() != null);
+  }
+
   public static void validateId(String id) {
     Objects.requireNonNull(id, "Conditional post-command id must not be null");
     if (!ID_PATTERN.matcher(id).matches()) {

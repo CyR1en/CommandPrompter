@@ -14,16 +14,19 @@ import java.util.Objects;
  * @param planDefinition compiled execution plan definition
  * @param presetSnapshot immutable preset snapshot captured at inception
  * @param originalPostCommands immutable full PCM source list captured at inception
+ * @param origin who wrote the command line
  */
 public record SessionInceptionArtifacts(
     long incarnation,
     long generation,
     ExecutionPlanDefinition planDefinition,
     PresetSnapshot presetSnapshot,
-    List<PostCommandMeta> originalPostCommands) {
+    List<PostCommandMeta> originalPostCommands,
+    CommandOrigin origin) {
 
   public SessionInceptionArtifacts {
     Objects.requireNonNull(presetSnapshot, "presetSnapshot must not be null");
+    Objects.requireNonNull(origin, "origin must not be null");
     originalPostCommands =
         originalPostCommands != null ? List.copyOf(originalPostCommands) : List.of();
   }
@@ -33,7 +36,7 @@ public record SessionInceptionArtifacts(
       long generation,
       ExecutionPlanDefinition planDefinition,
       PresetSnapshot presetSnapshot) {
-    this(incarnation, generation, planDefinition, presetSnapshot, List.of());
+    this(incarnation, generation, planDefinition, presetSnapshot, List.of(), CommandOrigin.SERVER);
   }
 
   public SessionInceptionArtifacts withGeneration(long nextGeneration) {
@@ -42,7 +45,8 @@ public record SessionInceptionArtifacts(
         nextGeneration,
         this.planDefinition,
         this.presetSnapshot,
-        this.originalPostCommands);
+        this.originalPostCommands,
+        this.origin);
   }
 
   public boolean matches(long expectedIncarnation, long expectedGeneration) {

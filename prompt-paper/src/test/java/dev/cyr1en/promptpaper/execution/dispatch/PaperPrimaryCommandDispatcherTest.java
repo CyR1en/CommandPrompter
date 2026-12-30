@@ -285,7 +285,7 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     var outcomeRef = new AtomicReference<DispatchOutcome>();
     var callbackCount = new AtomicInteger(0);
 
-    var request = PrimaryDispatchRequest.player(player, "testplayerfail");
+    var request = PrimaryDispatchRequest.player(player, "testplayerfail secret");
     dispatcher.dispatch(
         request,
         outcome -> {
@@ -297,6 +297,9 @@ class PaperPrimaryCommandDispatcherTest extends MockBukkitTest {
     assertNotNull(outcomeRef.get());
     assertTrue(outcomeRef.get().isFailure());
     assertEquals(DispatchErrorKind.DISPATCH_RETURNED_FALSE, outcomeRef.get().error().kind());
+    assertEquals(
+        "this server does not know /testplayerfail, or did not allow it",
+        outcomeRef.get().error().detail());
   }
 
   @Test

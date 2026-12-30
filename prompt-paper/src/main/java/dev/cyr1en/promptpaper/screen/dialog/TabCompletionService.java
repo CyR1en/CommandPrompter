@@ -1,17 +1,44 @@
 package dev.cyr1en.promptpaper.screen.dialog;
 
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
+import dev.cyr1en.promptpaper.network.Network;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandException;
 import org.bukkit.entity.Player;
 
 /**
  * Looks up tab-completion suggestions for a {@code d:tab} prompt by delegating to the server's
- * Bukkit {@link org.bukkit.command.CommandMap}. Returns an empty list on any failure (null input,
- * no match, no permission).
+ * Bukkit {@link org.bukkit.command.CommandMap}, or to the proxy for a command that belongs to it.
+ * Returns an empty list on any failure (null input, no match, no permission, no answer).
  */
 public final class TabCompletionService {
+
+  /**
+   * Like {@link #complete(Player, String)}, for a line that may belong to the proxy. The result is
+   * there at once unless the proxy was asked. Both proxies suggest whole tokens too.
+   */
+  public CompletableFuture<List<String>> complete(
+      Network network, DialogCompletionContext context) {
+    var line = context.partialCommand();
+    if (context.origin() != CommandOrigin.PROXY) {
+      return CompletableFuture.completedFuture(complete(context.player(), line));
+    }
+    return network
+        .ask(
+            context.player(),
+            Network.REPLY,
+            Message.CompleteResult.class,
+            n -> new Message.Complete(n, line))
+        .thenApply(
+            answer ->
+                answer
+                    .map(found -> continuations(found.suggestions(), unfinishedToken(line)))
+                    .orElseGet(List::of));
+  }
 
   /**
    * Returns completions for the last token of the given command line, or an empty list if the input

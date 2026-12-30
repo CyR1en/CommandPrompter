@@ -1,23 +1,35 @@
 package dev.cyr1en.promptpaper.execution.dispatch;
 
+import dev.cyr1en.promptnetwork.Message;
+import dev.cyr1en.promptpaper.CommandPrompter;
 import dev.cyr1en.promptpaper.custom.PlayerExecutor;
+import dev.cyr1en.promptpaper.engine.CommandOrigin;
+import dev.cyr1en.promptpaper.network.Network;
 import dev.cyr1en.promptpaper.util.Scheduler;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.PermissionAttachment;
-import org.bukkit.plugin.Plugin;
 
-/** Paper/Folia-compliant implementation of {@link PrimaryCommandDispatcher}. */
+/**
+ * Paper/Folia-compliant implementation of {@link PrimaryCommandDispatcher}.
+ *
+ * <p>It also decides whether a command runs here or on the proxy. The proxy runs one only after it
+ * has accepted it and was then told to go. So a command that was given up here never runs there.
+ * Then the proxy says how the command went. It may not have run after all, because a client can
+ * hold that word back until the proxy does not take it any more.
+ */
 public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
 
-  private final Plugin plugin;
+  private final CommandPrompter plugin;
   private final Scheduler scheduler;
 
-  public PaperPrimaryCommandDispatcher(Plugin plugin, Scheduler scheduler) {
+  public PaperPrimaryCommandDispatcher(CommandPrompter plugin, Scheduler scheduler) {
     this.plugin = Objects.requireNonNull(plugin, "plugin must not be null");
     this.scheduler = Objects.requireNonNull(scheduler, "scheduler must not be null");
   }
@@ -71,7 +83,7 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     String commandToExecute = rawCommand.strip();
 
     switch (request.mode()) {
-      case PLAYER -> dispatchPlayer(initiator, player, commandToExecute, safeCallback);
+      case PLAYER -> chooseServer(request, initiator, commandToExecute, safeCallback);
       case CONSOLE -> dispatchConsole(commandToExecute, request.canDispatch(), safeCallback);
       case ATTACHMENT ->
           dispatchAttachment(
@@ -79,13 +91,155 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     }
   }
 
+  /** Runs the command here or on the proxy. A command from the console always runs here. */
+  private void chooseServer(
+      PrimaryDispatchRequest request,
+      PlayerExecutor initiator,
+      String command,
+      PrimaryDispatchCallback callback) {
+    var player = request.player();
+    var network = plugin.network();
+    if (request.origin() == CommandOrigin.PROXY) {
+      askProxy(request, initiator, command, callback);
+    } else if (request.origin() == CommandOrigin.DELEGATE) {
+      dispatchPlayer(initiator, player, command, () -> true, callback);
+    } else if (network.standing(player.getUniqueId()) == Network.Standing.JOINING) {
+      // The greeting says which commands a menu may start on the proxy.
+      network.onceGreeted(
+          player,
+          () -> {
+            if (request.canDispatch().getAsBoolean() && mayRunOnProxy(player, command)) {
+              askProxy(request, initiator, command, callback);
+            } else {
+              dispatchPlayer(initiator, player, command, request.canDispatch(), callback);
+            }
+          });
+    } else if (mayRunOnProxy(player, command)) {
+      askProxy(request, initiator, command, callback);
+    } else {
+      dispatchPlayer(initiator, player, command, () -> true, callback);
+    }
+  }
+
+  /** Runs a command as the player here, without asking the proxy whether it is one of its own. */
+  void runHere(
+      Player player,
+      String command,
+      BooleanSupplier canDispatch,
+      PrimaryDispatchCallback callback) {
+    dispatchPlayer(
+        PlayerExecutor.forPlayer(plugin, player), player, command, canDispatch, callback);
+  }
+
+  /** Whether to ask the proxy about a command that a menu started and nobody typed. */
+  private boolean mayRunOnProxy(Player player, String command) {
+    var greeting = plugin.network().greeting(player.getUniqueId());
+    var label = label(command);
+    return greeting.isPresent()
+        && (greeting.get().menuCommands().contains(label)
+            || Bukkit.getCommandMap().getCommand(label) == null);
+  }
+
+  private static String label(String command) {
+    return command.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+  }
+
+  private void askProxy(
+      PrimaryDispatchRequest request,
+      PlayerExecutor initiator,
+      String command,
+      PrimaryDispatchCallback callback) {
+    var player = request.player();
+    plugin
+        .network()
+        .ask(
+            player,
+            Network.COMMAND,
+            Message.RunResult.class,
+            n -> new Message.Run(n, command, request.orders()))
+        .thenAccept(
+            answer -> {
+              if (answer.isEmpty()) {
+                callback.onComplete(
+                    DispatchOutcome.failure(
+                        DispatchErrorKind.PROXY_SILENT,
+                        "the proxy did not answer, so the command did not run"));
+                return;
+              }
+              switch (answer.get().outcome()) {
+                case ACCEPTED -> go(request, answer.get().request(), callback);
+                case NOT_MINE ->
+                    dispatchPlayer(initiator, player, command, request.canDispatch(), callback);
+                case REFUSED, CANCELLED -> {
+                  plugin
+                      .getPluginLogger()
+                      .warn(
+                          "The proxy refused to run /%s for %s: %s",
+                          label(command),
+                          player.getName(),
+                          DispatchSanitizer.sanitizeDetail(answer.get().reason()));
+                  callback.onComplete(
+                      DispatchOutcome.failure(
+                          DispatchErrorKind.PROXY_REFUSED, "the proxy refused the command"));
+                }
+              }
+            });
+  }
+
+  /** Has the proxy run a command it accepted, unless nobody waits for that any more. */
+  private void go(PrimaryDispatchRequest request, long run, PrimaryDispatchCallback callback) {
+    if (!request.canDispatch().getAsBoolean()) {
+      callback.onComplete(
+          DispatchOutcome.failure(
+              DispatchErrorKind.EXECUTION_CANCELLED, "execution cancelled before dispatch"));
+      return;
+    }
+    // Even a command that takes the player to another server waits for this before they leave.
+    Runnable mayLeave = () -> plugin.network().tell(request.player(), new Message.MayLeave(run));
+    plugin
+        .network()
+        .ask(request.player(), Network.GO, Message.RunResult.class, n -> new Message.Go(n, run))
+        .thenAccept(answer -> callback.onComplete(went(answer, mayLeave)));
+  }
+
+  private static DispatchOutcome went(Optional<Message.RunResult> answer, Runnable mayLeave) {
+    if (answer.isEmpty()) {
+      return DispatchOutcome.failure(
+          DispatchErrorKind.UNCONFIRMED, "the proxy did not say whether it ran the command");
+    }
+    return switch (answer.get().outcome()) {
+      case ACCEPTED -> DispatchOutcome.successElsewhere(mayLeave);
+      // Another plugin on the proxy did, which counts as much as one on this server. Or it failed,
+      // or the player may not use it there. The proxy has told them.
+      case CANCELLED -> DispatchOutcome.cancelledByListener();
+      case REFUSED ->
+          DispatchOutcome.failure(
+              DispatchErrorKind.PROXY_SILENT,
+              "the proxy did not run the command: " + answer.get().reason());
+      case NOT_MINE ->
+          DispatchOutcome.failure(
+              DispatchErrorKind.PROXY_REFUSED,
+              "another plugin on the proxy changed the command to one that the proxy does not have,"
+                  + " or passed it on to this server");
+    };
+  }
+
   private void dispatchPlayer(
-      PlayerExecutor initiator, Player player, String command, PrimaryDispatchCallback callback) {
+      PlayerExecutor initiator,
+      Player player,
+      String command,
+      BooleanSupplier canDispatch,
+      PrimaryDispatchCallback callback) {
     initiator.execute(
         () -> {
           DispatchOutcome outcome;
           try {
-            outcome = fireAndDispatch(player, command, () -> runAsPlayer(player, command));
+            outcome =
+                canDispatch.getAsBoolean()
+                    ? fireAndDispatch(player, command, () -> runAsPlayer(player, command))
+                    : DispatchOutcome.failure(
+                        DispatchErrorKind.EXECUTION_CANCELLED,
+                        "execution cancelled before dispatch");
           } catch (Throwable t) {
             outcome = DispatchOutcome.failure(DispatchErrorKind.EXCEPTION_THROWN, t);
           }
@@ -119,8 +273,7 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
     if (Bukkit.dispatchCommand(player, command)) {
       return DispatchOutcome.success();
     }
-    return DispatchOutcome.failure(
-        DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false");
+    return DispatchOutcome.notHere(command);
   }
 
   private void dispatchConsole(
@@ -139,9 +292,7 @@ public class PaperPrimaryCommandDispatcher implements PrimaryCommandDispatcher {
               } else if (Bukkit.dispatchCommand(consoleSender, command)) {
                 outcome = DispatchOutcome.success();
               } else {
-                outcome =
-                    DispatchOutcome.failure(
-                        DispatchErrorKind.DISPATCH_RETURNED_FALSE, "dispatch returned false");
+                outcome = DispatchOutcome.notHere(command);
               }
             } catch (Throwable t) {
               outcome = DispatchOutcome.failure(DispatchErrorKind.EXCEPTION_THROWN, t);

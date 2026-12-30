@@ -63,11 +63,16 @@ public final class ComponentUtil {
    * malformed MiniMessage.
    */
   public static Component mini(String input) {
+    return mini(input, MINI_MESSAGE);
+  }
+
+  /** Reads the text as {@link #mini(String)} does, but with only the tags that the parser knows. */
+  public static Component mini(String input, MiniMessage parser) {
     if (input == null) return null;
     input = input.replace("\\n", "<br>").replace("\n", "<br>").replace("{br}", "<br>");
     String normalized = convertLegacyInline(input, true);
     try {
-      return deserializeNormalized(normalized);
+      return deserializeNormalized(normalized, parser);
     } catch (Exception e) {
       return Component.text(input);
     }
@@ -82,7 +87,7 @@ public final class ComponentUtil {
     if (input == null) return null;
     String normalized = convertLegacyInline(input, false);
     try {
-      return deserializeNormalized(normalized);
+      return deserializeNormalized(normalized, MINI_MESSAGE);
     } catch (Exception e) {
       return Component.text(input);
     }
@@ -134,15 +139,15 @@ public final class ComponentUtil {
   public static String miniToLegacy(String input) {
     if (input == null || input.isEmpty()) return input;
     try {
-      var component = deserializeNormalized(convertLegacyInline(input, true));
+      var component = deserializeNormalized(convertLegacyInline(input, true), MINI_MESSAGE);
       return LEGACY_SECTION.serialize(component);
     } catch (Exception e) {
       return input;
     }
   }
 
-  private static Component deserializeNormalized(String text) {
-    if (text.indexOf('§') < 0) return MINI_MESSAGE.deserialize(text);
+  private static Component deserializeNormalized(String text, MiniMessage parser) {
+    if (text.indexOf('§') < 0) return parser.deserialize(text);
 
     // MiniMessage rejects even literal legacy codes inside arguments. Keep the section sign out
     // of the parser and restore it in the component, including click and hover payloads.
@@ -153,7 +158,7 @@ public final class ComponentUtil {
       markerCodePoint = used.nextClearBit(markerCodePoint);
     }
     var marker = Character.toString(markerCodePoint);
-    var parsed = MINI_MESSAGE.deserialize(text.replace("§", marker));
+    var parsed = parser.deserialize(text.replace("§", marker));
     var gson = GsonComponentSerializer.gson();
     return gson.deserialize(gson.serialize(parsed).replace(marker, "§"));
   }
