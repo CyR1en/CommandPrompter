@@ -15,6 +15,7 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
@@ -265,6 +266,8 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     this.dialogShown = false;
     this.pendingOpenTask = null;
     final long openToken = ++this.openGeneration;
+    var handledSyncFailure = new AtomicReference<Throwable>();
+    ScheduledTask scheduledTask;
 
     try {
       var activeLauncher = resolveLauncher();
@@ -296,7 +299,12 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
               }
             }
             if (failure != null) {
-              handleOpenFailure(failure, openToken);
+              try {
+                handleOpenFailure(failure, openToken);
+              } catch (Throwable rethrown) {
+                handledSyncFailure.set(rethrown);
+                throw rethrown;
+              }
             }
           };
       Runnable retiredAction =
@@ -316,19 +324,24 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
           };
       var deferForInventoryClose =
           closeInventoryOnOpen && DialogLifecycle.hasOpenContainerInventory(player);
-      var scheduledTask =
+      scheduledTask =
           deferForInventoryClose
               ? player.getScheduler().runDelayed(plugin, openAction, retiredAction, 1L)
               : player.getScheduler().run(plugin, openAction, retiredAction);
-      if (scheduledTask == null) {
-        handleOpenFailure(
-            new IllegalStateException("Failed to schedule dialog open on entity scheduler"),
-            openToken);
-      } else if (this.openGeneration == openToken && open && !dialogShown && !programmaticClose) {
-        this.pendingOpenTask = scheduledTask;
-      }
     } catch (Throwable t) {
+      if (handledSyncFailure.get() == t) {
+        rethrowUnchecked(t);
+      }
       handleOpenFailure(t, openToken);
+      return;
+    }
+
+    if (scheduledTask == null) {
+      handleOpenFailure(
+          new IllegalStateException("Failed to schedule dialog open on entity scheduler"),
+          openToken);
+    } else if (this.openGeneration == openToken && open && !dialogShown && !programmaticClose) {
+      this.pendingOpenTask = scheduledTask;
     }
   }
 
@@ -532,11 +545,19 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     }
     if (failureCb != null) {
       failureCb.accept(t);
-    } else if (t instanceof RuntimeException re) {
-      throw re;
     } else {
-      throw new RuntimeException(t);
+      rethrowUnchecked(t);
     }
+  }
+
+  private static void rethrowUnchecked(Throwable t) {
+    if (t instanceof RuntimeException re) {
+      throw re;
+    }
+    if (t instanceof Error err) {
+      throw err;
+    }
+    throw new RuntimeException(t);
   }
 
   private void closeClientDialog() {

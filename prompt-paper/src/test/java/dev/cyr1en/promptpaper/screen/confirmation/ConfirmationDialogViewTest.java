@@ -719,4 +719,55 @@ class ConfirmationDialogViewTest extends MockBukkitTest {
     assertFalse(engine.hasActiveSession(player));
     assertTrue(dispatched.isEmpty(), () -> "value mode must not submit false: " + dispatched);
   }
+
+  @Test
+  void nullScheduledTaskWithoutFailureCallbackThrowsIllegalStateException() {
+    var mockPlayer = org.mockito.Mockito.mock(Player.class);
+    var mockScheduler =
+        org.mockito.Mockito.mock(io.papermc.paper.threadedregions.scheduler.EntityScheduler.class);
+    org.mockito.Mockito.when(mockPlayer.getScheduler()).thenReturn(mockScheduler);
+    org.mockito.Mockito.when(
+            mockScheduler.run(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+        .thenReturn(null);
+
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            mockPlayer,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            testLauncher);
+
+    assertThrows(IllegalStateException.class, () -> view.open(outcome -> {}));
+    assertFalse(view.isOpen());
+  }
+
+  @Test
+  void synchronousLauncherFailureWithoutFailureCallbackPropagatesException() {
+    var expected = new RuntimeException("boom");
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            player,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            (p, onConfirm, onDecline) -> {
+              throw expected;
+            });
+
+    var thrown = assertThrows(RuntimeException.class, () -> view.open(outcome -> {}));
+    assertSame(expected, thrown);
+    assertFalse(view.isOpen());
+  }
 }
