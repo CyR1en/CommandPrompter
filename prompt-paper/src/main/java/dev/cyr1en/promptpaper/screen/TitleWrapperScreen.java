@@ -170,6 +170,12 @@ public class TitleWrapperScreen implements InputScreen {
     }
     if (delegate instanceof dev.cyr1en.promptpaper.screen.playerui.PlayerUIScreen playerUIScreen) {
       playerUIScreen.invalidateCallbacks();
+    } else if (delegate instanceof DialogPromptScreen dialogPromptScreen) {
+      dialogPromptScreen.invalidateCallbacks();
+    } else if (delegate
+        instanceof
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation) {
+      confirmation.invalidateCallbacks();
     }
   }
 

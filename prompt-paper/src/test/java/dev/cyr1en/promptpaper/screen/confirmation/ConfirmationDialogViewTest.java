@@ -2,18 +2,33 @@ package dev.cyr1en.promptpaper.screen.confirmation;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.MockBukkitTest;
+import dev.cyr1en.promptpaper.config.ScreenType;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import dev.cyr1en.promptpaper.engine.PromptEngine;
+import dev.cyr1en.promptpaper.screen.ScreenManager;
 import dev.cyr1en.promptui.ComponentUtil;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 class ConfirmationDialogViewTest extends MockBukkitTest {
 
@@ -424,5 +439,170 @@ class ConfirmationDialogViewTest extends MockBukkitTest {
   void nullCallbackThrowsNullPointerException() {
     var view = createView();
     assertThrows(NullPointerException.class, () -> view.open(null));
+  }
+
+  @Test
+  void closesOpenContainerInventoryBeforeShowingWhenEnabled() {
+    var events = new ArrayList<String>();
+    var other = MockBukkit.createMockPlugin();
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryCloseEvent.class,
+            new Listener() {},
+            EventPriority.MONITOR,
+            (l, e) -> events.add("inv-close"),
+            other);
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            player,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            (p, onConfirm, onDecline) -> {
+              events.add("dialog-show");
+              confirmCallbackRef.set(onConfirm);
+              declineCallbackRef.set(onDecline);
+            },
+            Duration.ofMinutes(1),
+            true);
+
+    var menu = server.createInventory(null, 27);
+    player.openInventory(menu);
+    assertEquals(InventoryType.CHEST, player.getOpenInventory().getTopInventory().getType());
+
+    view.open(
+        outcome -> {
+          outcomeRef.set(outcome);
+          outcomeCount.incrementAndGet();
+        });
+    server.getScheduler().performOneTick();
+
+    assertEquals(List.of("inv-close", "dialog-show"), events);
+    assertNotEquals(menu, player.getOpenInventory().getTopInventory());
+    assertTrue(view.isOpen());
+    assertEquals(0, outcomeCount.get());
+  }
+
+  @Test
+  void keepsOpenContainerInventoryWhenCloseInventoryOnOpenIsFalse() {
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            player,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            testLauncher,
+            Duration.ofMinutes(1),
+            false);
+
+    var menu = server.createInventory(null, 27);
+    player.openInventory(menu);
+
+    view.open(outcome -> outcomeCount.incrementAndGet());
+    server.getScheduler().performOneTick();
+
+    assertEquals(menu, player.getOpenInventory().getTopInventory());
+    assertTrue(view.isOpen());
+    assertNotNull(confirmCallbackRef.get());
+  }
+
+  @Test
+  void closeBeforeScheduledTickCancelsPendingOpenWithoutClosingClientDialog() {
+    var menu = server.createInventory(null, 27);
+    player.openInventory(menu);
+    var view = createView();
+
+    view.open(outcome -> outcomeCount.incrementAndGet());
+    view.close();
+    server.getScheduler().performTicks(2);
+
+    assertNull(confirmCallbackRef.get());
+    assertFalse(launcherClosed.get());
+    assertEquals(menu, player.getOpenInventory().getTopInventory());
+    assertEquals(0, outcomeCount.get());
+  }
+
+  @Test
+  void externalDismissIgnoredWhilePendingAndCancelsWithoutDeclineOnceShown() {
+    player.openInventory(server.createInventory(null, 27));
+    var view = createView();
+
+    view.open(
+        outcome -> {
+          outcomeRef.set(outcome);
+          outcomeCount.incrementAndGet();
+        });
+
+    // Dismissal before the scheduled open runs is ignored.
+    view.onDialogDismissed(CancelReason.GUI_EXIT);
+    assertEquals(0, outcomeCount.get());
+    assertTrue(view.isOpen());
+
+    server.getScheduler().performOneTick();
+    assertNotNull(confirmCallbackRef.get());
+
+    // Once shown, external dismissal emits Cancelled (not Declined) and closes the client dialog.
+    view.onDialogDismissed(CancelReason.GUI_EXIT);
+    assertEquals(1, outcomeCount.get());
+    var cancelled = assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcomeRef.get());
+    assertEquals(CancelReason.GUI_EXIT, cancelled.reason());
+    assertFalse(view.isOpen());
+    assertTrue(launcherClosed.get());
+
+    // Duplicate dismissal is ignored.
+    view.onDialogDismissed(CancelReason.MANUAL);
+    assertEquals(1, outcomeCount.get());
+  }
+
+  @Test
+  void valueModeConfirmationDialogCancelledOnExternalInventoryCloseDoesNotSubmitFalse() {
+    org.mockito.Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("c", ScreenType.CONFIRMATION));
+    var engine = new PromptEngine(plugin, scheduler);
+    org.mockito.Mockito.when(plugin.getEngine()).thenReturn(engine);
+    var dispatched = new ArrayList<String>();
+    server
+        .getCommandMap()
+        .register(
+            "test",
+            new Command("decide") {
+              @Override
+              public boolean execute(CommandSender sender, String label, String[] args) {
+                dispatched.add(label + " " + String.join(" ", args));
+                return true;
+              }
+            });
+    var screenManager =
+        new ScreenManager(
+            plugin,
+            engine,
+            null,
+            scheduler,
+            (p, tag, ctx) ->
+                new ConfirmationPromptScreen(
+                    List.of(createView()), "true", "false", false, null, true));
+    registerPromptHandlers(screenManager);
+
+    screenManager.startSession(player, "decide <c:Proceed? -mode:dialog -value>");
+    server.getScheduler().performOneTick();
+    assertTrue(engine.hasActiveSession(player));
+
+    server
+        .getPluginManager()
+        .callEvent(
+            new InventoryCloseEvent(player.getOpenInventory(), InventoryCloseEvent.Reason.PLUGIN));
+    server.getScheduler().performTicks(2);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertTrue(dispatched.isEmpty(), () -> "value mode must not submit false: " + dispatched);
   }
 }

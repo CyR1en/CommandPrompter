@@ -1,6 +1,7 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
 import dev.cyr1en.promptcore.CancelReason;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptui.InputScreen;
 import dev.cyr1en.promptui.ScreenResult;
 import java.util.ArrayList;
@@ -16,7 +17,7 @@ import java.util.function.Consumer;
  * GUI -> Chat), guarantees exactly-once {@link ScreenResult} delivery, and invalidates callbacks
  * before closing views programmatically.
  */
-public class ConfirmationPromptScreen implements InputScreen {
+public class ConfirmationPromptScreen implements InputScreen, PromptInputReceiver {
 
   public static final String DEFAULT_CONFIRM_VALUE = "confirm";
   public static final String DEFAULT_DECLINE_VALUE = "cancel";
@@ -189,6 +190,34 @@ public class ConfirmationPromptScreen implements InputScreen {
     this.activeView = null;
     if (viewToClose != null && viewToClose.isOpen()) {
       viewToClose.close();
+    }
+  }
+
+  /**
+   * Drops pending callbacks and cancels any deferred dialog open without closing an already-shown
+   * view, so teardown can still dismiss it on the client when appropriate.
+   */
+  public void invalidateCallbacks() {
+    ConfirmationView view;
+    synchronized (this) {
+      this.callback = null;
+      this.openFailureCallback = null;
+      view = this.activeView;
+    }
+    if (view instanceof ConfirmationDialogView dialogView) {
+      dialogView.invalidatePendingOpen();
+    }
+  }
+
+  @Override
+  public void onDialogDismissed(CancelReason reason) {
+    ConfirmationView view;
+    synchronized (this) {
+      if (!open) return;
+      view = this.activeView;
+    }
+    if (view instanceof PromptInputReceiver receiver) {
+      receiver.onDialogDismissed(reason);
     }
   }
 

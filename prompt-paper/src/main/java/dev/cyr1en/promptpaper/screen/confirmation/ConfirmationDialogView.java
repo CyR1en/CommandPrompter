@@ -1,6 +1,8 @@
 package dev.cyr1en.promptpaper.screen.confirmation;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.config.sub.DialogConfig;
+import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.screen.dialog.DialogLifecycle;
 import dev.cyr1en.promptui.ComponentUtil;
 import io.papermc.paper.dialog.Dialog;
@@ -9,6 +11,7 @@ import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.DialogBase.DialogAfterAction;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -26,7 +29,7 @@ import org.bukkit.plugin.Plugin;
  * ConfirmationOutcome.Confirmed} or {@link ConfirmationOutcome.Declined} exactly once, and emits
  * nothing on programmatic close.
  */
-public class ConfirmationDialogView implements ConfirmationView {
+public class ConfirmationDialogView implements ConfirmationView, PromptInputReceiver {
 
   private static final Component DEFAULT_TITLE = Component.text("Confirmation");
   private static final Component DEFAULT_CONFIRM_LABEL = Component.text("Confirm");
@@ -42,12 +45,15 @@ public class ConfirmationDialogView implements ConfirmationView {
   private final Component declineTooltip;
   private final DialogLauncher launcher;
   private final Duration responseLifetime;
+  private final boolean closeInventoryOnOpen;
 
   private Consumer<ConfirmationOutcome> callback;
   private Consumer<Throwable> failureCallback;
 
   private boolean open;
+  private boolean dialogShown;
   private boolean programmaticClose;
+  private ScheduledTask pendingOpenTask;
 
   @FunctionalInterface
   public interface DialogLauncher {
@@ -134,6 +140,32 @@ public class ConfirmationDialogView implements ConfirmationView {
       Component declineTooltip,
       DialogLauncher launcher,
       Duration responseLifetime) {
+    this(
+        plugin,
+        player,
+        title,
+        body,
+        confirmLabel,
+        confirmTooltip,
+        declineLabel,
+        declineTooltip,
+        launcher,
+        responseLifetime,
+        true);
+  }
+
+  ConfirmationDialogView(
+      Plugin plugin,
+      Player player,
+      Component title,
+      Component body,
+      Component confirmLabel,
+      Component confirmTooltip,
+      Component declineLabel,
+      Component declineTooltip,
+      DialogLauncher launcher,
+      Duration responseLifetime,
+      boolean closeInventoryOnOpen) {
     this.plugin = Objects.requireNonNull(plugin, "plugin must not be null");
     this.player = Objects.requireNonNull(player, "player must not be null");
     this.title = title != null ? title : DEFAULT_TITLE;
@@ -144,6 +176,7 @@ public class ConfirmationDialogView implements ConfirmationView {
     this.declineTooltip = declineTooltip;
     this.launcher = launcher;
     this.responseLifetime = responseLifetime;
+    this.closeInventoryOnOpen = closeInventoryOnOpen;
   }
 
   public ConfirmationDialogView(Plugin plugin, Player player, String title, String body) {
@@ -208,7 +241,10 @@ public class ConfirmationDialogView implements ConfirmationView {
             : DEFAULT_DECLINE_LABEL,
         dialogConfig.cancel() != null && dialogConfig.cancel().tooltip() != null
             ? ComponentUtil.mini(dialogConfig.cancel().tooltip())
-            : null);
+            : null,
+        null,
+        ClickCallback.DEFAULT_LIFETIME,
+        dialogConfig.closeInventoryOnOpen());
   }
 
   public ConfirmationDialogView(
@@ -225,47 +261,139 @@ public class ConfirmationDialogView implements ConfirmationView {
     if (open) return;
     this.callback = Objects.requireNonNull(callback, "callback must not be null");
     this.programmaticClose = false;
+    this.dialogShown = false;
+    this.pendingOpenTask = null;
 
     try {
       var activeLauncher = resolveLauncher();
       this.open = true;
 
-      player
-          .getScheduler()
-          .run(
-              plugin,
-              task -> {
-                synchronized (this) {
-                  if (!open || programmaticClose) return;
-                  try {
-                    activeLauncher.show(player, this::handleConfirm, this::handleDecline);
-                  } catch (Throwable t) {
-                    handleOpenFailure(t);
-                  }
-                }
-              },
-              () -> {
-                synchronized (this) {
-                  if (open && !programmaticClose) {
-                    handleOpenFailure(
-                        new IllegalStateException(
-                            "Entity scheduler retired before dialog could be opened"));
-                  }
-                }
-              });
+      Consumer<ScheduledTask> openAction =
+          task -> {
+            boolean shouldCloseInventory;
+            synchronized (this) {
+              this.pendingOpenTask = null;
+              if (!open || programmaticClose) return;
+              shouldCloseInventory = closeInventoryOnOpen;
+            }
+            if (shouldCloseInventory && DialogLifecycle.hasOpenContainerInventory(player)) {
+              try {
+                player.closeInventory();
+              } catch (RuntimeException ignored) {
+              }
+            }
+            Throwable failure = null;
+            synchronized (this) {
+              if (!open || programmaticClose) return;
+              try {
+                activeLauncher.show(player, this::handleConfirm, this::handleDecline);
+                this.dialogShown = true;
+              } catch (Throwable t) {
+                failure = t;
+              }
+            }
+            if (failure != null) {
+              handleOpenFailure(failure);
+            }
+          };
+      Runnable retiredAction =
+          () -> {
+            boolean shouldFail;
+            synchronized (this) {
+              this.pendingOpenTask = null;
+              shouldFail = open && !programmaticClose;
+            }
+            if (shouldFail) {
+              handleOpenFailure(
+                  new IllegalStateException(
+                      "Entity scheduler retired before dialog could be opened"));
+            }
+          };
+      var deferForInventoryClose =
+          closeInventoryOnOpen && DialogLifecycle.hasOpenContainerInventory(player);
+      var scheduledTask =
+          deferForInventoryClose
+              ? player.getScheduler().runDelayed(plugin, openAction, retiredAction, 1L)
+              : player.getScheduler().run(plugin, openAction, retiredAction);
+      if (scheduledTask == null) {
+        handleOpenFailure(
+            new IllegalStateException("Failed to schedule dialog open on entity scheduler"));
+      } else if (open && !dialogShown && !programmaticClose) {
+        this.pendingOpenTask = scheduledTask;
+      }
     } catch (Throwable t) {
       handleOpenFailure(t);
     }
   }
 
   @Override
-  public synchronized void close() {
-    if (!open) return;
-    this.open = false;
-    this.programmaticClose = true;
-    this.callback = null;
+  public void close() {
+    ScheduledTask pending;
+    boolean wasShown;
+    synchronized (this) {
+      if (!open) return;
+      this.open = false;
+      wasShown = this.dialogShown;
+      this.dialogShown = false;
+      this.programmaticClose = true;
+      this.callback = null;
+      pending = this.pendingOpenTask;
+      this.pendingOpenTask = null;
+    }
 
-    closeClientDialog();
+    if (pending != null) {
+      try {
+        pending.cancel();
+      } catch (Throwable ignored) {
+      }
+    }
+    if (wasShown) {
+      closeClientDialog();
+    }
+  }
+
+  /**
+   * Cancels a deferred open and drops pending callbacks without closing an already-shown client
+   * dialog, so teardown can still close it on the client when appropriate.
+   */
+  void invalidatePendingOpen() {
+    ScheduledTask pending;
+    synchronized (this) {
+      pending = this.pendingOpenTask;
+      this.pendingOpenTask = null;
+      this.callback = null;
+      this.failureCallback = null;
+      if (!dialogShown) {
+        this.open = false;
+        this.programmaticClose = true;
+      }
+    }
+    if (pending != null) {
+      try {
+        pending.cancel();
+      } catch (Throwable ignored) {
+      }
+    }
+  }
+
+  @Override
+  public void onDialogDismissed(CancelReason reason) {
+    Consumer<ConfirmationOutcome> cb;
+    synchronized (this) {
+      if (!open || programmaticClose || !dialogShown) return;
+      this.open = false;
+      this.dialogShown = false;
+      this.programmaticClose = true;
+      cb = this.callback;
+      this.callback = null;
+      this.pendingOpenTask = null;
+    }
+
+    closeClientDialogDirect();
+
+    if (cb != null) {
+      cb.accept(ConfirmationOutcome.cancelled(reason != null ? reason : CancelReason.GUI_EXIT));
+    }
   }
 
   @Override
@@ -289,6 +417,7 @@ public class ConfirmationDialogView implements ConfirmationView {
                 synchronized (this) {
                   if (!open || programmaticClose) return;
                   this.open = false;
+                  this.dialogShown = false;
                   this.programmaticClose = true;
                   cb = this.callback;
                   this.callback = null;
@@ -306,6 +435,7 @@ public class ConfirmationDialogView implements ConfirmationView {
       synchronized (this) {
         if (!open || programmaticClose) return;
         this.open = false;
+        this.dialogShown = false;
         this.programmaticClose = true;
         cb = this.callback;
         this.callback = null;
@@ -327,6 +457,7 @@ public class ConfirmationDialogView implements ConfirmationView {
                 synchronized (this) {
                   if (!open || programmaticClose) return;
                   this.open = false;
+                  this.dialogShown = false;
                   this.programmaticClose = true;
                   cb = this.callback;
                   this.callback = null;
@@ -344,6 +475,7 @@ public class ConfirmationDialogView implements ConfirmationView {
       synchronized (this) {
         if (!open || programmaticClose) return;
         this.open = false;
+        this.dialogShown = false;
         this.programmaticClose = true;
         cb = this.callback;
         this.callback = null;
@@ -356,10 +488,20 @@ public class ConfirmationDialogView implements ConfirmationView {
 
   private void handleOpenFailure(Throwable t) {
     Consumer<Throwable> failureCb;
+    ScheduledTask pending;
     synchronized (this) {
       this.open = false;
+      this.dialogShown = false;
       this.callback = null;
+      pending = this.pendingOpenTask;
+      this.pendingOpenTask = null;
       failureCb = this.failureCallback;
+    }
+    if (pending != null) {
+      try {
+        pending.cancel();
+      } catch (Throwable ignored) {
+      }
     }
     if (failureCb != null) {
       failureCb.accept(t);

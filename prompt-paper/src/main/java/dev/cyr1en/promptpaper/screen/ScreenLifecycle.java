@@ -139,6 +139,12 @@ final class ScreenLifecycle {
       adapter.teardownDetach();
     } else if (screen instanceof PlayerUIScreen playerUIScreen) {
       playerUIScreen.invalidateCallbacks();
+    } else if (screen instanceof DialogPromptScreen dialogPromptScreen) {
+      dialogPromptScreen.invalidateCallbacks();
+    } else if (screen
+        instanceof
+        dev.cyr1en.promptpaper.screen.confirmation.ConfirmationPromptScreen confirmation) {
+      confirmation.invalidateCallbacks();
     }
   }
 

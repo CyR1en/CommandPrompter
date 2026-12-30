@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.screen;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.listener.PromptInputListener;
 import io.papermc.paper.math.BlockPosition;
 import java.util.List;
@@ -37,6 +38,12 @@ public interface PromptInputReceiver {
 
   /** Takes the close of this prompt's inventory. */
   default void onInventoryClose(InventoryCloseEvent event) {}
+
+  /**
+   * The server sent a screen-clearing event (such as closing or opening an inventory, death, or a
+   * world change) that dismisses a Paper dialog on the client without firing its button callbacks.
+   */
+  default void onDialogDismissed(CancelReason reason) {}
 
   /**
    * Takes a chat message the player sent. Paper fires chat events on a thread of their own, so this

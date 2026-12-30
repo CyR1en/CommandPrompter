@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptui.ScreenResult;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -14,6 +15,9 @@ import java.util.UUID;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.event.ClickCallback;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryView;
 import org.junit.jupiter.api.Test;
 
 class DialogLifecycleTest {
@@ -101,5 +105,98 @@ class DialogLifecycleTest {
 
     assertEquals(List.of("close"), events);
     assertFalse(lifecycle.isOpen());
+  }
+
+  @Test
+  void hasOpenContainerInventoryOnlyMatchesNonPlayerContainers() {
+    assertFalse(DialogLifecycle.hasOpenContainerInventory(null));
+
+    var player = mock(Player.class);
+    assertFalse(DialogLifecycle.hasOpenContainerInventory(player));
+
+    var view = mock(InventoryView.class);
+    when(player.getOpenInventory()).thenReturn(view);
+    assertFalse(DialogLifecycle.hasOpenContainerInventory(player));
+
+    var top = mock(Inventory.class);
+    when(view.getTopInventory()).thenReturn(top);
+
+    for (var ownType :
+        List.of(InventoryType.CRAFTING, InventoryType.CREATIVE, InventoryType.PLAYER)) {
+      when(top.getType()).thenReturn(ownType);
+      assertFalse(DialogLifecycle.hasOpenContainerInventory(player), "own type: " + ownType);
+    }
+    for (var containerType :
+        List.of(InventoryType.CHEST, InventoryType.HOPPER, InventoryType.ANVIL)) {
+      when(top.getType()).thenReturn(containerType);
+      assertTrue(
+          DialogLifecycle.hasOpenContainerInventory(player), "container type: " + containerType);
+    }
+  }
+
+  @Test
+  void pendingOpenIgnoresDismissalsAndDoesNotCloseClientDialogWhenCancelled() {
+    var lifecycle = new DialogLifecycle();
+    var events = new ArrayList<String>();
+    lifecycle.onResult(result -> events.add("result:" + result.cancelReason()));
+    lifecycle.beginRender();
+    lifecycle.beginPendingOpen();
+
+    assertTrue(lifecycle.isOpen());
+    assertFalse(lifecycle.isShown());
+    assertFalse(
+        lifecycle.dismiss(
+            ScreenResult.cancel(CancelReason.GUI_EXIT), () -> events.add("dismiss-close")));
+    assertTrue(events.isEmpty());
+    assertTrue(lifecycle.isOpen());
+
+    assertTrue(lifecycle.close(() -> events.add("client-close")));
+    assertTrue(events.isEmpty(), "never shown, so client closeDialog must not run");
+    assertFalse(lifecycle.isOpen());
+  }
+
+  @Test
+  void shownDialogDismissesOnceAndInvalidatePreservesTeardownClientClose() {
+    var lifecycle = new DialogLifecycle();
+    var events = new ArrayList<String>();
+    lifecycle.onResult(result -> events.add("result:" + result.cancelReason()));
+    lifecycle.beginRender();
+    lifecycle.beginPendingOpen();
+    lifecycle.markShown();
+
+    assertTrue(lifecycle.isShown());
+    assertTrue(
+        lifecycle.dismiss(
+            ScreenResult.cancel(CancelReason.GUI_EXIT), () -> events.add("client-close")));
+    assertEquals(List.of("client-close", "result:GUI_EXIT"), events);
+    assertFalse(lifecycle.isOpen());
+    assertFalse(lifecycle.isShown());
+
+    assertFalse(
+        lifecycle.dismiss(
+            ScreenResult.cancel(CancelReason.GUI_EXIT), () -> events.add("duplicate")));
+    assertEquals(List.of("client-close", "result:GUI_EXIT"), events);
+
+    // invalidate() while pending drops open; invalidate() while shown keeps open for close().
+    var pending = new DialogLifecycle();
+    pending.beginRender();
+    long pendingRender = pending.render();
+    pending.beginPendingOpen();
+    pending.invalidate();
+    assertFalse(pending.isOpen());
+    assertFalse(pending.isCurrent(pendingRender));
+    assertFalse(pending.failPendingOpen(pendingRender));
+
+    var shown = new DialogLifecycle();
+    var shownEvents = new ArrayList<String>();
+    shown.onResult(r -> shownEvents.add("result"));
+    shown.beginRender();
+    long shownRender = shown.render();
+    shown.opened();
+    shown.invalidate();
+    assertFalse(shown.isCurrent(shownRender));
+    assertTrue(shown.isOpen());
+    assertTrue(shown.close(() -> shownEvents.add("close")));
+    assertEquals(List.of("close"), shownEvents);
   }
 }

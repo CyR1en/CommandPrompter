@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.listener;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptpaper.screen.PromptInputReceiver;
 import dev.cyr1en.promptpaper.screen.PromptInventoryHolder;
 import dev.cyr1en.promptpaper.screen.ScreenManager;
@@ -13,6 +14,7 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.inventory.Inventory;
 
@@ -55,21 +57,36 @@ public class PromptInputListener implements Listener {
     if (receiver != null && receiver.onChat(event.message())) event.setCancelled(true);
   }
 
-  /** The server drops the sign changes of a dead player without an event. */
+  /** The server drops the sign changes of a dead player and clears any open client dialog. */
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void onDeath(PlayerDeathEvent event) {
-    signUnreachable(event.getPlayer());
+    screenInterrupted(event.getPlayer());
   }
 
-  /** The server drops a sign change without an event when its chunk is not loaded in this world. */
+  /** The server drops a sign change and clears any open client dialog on a world change. */
   @EventHandler(priority = EventPriority.MONITOR)
   public void onWorldChange(PlayerChangedWorldEvent event) {
-    signUnreachable(event.getPlayer());
+    screenInterrupted(event.getPlayer());
   }
 
-  private void signUnreachable(Player player) {
+  private void screenInterrupted(Player player) {
     PromptInputReceiver receiver = screenManager.getInputReceiver(player);
-    if (receiver != null) receiver.onSignUnreachable();
+    if (receiver != null) {
+      receiver.onSignUnreachable();
+      receiver.onDialogDismissed(CancelReason.GUI_EXIT);
+    }
+  }
+
+  /**
+   * Opening an inventory sends a screen packet that replaces an active Paper dialog on the client
+   * without firing its button callbacks.
+   */
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void onInventoryOpen(InventoryOpenEvent event) {
+    if (event.getPlayer() instanceof Player player) {
+      var receiver = screenManager.getInputReceiver(player);
+      if (receiver != null) receiver.onDialogDismissed(CancelReason.GUI_EXIT);
+    }
   }
 
   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
@@ -88,6 +105,18 @@ public class PromptInputListener implements Listener {
   public void onInventoryClose(InventoryCloseEvent event) {
     var screen = screenOf(event.getInventory());
     if (screen != null) screen.onInventoryClose(event);
+    if (event.getPlayer() instanceof Player player) {
+      var receiver = screenManager.getInputReceiver(player);
+      if (receiver != null && receiver != screen) {
+        receiver.onDialogDismissed(dismissReason(event.getReason()));
+      }
+    }
+  }
+
+  private static CancelReason dismissReason(InventoryCloseEvent.Reason reason) {
+    return reason == InventoryCloseEvent.Reason.DISCONNECT
+        ? CancelReason.MANUAL
+        : CancelReason.GUI_EXIT;
   }
 
   /**
@@ -97,7 +126,7 @@ public class PromptInputListener implements Listener {
    * holder, and a player can close a chest after a teleport to another region.
    */
   private static PromptInputReceiver screenOf(Inventory inventory) {
-    if (inventory.getLocation() != null) return null;
+    if (inventory == null || inventory.getLocation() != null) return null;
     return inventory.getHolder(false) instanceof PromptInventoryHolder holder
         ? holder.getScreen()
         : null;
