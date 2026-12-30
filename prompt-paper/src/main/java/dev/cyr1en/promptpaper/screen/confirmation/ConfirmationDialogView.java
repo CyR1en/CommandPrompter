@@ -53,6 +53,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
   private boolean open;
   private boolean dialogShown;
   private boolean programmaticClose;
+  private long openGeneration;
   private ScheduledTask pendingOpenTask;
 
   @FunctionalInterface
@@ -263,6 +264,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     this.programmaticClose = false;
     this.dialogShown = false;
     this.pendingOpenTask = null;
+    final long openToken = ++this.openGeneration;
 
     try {
       var activeLauncher = resolveLauncher();
@@ -272,8 +274,8 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
           task -> {
             boolean shouldCloseInventory;
             synchronized (this) {
+              if (!open || programmaticClose || this.openGeneration != openToken) return;
               this.pendingOpenTask = null;
-              if (!open || programmaticClose) return;
               shouldCloseInventory = closeInventoryOnOpen;
             }
             if (shouldCloseInventory && DialogLifecycle.hasOpenContainerInventory(player)) {
@@ -284,29 +286,32 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
             }
             Throwable failure = null;
             synchronized (this) {
-              if (!open || programmaticClose) return;
+              if (!open || programmaticClose || this.openGeneration != openToken) return;
               try {
-                activeLauncher.show(player, this::handleConfirm, this::handleDecline);
+                activeLauncher.show(
+                    player, () -> handleConfirm(openToken), () -> handleDecline(openToken));
                 this.dialogShown = true;
               } catch (Throwable t) {
                 failure = t;
               }
             }
             if (failure != null) {
-              handleOpenFailure(failure);
+              handleOpenFailure(failure, openToken);
             }
           };
       Runnable retiredAction =
           () -> {
             boolean shouldFail;
             synchronized (this) {
+              if (this.openGeneration != openToken) return;
               this.pendingOpenTask = null;
               shouldFail = open && !programmaticClose;
             }
             if (shouldFail) {
               handleOpenFailure(
                   new IllegalStateException(
-                      "Entity scheduler retired before dialog could be opened"));
+                      "Entity scheduler retired before dialog could be opened"),
+                  openToken);
             }
           };
       var deferForInventoryClose =
@@ -317,12 +322,13 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
               : player.getScheduler().run(plugin, openAction, retiredAction);
       if (scheduledTask == null) {
         handleOpenFailure(
-            new IllegalStateException("Failed to schedule dialog open on entity scheduler"));
-      } else if (open && !dialogShown && !programmaticClose) {
+            new IllegalStateException("Failed to schedule dialog open on entity scheduler"),
+            openToken);
+      } else if (this.openGeneration == openToken && open && !dialogShown && !programmaticClose) {
         this.pendingOpenTask = scheduledTask;
       }
     } catch (Throwable t) {
-      handleOpenFailure(t);
+      handleOpenFailure(t, openToken);
     }
   }
 
@@ -336,6 +342,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
       wasShown = this.dialogShown;
       this.dialogShown = false;
       this.programmaticClose = true;
+      this.openGeneration++;
       this.callback = null;
       pending = this.pendingOpenTask;
       this.pendingOpenTask = null;
@@ -363,6 +370,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
       this.pendingOpenTask = null;
       this.callback = null;
       this.failureCallback = null;
+      this.openGeneration++;
       if (!dialogShown) {
         this.open = false;
         this.programmaticClose = true;
@@ -377,19 +385,32 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
   }
 
   @Override
-  public void onDialogDismissed(CancelReason reason) {
+  public void onDialogDismissed(CancelReason reason, boolean cancelPending) {
     Consumer<ConfirmationOutcome> cb;
+    ScheduledTask pending;
+    boolean wasShown;
     synchronized (this) {
-      if (!open || programmaticClose || !dialogShown) return;
+      if (!open || programmaticClose || (!cancelPending && !dialogShown)) return;
       this.open = false;
+      wasShown = this.dialogShown;
       this.dialogShown = false;
       this.programmaticClose = true;
+      this.openGeneration++;
       cb = this.callback;
       this.callback = null;
+      pending = this.pendingOpenTask;
       this.pendingOpenTask = null;
     }
 
-    closeClientDialogDirect();
+    if (pending != null) {
+      try {
+        pending.cancel();
+      } catch (Throwable ignored) {
+      }
+    }
+    if (wasShown) {
+      closeClientDialogDirect();
+    }
 
     if (cb != null) {
       cb.accept(ConfirmationOutcome.cancelled(reason != null ? reason : CancelReason.GUI_EXIT));
@@ -406,7 +427,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     this.failureCallback = failureCallback;
   }
 
-  private void handleConfirm() {
+  private void handleConfirm(long expectedToken) {
     try {
       player
           .getScheduler()
@@ -415,10 +436,11 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
               task -> {
                 Consumer<ConfirmationOutcome> cb;
                 synchronized (this) {
-                  if (!open || programmaticClose) return;
+                  if (!open || programmaticClose || this.openGeneration != expectedToken) return;
                   this.open = false;
                   this.dialogShown = false;
                   this.programmaticClose = true;
+                  this.openGeneration++;
                   cb = this.callback;
                   this.callback = null;
                 }
@@ -433,10 +455,11 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     } catch (Throwable t) {
       Consumer<ConfirmationOutcome> cb;
       synchronized (this) {
-        if (!open || programmaticClose) return;
+        if (!open || programmaticClose || this.openGeneration != expectedToken) return;
         this.open = false;
         this.dialogShown = false;
         this.programmaticClose = true;
+        this.openGeneration++;
         cb = this.callback;
         this.callback = null;
       }
@@ -446,7 +469,7 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     }
   }
 
-  private void handleDecline() {
+  private void handleDecline(long expectedToken) {
     try {
       player
           .getScheduler()
@@ -455,10 +478,11 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
               task -> {
                 Consumer<ConfirmationOutcome> cb;
                 synchronized (this) {
-                  if (!open || programmaticClose) return;
+                  if (!open || programmaticClose || this.openGeneration != expectedToken) return;
                   this.open = false;
                   this.dialogShown = false;
                   this.programmaticClose = true;
+                  this.openGeneration++;
                   cb = this.callback;
                   this.callback = null;
                 }
@@ -473,10 +497,11 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     } catch (Throwable t) {
       Consumer<ConfirmationOutcome> cb;
       synchronized (this) {
-        if (!open || programmaticClose) return;
+        if (!open || programmaticClose || this.openGeneration != expectedToken) return;
         this.open = false;
         this.dialogShown = false;
         this.programmaticClose = true;
+        this.openGeneration++;
         cb = this.callback;
         this.callback = null;
       }
@@ -486,12 +511,14 @@ public class ConfirmationDialogView implements ConfirmationView, PromptInputRece
     }
   }
 
-  private void handleOpenFailure(Throwable t) {
+  private void handleOpenFailure(Throwable t, long expectedToken) {
     Consumer<Throwable> failureCb;
     ScheduledTask pending;
     synchronized (this) {
+      if (this.openGeneration != expectedToken) return;
       this.open = false;
       this.dialogShown = false;
+      this.openGeneration++;
       this.callback = null;
       pending = this.pendingOpenTask;
       this.pendingOpenTask = null;

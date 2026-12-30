@@ -151,13 +151,24 @@ public final class DialogLifecycle {
 
   /**
    * Completes an already-shown dialog that was dismissed externally by a client screen change (such
-   * as an inventory close/open, death, or world change). Ignored while the dialog is still pending
-   * open so closing a previous menu before showing the dialog does not self-cancel.
+   * as an inventory close/open or world change). Ignored while the dialog is still pending open so
+   * closing a previous menu before showing the dialog does not self-cancel.
    *
    * @return whether this call completed a shown dialog
    */
   public boolean dismiss(ScreenResult result, Runnable closeDialog) {
-    if (!open || !shown) return false;
+    return dismiss(result, closeDialog, false);
+  }
+
+  /**
+   * Completes a dialog that was dismissed externally. When {@code cancelPending} is {@code true}
+   * (for example, player death), a dialog still waiting on its deferred open is also completed
+   * without invoking {@code closeDialog}.
+   *
+   * @return whether this call completed the dialog
+   */
+  public boolean dismiss(ScreenResult result, Runnable closeDialog, boolean cancelPending) {
+    if (!open || (!shown && !cancelPending)) return false;
     return finish(result, closeDialog);
   }
 

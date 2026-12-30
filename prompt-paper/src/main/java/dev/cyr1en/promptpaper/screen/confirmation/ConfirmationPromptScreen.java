@@ -210,14 +210,14 @@ public class ConfirmationPromptScreen implements InputScreen, PromptInputReceive
   }
 
   @Override
-  public void onDialogDismissed(CancelReason reason) {
+  public void onDialogDismissed(CancelReason reason, boolean cancelPending) {
     ConfirmationView view;
     synchronized (this) {
       if (!open) return;
       view = this.activeView;
     }
     if (view instanceof PromptInputReceiver receiver) {
-      receiver.onDialogDismissed(reason);
+      receiver.onDialogDismissed(reason, cancelPending);
     }
   }
 

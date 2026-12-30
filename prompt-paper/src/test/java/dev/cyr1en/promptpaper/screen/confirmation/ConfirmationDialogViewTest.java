@@ -24,6 +24,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.junit.jupiter.api.BeforeEach;
@@ -542,8 +543,8 @@ class ConfirmationDialogViewTest extends MockBukkitTest {
           outcomeCount.incrementAndGet();
         });
 
-    // Dismissal before the scheduled open runs is ignored.
-    view.onDialogDismissed(CancelReason.GUI_EXIT);
+    // Dismissal before the scheduled open runs is ignored when cancelPending is false.
+    view.onDialogDismissed(CancelReason.GUI_EXIT, false);
     assertEquals(0, outcomeCount.get());
     assertTrue(view.isOpen());
 
@@ -551,7 +552,7 @@ class ConfirmationDialogViewTest extends MockBukkitTest {
     assertNotNull(confirmCallbackRef.get());
 
     // Once shown, external dismissal emits Cancelled (not Declined) and closes the client dialog.
-    view.onDialogDismissed(CancelReason.GUI_EXIT);
+    view.onDialogDismissed(CancelReason.GUI_EXIT, false);
     assertEquals(1, outcomeCount.get());
     var cancelled = assertInstanceOf(ConfirmationOutcome.Cancelled.class, outcomeRef.get());
     assertEquals(CancelReason.GUI_EXIT, cancelled.reason());
@@ -559,8 +560,121 @@ class ConfirmationDialogViewTest extends MockBukkitTest {
     assertTrue(launcherClosed.get());
 
     // Duplicate dismissal is ignored.
-    view.onDialogDismissed(CancelReason.MANUAL);
+    view.onDialogDismissed(CancelReason.MANUAL, true);
     assertEquals(1, outcomeCount.get());
+  }
+
+  @Test
+  void deathDuringPendingConfirmationDialogCancelsSessionAndNeverShowsDialog() {
+    org.mockito.Mockito.when(promptConfig.getScreenMappings())
+        .thenReturn(Map.of("c", ScreenType.CONFIRMATION));
+    var engine = new PromptEngine(plugin, scheduler);
+    org.mockito.Mockito.when(plugin.getEngine()).thenReturn(engine);
+    var showCount = new AtomicInteger();
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            player,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            new ConfirmationDialogView.DialogLauncher() {
+              @Override
+              public void show(Player p, Runnable onConfirm, Runnable onDecline) {
+                showCount.incrementAndGet();
+              }
+
+              @Override
+              public void close(Player p) {
+                launcherClosed.set(true);
+              }
+            },
+            Duration.ofMinutes(1),
+            true);
+    var screenManager =
+        new ScreenManager(
+            plugin,
+            engine,
+            null,
+            scheduler,
+            (p, tag, ctx) -> new ConfirmationPromptScreen(List.of(view)));
+    registerPromptHandlers(screenManager);
+
+    player.openInventory(server.createInventory(null, 27));
+    screenManager.startSession(player, "say <c:Proceed? -mode:dialog>");
+    assertEquals(0, showCount.get());
+    assertTrue(engine.hasActiveSession(player));
+
+    var death = org.mockito.Mockito.mock(PlayerDeathEvent.class);
+    org.mockito.Mockito.when(death.getPlayer()).thenReturn(player);
+    org.mockito.Mockito.when(death.getHandlers()).thenReturn(PlayerDeathEvent.getHandlerList());
+    server.getPluginManager().callEvent(death);
+    server.getScheduler().performTicks(3);
+
+    assertFalse(engine.hasActiveSession(player));
+    assertFalse(screenManager.hasActiveScreen(player));
+    assertEquals(0, showCount.get(), "dialog must not open after death");
+    assertFalse(launcherClosed.get(), "client dialog was never shown");
+  }
+
+  @Test
+  void reopeningViewDuringPreOpenInventoryCloseShowsOnlyOneDialog() {
+    var showCount = new AtomicInteger();
+    var firstOutcome = new AtomicReference<ConfirmationOutcome>();
+    var secondOutcome = new AtomicReference<ConfirmationOutcome>();
+    var viewRef = new AtomicReference<ConfirmationDialogView>();
+    var reopened = new AtomicBoolean(false);
+    var other = MockBukkit.createMockPlugin();
+    server
+        .getPluginManager()
+        .registerEvent(
+            InventoryCloseEvent.class,
+            new Listener() {},
+            EventPriority.NORMAL,
+            (l, e) -> {
+              if (reopened.compareAndSet(false, true)) {
+                var v = viewRef.get();
+                v.close();
+                v.open(secondOutcome::set);
+              }
+            },
+            other);
+
+    var view =
+        new ConfirmationDialogView(
+            plugin,
+            player,
+            Component.text("Confirm"),
+            Component.text("Body"),
+            Component.text("Yes"),
+            null,
+            Component.text("No"),
+            null,
+            (p, onConfirm, onDecline) -> {
+              showCount.incrementAndGet();
+              confirmCallbackRef.set(onConfirm);
+              declineCallbackRef.set(onDecline);
+            },
+            Duration.ofMinutes(1),
+            true);
+    viewRef.set(view);
+
+    player.openInventory(server.createInventory(null, 27));
+    view.open(firstOutcome::set);
+    server.getScheduler().performTicks(3);
+
+    assertTrue(reopened.get());
+    assertEquals(1, showCount.get(), "old task must not show a second dialog after reopen");
+    assertNotNull(confirmCallbackRef.get());
+
+    confirmCallbackRef.get().run();
+    server.getScheduler().performOneTick();
+
+    assertNull(firstOutcome.get());
+    assertInstanceOf(ConfirmationOutcome.Confirmed.class, secondOutcome.get());
   }
 
   @Test

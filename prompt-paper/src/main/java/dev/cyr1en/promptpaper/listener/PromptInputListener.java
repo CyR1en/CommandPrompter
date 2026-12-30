@@ -57,23 +57,23 @@ public class PromptInputListener implements Listener {
     if (receiver != null && receiver.onChat(event.message())) event.setCancelled(true);
   }
 
-  /** The server drops the sign changes of a dead player and clears any open client dialog. */
+  /** The server drops the sign changes of a dead player and clears any open or pending dialog. */
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void onDeath(PlayerDeathEvent event) {
-    screenInterrupted(event.getPlayer());
+    screenInterrupted(event.getPlayer(), true);
   }
 
   /** The server drops a sign change and clears any open client dialog on a world change. */
   @EventHandler(priority = EventPriority.MONITOR)
   public void onWorldChange(PlayerChangedWorldEvent event) {
-    screenInterrupted(event.getPlayer());
+    screenInterrupted(event.getPlayer(), false);
   }
 
-  private void screenInterrupted(Player player) {
+  private void screenInterrupted(Player player, boolean cancelPendingDialog) {
     PromptInputReceiver receiver = screenManager.getInputReceiver(player);
     if (receiver != null) {
       receiver.onSignUnreachable();
-      receiver.onDialogDismissed(CancelReason.GUI_EXIT);
+      receiver.onDialogDismissed(CancelReason.GUI_EXIT, cancelPendingDialog);
     }
   }
 
@@ -85,7 +85,7 @@ public class PromptInputListener implements Listener {
   public void onInventoryOpen(InventoryOpenEvent event) {
     if (event.getPlayer() instanceof Player player) {
       var receiver = screenManager.getInputReceiver(player);
-      if (receiver != null) receiver.onDialogDismissed(CancelReason.GUI_EXIT);
+      if (receiver != null) receiver.onDialogDismissed(CancelReason.GUI_EXIT, false);
     }
   }
 
@@ -108,7 +108,7 @@ public class PromptInputListener implements Listener {
     if (event.getPlayer() instanceof Player player) {
       var receiver = screenManager.getInputReceiver(player);
       if (receiver != null && receiver != screen) {
-        receiver.onDialogDismissed(dismissReason(event.getReason()));
+        receiver.onDialogDismissed(dismissReason(event.getReason()), false);
       }
     }
   }

@@ -153,6 +153,21 @@ class DialogLifecycleTest {
     assertTrue(lifecycle.close(() -> events.add("client-close")));
     assertTrue(events.isEmpty(), "never shown, so client closeDialog must not run");
     assertFalse(lifecycle.isOpen());
+
+    // cancelPending = true completes a pending open without calling client closeDialog.
+    var dying = new DialogLifecycle();
+    var deathEvents = new ArrayList<String>();
+    dying.onResult(result -> deathEvents.add("result:" + result.cancelReason()));
+    dying.beginRender();
+    dying.beginPendingOpen();
+
+    assertTrue(
+        dying.dismiss(
+            ScreenResult.cancel(CancelReason.GUI_EXIT),
+            () -> deathEvents.add("client-close"),
+            true));
+    assertEquals(List.of("result:GUI_EXIT"), deathEvents);
+    assertFalse(dying.isOpen());
   }
 
   @Test

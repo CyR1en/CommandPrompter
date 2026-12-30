@@ -42,8 +42,13 @@ public interface PromptInputReceiver {
   /**
    * The server sent a screen-clearing event (such as closing or opening an inventory, death, or a
    * world change) that dismisses a Paper dialog on the client without firing its button callbacks.
+   *
+   * @param reason cancellation reason to record
+   * @param cancelPending when {@code true} (for example, player death), also cancel a dialog whose
+   *     deferred open has not yet shown on the client; when {@code false}, ignore pending opens so
+   *     closing a previous menu before showing the dialog does not self-cancel
    */
-  default void onDialogDismissed(CancelReason reason) {}
+  default void onDialogDismissed(CancelReason reason, boolean cancelPending) {}
 
   /**
    * Takes a chat message the player sent. Paper fires chat events on a thread of their own, so this

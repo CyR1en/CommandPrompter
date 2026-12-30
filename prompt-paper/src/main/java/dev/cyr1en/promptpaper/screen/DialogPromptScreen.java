@@ -1223,8 +1223,8 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, PromptInpu
   }
 
   @Override
-  public void onDialogDismissed(CancelReason reason) {
-    if (!lifecycle.isShown()) return;
+  public void onDialogDismissed(CancelReason reason, boolean cancelPending) {
+    if (!lifecycle.isOpen() || (!cancelPending && !lifecycle.isShown())) return;
     plugin
         .getPluginLogger()
         .debug(
@@ -1232,12 +1232,17 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, PromptInpu
                 + player.getName()
                 + " (reason="
                 + reason
+                + ", cancelPending="
+                + cancelPending
                 + ")");
     cancelPendingOpen();
     openFailureCallback = null;
-    lifecycle.dismiss(
+    if (lifecycle.dismiss(
         ScreenResult.cancel(reason != null ? reason : CancelReason.GUI_EXIT),
-        this::closeClientDialog);
+        this::closeClientDialog,
+        cancelPending)) {
+      clearTabActions();
+    }
   }
 
   /**

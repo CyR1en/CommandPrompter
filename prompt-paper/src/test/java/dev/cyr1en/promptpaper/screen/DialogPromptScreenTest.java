@@ -400,6 +400,30 @@ class DialogPromptScreenTest extends MockBukkitTest {
   }
 
   @Test
+  void deathDuringPendingDialogOpenCancelsSessionAndNeverShowsDialog() {
+    var player = createPlayer();
+    var harness = dialogHarness(true, null);
+    var menu = server.createInventory(null, 27);
+    player.openInventory(menu);
+
+    harness.screenManager().startSession(player, "say <d:Enter text>");
+    assertEquals(0, harness.shows().get());
+    assertTrue(harness.engine().hasActiveSession(player));
+
+    var death = mock(PlayerDeathEvent.class);
+    when(death.getPlayer()).thenReturn(player);
+    when(death.getHandlers()).thenReturn(PlayerDeathEvent.getHandlerList());
+    server.getPluginManager().callEvent(death);
+    performTicks(3);
+
+    assertFalse(harness.engine().hasActiveSession(player));
+    assertFalse(harness.screenManager().hasActiveScreen(player));
+    assertEquals(0, harness.shows().get(), "dialog must not open after the player died");
+    assertEquals(0, harness.closes().get(), "client dialog was never shown");
+    assertEquals(menu, player.getOpenInventory().getTopInventory());
+  }
+
+  @Test
   void titleWrappedDialogIgnoresInventoryCloseDuringTitleAndDismissesOnceShown() {
     var player = createPlayer();
     when(promptConfig.getScreenMappings()).thenReturn(Map.of("d", ScreenType.DIALOG));
