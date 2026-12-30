@@ -105,6 +105,7 @@ tasks.processResources {
 }
 
 tasks.named<Test>("test") {
+    maxHeapSize = "1g"
     jvmArgs("-Dnet.bytebuddy.experimental=true")
     // Tests run the examples of these pages, so a change to a page has to run the tests again.
     inputs.files("../docs/custom-screens.md", "../docs/network.md")

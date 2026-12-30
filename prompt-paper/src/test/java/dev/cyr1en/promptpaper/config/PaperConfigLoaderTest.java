@@ -222,6 +222,19 @@ class PaperConfigLoaderTest {
   }
 
   @Test
+  void dialogCloseInventoryOnOpenDefaultsTrueAndCanBeDisabled() throws Exception {
+    when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
+    var loader = new PaperConfigLoader(plugin);
+    assertTrue(loader.getPromptConfig().dialogConfig().closeInventoryOnOpen());
+    replaceInFile(
+        tempDir.resolve("prompt-config.yml"),
+        "Close-Inventory-On-Open: true",
+        "Close-Inventory-On-Open: false");
+    loader.reload();
+    assertFalse(loader.getPromptConfig().dialogConfig().closeInventoryOnOpen());
+  }
+
+  @Test
   void preparedConfigurationIsInvisibleUntilPublished() {
     when(plugin.getDataFolder()).thenReturn(tempDir.toFile());
     var loader = new PaperConfigLoader(plugin);

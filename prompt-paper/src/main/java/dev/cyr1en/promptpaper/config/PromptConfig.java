@@ -549,6 +549,15 @@ public record PromptConfig(
           "grid. Larger lists use this many suggestions per searchable page."
         })
         int dialogTabMaxButtons,
+    @ConfigNode
+        @NodeName("DialogUI.Close-Inventory-On-Open")
+        @NodeDefault("true")
+        @NodeComment({
+          "Close any open chest or menu inventory before showing a Dialog UI prompt.",
+          "When false, Minecraft keeps the previous menu open behind the dialog and returns",
+          "to it when the dialog closes."
+        })
+        boolean dialogCloseInventoryOnOpen,
 
     // ============================== Confirmation UI ==============================
     @ConfigNode
@@ -1100,7 +1109,8 @@ public record PromptConfig(
                     .filter(s -> !s.isEmpty())
                     .toList()),
         new DialogConfig.NumberDefaults(dialogNumberMin, dialogNumberMax, dialogNumberStep, null),
-        new DialogConfig.TabDefaults(dialogTabMaxButtons));
+        new DialogConfig.TabDefaults(dialogTabMaxButtons),
+        dialogCloseInventoryOnOpen);
   }
 
   /** Grouped confirmation screen configuration. Reads from the {@code ConfirmationUI:} section. */

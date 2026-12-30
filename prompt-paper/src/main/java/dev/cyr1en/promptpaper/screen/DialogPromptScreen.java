@@ -1,5 +1,6 @@
 package dev.cyr1en.promptpaper.screen;
 
+import dev.cyr1en.promptcore.CancelReason;
 import dev.cyr1en.promptcore.PromptTag;
 import dev.cyr1en.promptcore.i18n.Placeholder;
 import dev.cyr1en.promptcore.session.PromptSession;
@@ -40,6 +41,7 @@ import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,12 +58,27 @@ import org.bukkit.inventory.ItemStack;
  * definitions. It supports compound inputs and tab completion as buttons with a text-input
  * fallback.
  */
-public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProxy {
+public class DialogPromptScreen
+    implements InputScreen, DialogScreen, PromptInputReceiver, AwaitsProxy {
 
   private static final int DEFAULT_BUTTON_WIDTH = 200;
 
+  /**
+   * Package-private transport seam so MockBukkit tests can exercise dialog open/close lifecycle.
+   */
+  interface DialogDisplay {
+    DialogDisplay NATIVE = (player, showNative) -> showNative.run();
+
+    void show(Player player, Runnable showNative);
+
+    default void close(Player player) {
+      player.closeDialog();
+    }
+  }
+
   private final CommandPrompter plugin;
   private final Player player;
+  private final DialogDisplay display;
 
   private final PromptTag tag;
   private final List<PromptTag> rows; // 1 row for single, N rows for compound
@@ -98,6 +115,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   private TabFlowState tabFlowState;
   private TabPageActions<DialogResponseView, DialogAction> tabActions;
   private boolean manualTabEntry;
+  private ScheduledTask pendingOpenTask;
 
   /**
    * Builds a dialog screen from a parsed inline {@link PromptTag}. A server field offers only the
@@ -109,7 +127,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
       PromptTag tag,
       PromptConfig promptConfig,
       DialogCompletionContext context) {
-    this(plugin, player, tag, promptConfig, context, false);
+    this(plugin, player, tag, promptConfig, context, false, DialogDisplay.NATIVE);
   }
 
   /**
@@ -124,8 +142,30 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
       PromptConfig promptConfig,
       DialogCompletionContext context,
       boolean wholeNetwork) {
+    this(plugin, player, tag, promptConfig, context, wholeNetwork, DialogDisplay.NATIVE);
+  }
+
+  DialogPromptScreen(
+      CommandPrompter plugin,
+      Player player,
+      PromptTag tag,
+      PromptConfig promptConfig,
+      DialogCompletionContext context,
+      DialogDisplay display) {
+    this(plugin, player, tag, promptConfig, context, false, display);
+  }
+
+  DialogPromptScreen(
+      CommandPrompter plugin,
+      Player player,
+      PromptTag tag,
+      PromptConfig promptConfig,
+      DialogCompletionContext context,
+      boolean wholeNetwork,
+      DialogDisplay display) {
     this.plugin = plugin;
     this.player = player;
+    this.display = display != null ? display : DialogDisplay.NATIVE;
     this.tag = tag;
     this.dialogPrompt = null;
     this.inputRows = List.of();
@@ -176,8 +216,19 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
       DialogPrompt dialogPrompt,
       PromptConfig promptConfig,
       DialogCompletionContext context) {
+    this(plugin, player, dialogPrompt, promptConfig, context, DialogDisplay.NATIVE);
+  }
+
+  DialogPromptScreen(
+      CommandPrompter plugin,
+      Player player,
+      DialogPrompt dialogPrompt,
+      PromptConfig promptConfig,
+      DialogCompletionContext context,
+      DialogDisplay display) {
     this.plugin = plugin;
     this.player = player;
+    this.display = display != null ? display : DialogDisplay.NATIVE;
     this.tag = null;
     this.rows = List.of();
     this.dialogPrompt = dialogPrompt;
@@ -244,6 +295,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
    */
   @Override
   public void open() {
+    cancelPendingOpen();
     if (!offersServers()) {
       show();
       return;
@@ -295,7 +347,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
               () -> completions);
       effectiveAnswerCount = computePresetAnswerCount();
       if (tabFlowState.searchable()) {
-        showTabPage(tabFlowState.search(""));
+        showTabPage(tabFlowState.search(""), true);
       } else {
         openFromDialogPrompt();
       }
@@ -364,26 +416,31 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
                 + " kind="
                 + kind);
 
-    var title = ComponentUtil.mini(effectiveTitle());
-    List<DialogBody> bodies = buildInlineBodies();
-    List<DialogInput> inputs = buildInputs();
-    var dialog = buildDialogWithButtons(title, bodies, inputs);
-    player.showDialog(dialog);
-    lifecycle.opened();
+    present(
+        () -> {
+          var title = ComponentUtil.mini(effectiveTitle());
+          List<DialogBody> bodies = buildInlineBodies();
+          List<DialogInput> inputs = buildInputs();
+          var dialog = buildDialogWithButtons(title, bodies, inputs);
+          player.showDialog(dialog);
+        },
+        true);
   }
 
   private void openTab(List<String> completions) {
     int maxButtons = DialogConstraints.from(rows.get(0).filter(), dialogConfig).maxButtons();
     tabFlowState = TabFlowState.resolveOnce(maxButtons, () -> completions);
     if (tabFlowState.searchable()) {
-      showTabPage(tabFlowState.search(""));
+      showTabPage(tabFlowState.search(""), true);
       return;
     }
-    player.showDialog(
-        tabFlowState.fallback()
-            ? buildTabFallbackDialog()
-            : buildTabMultiActionDialog(tabFlowState.completions()));
-    lifecycle.opened();
+    present(
+        () ->
+            player.showDialog(
+                tabFlowState.fallback()
+                    ? buildTabFallbackDialog()
+                    : buildTabMultiActionDialog(tabFlowState.completions())),
+        true);
   }
 
   private Component tabTitle() {
@@ -405,53 +462,57 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   }
 
   /** Inline and preset searches replace only the displayed page, retaining the prompt deadline. */
-  private void showTabPage(TabFlowState.Page page) {
-    if (tabActions == null) tabActions = new TabPageActions<>(DialogResponseView::getText);
-    tabActions.beginPage();
-    var i18n = plugin.getConfigLoader().getI18n();
-    var dt = dialogPrompt != null ? dialogPrompt.dialogType() : null;
-    var bodies = new ArrayList<DialogBody>();
-    if (dt != null) bodies.addAll(buildBodyFromDialogPrompt());
-    var visible = page.visible();
-    var notice =
-        visible.isEmpty()
-            ? i18n.get("dialog.search.empty", player)
-            : i18n.get(
-                "dialog.search.results",
-                player,
-                Placeholder.of("first", String.valueOf(page.offset() + 1)),
-                Placeholder.of("last", String.valueOf(page.offset() + visible.size())),
-                Placeholder.of("count", String.valueOf(page.matches().size())));
-    bodies.add(DialogBody.plainMessage(notice));
-    var input =
-        DialogInputBuilder.buildText(
-            DialogConstraints.from(null, dialogConfig),
-            i18n.get("dialog.search.input", player),
-            tabActions.inputKey(),
-            page.query());
+  private void showTabPage(TabFlowState.Page page, boolean allowDefer) {
+    present(
+        () -> {
+          if (tabActions == null) tabActions = new TabPageActions<>(DialogResponseView::getText);
+          tabActions.beginPage();
+          var i18n = plugin.getConfigLoader().getI18n();
+          var dt = dialogPrompt != null ? dialogPrompt.dialogType() : null;
+          var bodies = new ArrayList<DialogBody>();
+          if (dt != null) bodies.addAll(buildBodyFromDialogPrompt());
+          var visible = page.visible();
+          var notice =
+              visible.isEmpty()
+                  ? i18n.get("dialog.search.empty", player)
+                  : i18n.get(
+                      "dialog.search.results",
+                      player,
+                      Placeholder.of("first", String.valueOf(page.offset() + 1)),
+                      Placeholder.of("last", String.valueOf(page.offset() + visible.size())),
+                      Placeholder.of("count", String.valueOf(page.matches().size())));
+          bodies.add(DialogBody.plainMessage(notice));
+          var input =
+              DialogInputBuilder.buildText(
+                  DialogConstraints.from(null, dialogConfig),
+                  i18n.get("dialog.search.input", player),
+                  tabActions.inputKey(),
+                  page.query());
 
-    var buttons = new ArrayList<ActionButton>();
-    buttons.add(searchButton("dialog.search.filter", this::filterTab));
-    buttons.add(searchButton("dialog.search.submit", this::submitManualTab));
-    for (var completion : visible) buttons.add(buildCompletionActionButton(completion));
-    if (page.hasPrevious()) {
-      buttons.add(searchButton("dialog.search.previous", view -> replaceTabPage(page.previous())));
-    }
-    if (page.hasNext()) {
-      buttons.add(searchButton("dialog.search.next", view -> replaceTabPage(page.next())));
-    }
-    var exit = dt == null ? buildExitButton() : buildExitButton(dt);
-    int columns = dt != null && dt.columns() != null && dt.columns() > 0 ? dt.columns() : 1;
-    player.showDialog(
-        Dialog.create(
-            factory ->
-                factory
-                    .empty()
-                    .base(promptBase(tabTitle()).body(bodies).inputs(List.of(input)).build())
-                    .type(
-                        io.papermc.paper.registry.data.dialog.type.DialogType.multiAction(
-                            List.copyOf(buttons), exit, columns))));
-    lifecycle.opened();
+          var buttons = new ArrayList<ActionButton>();
+          buttons.add(searchButton("dialog.search.filter", this::filterTab));
+          buttons.add(searchButton("dialog.search.submit", this::submitManualTab));
+          for (var completion : visible) buttons.add(buildCompletionActionButton(completion));
+          if (page.hasPrevious()) {
+            buttons.add(
+                searchButton("dialog.search.previous", view -> replaceTabPage(page.previous())));
+          }
+          if (page.hasNext()) {
+            buttons.add(searchButton("dialog.search.next", view -> replaceTabPage(page.next())));
+          }
+          var exit = dt == null ? buildExitButton() : buildExitButton(dt);
+          int columns = dt != null && dt.columns() != null && dt.columns() > 0 ? dt.columns() : 1;
+          player.showDialog(
+              Dialog.create(
+                  factory ->
+                      factory
+                          .empty()
+                          .base(promptBase(tabTitle()).body(bodies).inputs(List.of(input)).build())
+                          .type(
+                              io.papermc.paper.registry.data.dialog.type.DialogType.multiAction(
+                                  List.copyOf(buttons), exit, columns))));
+        },
+        allowDefer);
   }
 
   private ActionButton searchButton(String key, Consumer<DialogResponseView> action) {
@@ -473,7 +534,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   private void replaceTabPage(TabFlowState.Page page) {
     lifecycle.beginRender();
     try {
-      showTabPage(page);
+      showTabPage(page, false);
     } catch (RuntimeException e) {
       warn("Unable to update completion dialog for " + player.getUniqueId());
       finish(ScreenResult.error());
@@ -706,19 +767,22 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
                 + " inputs="
                 + inputRows.size());
 
-    var title = ComponentUtil.mini(effectiveTitle());
-    var body = buildBodyFromDialogPrompt();
-    var inputs = buildInputsFromDialogPrompt();
-    var dialogType = buildDialogTypeFromDialogPrompt();
+    present(
+        () -> {
+          var title = ComponentUtil.mini(effectiveTitle());
+          var body = buildBodyFromDialogPrompt();
+          var inputs = buildInputsFromDialogPrompt();
+          var dialogType = buildDialogTypeFromDialogPrompt();
 
-    player.showDialog(
-        Dialog.create(
-            factory ->
-                factory
-                    .empty()
-                    .base(promptBase(title).body(body).inputs(inputs).build())
-                    .type(dialogType)));
-    lifecycle.opened();
+          player.showDialog(
+              Dialog.create(
+                  factory ->
+                      factory
+                          .empty()
+                          .base(promptBase(title).body(body).inputs(inputs).build())
+                          .type(dialogType)));
+        },
+        true);
   }
 
   /**
@@ -1161,11 +1225,145 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   }
 
   /**
+   * Presents a dialog immediately when no container inventory needs closing, or defers one tick on
+   * the player's entity scheduler to close an open menu first so closing the dialog does not return
+   * to the previous menu and calling {@link Player#closeInventory()} stays outside any active
+   * {@code InventoryClickEvent}.
+   */
+  private void present(Runnable showNative, boolean allowDefer) {
+    if (allowDefer
+        && dialogConfig.closeInventoryOnOpen()
+        && DialogLifecycle.hasOpenContainerInventory(player)) {
+      schedulePresentAfterInventoryClose(lifecycle.render(), showNative);
+      return;
+    }
+    display.show(player, showNative);
+    lifecycle.opened();
+  }
+
+  private void schedulePresentAfterInventoryClose(long expectedRender, Runnable showNative) {
+    lifecycle.beginPendingOpen();
+    ScheduledTask task;
+    try {
+      task =
+          player
+              .getScheduler()
+              .runDelayed(
+                  plugin,
+                  scheduled -> {
+                    pendingOpenTask = null;
+                    if (!lifecycle.isCurrent(expectedRender)) return;
+                    if (DialogLifecycle.hasOpenContainerInventory(player)) {
+                      try {
+                        player.closeInventory();
+                      } catch (RuntimeException e) {
+                        plugin
+                            .getPluginLogger()
+                            .debug(
+                                "Unable to close inventory before dialog for "
+                                    + player.getUniqueId()
+                                    + ": "
+                                    + e.getMessage());
+                      }
+                    }
+                    if (!lifecycle.isCurrent(expectedRender)) return;
+                    try {
+                      display.show(player, showNative);
+                      lifecycle.markShown();
+                    } catch (Throwable t) {
+                      failPendingOpen(expectedRender, t);
+                    }
+                  },
+                  () ->
+                      failPendingOpen(
+                          expectedRender,
+                          new IllegalStateException(
+                              "Entity scheduler retired before dialog could be opened")),
+                  1L);
+    } catch (Throwable t) {
+      failPendingOpen(expectedRender, t);
+      return;
+    }
+    if (task == null) {
+      failPendingOpen(
+          expectedRender,
+          new IllegalStateException("Failed to schedule dialog open on player scheduler"));
+    } else if (lifecycle.isOpen() && !lifecycle.isShown() && lifecycle.isCurrent(expectedRender)) {
+      pendingOpenTask = task;
+    }
+  }
+
+  private void failPendingOpen(long expectedRender, Throwable error) {
+    cancelPendingOpen();
+    clearTabActions();
+    if (!lifecycle.failPendingOpen(expectedRender)) return;
+    var cb = openFailureCallback;
+    openFailureCallback = null;
+    if (cb != null) {
+      cb.accept(error);
+    } else if (error instanceof RuntimeException re) {
+      throw re;
+    } else if (error instanceof Error err) {
+      throw err;
+    } else {
+      throw new RuntimeException(error);
+    }
+  }
+
+  private void cancelPendingOpen() {
+    var task = pendingOpenTask;
+    pendingOpenTask = null;
+    if (task != null) {
+      try {
+        task.cancel();
+      } catch (Throwable ignored) {
+      }
+    }
+  }
+
+  /**
+   * Cancels any deferred open and drops pending callbacks without closing an already-shown client
+   * dialog, so teardown can still close it on the client when appropriate.
+   */
+  void invalidateCallbacks() {
+    serverList.cancel();
+    cancelPendingOpen();
+    openFailureCallback = null;
+    clearTabActions();
+    lifecycle.invalidate();
+  }
+
+  @Override
+  public void onDialogDismissed(CancelReason reason, boolean cancelPending) {
+    if (!lifecycle.isOpen() || (!cancelPending && !lifecycle.isShown())) return;
+    plugin
+        .getPluginLogger()
+        .debug(
+            "Dialog prompt dismissed externally for "
+                + player.getName()
+                + " (reason="
+                + reason
+                + ", cancelPending="
+                + cancelPending
+                + ")");
+    cancelPendingOpen();
+    openFailureCallback = null;
+    if (lifecycle.dismiss(
+        ScreenResult.cancel(reason != null ? reason : CancelReason.GUI_EXIT),
+        this::closeClientDialog,
+        cancelPending)) {
+      clearTabActions();
+    }
+  }
+
+  /**
    * Completes this screen exactly once. With {@link DialogAfterAction#NONE}, the client no longer
    * closes the dialog automatically after a submit action, so terminal actions must send an
    * explicit close before handing the result back to the session manager.
    */
   private void finish(ScreenResult result) {
+    cancelPendingOpen();
+    openFailureCallback = null;
     lifecycle.finish(result, this::closeClientDialog);
   }
 
@@ -1177,7 +1375,7 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   private void closeClientDialog() {
     clearTabActions();
     try {
-      player.closeDialog();
+      display.close(player);
     } catch (RuntimeException e) {
       plugin
           .getPluginLogger()
@@ -1188,13 +1386,17 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
   @Override
   public void stopWaiting() {
     serverList.cancel();
+    cancelPendingOpen();
     lifecycle.beginRender();
   }
 
   @Override
   public void close() {
     stopWaiting();
-    if (!lifecycle.close(this::closeClientDialog)) return;
+    openFailureCallback = null;
+    boolean closed = lifecycle.close(this::closeClientDialog);
+    clearTabActions();
+    if (!closed) return;
     plugin.getPluginLogger().debug("Dialog prompt closed for " + player.getName());
   }
 
@@ -1210,6 +1412,6 @@ public class DialogPromptScreen implements InputScreen, DialogScreen, AwaitsProx
 
   @Override
   public void onOpenFailure(Consumer<Throwable> callback) {
-    openFailureCallback = callback;
+    this.openFailureCallback = callback;
   }
 }

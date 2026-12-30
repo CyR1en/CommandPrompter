@@ -121,6 +121,7 @@ class PromptConfigTest {
         100.0f,
         1.0f,
         5,
+        true,
         "gui",
         "&8Confirm Action",
         "LIME_CONCRETE",
@@ -245,6 +246,7 @@ class PromptConfigTest {
     assertEquals(1.0f, number.step());
     assertNull(number.initial());
     assertEquals(50.0f, number.effectiveInitial());
+    assertTrue(dialog.closeInventoryOnOpen());
   }
 
   @Test
@@ -349,6 +351,7 @@ class PromptConfigTest {
             10.0f,
             0.5f,
             7,
+            false,
             "dialog",
             "&eAre you sure?",
             "EMERALD_BLOCK",
@@ -395,6 +398,7 @@ class PromptConfigTest {
     assertEquals(-10.0f, dialog.number().min());
     assertEquals(10.0f, dialog.number().max());
     assertEquals(0.5f, dialog.number().step());
+    assertFalse(dialog.closeInventoryOnOpen());
   }
 
   @Test
@@ -517,6 +521,7 @@ class PromptConfigTest {
             100.0f,
             1.0f,
             5,
+            true,
             "dialog",
             "&eAre you sure?",
             "EMERALD_BLOCK",

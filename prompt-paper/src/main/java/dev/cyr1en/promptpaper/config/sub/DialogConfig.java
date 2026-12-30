@@ -13,7 +13,20 @@ public record DialogConfig(
     TextDefaults text,
     ChoiceDefaults choice,
     NumberDefaults number,
-    TabDefaults tab) {
+    TabDefaults tab,
+    boolean closeInventoryOnOpen) {
+  /** 7-field constructor defaulting {@code closeInventoryOnOpen} to {@code true}. */
+  public DialogConfig(
+      String title,
+      ConfirmButton confirm,
+      CancelButton cancel,
+      TextDefaults text,
+      ChoiceDefaults choice,
+      NumberDefaults number,
+      TabDefaults tab) {
+    this(title, confirm, cancel, text, choice, number, tab, true);
+  }
+
   /** Legacy 5-field constructor preserved as a static factory for test sites. */
   public static DialogConfig legacy(
       String title,
@@ -28,7 +41,8 @@ public record DialogConfig(
         TextDefaults.DEFAULTS,
         ChoiceDefaults.DEFAULTS,
         NumberDefaults.DEFAULTS,
-        TabDefaults.DEFAULTS);
+        TabDefaults.DEFAULTS,
+        true);
   }
 
   public record ConfirmButton(String label, String tooltip) {}

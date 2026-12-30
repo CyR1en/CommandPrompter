@@ -202,6 +202,7 @@ class ConfigValidationTest {
               100.0f,
               1.0f,
               5,
+              true,
               "gui",
               "&8Confirm Action",
               "LIME_CONCRETE",

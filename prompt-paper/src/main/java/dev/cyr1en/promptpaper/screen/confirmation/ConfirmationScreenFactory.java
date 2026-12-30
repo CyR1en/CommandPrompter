@@ -110,6 +110,10 @@ public final class ConfirmationScreenFactory {
             : (configCancel != null
                 ? ComponentUtil.mini(configCancel)
                 : ComponentUtil.mini("Cancel"));
+    boolean closeInventoryOnOpen =
+        promptConfig == null
+            || promptConfig.dialogConfig() == null
+            || promptConfig.dialogConfig().closeInventoryOnOpen();
     var dialogView =
         new ConfirmationDialogView(
             plugin,
@@ -121,7 +125,8 @@ public final class ConfirmationScreenFactory {
             dialogCancel,
             null,
             null,
-            responseLifetime);
+            responseLifetime,
+            closeInventoryOnOpen);
 
     ConfirmationGuiConfig guiConfig;
     if (screenConfig != null) {
